@@ -9,6 +9,7 @@ import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
   , SessionState (..)
+  , tokenProtected
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -39,7 +40,7 @@ planDestroyObject model st h = case resolveHandle model h of
     | not (objectDestroyable ost) ->
         templateReject CKR_ACTION_PROHIBITED
           "object is not destroyable (CKA_DESTROYABLE=false)"
-    | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st) (objectToken ost) ->
+    | Left deny <- admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (objectToken ost) ->
         templateReject (admitCode deny)
           "cannot destroy token objects here: read-only session or write-protected token"
     | otherwise -> Immediate PreparedCommit

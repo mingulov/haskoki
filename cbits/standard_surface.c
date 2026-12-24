@@ -147,7 +147,11 @@ extern uint64_t haskoki_std_init_pin(void *instance, uint64_t h_session,
 extern uint64_t haskoki_std_set_pin(void *instance, uint64_t h_session,
                                     uint8_t *p_old, uint64_t old_len,
                                     uint8_t *p_new, uint64_t new_len);
-extern uint64_t haskoki_std_write_protected(void *instance, uint64_t *out);
+extern uint64_t haskoki_std_write_protected(void *instance, uint64_t slot,
+                                            uint64_t *out);
+extern int haskoki_live_active(void);
+extern int haskoki_std_live_hidden(void *instance, uint64_t slot,
+                                   uint64_t mechanism);
 extern uint64_t haskoki_std_token_user_init(void *instance, uint64_t slot,
                                             uint64_t *p_init);
 extern uint64_t haskoki_std_digest_init(void *instance, uint64_t h_session,
@@ -689,7 +693,8 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
     (void)haskoki_state_unlock();
     return rv;
   }
-  rv = (CK_RV)haskoki_std_write_protected(inst, &uProtected);
+  rv = (CK_RV)haskoki_std_write_protected(inst, (uint64_t)slotID,
+                                          &uProtected);
   if (rv != CKR_OK) {
     (void)haskoki_state_unlock();
     return rv;
@@ -761,6 +766,13 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   return CKR_OK;
 }
 
+/* Whether the live control file hides catalog row i. Under the lock. */
+static int mech_hidden(void *inst, CK_SLOT_ID slotID, size_t i) {
+  return haskoki_live_active() &&
+         haskoki_std_live_hidden(inst, (uint64_t)slotID,
+                                 (uint64_t)haskoki_mech_catalog[i].id);
+}
+
 CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
                            CK_MECHANISM_TYPE_PTR pMechanismList,
                            CK_ULONG_PTR pulCount) {
@@ -769,6 +781,7 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
   CK_RV lr = 0;
   CK_RV rv = CKR_OK;
   size_t i = 0;
+  CK_ULONG n = 0;
   if (!haskoki_live_interval()) {
     return CKR_CRYPTOKI_NOT_INITIALIZED;
   }
@@ -791,17 +804,19 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
-  if (pMechanismList == NULL_PTR) {
-    *pulCount = (CK_ULONG)HASKOKI_MECH_COUNT;
-  } else if (*pulCount < (CK_ULONG)HASKOKI_MECH_COUNT) {
-    *pulCount = (CK_ULONG)HASKOKI_MECH_COUNT;
-    rv = CKR_BUFFER_TOO_SMALL;
-  } else {
-    for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-      pMechanismList[i] = (CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id;
-    }
-    *pulCount = (CK_ULONG)HASKOKI_MECH_COUNT;
+  for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
+    n += !mech_hidden(inst, slotID, i);
   }
+  if (pMechanismList != NULL_PTR && *pulCount < n) {
+    rv = CKR_BUFFER_TOO_SMALL;
+  } else if (pMechanismList != NULL_PTR) {
+    for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
+      if (!mech_hidden(inst, slotID, i)) {
+        *pMechanismList++ = (CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id;
+      }
+    }
+  }
+  *pulCount = n;
   (void)haskoki_state_unlock();
   return rv;
 }
@@ -838,7 +853,8 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
     return CKR_ARGUMENTS_BAD;
   }
   for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-    if ((CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id == type) {
+    if ((CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id == type &&
+        !mech_hidden(inst, slotID, i)) {
       pInfo->ulMinKeySize = (CK_ULONG)haskoki_mech_catalog[i].min_key;
       pInfo->ulMaxKeySize = (CK_ULONG)haskoki_mech_catalog[i].max_key;
       pInfo->flags = (CK_FLAGS)haskoki_mech_catalog[i].flags;
@@ -1368,6 +1384,10 @@ CK_RV std_GetObjectSize(CK_SESSION_HANDLE hSession,
   return rv;
 }
 
+/* The live control rule "stop": as CKR_ATTRIBUTE_TYPE_INVALID, and the
+ * rest of the template stays untouched. Never leaves this file. */
+#define HASKOKI_ATTR_STOP (~(CK_RV)0)
+
 CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
                             CK_OBJECT_HANDLE hObject,
                             CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount) {
@@ -1420,6 +1440,10 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
     if (r == CKR_BUFFER_TOO_SMALL) {
       sawShort = 1;
       continue;
+    }
+    if (r == HASKOKI_ATTR_STOP) {
+      sawType = 1;
+      break;
     }
     /* Whole-call failure (bad session/object, general error):
      * abort; untouched entries stay untouched. */

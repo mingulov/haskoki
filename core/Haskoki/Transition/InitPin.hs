@@ -13,6 +13,7 @@ import Haskoki.Model
   ( Model (..)
   , SessionState (..)
   , lookupTokenAuth
+  , tokenProtected
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -58,7 +59,7 @@ planInitPin model st =
       , rejCause = Nothing
       }
     Just auth
-      | Left deny <- admitWritable (mWriteProtected model) False True ->
+      | Left deny <- admitWritable (tokenProtected model slot) False True ->
           Reject (writeProtected deny)
       | ssReadOnly st || ssLogin st /= LoginSO -> Reject Rejection
           { rejCode = CKR_USER_NOT_LOGGED_IN

@@ -19,6 +19,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( Model (..)
   , SessionState
+  , Switches (..)
   , addToken
   , emptyModel
   , lookupSession
@@ -444,7 +445,7 @@ caseDefaultPins = do
 -- ---------------------------------------------------------------------------
 
 protect :: Model -> Model
-protect m = m { mWriteProtected = True }
+protect m = m { mSwitches = (mSwitches m) { swWriteProtected = True } }
 
 -- | The planner's answer: the code and whether it would change state.
 answer :: Model -> Request -> (ReturnCode, Bool)

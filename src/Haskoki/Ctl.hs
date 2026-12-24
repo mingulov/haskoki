@@ -138,7 +138,7 @@ ctlHelp = unlines
   , "  haskoki-ctl store unlock --path FILE"
   , "  haskoki-ctl store check --path FILE --config FILE [--async-home]"
   , "  haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]"
-  , "  haskoki-ctl live --config FILE show | set KEY VALUE | clear"
+  , "  haskoki-ctl live --config FILE show | set [--slot N] KEY VALUE | clear"
   , ""
   , "Model: capabilities and scenario run own their module instance;"
   , "token show reads the store file, also while a client uses it, and"
@@ -151,7 +151,8 @@ ctlHelp = unlines
   , "the async open). live edits the file named by control.file, which a"
   , "module loaded with that configuration checks on every call (keys:"
   , "write_protected, token_present, fail, delay_ms, drop_sessions,"
-  , "pin_change_required, protected_auth, max_sessions, max_objects)."
+  , "pin_change_required, protected_auth, max_sessions, max_objects,"
+  , "attributes, hide_mechanisms, long_output)."
   , "There is no remote administration: this tool cannot reach into"
   , "another process."
   ]

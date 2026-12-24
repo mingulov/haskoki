@@ -38,7 +38,7 @@ import Haskoki.Attribute
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Der.Primitives (tlv)
-import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired)
+import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired, tokenProtected)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -118,7 +118,7 @@ admitPending model st pw
   | otherwise = case admitPrivate (ssLogin st) wantsPrivate of
     Left deny -> Left (KeyDeny (admitCode deny)
       "only the normal user may create private objects")
-    Right () -> case admitWritable (mWriteProtected model) (ssReadOnly st) (pendingWantsToken pw) of
+    Right () -> case admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (pendingWantsToken pw) of
       Left deny -> Left (KeyDeny (admitCode deny)
         "cannot create token objects here: read-only session or write-protected token")
       Right ()
@@ -250,7 +250,7 @@ finishWork model st pw res
   , ssLogin st /= LoginSO = rejectOf (KeyDeny CKR_ATTRIBUTE_READ_ONLY
       "only the security officer may complete TRUSTED=true objects")
   -- The token may have become write-protected while a job ran.
-  | Left deny <- admitWritable (mWriteProtected model) False (pendingWantsToken pw) =
+  | Left deny <- admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw) =
       rejectOf (KeyDeny (admitCode deny) "the token is write-protected")
   | otherwise = case (pw, res) of
   (PwGeneratePair pub priv, GotBytes bs) -> case decodeKeyPair bs of

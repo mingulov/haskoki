@@ -8,16 +8,20 @@ module Haskoki.Ctl.Live
 
 import Control.Exception (IOException, onException, try)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import System.Directory (removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
 import System.IO.Error (isDoesNotExistError)
+import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Init (isOption)
+import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..), loadConfigFile)
 import Haskoki.Runtime.Live (LiveSettings, noEffects, parseLive, renderLive, setLiveKey)
+import Haskoki.Types (SlotId (..))
 
 -- | Run @live@ over the words after it: exit code, output, errors.
 liveCommand :: [String] -> IO (Int, String, String)
@@ -28,24 +32,20 @@ liveCommand args = case break (== "--config") args of
       Left err -> failed ("config-invalid: " ++ show err)
       Right cfg -> case ccFile (cfgControl cfg) of
         Nothing -> failed (cfgPath ++ " has no control file: set file = \"PATH\" under [control]")
-        Just path -> run path (before ++ after)
+        Just path -> run path (map unSlotId (Map.keys (effectiveCatalog cfg))) (before ++ after)
   _ -> usage
 
 usage :: IO (Int, String, String)
-usage = pure (2, "", "live needs --config FILE and show, set KEY VALUE or clear\n")
+usage = pure (2, "", "live needs --config FILE and show, set [--slot N] KEY VALUE or clear\n")
 
 failed :: String -> IO (Int, String, String)
 failed why = pure (1, "", why ++ "\n")
 
-run :: FilePath -> [String] -> IO (Int, String, String)
-run path command = case command of
+run :: FilePath -> [Int] -> [String] -> IO (Int, String, String)
+run path slots command = case command of
   ["show"] -> withCurrent $ \current -> pure (0, shown current, "")
-  ["set", key, value] -> withCurrent $ \current ->
-    case setLiveKey key value current of
-      Left why -> failed why
-      Right new -> attempt $ do
-        replaceFile path (renderLive new)
-        pure (0, shown new, "")
+  ["set", key, value] -> set Nothing key value
+  ["set", "--slot", slot, key, value] | Just n <- readMaybe slot -> set (Just n) key value
   ["clear"] -> attempt $ do
     gone <- try (removeFile path)
     case gone of
@@ -53,6 +53,12 @@ run path command = case command of
       _ -> pure (0, shown noEffects, "")
   _ -> usage
   where
+    set slot key value = withCurrent $ \current ->
+      case setLiveKey slots slot key value current of
+        Left why -> failed why
+        Right new -> attempt $ do
+          replaceFile path (renderLive new)
+          pure (0, shown new, "")
     shown :: LiveSettings -> String
     shown s = "# " ++ path ++ "\n" ++ case renderLive s of
       "" -> "# no effects\n"
@@ -67,7 +73,7 @@ run path command = case command of
         Right bytes -> case TE.decodeUtf8' bytes of
           Left _ -> failed (path ++ ": not valid UTF-8")
           Right text -> either (\why -> failed (path ++ ": " ++ why)) act
-            (parseLive (T.unpack text))
+            (parseLive slots (T.unpack text))
     attempt act = do
       r <- try act
       either (\e -> failed (show (e :: IOException))) pure r

@@ -45,6 +45,7 @@ import Haskoki.Model
   ( Model (..)
   , nextObjectId
   , SessionState (..)
+  , tokenProtected
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -121,7 +122,7 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
               | Left deny <- admitPrivate (ssLogin st) (mergedIsPrivate stored) ->
                   templateReject (admitCode deny)
                     "only the normal user may create private objects"
-              | Left deny <- admitWritable (mWriteProtected model) (ssReadOnly st) (mergedIsToken stored) ->
+              | Left deny <- admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (mergedIsToken stored) ->
                   templateReject (admitCode deny)
                     "cannot create token objects here: read-only session or write-protected token"
               | Map.lookup AttrTrusted stored == Just (ValBool True)

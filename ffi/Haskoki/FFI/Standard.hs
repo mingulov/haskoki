@@ -381,6 +381,8 @@ import Haskoki.Model
   , Switches (..)
   , liveRules
   , noSwitches
+  , tokenProtected
+  , tokenSwitches
   , firstSessionObjectId
   , sessionsOnSlot
   )
@@ -532,12 +534,18 @@ import Haskoki.Runtime.Config
   , slotsRemovable
   )
 import Haskoki.Runtime.Live
-  ( LiveSettings (..)
+  ( AttrAnswer (..)
+  , LiveSettings (..)
   , News (..)
   , Watch
+  , attributeAnswer
   , checkFile
   , countCall
+  , currentSettings
+  , forSlot
+  , mechanismHidden
   , newWatch
+  , noEffects
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
@@ -553,7 +561,6 @@ import Haskoki.Runtime.Lifecycle
   , restoreStoreState
   , rulesFromConfig
   , seatToken
-  , setWriteProtected
   , setSwitches
   , setEnvTracer
   , snapshotModel
@@ -565,7 +572,7 @@ import Haskoki.Runtime.Storage
   , CredentialRecord (..)
   , JobRecord (..)
   , ObjectPut (..)
-  , ObjectRecord (orId)
+  , ObjectRecord (orId, orToken)
   , Reconcile (..)
   , ReconcilePlan (..)
   , Store (..)
@@ -751,9 +758,9 @@ data StdInstance = StdInstance
   , siLive :: !(Maybe LiveControl)
   }
 
--- | The control file's watch, and the configured write protection and
--- switches that apply while the file does not say.
-data LiveControl = LiveControl !Watch !Bool !Switches
+-- | The control file's watch, and the configured switches that apply
+-- while the file does not say.
+data LiveControl = LiveControl !Watch !Switches
 
 -- | Gate-held durable-publication observations, in emission order.
 -- Production instances carry 'Nothing' (zero overhead, zero behavior
@@ -1110,15 +1117,16 @@ assembleStdInstance env be opened cfg slots unbind release invoker = do
   secret <- randomBytes be 32 >>= \case
     EngineOk bytes -> pure bytes
     EngineFail err -> ioError (userError ("saved state secret: " ++ show err))
-  setWriteProtected env (cfgWriteProtected cfg)
   let switches = noSwitches
-        { swPinChangeRequired = cfgPinChangeRequired cfg
+        { swWriteProtected = cfgWriteProtected cfg
+        , swPinChangeRequired = cfgPinChangeRequired cfg
         , swProtectedAuth = cfgProtectedAuth cfg
         }
-  setSwitches env switches
+  setSwitches env switches Map.empty
   when (isJust mStore) (separateSessionObjects env be)
   live <- forM (ccFile (cfgControl cfg)) $ \path ->
-    (\watch -> LiveControl watch (cfgWriteProtected cfg) switches) <$> newWatch path
+    (`LiveControl` switches)
+      <$> newWatch path (map unSlotId (Map.keys (effectiveCatalog cfg)))
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
     serving dirty slots unbind release table detach views bindings notify invoker Nothing usdtRetain secret live)
@@ -1138,25 +1146,34 @@ separateSessionObjects env be = do
       pure ()
     _ -> ioError (userError "no random bytes for the session object ids")
 
--- | The serving view of the store: no write goes through while the
--- token is write-protected, whichever path asks. The planners refuse
+-- | The serving view of the store: no write for a write-protected
+-- token goes through, whichever path asks. The planners refuse
 -- first with their own code; this also covers what has no caller to
 -- answer to (the close-time counters, the end state of a joined job).
+-- What names no token is refused when every token is protected.
 protectStore :: Env -> StdStore -> StdStore
 protectStore env ss = ss { stdStore = store
-  { storeCommit = \delta -> orRefuse NotCommitted (storeCommit store delta)
+  { storeCommit = \delta -> orRefuse NotCommitted (touched delta) (storeCommit store delta)
   , storeResetToken = \tid gen rec ->
-      orRefuse NotCommitted (storeResetToken store tid gen rec)
-  , storeReserveJobId = orRefuse Left (storeReserveJobId store)
+      orRefuse NotCommitted [tid] (storeResetToken store tid gen rec)
+  , storeReserveJobId = orRefuse Left [] (storeReserveJobId store)
   } }
   where
     store = stdStore ss
-    orRefuse :: (StoreError -> a) -> IO a -> IO a
-    orRefuse refuse write = do
+    orRefuse :: (StoreError -> a) -> [TokenId] -> IO a -> IO a
+    orRefuse refuse tids write = do
       m <- snapshotModel env
-      if mWriteProtected m
+      let protected = protectedTokens (stdTokenIds ss) m
+      if any (`elem` protected) tids || all (`elem` protected) (Map.elems (stdTokenIds ss))
         then pure (refuse (StoreIO "the token is write-protected"))
         else write
+    touched d = map trId (sdPutTokens d) ++ sdDropTokens d
+      ++ map (orToken . opRecord) (sdPutObjects d) ++ map jrToken (sdPutJobs d)
+      ++ map crToken (sdPutCredentials d) ++ sdDropCredentials d
+
+-- | The tokens that are write-protected right now.
+protectedTokens :: Map SlotId TokenId -> Model -> [TokenId]
+protectedTokens ids m = [tid | (slot, tid) <- Map.toList ids, tokenProtected m slot]
 
 -- | The instance's slot-to-identity layout: the reconciled store
 -- layout where a store is open (restored slots plus seeds), else
@@ -1905,7 +1922,7 @@ tokenScalars rules m slot = case lookupTokenAuth m slot of
         limit = epMaxPinAttempts (effectivePolicy rules)
         state n =
           (if n > 0 then 1 else 0) + (if locksAt limit (n + 1) then 2 else 0)
-        sw = mSwitches m
+        sw = tokenSwitches m slot
         userExtra =
           (if swPinChangeRequired sw && not (taPinChanged auth) then 4 else 0)
             + (if swProtectedAuth sw then 8 else 0)
@@ -2053,17 +2070,17 @@ haskokiStdAsyncComplete ctx h name result =
 
 -- | Detaching and joining a job keep its record in the token's store,
 -- so a write-protected stored token refuses both.
-jobRecordWritable :: StdInstance -> IO CULong -> IO CULong
-jobRecordWritable inst action = do
+jobRecordWritable :: StdInstance -> SessionId -> IO CULong -> IO CULong
+jobRecordWritable inst sid action = do
   m <- snapshotModel (siEnv inst)
-  if mWriteProtected m && isJust (siStore inst)
+  if maybe False (tokenProtected m . ssSlot) (lookupSession m sid) && isJust (siStore inst)
     then pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
     else action
 
 haskokiStdAsyncGetId
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdAsyncGetId ctx h name pId =
-  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst $
+  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst sid $
     withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       -- Supported ABI is LP64; never silently narrow a persistent scalar id.
       if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
@@ -2079,7 +2096,7 @@ haskokiStdAsyncJoin
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdAsyncJoin ctx h name pid output capacity =
   withStdAsyncFunction ctx h name $ \inst sid function ->
-   jobRecordWritable inst $ withWriteLock inst id $ mask_ $ do
+   jobRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
     case lookupStdAsyncBinding sid function bindings of
       Just _ -> pure (stdRvOf CKR_OPERATION_ACTIVE)
@@ -2165,18 +2182,19 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CULong -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
--- the call must fail with (or OK) and writes the delay in milliseconds.
--- A call that must fail ends its operation, as any error does; the
--- session is 0 for a function that has none.
+-- the call must fail with (or OK) and writes the delay in milliseconds
+-- and the bytes to add to the length it reports. The call names the
+-- module (0), a slot (1) or a session (2).
+-- A call that must fail ends its operation, as any error does.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CULong -> Ptr CULong -> IO CULong
-haskokiStdLiveEnter ctx pName (CULong h) pDelay = do
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+haskokiStdLiveEnter ctx pName kind (CULong handle) pDelay pMore = do
   r <- try enter
   pure $ case r of
     Right rv -> rv
@@ -2186,20 +2204,26 @@ haskokiStdLiveEnter ctx pName (CULong h) pDelay = do
       inst <- deRefStablePtr ctx
       case siLive inst of
         Nothing -> pure ckrOk
-        Just (LiveControl watch protected switches) -> do
+        Just (LiveControl watch switches) -> do
           news <- checkFile watch
           case news of
             SameFile -> pure ()
             BadFile why -> liveTrace inst
               ("control file ignored, the previous state stays: " ++ why)
-            NewSettings old new -> applyLive ctx inst protected switches old new
+            NewSettings old new -> applyLive ctx inst switches old new
           if pName == nullPtr then pure ckrOk else do
             name <- BC8.unpack <$> BS.packCString pName
-            (rv, delay) <- countCall watch name
+            m <- snapshotModel (siEnv inst)
+            let slot = case kind of
+                  1 -> Just (fromIntegral handle)
+                  2 -> unSlotId . ssSlot <$> lookupSession m (SessionId (fromIntegral handle))
+                  _ -> Nothing
+            (rv, delay, more) <- countCall watch slot name
             poke pDelay (fromIntegral delay)
+            poke pMore (fromIntegral more)
             let code = CULong (fromIntegral rv)
-            when (code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
-              endAfterError inst (SessionId (fromIntegral h)) name
+            when (kind == 2 && code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
+              endAfterError inst (SessionId (fromIntegral handle)) name
             pure code
 
 -- | End what an error of the named function ends (PKCS#11 v3.2 sections
@@ -2245,28 +2269,54 @@ endAfterError inst sid name = do
       , (MsgVerify, ["C_VerifyMessage", "C_VerifyMessageNext"])
       ]
 
--- | Bring sessions, slots and the write protection in line with a new
--- version of the control file. It holds for every token.
+-- | The live settings for one slot; without a control file there are none.
+liveSettings :: StdInstance -> Maybe SlotId -> IO LiveSettings
+liveSettings inst slot = case siLive inst of
+  Nothing -> pure noEffects
+  Just (LiveControl watch _) -> currentSettings watch (unSlotId <$> slot)
+
+foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
+  :: StablePtr StdInstance -> CULong -> CULong -> IO CInt
+
+-- | Whether the control file hides a mechanism of a slot (1 or 0).
+haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> IO CInt
+haskokiStdLiveHidden ctx (CULong slot) (CULong mech) = do
+  inst <- deRefStablePtr ctx
+  settings <- liveSettings inst (Just (SlotId (fromIntegral slot)))
+  pure (if mechanismHidden settings mech then 1 else 0)
+
+-- | Bring sessions, slots and switches in line with a new version of
+-- the control file, each slot with the settings that hold for it.
 applyLive
-  :: StablePtr StdInstance -> StdInstance -> Bool -> Switches -> LiveSettings -> LiveSettings -> IO ()
-applyLive ctx inst protected configured old new = do
+  :: StablePtr StdInstance -> StdInstance -> Switches -> LiveSettings -> LiveSettings -> IO ()
+applyLive ctx inst configured old new = do
   slots <- map ssSlotId <$> snapshotSlots (siSlots inst)
   let present = fromMaybe True . lsTokenPresent
-  when (lsDropSessions new /= 0 && lsDropSessions new /= lsDropSessions old) $
-    forM_ slots $ \slot -> haskokiStdCloseAllSessions ctx (fromIntegral (unSlotId slot))
-  when (present new /= present old) $ forM_ slots $ \slot -> do
-    moved <- setStdTokenPresence inst slot (present new)
-    case moved of
-      Left err -> liveTrace inst ("control file: token_present failed: " ++ show err)
-      Right _ -> pure ()
-  setWriteProtected (siEnv inst) (fromMaybe protected (lsWriteProtected new))
-  setSwitches (siEnv inst) Switches
-    { swPinChangeRequired =
-        fromMaybe (swPinChangeRequired configured) (lsPinChangeRequired new)
-    , swProtectedAuth = fromMaybe (swProtectedAuth configured) (lsProtectedAuth new)
-    , swMaxSessions = lsMaxSessions new
-    , swMaxObjects = lsMaxObjects new
-    }
+      drops = fromMaybe 0 . lsDropSessions
+      both slot = (at old slot, at new slot)
+      at settings slot = forSlot (Just (unSlotId slot)) settings
+  forM_ slots $ \slot -> do
+    let (before, now) = both slot
+    when (drops now /= 0 && drops now /= drops before) $
+      () <$ haskokiStdCloseAllSessions ctx (fromIntegral (unSlotId slot))
+  forM_ slots $ \slot -> do
+    let (before, now) = both slot
+    when (present now /= present before) $ do
+      moved <- setStdTokenPresence inst slot (present now)
+      case moved of
+        Left err -> liveTrace inst ("control file: token_present failed: " ++ show err)
+        Right _ -> pure ()
+  setSwitches (siEnv inst) (switches new) $ Map.fromList
+    [(slot, switches (at new slot)) | slot <- map SlotId (Map.keys (lsSlots new))]
+  where
+    switches s = Switches
+      { swWriteProtected = fromMaybe (swWriteProtected configured) (lsWriteProtected s)
+      , swPinChangeRequired =
+          fromMaybe (swPinChangeRequired configured) (lsPinChangeRequired s)
+      , swProtectedAuth = fromMaybe (swProtectedAuth configured) (lsProtectedAuth s)
+      , swMaxSessions = lsMaxSessions s
+      , swMaxObjects = lsMaxObjects s
+      }
 
 -- | One trace row about the control file, written out at once: whoever
 -- edits the file is looking for it now.
@@ -2570,17 +2620,16 @@ publishStdWithCred inst mCred delta = case siStore inst of
     r <- withHeldModel (siEnv inst)
       (\m -> case publishDelta m delta of
         Left fault -> emit EvProjectFault >> pure (Left fault)
-        Right m'
-         -- Only session state and the PIN attempt counters still move
-         -- on a write-protected token, and those stay in memory.
-         | mWriteProtected m -> emit EvBypass >> pure (Right (Just m'))
-         | otherwise -> do
+        Right m' -> do
           emit EvProjectOk
           let proj = buildObjectProjection ids m m' delta
           eAuthPuts <- authPutsOf store ids m m'
           case eAuthPuts of
             Left fault -> pure (Left fault)
-            Right authPuts -> do
+            Right allAuthPuts -> do
+              -- Only session state and the PIN attempt counters still
+              -- move on a write-protected token: they stay in memory.
+              let authPuts = filter ((`notElem` protectedTokens ids m) . trId) allAuthPuts
               eCredPuts <- credPutsOf store mCred
               case eCredPuts of
                 Left fault -> pure (Left fault)
@@ -3582,15 +3631,15 @@ haskokiStdSlotPresent ctx slot =
     pure (either id (const ckrOk) (tokenSlot slots slot))
 
 foreign export ccall "haskoki_std_write_protected" haskokiStdWriteProtected
-  :: StablePtr StdInstance -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CULong -> Ptr CULong -> IO CULong
 
--- | Whether the tokens are write-protected right now (1 or 0), for
--- the @CKF_WRITE_PROTECTED@ token flag.
-haskokiStdWriteProtected :: StablePtr StdInstance -> Ptr CULong -> IO CULong
-haskokiStdWriteProtected ctx pOut = withLiveStdCtx ctx $ \inst ->
+-- | Whether the token in a slot is write-protected right now (1 or 0),
+-- for the @CKF_WRITE_PROTECTED@ token flag.
+haskokiStdWriteProtected :: StablePtr StdInstance -> CULong -> Ptr CULong -> IO CULong
+haskokiStdWriteProtected ctx (CULong slot) pOut = withLiveStdCtx ctx $ \inst ->
   if pOut == nullPtr then pure ckrArgsBad else do
     m <- snapshotModel (siEnv inst)
-    poke pOut (if mWriteProtected m then 1 else 0)
+    poke pOut (if tokenProtected m (SlotId (fromIntegral slot)) then 1 else 0)
     pure ckrOk
 
 foreign export ccall "haskoki_std_token_user_init" haskokiStdTokenUserInit
@@ -3901,7 +3950,8 @@ haskokiStdDestroyObject ctx (CULong h) (CULong o) =
 -- semantics apply (short buffers report @BUFFER_TOO_SMALL@ with
 -- the @CK_UNAVAILABLE_INFORMATION@ length sentinel, never the
 -- needed length). Whole-call failures (bad session\/object)
--- leave the length word untouched.
+-- leave the length word untouched. The control file can change the
+-- answer for an attribute; storage, search and use see the real value.
 haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
@@ -3909,48 +3959,61 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
   withStdCtx ctx $ \inst ->
     if pLen == nullPtr
       then pure ckrArgsBad
-      else case attributeNameById ckaId >>= attributeTypeByName of
-        Nothing -> do
-          poke pLen (CULong maxBound)
-          pure ckrAttrTypeInvalid
-        Just t -> do
-          m0 <- snapshotModel (siEnv inst)
-          -- Decoded wanted list straight to the planner.
-          let dreq = DRGetAttributeValue (SessionId (fromIntegral h))
-                (ExternalHandle (fromIntegral o)) [t]
-          case planDecoded (envRules (siEnv inst)) m0 dreq of
-            -- Immediate reads always carry OK plus exactly the
-            -- one value (the engine rejects every other outcome).
-            Immediate pc -> case (pcCode pc, pcOutputs pc) of
-              (CKR_OK, [NativeOutput _ outBytes]) ->
-                case nativeFromCanonical t outBytes of
-                  Nothing -> pure ckrGeneralError
-                  Just native -> do
-                    pr <- publishCommit inst pc
-                    case pr of
-                      Left fault -> pure (faultRv fault)
-                      Right () -> writeAttrBytes pValue pLen native
-              (code, _) -> do
-                _ <- publishCommit inst pc
-                pure (stdRvOf code)
-            -- The engine reports per-attribute faults (sensitive,
-            -- object-missing) as rejections carrying the code: those
-            -- still write the @-1@ length. Whole-call failures
-            -- (bad session/object) leave the length word untouched.
-            Reject rej
-              | rejCode rej == CKR_ATTRIBUTE_SENSITIVE -> do
-                  publishRejection inst rej
-                  poke pLen (CULong maxBound)
-                  pure ckrAttrSensitive
-              | rejCode rej == CKR_ATTRIBUTE_TYPE_INVALID -> do
-                  publishRejection inst rej
-                  poke pLen (CULong maxBound)
-                  pure ckrAttrTypeInvalid
-              | otherwise -> do
-                  publishRejection inst rej
-                  pure (stdRvOf (rejCode rej))
-            Execute _ _ -> pure ckrGeneralError
+      else do
+        m0 <- snapshotModel (siEnv inst)
+        rule <- (`attributeAnswer` ckaId) <$>
+          liveSettings inst (ssSlot <$> lookupSession m0 sid)
+        real <- case attributeNameById ckaId >>= attributeTypeByName of
+          Just t -> readAttr inst m0 t
+          Nothing -> case rule of
+            -- The object still has to be there.
+            Just (AnswerValue _) -> readAttr inst m0 AttrClass
+            _ -> pure (Right (Left ckrAttrTypeInvalid))
+        case (real, rule) of
+          (Left rv, _) -> pure rv
+          (Right _, Just AnswerMissing) -> unavailable ckrAttrTypeInvalid
+          (Right _, Just AnswerStop) -> unavailable attrStop
+          (Right _, Just (AnswerValue v)) -> writeAttrBytes pValue pLen v
+          (Right (Right v), Just (AnswerLength n)) ->
+            writeAttrBytes pValue pLen (stretch n v)
+          (Right (Right v), Nothing) -> writeAttrBytes pValue pLen v
+          (Right (Left code), _) -> unavailable code
   where
+    sid = SessionId (fromIntegral h)
+    unavailable code = poke pLen (CULong maxBound) >> pure code
+    -- Tells std_GetAttributeValue to leave the rest of the template alone.
+    attrStop = CULong maxBound
+    stretch n v = BS.take n (BS.concat (replicate (n `div` BS.length bytes + 1) bytes))
+      where bytes = if BS.null v then BS.singleton 0x78 else v
+    -- The value, the code of this attribute alone, or (left) the code
+    -- that fails the whole call.
+    readAttr :: StdInstance -> Model -> AttributeType -> IO (Either CULong (Either CULong ByteString))
+    readAttr inst m0 t = do
+      -- Decoded wanted list straight to the planner.
+      let dreq = DRGetAttributeValue sid (ExternalHandle (fromIntegral o)) [t]
+      case planDecoded (envRules (siEnv inst)) m0 dreq of
+        -- Immediate reads always carry OK plus exactly the
+        -- one value (the engine rejects every other outcome).
+        Immediate pc -> case (pcCode pc, pcOutputs pc) of
+          (CKR_OK, [NativeOutput _ outBytes]) ->
+            case nativeFromCanonical t outBytes of
+              Nothing -> pure (Left ckrGeneralError)
+              Just native ->
+                either (Left . faultRv) (const (Right (Right native))) <$> publishCommit inst pc
+          (code, _) -> do
+            _ <- publishCommit inst pc
+            pure (Left (stdRvOf code))
+        -- The engine reports per-attribute faults (sensitive,
+        -- object-missing) as rejections carrying the code: those
+        -- write the @-1@ length. Whole-call failures (bad
+        -- session/object) leave the length word untouched.
+        Reject rej -> do
+          publishRejection inst rej
+          pure $ case rejCode rej of
+            CKR_ATTRIBUTE_SENSITIVE -> Right (Left ckrAttrSensitive)
+            CKR_ATTRIBUTE_TYPE_INVALID -> Right (Left ckrAttrTypeInvalid)
+            code -> Left (stdRvOf code)
+        Execute _ _ -> pure (Left ckrGeneralError)
     writeAttrBytes :: Ptr Word8 -> Ptr CULong -> ByteString -> IO CULong
     writeAttrBytes pv pl native = do
       let need = fromIntegral (BS.length native) :: Word64
@@ -4182,7 +4245,9 @@ haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
             Right Nothing -> pure ckrUserPinNotInitialized
             Right (Just expected) -> do
               -- A token with its own PIN pad takes no PIN here.
-              let onPad = pPin == nullPtr && swProtectedAuth (mSwitches m0)
+              let onPad = pPin == nullPtr
+                    && maybe False (swProtectedAuth . tokenSwitches m0 . ssSlot)
+                      (lookupSession m0 (SessionId (fromIntegral h)))
                   verdict
                     | (onPad || pinsMatch pin expected) && nameOk = "ok"
                     | otherwise = "bad"
@@ -4602,7 +4667,7 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                 Nothing ->
                   pure (Right (Just ("user", fromMaybe BS.empty (scUserPin homeServing))))
                 Just st
-                  | ssReadOnly st || mWriteProtected m0 ->
+                  | ssReadOnly st || tokenProtected m0 (ssSlot st) ->
                       pure (Right (Just ("user", fromMaybe BS.empty (scUserPin homeServing))))
                   | otherwise -> do
                       -- The view re-reads after the refresh (a

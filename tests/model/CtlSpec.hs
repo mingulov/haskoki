@@ -451,6 +451,13 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   refused "an unknown key" ["set", "delays", "C_Sign:5"] "delays"
   after <- BC8.unpack <$> BS.readFile file
   assertEqual "a refused value leaves the file alone" text after
+  ok "set for one slot" ["set", "--slot", "0", "long_output", "C_Sign:8"]
+    "[slot.0]\nlong_output = [\"C_Sign:8\"]"
+  refused "a slot the module does not have" ["set", "--slot", "1", "write_protected", "true"]
+    "no such slot"
+  refused "a bound for one slot" ["set", "--slot", "0", "max_objects", "5"] "whole module"
+  writeFile file "[slot.0]\nattributes = [\"CKA_LABLE:stop\"]\n"
+  refused "a mistake in a slot table" ["show"] "CKA_LABLE"
   writeFile file "write_protected = perhaps\n"
   refused "a bad file" ["show"] "bad value"
   ok "clear" ["clear"] "# no effects"
@@ -458,7 +465,7 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   assertBool "clear removes the file" (not gone)
   ok "clear twice" ["clear"] "# no effects"
   mapM_ (\args -> runCtl args >>= assertEqual (unwords args) 2 . ceCode)
-    [["live"], ["live", "show"], ["live", "--config", cfg], ["live", "--config", "--x", "show"]]
+    [["live"], ["live", "show"], ["live", "--config", cfg, "set", "--slot", "x", "fail", ""], ["live", "--config", cfg], ["live", "--config", "--x", "show"]]
   where
     create = do
       base <- getTemporaryDirectory
