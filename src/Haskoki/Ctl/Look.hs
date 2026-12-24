@@ -108,6 +108,8 @@ tokenShow = Command
       r <- try (readTokens store)
       case r of
         Left e -> failed (store ++ ": cannot be read: " ++ show (e :: SomeException))
+        Right (Left err@(StoreUnknownAttribute _)) ->
+          let (tag, why) = renderStoreRefusal err in refused tag (store ++ ": " ++ why)
         Right (Left _) -> failed (store ++ ": cannot be read. If a program was"
           ++ " killed while it changed the token, the next program that opens it repairs"
           ++ " the store; otherwise see `haskoki-ctl store check`.")

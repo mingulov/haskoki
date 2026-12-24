@@ -344,6 +344,9 @@ renderStoreRefusal e = case e of
     ++ " is not one this build opens or migrates (this build: " ++ show want
     ++ "); inspect the schema marker with SQLite tooling: reopen with the writing build"
     ++ " if a newer haskoki wrote it, or restore a backup if the marker itself is damaged")
+  StoreUnknownAttribute name -> ("store-unsupported-version", "an object has the attribute "
+    ++ show name ++ ", which this version of haskoki does not know: a newer version wrote it."
+    ++ " The store is not damaged; open it with that version")
   StoreCorrupt m -> ("store-corrupt", m)
   StoreFull m -> ("store-full", m)
   StoreIO m -> ("store-unreadable", m)

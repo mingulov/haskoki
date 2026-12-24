@@ -53,6 +53,7 @@ import Haskoki.Runtime.Storage
   , jobIdCounterKey
   , knownMaterialEncodings
   , objectRecordBytes
+  , unknownAttrName
   )
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.Stats
@@ -196,7 +197,9 @@ decodeObjectRow [S.SQLText oidT, S.SQLText tidT, S.SQLBlob clsB, ktyD, S.SQLText
     S.SQLNull -> Right Nothing
     S.SQLBlob b -> Just <$> note "key_type_key" (decodeBlobW64 b)
     _ -> Left (StoreCorrupt "corrupt key_type_key shape")
-  attrs <- note "attributes_json" (decodeAttrsDoc (T.unpack attrT))
+  attrs <- case unknownAttrName (T.unpack attrT) of
+    Just name -> Left (StoreUnknownAttribute name)
+    Nothing -> note "attributes_json" (decodeAttrsDoc (T.unpack attrT))
   let menc = T.unpack mencT
   _ <- if menc `elem` knownMaterialEncodings
     then Right ()
