@@ -301,7 +301,7 @@ asyncTableSalt = atSalt
 enableAsyncSession :: AsyncTable -> SessionId -> IO ()
 enableAsyncSession table sid = atomically $ do
   async <- readTVar (atAsync table)
-  writeTVar (atAsync table) (Set.insert sid async)
+  writeTVar (atAsync table) $! Set.insert sid async
 
 -- | Withdraw asynchronous service from a session. Idempotent:
 -- withdrawing a session that was never enabled (or was already
@@ -312,7 +312,8 @@ enableAsyncSession table sid = atomically $ do
 disableAsyncSession :: AsyncTable -> SessionId -> IO ()
 disableAsyncSession table sid = atomically $ do
   async <- readTVar (atAsync table)
-  writeTVar (atAsync table) (Set.delete sid async)
+  -- Evaluated here: put off, it keeps the number of every session.
+  writeTVar (atAsync table) $! Set.delete sid async
 
 -- | Whether a session is async-enabled. Lock-free read; rejoin
 -- validation uses it for target-session compatibility.
