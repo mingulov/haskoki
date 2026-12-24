@@ -437,7 +437,7 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Cipher (cipherUpdateSplit)
 import Haskoki.Operation.Codec (decodeInitInput, decodeMsgNext, encodeCancelInput, encodeVerifyInput)
-import Haskoki.Operation.Message (MsgNext (..), lookupMessage)
+import Haskoki.Operation.Message (MsgNext (..), endOpenMessage, lookupMessage)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , encodeHkdfInfo
@@ -2163,15 +2163,18 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CString -> CULong -> Ptr CULong -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
 -- the call must fail with (or OK) and writes the delay in milliseconds.
+-- A call that must fail ends its operation, as any error does; the
+-- session is 0 for a function that has none.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
-haskokiStdLiveEnter :: StablePtr StdInstance -> CString -> Ptr CULong -> IO CULong
-haskokiStdLiveEnter ctx pName pDelay = do
+haskokiStdLiveEnter
+  :: StablePtr StdInstance -> CString -> CULong -> Ptr CULong -> IO CULong
+haskokiStdLiveEnter ctx pName (CULong h) pDelay = do
   r <- try enter
   pure $ case r of
     Right rv -> rv
@@ -2192,7 +2195,52 @@ haskokiStdLiveEnter ctx pName pDelay = do
             name <- BC8.unpack <$> BS.packCString pName
             (rv, delay) <- countCall watch name
             poke pDelay (fromIntegral delay)
-            pure (CULong (fromIntegral rv))
+            let code = CULong (fromIntegral rv)
+            when (code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
+              endAfterError inst (SessionId (fromIntegral h)) name
+            pure code
+
+-- | End what an error of the named function ends (PKCS#11 v3.2 sections
+-- 5.7 to 5.17). A combined function ends its cipher; the other operation
+-- got no data and goes on.
+endAfterError :: StdInstance -> SessionId -> String -> IO ()
+endAfterError inst sid name = do
+  m <- snapshotModel (siEnv inst)
+  forM_ (lookupSession m sid) $ \st -> case name of
+    "C_FindObjectsFinal" -> clearCursor inst sid
+    _ | Just op <- lookup name operations -> () <$ terminateOperation inst sid op
+      | Just fam <- lookup name messages -> do
+          let ops = endOpenMessage fam (ssOps st)
+          when (ops /= ssOps st) $ do
+            _ <- publishStd inst (StateDelta [DeltaSetSessionOps sid ops])
+            mPost <- snapshotModel (siEnv inst)
+            usdtFlushAbandoned inst m mPost sid
+      | otherwise -> pure ()
+  where
+    operations = [(f, op) | (op, fs) <- operationCalls, f <- fs]
+    messages = [(f, fam) | (fam, fs) <- messageCalls, f <- fs]
+    operationCalls =
+      [ (OpEncrypt, ["C_Encrypt", "C_EncryptUpdate", "C_EncryptFinal"
+          , "C_DigestEncryptUpdate", "C_SignEncryptUpdate"])
+      , (OpDecrypt, ["C_Decrypt", "C_DecryptUpdate", "C_DecryptFinal"
+          , "C_DecryptDigestUpdate", "C_DecryptVerifyUpdate"])
+      , (OpDigest, ["C_Digest", "C_DigestUpdate", "C_DigestKey", "C_DigestFinal"])
+      , (OpSign, ["C_Sign", "C_SignUpdate", "C_SignFinal"])
+      , (OpSignRecover, ["C_SignRecover"])
+      , (OpVerify, ["C_Verify", "C_VerifyUpdate", "C_VerifyFinal"
+          , "C_VerifySignature", "C_VerifySignatureUpdate", "C_VerifySignatureFinal"])
+      , (OpVerifyRecover, ["C_VerifyRecover"])
+      , (OpMessageEncrypt, ["C_MessageEncryptFinal"])
+      , (OpMessageDecrypt, ["C_MessageDecryptFinal"])
+      , (OpMessageSign, ["C_MessageSignFinal"])
+      , (OpMessageVerify, ["C_MessageVerifyFinal"])
+      ]
+    messageCalls =
+      [ (MsgEncrypt, ["C_EncryptMessage", "C_EncryptMessageNext"])
+      , (MsgDecrypt, ["C_DecryptMessage", "C_DecryptMessageNext"])
+      , (MsgSign, ["C_SignMessage", "C_SignMessageNext"])
+      , (MsgVerify, ["C_VerifyMessage", "C_VerifyMessageNext"])
+      ]
 
 -- | Bring sessions, slots and the write protection in line with a new
 -- version of the control file. It holds for every token.
@@ -3202,23 +3250,25 @@ haskokiStdTerminateOperation
 haskokiStdTerminateOperation ctx (CULong h) (CULong code) =
   withStdCtx ctx $ \inst -> case decodeOperationCode (fromIntegral code) of
     Nothing -> pure ckrGeneralError
-    Just op -> do
-      m0 <- snapshotModel (siEnv inst)
-      let sid = SessionId (fromIntegral h)
-      case planTerminate m0 sid op of
-        Immediate pc -> do
-          when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
-          pr <- publishCommit inst pc
-          case pr of
-            Left fault -> pure (faultRv fault)
-            Right () -> do
-              mPost <- snapshotModel (siEnv inst)
-              usdtFlushAbandoned inst m0 mPost sid
-              pure ckrOk
-        Reject rej -> do
-          publishRejection inst rej
-          pure (stdRvOf (rejCode rej))
-        Execute _ _ -> pure ckrGeneralError
+    Just op -> terminateOperation inst (SessionId (fromIntegral h)) op
+
+terminateOperation :: StdInstance -> SessionId -> Operation -> IO CULong
+terminateOperation inst sid op = do
+  m0 <- snapshotModel (siEnv inst)
+  case planTerminate m0 sid op of
+    Immediate pc -> do
+      when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
+      pr <- publishCommit inst pc
+      case pr of
+        Left fault -> pure (faultRv fault)
+        Right () -> do
+          mPost <- snapshotModel (siEnv inst)
+          usdtFlushAbandoned inst m0 mPost sid
+          pure ckrOk
+    Reject rej -> do
+      publishRejection inst rej
+      pure (stdRvOf (rejCode rej))
+    Execute _ _ -> pure ckrGeneralError
 
 -- | Operation codes shared with cbits/standard_surface.c (HSK_OP_*).
 decodeOperationCode :: Word64 -> Maybe Operation

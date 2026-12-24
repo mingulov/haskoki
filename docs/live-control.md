@@ -17,7 +17,7 @@ Without `control.file` nothing is looked at.
 
 | Setting | Effect |
 |---|---|
-| `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails; `*` instead of the number fails every call. The call does nothing: its operation stays active. |
+| `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails; `*` instead of the number fails every call. The call does no work and ends the active operation, as any error does: the client starts again with `C_SignInit`. See [good to know](#good-to-know). |
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |
 | `drop_sessions = 1` | Closes all sessions once. Write another number to do it again. |
 | `token_present = false` | Pulls the token: sessions are gone, `C_GetTokenInfo` returns `CKR_TOKEN_NOT_PRESENT`, `C_WaitForSlotEvent` reports the slot. `true` puts it back. |
@@ -68,6 +68,11 @@ new one and rename it over the old one.
 
 - Any new version of the file starts the call counts at zero. Failed calls and
   calls that only ask for a length count too. Each process counts for itself.
+- `CKR_BUFFER_TOO_SMALL` and `CKR_PENDING` end nothing, and a failed
+  `C_FindObjects` leaves the search open. A failed message call
+  (`C_EncryptMessageNext`, ...) ends that message only. A failed combined call
+  (`C_DigestEncryptUpdate`, ...) ends the encryption or decryption; the digest,
+  signature or verification got no data and goes on.
 - A file with a mistake is ignored: the previous state stays, and the
   [trace](config-honesty.md) says why. `haskoki-ctl live show` says it too.
 - `C_Finalize`, `C_GetFunctionList`, `C_GetInterface` and `C_GetInterfaceList`
