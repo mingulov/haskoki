@@ -1,11 +1,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 {- | CLI store subcommands (hermetic temp dirs).
 
-@store check@ diagnoses a store without writing; @store inspect@ reads a SQLite store offline; @store reset@ refuses a
-live (lock-held) store and resets an offline one only with the
-confirm flag; @store unlock@ refuses a live store and clears an
-offline one's PIN locks and counters without wiping anything.
-Never mutates a live store.
+@store check@ diagnoses a store without writing; @store unlock@ refuses a
+live store and clears an offline one's PIN locks and counters without
+wiping anything.
 -}
 module StoreCtlSpec (spec, relChildMain) where
 
@@ -40,7 +38,7 @@ import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Ctl (CtlExit (..), ResetHooks (..), ctlHelp, noResetHooks, resetStoreWith, runCtl)
+import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
 import Haskoki.Ctl.Store (renderCheckUnexpectedFailure, renderUnexpectedFailure, storeCheckCommand, storeMigrateCommandWith)
 import Haskoki.Runtime.Storage.Preflight (MigrateHooks (..), backupCandidates, noMigrateHooks)
 import Haskoki.FFI.Async (haskokiAsyncStoreClose, haskokiAsyncStoreOpen)
@@ -57,16 +55,9 @@ import StoreFixtures
 
 spec :: IO EnvScope -> TestTree
 spec mkScope = testGroup "Store commands"
-  [ testCase "inspect reads an offline store" caseInspect
-  , testCase "reset refuses a live store" caseResetLive
-  , testCase "token show lists a token in use, without key values" caseTokenShow
+  [ testCase "token show lists a token in use, without key values" caseTokenShow
   , testCase "token reset puts the new token back" caseTokenReset
   , testCase "token reset refuses a store in use" caseTokenResetLive
-  , testCase "reset removes a leftover lock file too" caseResetLeftoverLock
-  , testCase "reset: a replaced database fails and keeps the sidecar" caseResetDbReplacedKeepsSidecar
-  , testCase "reset: a denied database removal fails and keeps the sidecar" caseResetDbRemoveDeniedKeepsSidecar
-  , testCase "reset needs the confirm flag" caseResetConfirm
-  , testCase "reset clears an offline store with the flag" caseResetOffline
   , testCase "unlock refuses a live store" caseUnlockLive
   , testCase "unlock: usage errors exit 2" caseUnlockUsage
   , testCase "unlock: a missing store is refused, nothing created" caseUnlockMissing
@@ -104,9 +95,6 @@ spec mkScope = testGroup "Store commands"
   , testCase "check: no output carries a PIN" caseCheckNoPins
   , testCase "check: broken config output carries no PIN" (caseCheckConfigNoPins "broken.toml" "[tokens]\nso_pins = [\"58213946\"\nlabels = 7\n")
   , testCase "check: mistyped value output carries no PIN" (caseCheckConfigNoPins "badval.toml" "[tokens]\nso_pins = 58213946\nuser_pins = [\"12873465\"]\n")
-  , testCase "check: --async-home plans an async-created store" caseCheckAsyncHome
-  , testCase "check: --async-home plans the v0.4 async shape" caseCheckAsyncHomeV04
-  , testCase "check: --async-home as a flag value is a usage error" caseCheckAsyncHomeValue
   , testCase "check: a -wal or -shm file is refused" caseCheckWalShm
   , testCase "check: a foreign WAL through a symlink refuses and writes no shm" (caseCheckSymlinkWal mkScope)
   , testCase "check: a hot journal through a symlink names the journal" caseCheckSymlinkHotJournal
@@ -127,11 +115,9 @@ spec mkScope = testGroup "Store commands"
   , testCase "migrate: a cold journal plus a -wal refuses (exit 1), everything untouched" caseMigrateCliColdWal
   , testCase "migrate: a current store with a cold journal needs nothing, journal untouched" caseMigrateCliSchema3Cold
   , testCase "check: a symlinked, FIFO or device journal is refused without hanging" (caseCheckNonRegularJournal mkScope)
-  , testCase "migrate: --async-home as a flag value is a usage error" caseMigrateCliAsyncHomeValue
   , testCase "migrate: a missing backup dir refuses (exit 1), nothing written" caseMigrateCliMissingBackupDir
   , testCase "migrate: an unwritable backup dir refuses (exit 1), nothing written" caseMigrateCliUnwritableBackupDir
   , testCase "migrate: a wrong config refuses (exit 1), nothing written" caseMigrateCliWrongConfig
-  , testCase "migrate: --async-home migrates a v0.4 async-created store, then the async open serves" caseMigrateCliAsyncHome
   , testCase "migrate: usage errors exit 2" caseMigrateCliUsage
   , testCase "migrate: no output or receipt carries a PIN" caseMigrateCliNoPins
   , testCase "migrate: an unexpected failure is a fixed redacted line" caseMigrateUnexpectedRedacted
@@ -154,12 +140,6 @@ spec mkScope = testGroup "Store commands"
   , testCase "migrate: a missing store under a symlinked parent refuses, writing nothing" caseMigrateMissingUnderSymlinkedDir
   , testCase "open: a missing store under a symlinked parent is created and served" caseOpenMissingUnderSymlinkedDir
   , testCase "migrate: the backup-dir guard follows a symlink to the real store dir" caseMigrateSymlinkBackupDir
-  , testCase "inspect: through a symlink, a live owner at the target reads live" caseInspectSymlinkLive
-  , testCase "inspect: through a symlink, an offline store names the target" caseInspectSymlinkOffline
-  , testCase "reset: through a symlink, a live owner at the target refuses" caseResetSymlinkLive
-  , testCase "reset: through a symlink, an offline store removes the target" caseResetSymlinkOffline
-  , testCase "reset: through a symlink, the dangling link is reported" caseResetSymlinkWarnsDangling
-  , testCase "reset: a plain reset reports nothing on stderr" caseResetOfflineQuietStderr
   , testCase "migrate: after a clear, backup-exists stays honest about the store" caseMigrateClearBackupExistsHonest
   , testCase "migrate: after a clear, backup-failed stays honest about the store" caseMigrateClearBackupFailedHonest
   , testCase "migrate: after a clear, a failed transaction stays honest about the store" caseMigrateClearTxnFailedHonest
@@ -184,13 +164,6 @@ seedDb dir = do
       _ <- storeCommit st emptyDelta
       storeClose st
       pure db
-
-caseInspect :: IO ()
-caseInspect = withStoreFile $ \dir -> do
-  db <- seedDb dir
-  r <- runCtl ["store", "inspect", "--path", db]
-  assertEqual "inspect exits 0" 0 (ceCode r)
-  assertBool "reports offline" ("offline" `elem` words (ceOut r))
 
 -- | A token directory as @token new@ leaves it: a config, a store
 -- with one private AES key, and the copy that reset puts back.
@@ -273,87 +246,6 @@ caseTokenResetLive = withScratch "ctl-token" $ \dir -> do
   assertEqual "refused" 1 (ceCode r)
   assertBool ("says why: " ++ ceErr r) ("in use" `isInfixOf` ceErr r)
   assertBool "untouched" ("\"added\"" `isInfixOf` ceOut s)
-
-caseResetLive :: IO ()
-caseResetLive = withStoreFile $ \dir -> do
-  let db = dir </> "live.sqlite"
-  eSt <- openSQLiteStore db
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> do
-      r <- runCtl ["store", "reset", "--path", db, "--confirm-demo-reset"]
-      storeClose st
-      assertBool "live store refused" (ceCode r /= 0)
-      assertBool "names the lock" ("live" `elem` words (ceOut r ++ ceErr r))
-      stillThere <- doesFileExist db
-      assertBool "live db untouched" stillThere
-
--- | A lock file that a version before 0.8 left goes with the store.
-caseResetLeftoverLock :: IO ()
-caseResetLeftoverLock = withScratch "store-ctl" $ \dir -> do
-  db <- seedDb dir
-  writeFile (db ++ ".lock") "1\n"
-  r <- runCtl ["store", "reset", "--path", db, "--confirm-demo-reset"]
-  assertEqual "resets" 0 (ceCode r)
-  gone <- doesFileExist db
-  assertBool "db removed" (not gone)
-  lockGone <- doesFileExist (db ++ ".lock")
-  assertBool "lock file removed" (not lockGone)
-
--- | A database swapped for a stranger file after ownership is taken
--- is not removed: reset fails, the sidecar stays in place, and the
--- stranger file is untouched. The hook performs the swap inside the
--- owned window, deterministically.
-caseResetDbReplacedKeepsSidecar :: IO ()
-caseResetDbReplacedKeepsSidecar = withScratch "store-ctl" $ \dir -> do
-  db <- seedDb dir
-  writeFile (db ++ ".lock") "1\n"
-  origBytes <- BS.readFile db
-  let swapped = db ++ ".orig"
-      hooks = ResetHooks { rhBeforeRemove = renameFile db swapped >> createDirectory db }
-  r <- resetStoreWith hooks db True
-  assertEqual "exit 1" 1 (ceCode r)
-  assertBool "failed tag" ("reset-failed:" `isPrefixOf` ceErr r)
-  lockStillThere <- doesFileExist (db ++ ".lock")
-  assertBool "sidecar kept" lockStillThere
-  strangerThere <- doesDirectoryExist db
-  assertBool "stranger directory untouched" strangerThere
-  BS.readFile swapped >>= assertEqual "original bytes kept" origBytes
-  assertBool "names the replacement" ("replaced during reset" `isInfixOf` ceErr r)
-
--- | A database removal the filesystem denies fails the reset and
--- keeps the sidecar in place, with the reason in the report.
-caseResetDbRemoveDeniedKeepsSidecar :: IO ()
-caseResetDbRemoveDeniedKeepsSidecar = withScratch "store-ctl" $ \dir -> do
-  db <- seedDb dir
-  writeFile (db ++ ".lock") "1\n"
-  euid <- getEffectiveUserID
-  if euid == 0
-    then putStrLn "skipped the denied database removal: mode 0555 does not deny root"
-    else withFileMode dir 0o555 $ do
-      r <- resetStoreWith noResetHooks db True
-      assertEqual "exit 1" 1 (ceCode r)
-      assertBool "failed tag with reason" (("reset-failed: cannot remove " ++ db ++ ": ") `isPrefixOf` ceErr r)
-      lockStillThere <- doesFileExist (db ++ ".lock")
-      assertBool "sidecar kept" lockStillThere
-      dbStillThere <- doesFileExist db
-      assertBool "database kept" dbStillThere
-
-caseResetConfirm :: IO ()
-caseResetConfirm = withStoreFile $ \dir -> do
-  db <- seedDb dir
-  r <- runCtl ["store", "reset", "--path", db]
-  assertBool "no flag, no reset" (ceCode r /= 0)
-  stillThere <- doesFileExist db
-  assertBool "db untouched" stillThere
-
-caseResetOffline :: IO ()
-caseResetOffline = withStoreFile $ \dir -> do
-  db <- seedDb dir
-  r <- runCtl ["store", "reset", "--path", db, "--confirm-demo-reset"]
-  assertEqual "reset exits 0" 0 (ceCode r)
-  gone <- doesFileExist db
-  assertBool "offline db removed" (not gone)
 
 -- | Unlock refuses a live store (the reset discipline): the
 -- held database is untouched.
@@ -721,23 +613,6 @@ caseCheckHintReplays = withScratch "ctl-check" $ \dir -> do
           assertEqual "migrate exit 0" 0 (ceCode m)
           assertBool "done" ("migrate-done" `elem` lines (ceOut m))
         other -> assertFailure ("hint argv: " ++ show other)
-  -- The async suffix rides the same hint: an async schema-2
-  -- store checked with --async-home gets a migration hint
-  -- whose argv ends with the flag.
-  let astore = dir </> "async'2.sqlite"
-      (label, _, _) = asyncHomeEntry
-  makeSchemaStore 2 astore [fixtureToken 1 0 label] []
-  acfgPath <- writeStoreConfig (dir </> "a'cfg.toml") astore ["haskoki-demo"] ["58213946"] ["12873465"]
-  r2 <- runCtl ["store", "check", "--async-home", "--path", astore, "--config", acfgPath]
-  assertEqual "async check exit 1" 1 (ceCode r2)
-  assertBool "async tag" ("store-migration-required:" `isPrefixOf` ceErr r2)
-  assertEqual "async hint is one line" 1 (length (lines (ceErr r2)))
-  case hintLine (ceErr r2) of
-    Nothing -> assertFailure ("no async hint command: " ++ ceErr r2)
-    Just oneLiner2 -> do
-      argv2 <- shArgv oneLiner2
-      assertEqual "async hint carries the suffix"
-        ["store", "migrate", "--path", astore, "--config", acfgPath, "--backup-dir", "DIR", "--async-home"] argv2
   -- A trailing newline is the sentinel's whole purpose:
   -- command substitution eats it, so the hint must carry it
   -- inside a variable. A store file ending in a newline gets
@@ -1037,7 +912,7 @@ caseCheckUsage = mapM_ one
   , ["store", "check", "--path", "a", "--config"]
   , ["store", "check", "--path", "a", "--config", "b", "--extra", "c"]
   , ["store", "check", "--path", "a", "--path", "b", "--config", "c"]
-  , ["store", "check", "--path", "a", "--config", "b", "--async-home", "--async-home"]
+  , ["store", "check", "--path", "a", "--config", "b", "--async-home"]
   ]
   where
     one args = do
@@ -1046,7 +921,7 @@ caseCheckUsage = mapM_ one
       assertBool (unwords args ++ ": store-check usage on stderr")
         ("store check: " `isPrefixOf` ceErr r || "usage: haskoki-ctl store check " `isPrefixOf` ceErr r)
       assertBool (unwords args ++ ": usage text names the command")
-        ("usage: haskoki-ctl store check --path FILE --config FILE [--async-home]" `isInfixOf` ceErr r)
+        ("usage: haskoki-ctl store check --path FILE --config FILE" `isInfixOf` ceErr r)
       assertEqual (unwords args ++ ": nothing on stdout") "" (ceOut r)
 
 caseCheckConfigNoPins :: FilePath -> String -> IO ()
@@ -1070,57 +945,6 @@ caseCheckNoPins = withScratch "ctl-check" $ \dir -> do
   assertEqual "mistyped PIN key is named, its value is not"
     ("config-invalid: " ++ dir </> "badval.toml" ++ ": tokens.so_pins must be a list of texts in quotes\n")
     (ceErr (rs !! 3))
-
--- A store created through the async open carries the async home label
--- and plans under --async-home; the standard catalog refuses it.
-caseCheckAsyncHome :: IO ()
-caseCheckAsyncHome = withScratch "ctl-check" $ \dir -> do
-  let store = dir </> "async.sqlite"
-  withCString store $ \cPath -> alloca $ \slot -> do
-    box <- haskokiAsyncStoreOpen cPath
-    poke slot box
-    haskokiAsyncStoreClose slot
-  labels <- roTexts store "SELECT record_json FROM tokens"
-  assertBool "home label is haskoki-async" (any ("haskoki-async" `isInfixOf`) labels)
-  cfgPath <- writeStoreConfig (dir </> "c.toml") store ["haskoki-demo"] ["5678"] ["1234"]
-  before <- captureState store
-  plain <- check store cfgPath
-  assertEqual "no flag: exit 0" 0 (ceCode plain)
-  assertBool "no flag: names the label" ("is named \"haskoki-async\"" `isInfixOf` ceOut plain)
-  r <- runCtl ["store", "check", "--path", store, "--config", cfgPath, "--async-home"]
-  assertEqual "flag: exit 0" 0 (ceCode r)
-  assertBool "flag: verdict ok" ("verdict: ok" `isInfixOf` ceOut r)
-  assertNoPins "async check" (ceOut plain ++ ceErr plain ++ ceOut r ++ ceErr r)
-  assertUnchanged "check" before store
-
-caseCheckAsyncHomeV04 :: IO ()
-caseCheckAsyncHomeV04 = withScratch "ctl-check" $ \dir -> do
-  let store = dir </> "async2.sqlite"
-  makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-async"] []
-  cfgPath <- writeStoreConfig (dir </> "c.toml") store ["haskoki-demo"] ["5678"] ["1234"]
-  plain <- check store cfgPath
-  assertEqual "no flag: exit 1" 1 (ceCode plain)
-  assertBool "no flag: identity refusal" ("store-identity-refused:" `isPrefixOf` ceErr plain)
-  r <- runCtl ["store", "check", "--async-home", "--path", store, "--config", cfgPath]
-  assertEqual "flag: exit 1" 1 (ceCode r)
-  assertBool "plan" ("actions: freeze-credentials 0000000000000001; set-schema-version 2->3" `isInfixOf` ceOut r)
-  assertBool "tag" ("store-migration-required:" `isPrefixOf` ceErr r)
-  assertNoPins "async v0.4 check" (ceOut plain ++ ceErr plain ++ ceOut r ++ ceErr r)
-
--- --async-home is only a standalone switch: where a flag value is
--- expected it is a usage error, never silently the switch and never
--- the value.
-caseCheckAsyncHomeValue :: IO ()
-caseCheckAsyncHomeValue = withScratch "ctl-check" $ \dir -> do
-  (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-  let usage = "usage: haskoki-ctl store check --path FILE --config FILE [--async-home]"
-      one args = do
-        r <- runCtl args
-        assertEqual (unwords args) 2 (ceCode r)
-        assertBool (unwords args ++ ": usage on stderr") (usage `isInfixOf` ceErr r)
-        assertEqual (unwords args ++ ": nothing on stdout") "" (ceOut r)
-  one ["store", "check", "--path", store, "--config", "--async-home", cfgPath]
-  one ["store", "check", "--path", "--async-home", store, "--config", cfgPath]
 
 -- The store is rollback-journal only, so a -wal or -shm file can only
 -- come from foreign tooling: the check refuses it like a journal. A
@@ -1183,10 +1007,9 @@ caseCheckSymlinkHotJournal = withScratch "ctl-check" $ \dir -> do
 
 caseHelpListsStoreCommands :: IO ()
 caseHelpListsStoreCommands = do
-  assertBool "check line" ("haskoki-ctl store check --path FILE --config FILE [--async-home]" `isInfixOf` ctlHelp)
-  assertBool "flag explained" ("--async-home" `isInfixOf` ctlHelp)
+  assertBool "check line" ("haskoki-ctl store check --path FILE --config FILE" `isInfixOf` ctlHelp)
   assertBool "migrate line"
-    ("haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]" `isInfixOf` ctlHelp)
+    ("haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR" `isInfixOf` ctlHelp)
   assertBool "unlock line"
     ("haskoki-ctl store unlock --path FILE" `isInfixOf` ctlHelp)
 
@@ -1523,23 +1346,6 @@ caseCheckNonRegularJournal mkScope = withScratch "ctl-check" $ \dir -> do
   stillThere <- doesFileExist journal
   assertBool "the symlink was not unlinked" stillThere
 
--- --async-home is only a standalone switch: where a flag value is
--- expected it is a usage error, never silently the switch and never
--- the value.
-caseMigrateCliAsyncHomeValue :: IO ()
-caseMigrateCliAsyncHomeValue = withScratch "ctl-migrate" $ \dir -> do
-  (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-  let backups = dir </> "backups"
-  createDirectory backups
-  before <- captureState store
-  r <- runCtl ["store", "migrate", "--path", store, "--config", "--async-home", cfgPath, "--backup-dir", backups]
-  assertEqual "exit 2" 2 (ceCode r)
-  assertBool "usage on stderr"
-    ("usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]" `isInfixOf` ceErr r)
-  assertEqual "nothing on stdout" "" (ceOut r)
-  assertUnchanged "usage error" before store
-  listDirectory backups >>= assertEqual "no backup" []
-
 -- A missing backup directory is refused through migrate with nothing
 -- written anywhere.
 caseMigrateCliMissingBackupDir :: IO ()
@@ -1592,49 +1398,12 @@ caseMigrateCliWrongConfig = withScratch "ctl-migrate" $ \dir -> do
   assertUnchanged "refused migrate" before store
   listDirectory backups >>= assertEqual "no backup" []
 
--- A v0.4-shape store the async open created (home label, no
--- credential row) refuses under the standard catalog and migrates
--- under --async-home, freezing the async home PINs (not the
--- config's); the async open then serves the migrated store.
-caseMigrateCliAsyncHome :: IO ()
-caseMigrateCliAsyncHome = withScratch "ctl-migrate" $ \dir -> do
-  let store = dir </> "async2.sqlite"; backups = dir </> "backups"
-      (label, so, user) = asyncHomeEntry
-  createDirectory backups
-  makeSchemaStore 2 store [fixtureToken 1 0 label] []
-  cfgPath <- writeStoreConfig (dir </> "c.toml") store ["haskoki-demo"] ["58213946"] ["12873465"]
-  before <- captureState store
-  plain <- migrateCli store cfgPath backups
-  assertEqual "no flag: exit 1" 1 (ceCode plain)
-  assertBool "no flag: identity refusal" ("store-identity-refused:" `isPrefixOf` ceErr plain)
-  assertUnchanged "refused migrate" before store
-  listDirectory backups >>= assertEqual "no backup" []
-  r <- runCtl ["store", "migrate", "--async-home", "--path", store, "--config", cfgPath, "--backup-dir", backups]
-  assertEqual "flag: exit 0" 0 (ceCode r)
-  assertBool "done" ("migrate-done" `elem` lines (ceOut r))
-  assertBool "frozen" ("frozen-credentials: 0000000000000001" `elem` lines (ceOut r))
-  assertBool "preserved" ("preserved-credentials: none" `elem` lines (ceOut r))
-  assertEqual "quiet stderr" "" (ceErr r)
-  e <- openSQLiteStore store
-  s <- either (assertFailure . show) pure e
-  creds <- storeLoadCredentials s
-  storeClose s
-  assertEqual "async home PINs frozen"
-    (Right [CredentialRecord (TokenId 1) (BC8.pack so) (Just (BC8.pack user))]) creds
-  box <- withCString store haskokiAsyncStoreOpen
-  assertBool "async open serves the migrated store" (castStablePtrToPtr box /= nullPtr)
-  alloca $ \slot -> poke slot box >> haskokiAsyncStoreClose slot
-  c <- runCtl ["store", "check", "--path", store, "--config", cfgPath, "--async-home"]
-  assertEqual "check ok afterwards" 0 (ceCode c)
-  mapM_ (assertNoPins "async migrate")
-    [ceOut plain ++ ceErr plain, ceOut r ++ ceErr r, ceOut c ++ ceErr c]
-
 caseMigrateCliUsage :: IO ()
 caseMigrateCliUsage = mapM_ one
   [ ["store", "migrate", "--path", "a", "--config", "b"]
   , ["store", "migrate", "--path", "a", "--config", "b", "--backup-dir"]
   , ["store", "migrate", "--path", "a", "--config", "b", "--backup-dir", "c", "--force"]
-  , ["store", "migrate", "--path", "a", "--config", "b", "--backup-dir", "c", "--async-home", "--async-home"]
+  , ["store", "migrate", "--path", "a", "--config", "b", "--backup-dir", "c", "--async-home"]
   ]
   where
     one args = do
@@ -1643,7 +1412,7 @@ caseMigrateCliUsage = mapM_ one
       assertBool (unwords args ++ ": store-migrate usage on stderr")
         ("store migrate: " `isPrefixOf` ceErr r || "usage: haskoki-ctl store migrate " `isPrefixOf` ceErr r)
       assertBool (unwords args ++ ": usage text names the command")
-        ("usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]" `isInfixOf` ceErr r)
+        ("usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR" `isInfixOf` ceErr r)
       assertEqual (unwords args ++ ": nothing on stdout") "" (ceOut r)
 
 caseMigrateCliNoPins :: IO ()
@@ -2109,115 +1878,6 @@ caseMigrateSymlinkBackupDir = withScratch "ctl-migrate" $ \dir -> do
   leftovers <- filter (\f -> ".bak" `isSuffixOf` f || ".receipt" `isSuffixOf` f)
     <$> listDirectory realDir
   assertEqual "no backup beside the store" [] leftovers
-
--- Through a symlink, inspect asks for the users of the target.
-caseInspectSymlinkLive :: IO ()
-caseInspectSymlinkLive = withScratch "store-ctl" $ \dir -> do
-  let realDir = dir </> "real"; real = realDir </> "store.sqlite"; link = dir </> "link.sqlite"
-  createDirectory realDir
-  eSt <- openSQLiteStore real
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> do
-      createSymbolicLink real link
-      r <- runCtl ["store", "inspect", "--path", link]
-      c <- storeCommit st emptyDelta
-      storeClose st
-      assertEqual "inspect exits 0" 0 (ceCode r)
-      assertBool "names the target" (("store: " ++ real) `elem` lines (ceOut r))
-      assertBool "reports live" ("lock: in use" `isInfixOf` ceOut r)
-      assertEqual "owner kept serving" Committed c
-
--- Through a symlink, an offline inspect still works and names the
--- resolved target.
-caseInspectSymlinkOffline :: IO ()
-caseInspectSymlinkOffline = withScratch "store-ctl" $ \dir -> do
-  let realDir = dir </> "real"; real = realDir </> "store.sqlite"; link = dir </> "link.sqlite"
-  createDirectory realDir
-  eSt <- openSQLiteStore real
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> storeClose st
-  createSymbolicLink real link
-  r <- runCtl ["store", "inspect", "--path", link]
-  assertEqual "inspect exits 0" 0 (ceCode r)
-  assertBool "names the target" (("store: " ++ real) `elem` lines (ceOut r))
-  assertBool "reports offline" ("lock: offline" `isInfixOf` ceOut r)
-
--- Through a symlink, reset refuses while the target's owner is
--- live: neither the link nor the target is touched.
-caseResetSymlinkLive :: IO ()
-caseResetSymlinkLive = withScratch "store-ctl" $ \dir -> do
-  let realDir = dir </> "real"; real = realDir </> "store.sqlite"; link = dir </> "link.sqlite"
-  createDirectory realDir
-  eSt <- openSQLiteStore real
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> do
-      createSymbolicLink real link
-      r <- runCtl ["store", "reset", "--path", link, "--confirm-demo-reset"]
-      c <- storeCommit st emptyDelta
-      storeClose st
-      assertEqual "exit 1" 1 (ceCode r)
-      assertBool "refused live" ("reset-refused:" `isPrefixOf` ceErr r)
-      assertEqual "owner kept serving" Committed c
-      linkLeft <- doesFileExist link
-      realLeft <- doesFileExist real
-      assertBool "link untouched" linkLeft
-      assertBool "target untouched" realLeft
-
--- Through a symlink, resetting an offline store removes the target
--- (and its lock); the operator's symlink is left dangling, so the
--- next open fails closed instead of serving a fresh store.
-caseResetSymlinkOffline :: IO ()
-caseResetSymlinkOffline = withScratch "store-ctl" $ \dir -> do
-  let realDir = dir </> "real"; real = realDir </> "store.sqlite"; link = dir </> "link.sqlite"
-  createDirectory realDir
-  eSt <- openSQLiteStore real
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> storeClose st
-  createSymbolicLink real link
-  r <- runCtl ["store", "reset", "--path", link, "--confirm-demo-reset"]
-  assertEqual "reset exits 0" 0 (ceCode r)
-  assertEqual "names the target" ("reset: " ++ real ++ " removed (offline)\n") (ceOut r)
-  realLeft <- doesFileExist real
-  lockLeft <- doesFileExist (real ++ ".lock")
-  assertBool "target removed" (not realLeft)
-  assertBool "target lock removed" (not lockLeft)
-  entries <- listDirectory dir
-  assertBool "symlink left dangling" ("link.sqlite" `elem` entries)
-
--- Resetting through a store symlink reports that the link now
--- dangles and the next start refuses; the next serving open through
--- the link does refuse.
-caseResetSymlinkWarnsDangling :: IO ()
-caseResetSymlinkWarnsDangling = withScratch "store-ctl" $ \dir -> do
-  let realDir = dir </> "real"; real = realDir </> "store.sqlite"; link = dir </> "link.sqlite"
-  createDirectory realDir
-  eSt <- openSQLiteStore real
-  case eSt of
-    Left err -> fail ("open failed: " ++ show err)
-    Right st -> storeClose st
-  createSymbolicLink real link
-  cfgPath <- writeStoreConfig (dir </> "c.toml") link fixtureLabels fixtureSo fixtureUser
-  r <- runCtl ["store", "reset", "--path", link, "--confirm-demo-reset"]
-  assertEqual "reset exits 0" 0 (ceCode r)
-  assertBool "tag" ("reset-dangling-link:" `isPrefixOf` ceErr r)
-  assertBool "names the link" (link `isInfixOf` ceErr r)
-  assertBool "next start refuses" ("the next start refuses" `isInfixOf` ceErr r)
-  (ok, note) <- openRelStore cfgPath
-  assertBool ("serving open through the dangling link must refuse, but opened: " ++ note) (not ok)
-  assertBool "refusal is the dangling link" ("dangling" `isInfixOf` note)
-
--- A reset that removes the operator's own path leaves no link
--- behind, so there is nothing to report on stderr.
-caseResetOfflineQuietStderr :: IO ()
-caseResetOfflineQuietStderr = withStoreFile $ \dir -> do
-  db <- seedDb dir
-  r <- runCtl ["store", "reset", "--path", db, "--confirm-demo-reset"]
-  assertEqual "reset exits 0" 0 (ceCode r)
-  assertEqual "quiet stderr" "" (ceErr r)
 
 -- Hooks with a fixed clock, so every backup name is known up front.
 epochClock :: MigrateHooks

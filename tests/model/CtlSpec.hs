@@ -32,12 +32,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "live edits the control file and refuses bad values" caseLive
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "version prints complete cabal stdout" caseVersionExact
-  , testCase "store inspect refuses query URIs" caseInspectQueryRefused
-  , testCase "doctor maps a NULL case to cause and fix" caseDoctorNull
-  , testCase "doctor maps a kept GENERAL_ERROR cause" caseDoctorGeneralError
-  , testCase "doctor renders unknown symptoms as unknown" caseDoctorUnknown
-  , testCase "doctor grounds invalid-state in backend reasons" caseDoctorInvalidState
-  , testCase "doctor qualifies null-output by call shape" caseDoctorNullOutput
+  , testCase "store inspect refuses query URIs" caseUnlockQueryRefused
   , testCase "config init emits a file that loads" caseConfigInit
   , testCase "capabilities --json has the report keys" caseCapabilitiesJson
   , testCase "json text is escaped" caseJsonEscapes
@@ -113,76 +108,17 @@ caseVersionExact = do
   assertEqual "complete version stdout" ("haskoki-ctl " ++ CURRENT_PACKAGE_VERSION ++ "\n") (ceOut r)
   assertEqual "no stderr" "" (ceErr r)
 
--- | The inspect entry normalizes spellings like the open: a query
+-- | The unlock entry normalizes spellings like the open: a query
 -- URI refuses as store-invalid (not store-missing).
-caseInspectQueryRefused :: IO ()
-caseInspectQueryRefused = do
+caseUnlockQueryRefused :: IO ()
+caseUnlockQueryRefused = do
   let q = "file:/definitely/missing.db?mode=memory"
-  r <- runCtl ["store", "inspect", "--path", q]
-  assertEqual "inspect exits 1" 1 (ceCode r)
+  r <- runCtl ["store", "unlock", "--path", q]
+  assertEqual "unlock exits 1" 1 (ceCode r)
   assertEqual "exact refusal" "" (ceOut r)
   assertEqual "exact stderr"
     ("store-invalid: file: URI with query/fragment refused (bare paths only): " ++ q ++ "\n")
     (ceErr r)
-
--- | The NULL leg: a null input pointer with a nonzero length is
--- refused before any dereference, and the diagnosis names the code
--- plus the repair.
-caseDoctorNull :: IO ()
-caseDoctorNull = do
-  r <- runCtl ["doctor", "null-input"]
-  assertEqual "doctor exits 0" 0 (ceCode r)
-  assertBool "names a cause" ("cause:" `isInfixOf` ceOut r)
-  assertBool "names a fix" ("fix:" `isInfixOf` ceOut r)
-  assertBool "names the served code" ("CKR_ARGUMENTS_BAD" `isInfixOf` ceOut r)
-
--- | The GENERAL_ERROR leg: an unclassified driver failure keeps the
--- general code deliberately, and the diagnosis names the code plus
--- the trace row that carries the typed cause.
-caseDoctorGeneralError :: IO ()
-caseDoctorGeneralError = do
-  r <- runCtl ["doctor", "driver-failure"]
-  assertEqual "doctor exits 0" 0 (ceCode r)
-  assertBool "names a cause" ("cause:" `isInfixOf` ceOut r)
-  assertBool "names a fix" ("fix:" `isInfixOf` ceOut r)
-  assertBool "names the served code" ("CKR_GENERAL_ERROR" `isInfixOf` ceOut r)
-
--- | A symptom outside the inventory renders as unknown (never an
--- invented mapping) and names the known symptoms.
-caseDoctorUnknown :: IO ()
-caseDoctorUnknown = do
-  r <- runCtl ["doctor", "no-such-symptom"]
-  assertBool "doctor refuses" (ceCode r /= 0)
-  let combined = ceOut r ++ ceErr r
-  assertBool "renders as unknown" ("unknown symptom:" `isInfixOf` combined)
-  assertBool "names the inventory" ("null-input" `isInfixOf` combined)
-
--- | The invalid-state leg names the backends' two reasons (a
--- closed backend, a nested key reference), never the
--- one-operation-per-session claim the model refutes (per-session
--- op slots plus dual operations). The nested-key advice says
--- what the reason identifies (the failure class, not the
--- entry: the reason carries no entry id).
-caseDoctorInvalidState :: IO ()
-caseDoctorInvalidState = do
-  r <- runCtl ["doctor", "invalid-state"]
-  assertEqual "doctor exits 0" 0 (ceCode r)
-  assertBool "names the closed backend" ("closed backend" `isInfixOf` ceOut r)
-  assertBool "names the nested key reference" ("nested key reference" `isInfixOf` ceOut r)
-  assertBool "drops the one-op claim" (not ("one active" `isInfixOf` ceOut r))
-  assertBool "says the reason carries no entry id" ("carries no entry id" `isInfixOf` ceOut r)
-  assertBool "drops the names-the-entry promise" (not ("names the key-registry entry" `isInfixOf` ceOut r))
-
--- | The null-output leg qualifies by call shape: a size query
--- where the output is optional, a refusal where the entry
--- mandates the pointer (C_GetObjectSize with null pulSize).
-caseDoctorNullOutput :: IO ()
-caseDoctorNullOutput = do
-  r <- runCtl ["doctor", "null-output"]
-  assertEqual "doctor exits 0" 0 (ceCode r)
-  assertBool "names the size query" ("size-query" `isInfixOf` ceOut r)
-  assertBool "names the mandatory refusal" ("C_GetObjectSize" `isInfixOf` ceOut r)
-  assertBool "names the served code" ("CKR_ARGUMENTS_BAD" `isInfixOf` ceOut r)
 
 -- | @config init@ writes a starter file that loads back to the
 -- defaults through the real loader.

@@ -15,7 +15,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.Char (chr, ord)
 import Data.IORef (newIORef)
-import Data.List (isInfixOf, nub)
+import Data.List (isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong (..))
@@ -548,9 +548,11 @@ caseSqliteRoundTrip = withPrivateDir $ \dir -> do
       CULong nQuery <- peek pCount
       assertEqual "first-open rv" (CULong 0) rvQuery
       assertEqual "first-open three slots" 3 nQuery
-  rInspect <- runCtl ["store", "inspect", "--path", dbPath]
-  assertEqual "inspect exit" 0 (ceCode rInspect)
-  assertBool "three token rows" ("tokens: 3" `isInfixOf` ceOut rInspect)
+  let shown = dir </> "haskoki.toml"
+  writeFile shown (unlines ["[storage]", "kind = 'sqlite'", "path = 'multitoken.sqlite'"])
+  rShow <- runCtl ["token", "show", "--config", shown]
+  assertEqual "three token rows" ["slot 0:", "slot 1:", "slot 2:"]
+    [take 7 l | l <- lines (ceOut rShow), "slot " `isPrefixOf` l]
   withConfigInstance sqliteCfg $ \inst -> do
     alloca $ \(pCount :: Ptr CULong) -> do
       poke pCount (CULong 0)
