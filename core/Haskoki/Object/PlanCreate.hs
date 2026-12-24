@@ -41,6 +41,7 @@ import Haskoki.Der
    pkcs8KeyOctets, pqcExpandedKey, pqcSeedDer,
    rsaPrivateDer, rsaPublicDer,
    namesCurve, unwrapEcPoint, unwrapEdwardsPoint)
+import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Model
   ( Model (..)
   , nextObjectId
@@ -108,6 +109,9 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
     | Just t <- find (`elem` historyAttrs) (Map.keys attrs) ->
         templateReject CKR_ATTRIBUTE_READ_ONLY
           ("history attribute not allowed in creation template: " ++ show t)
+    | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_PROFILE")) ->
+        templateReject CKR_ATTRIBUTE_VALUE_INVALID
+          "the token itself makes the profile objects"
     | otherwise -> case checkCertificateDates attrs of
     Left e -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
       ("certificate date: " ++ show e)

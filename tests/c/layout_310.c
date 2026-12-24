@@ -329,6 +329,10 @@ int main(int argc, char **argv) {
   memset(&info, 0, sizeof(info));
   rv = tbl31->C_GetInfo(&info);
   CHECK(rv == CKR_OK, "3.1 C_GetInfo rv=%lu", (unsigned long)rv);
+  CHECK(haskoki_version_eq(info.cryptokiVersion.major,
+                           info.cryptokiVersion.minor, 3, 1),
+        "info via 3.1 reports %u.%u", info.cryptokiVersion.major,
+        info.cryptokiVersion.minor);
   rv = tbl31->C_SessionCancel(0, 0);
   CHECK(rv == CKR_CRYPTOKI_NOT_INITIALIZED, "3.1 C_SessionCancel pre-init rv=%lu",
         (unsigned long)rv);

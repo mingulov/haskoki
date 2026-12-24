@@ -302,6 +302,20 @@ static CK_INTERFACE g_ifaces[HASKOKI_ABI_INTERFACE_COUNT];
 static pthread_once_t g_fill_once = PTHREAD_ONCE_INIT;
 static int g_fill_ok = 0;
 
+/* C_GetInfo answers the version of the table that it is called through
+ * (PKCS#11 v3.2 section 5.4.3). */
+static CK_RV info_of(CK_INFO_PTR info, unsigned char minor) {
+  CK_RV rv = live_C_GetInfo(info);
+  if (rv == CKR_OK) {
+    info->cryptokiVersion.major = 3;
+    info->cryptokiVersion.minor = minor;
+  }
+  return rv;
+}
+static CK_RV info_30(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_300_MINOR); }
+static CK_RV info_31(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_310_MINOR); }
+static CK_RV info_32(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_320_MINOR); }
+
 static void fill_30(CK_FUNCTION_LIST_3_0 *t, unsigned char minor,
                     haskoki_fn_t *legacy) {
   size_t i = 0;
@@ -333,6 +347,8 @@ static void do_fill(void) {
   }
   fill_30(&g_list_30, HASKOKI_ABI_300_MINOR, legacy);
   fill_30(&g_list_31, HASKOKI_ABI_310_MINOR, legacy);
+  g_list_30.C_GetInfo = info_30;
+  g_list_31.C_GetInfo = info_31;
   g_list_240.version.major = HASKOKI_ABI_240_MAJOR;
   g_list_240.version.minor = HASKOKI_ABI_240_MINOR;
   i = 0;
@@ -352,6 +368,7 @@ static void do_fill(void) {
   HASKOKI_LIVE_240(&g_list_32);
   HASKOKI_LIVE_300_NEW(&g_list_32);
   HASKOKI_LIVE_320_NEW(&g_list_32);
+  g_list_32.C_GetInfo = info_32;
 
   g_ifaces[0].pInterfaceName = (CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME;
   g_ifaces[0].pFunctionList = &g_list_32;

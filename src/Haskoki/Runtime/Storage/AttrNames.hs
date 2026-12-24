@@ -102,6 +102,7 @@ attrName t = case t of
   AttrOwner -> "owner"
   AttrAcIssuer -> "ac_issuer"
   AttrAttrTypes -> "attr_types"
+  AttrProfileId -> "profile_id"
 
 -- | Name back to type; unknown names fail.
 nameAttr :: String -> Maybe AttributeType
@@ -183,6 +184,7 @@ nameAttr s = case s of
   "owner" -> Just AttrOwner
   "ac_issuer" -> Just AttrAcIssuer
   "attr_types" -> Just AttrAttrTypes
+  "profile_id" -> Just AttrProfileId
   _ -> Nothing
 
 -- | Encode one attribute value: bools as JSON booleans, unsigned
@@ -277,6 +279,7 @@ decodeAttrValue t j = case t of
   AttrOwner -> bytesOf j
   AttrAcIssuer -> bytesOf j
   AttrAttrTypes -> bytesOf j
+  AttrProfileId -> ulongOf j
   where
     boolOf (JBool b) = Just (ValBool b)
     boolOf _ = Nothing

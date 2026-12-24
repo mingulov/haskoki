@@ -130,6 +130,7 @@ data AttributeType
   | AttrOwner
   | AttrAcIssuer
   | AttrAttrTypes
+  | AttrProfileId
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -367,6 +368,7 @@ shapeOf t = case t of
   AttrOwner -> ShapeBytes
   AttrAcIssuer -> ShapeBytes
   AttrAttrTypes -> ShapeBytes
+  AttrProfileId -> ShapeULong
 
 -- | Whether a value carries its type's shape. The template
 -- wrong-type gate ('Haskoki.Object.validateTemplate' refuses
@@ -519,6 +521,7 @@ attributeTypeByName name = case name of
   "CKA_OWNER" -> Just AttrOwner
   "CKA_AC_ISSUER" -> Just AttrAcIssuer
   "CKA_ATTR_TYPES" -> Just AttrAttrTypes
+  "CKA_PROFILE_ID" -> Just AttrProfileId
   _ -> Nothing
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only

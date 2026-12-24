@@ -1079,7 +1079,9 @@ static void protected_store(void) {
   open_both();
   for (i = 0; i < 2; i++) {
     CK_ULONG n = 99;
-    CHECK(g_api->C_FindObjectsInit(g_s[i], NULL_PTR, 0) == CKR_OK &&
+    CK_OBJECT_CLASS data = CKO_DATA;
+    CK_ATTRIBUTE only_data = {CKA_CLASS, &data, sizeof(data)};
+    CHECK(g_api->C_FindObjectsInit(g_s[i], &only_data, 1) == CKR_OK &&
               g_api->C_FindObjects(g_s[i], &obj, 1, &n) == CKR_OK && n == (CK_ULONG)i,
           "store: slot %d holds %d objects", i, i);
   }

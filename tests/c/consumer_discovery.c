@@ -325,10 +325,16 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK, "legacy C_GetInfo ok");
   rv = tbl32->C_GetInfo(&info3);
   CHECK(rv == CKR_OK, "3.2 C_GetInfo ok");
+  if (isProxy) /* the shim answers one version for all its tables */
+    CHECK(memcmp(&infoL, &info3, sizeof(CK_INFO)) == 0,
+          "GetInfo identical via legacy and 3.2");
+  else
+    CHECKX(infoL.cryptokiVersion.major == 2 && infoL.cryptokiVersion.minor == 40 &&
+               info3.cryptokiVersion.major == 3 && info3.cryptokiVersion.minor == 2,
+           "each table reports its own cryptoki version");
+  infoL.cryptokiVersion = info3.cryptokiVersion;
   CHECK(memcmp(&infoL, &info3, sizeof(CK_INFO)) == 0,
-        "GetInfo identical via legacy and 3.2");
-  CHECK(info3.cryptokiVersion.major == 2 && info3.cryptokiVersion.minor == 40,
-        "cryptoki version 2.40");
+        "GetInfo otherwise identical via legacy and 3.2");
   CHECK(info3.libraryVersion.major == 0 && info3.libraryVersion.minor == 8,
         "library version 0.8");
   CHECK(memcmp(info3.manufacturerID, "                                ", 32) !=

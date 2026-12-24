@@ -767,7 +767,8 @@ int main(int argc, char **argv) {
     } else {
       rv = tbl32->C_CreateObject(sa, tmpl, 4, &obj);
       CHECKM(rv == CKR_OK && obj != 0, "fixture created on first slot");
-      rv = tbl32->C_FindObjectsInit(sb, NULL_PTR, 0);
+      CK_ATTRIBUTE only_data = {CKA_CLASS, &klass, sizeof(klass)};
+      rv = tbl32->C_FindObjectsInit(sb, &only_data, 1);
       CHECKM(rv == CKR_OK, "cross-slot find init ok");
       rv = tbl32->C_FindObjects(sb, fresh, 4, &nfresh);
       CHECKM(rv == CKR_OK && nfresh == 0, "cross-slot find yields zero");

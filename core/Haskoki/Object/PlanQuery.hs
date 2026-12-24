@@ -50,6 +50,7 @@ import Haskoki.Types
   )
 import Haskoki.Object.Handles
 import Haskoki.Object.PlanReject
+import Haskoki.Object.Profiles (profileObjects)
 import Haskoki.Object.StorageAttrs
 import Haskoki.Object.TemplateValidation
 import Haskoki.Object.PlanCerts
@@ -62,7 +63,8 @@ import Haskoki.Object.PlanCerts
 -- visible object; a contradictory template is rejected, never
 -- silently emptied. Matches without a current binding gain fresh
 -- ones in the same combined delta (discovery mints bindings; it
--- never reuses a dead handle). Sealed components never match: a
+-- never reuses a dead handle). The built-in profile objects come last,
+-- with their fixed handles. Sealed components never match: a
 -- template naming the value or any private component only matches
 -- unsealed objects, so find cannot serve as a guess-oracle against
 -- sealed material (sealed objects stay discoverable by their other
@@ -82,14 +84,17 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
           , objectVisible st ost
           , matchAll q ost
           ]
-        (binds, outs) = assign (mNextHandle model) matches
+        (binds, stored) = assign (mNextHandle model) matches
+        outs = stored ++
+          [ NativeOutput (RegionHandle "object") (encodeHandle h)
+          | (h, ost) <- profileObjects model (ssSlot st), matchAll q ost ]
     in Immediate PreparedCommit
       { pcCode = CKR_OK
       , pcDelta = StateDelta binds
       , pcPersist = []
       , pcOutputs = outs
       , pcReleases = []
-      , pcReasons = ["find matched " ++ show (length matches) ++ " objects"]
+      , pcReasons = ["find matched " ++ show (length outs) ++ " objects"]
       }
   where
     matchAll :: Map AttributeType AttributeValue -> ObjectState -> Bool

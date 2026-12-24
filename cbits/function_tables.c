@@ -45,6 +45,7 @@
 /* Generated 2.40 order + shared probe/internal API. Neither
  * header defines Cryptoki types, so they coexist with the local
  * mirror below. */
+#include "haskoki_version.h"
 #include "abi_generated.h"
 #include "abi_probe.h"
 #include "notify_guard.h"
@@ -692,20 +693,7 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   /* Pure static metadata: callable before C_Initialize and after
    * C_Finalize, without entering Haskell. */
   memset(&tmp, 0, sizeof(tmp)); /* also the gaps between the fields */
-  /* Cryptoki-version ruling (spec-verified, kept at {2,40} on every table):
-   * PKCS #11 Base v3.0 section 5.4.3/CK_INFO says "For libraries
-   * written to this document, the value of cryptokiVersion should
-   * match the version of this specification" - SHOULD, not MUST -
-   * while CK_FUNCTION_LIST_3_0.version "must be 3.0 at minimum"
-   * (ours are exact 3.0/3.1/3.2, pinned). One shared C_GetInfo
-   * serves the 2.40 table and the 3.x tables; reporting 3.x would
-   * break 2.40 consumers (ecosystem-standard consumers gate on
-   * major == 2), and 3.x discovery flows through
-   * C_GetInterfaceList, not CK_INFO. Cross-table CK_INFO identity
-   * is itself pinned deliberate behavior. Revisit criterion: if a
-   * real 3.x consumer rejects CK_INFO.major == 2, adopt per-table
-   * C_GetInfo versions (2.40 legacy / 3.x versioned) as an
-   * intended behavior change with driver re-proof. */
+  /* The 2.40 table; the 3.x tables put in their own version (exports.c). */
   tmp.cryptokiVersion.major = 2;
   tmp.cryptokiVersion.minor = 40;
   memset(tmp.manufacturerID, ' ', sizeof(tmp.manufacturerID));
@@ -713,9 +701,8 @@ static CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   tmp.flags = 0;
   memset(tmp.libraryDescription, ' ', sizeof(tmp.libraryDescription));
   memcpy(tmp.libraryDescription, kDesc, sizeof(kDesc) - 1);
-  /* libraryVersion tracks the shipped package (0.8 for 0.8.x). */
-  tmp.libraryVersion.major = 0;
-  tmp.libraryVersion.minor = 8;
+  tmp.libraryVersion.major = HASKOKI_VERSION_MAJOR;
+  tmp.libraryVersion.minor = HASKOKI_VERSION_MINOR;
   memcpy(pInfo, &tmp, sizeof(tmp));
   return CKR_OK;
 }

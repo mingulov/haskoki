@@ -577,6 +577,7 @@ int main(int argc, char **argv) {
     {
       CK_SESSION_HANDLE pubrw = 0, pubro = 0, usr = 0, so = 0;
       CK_OBJECT_CLASS klass = CKO_DATA;
+      CK_ATTRIBUTE only_data[] = { { CKA_CLASS, &klass, sizeof(klass) } };
       CK_OBJECT_CLASS secklass = CKO_SECRET_KEY;
       CK_KEY_TYPE generic = CKK_GENERIC_SECRET;
       CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
@@ -887,7 +888,7 @@ int main(int argc, char **argv) {
       CHECKM(rv == CKR_OK, "matrix: visibility logout");
       memset(found, 0, sizeof(found));
       nfound = 4;
-      rv = f->C_FindObjectsInit(pubrw, NULL_PTR, 0);
+      rv = f->C_FindObjectsInit(pubrw, only_data, 1);
       CHECKM(rv == CKR_OK, "matrix: visibility find init ok");
       nfound = 4;
       rv = f->C_FindObjects(pubrw, found, 4, &nfound);
@@ -908,7 +909,7 @@ int main(int argc, char **argv) {
       CHECKM(rv == CKR_OK, "matrix: visibility cleanup login");
       memset(found, 0, sizeof(found));
       nfound = 4;
-      rv = f->C_FindObjectsInit(usr, NULL_PTR, 0);
+      rv = f->C_FindObjectsInit(usr, only_data, 1);
       CHECKM(rv == CKR_OK, "matrix: cleanup find init ok");
       nfound = 4;
       rv = f->C_FindObjects(usr, found, 4, &nfound);
@@ -935,6 +936,7 @@ int main(int argc, char **argv) {
     {
       CK_SESSION_HANDLE sess = 0, fresh = 0;
       CK_OBJECT_CLASS klass = CKO_DATA;
+      CK_ATTRIBUTE only_data[] = { { CKA_CLASS, &klass, sizeof(klass) } };
       CK_BBOOL no = CK_FALSE;
       CK_OBJECT_HANDLE h1 = 0, h2 = 0;
       CK_OBJECT_HANDLE found[4];
@@ -961,13 +963,13 @@ int main(int argc, char **argv) {
       CHECKM(rv == CKR_OK && h1 != 0, "page: first object created");
       rv = f->C_CreateObject(sess, t2, 4, &h2);
       CHECKM(rv == CKR_OK && h2 != 0, "page: second object created");
-      rv = f->C_FindObjectsInit(sess, NULL_PTR, 0);
+      rv = f->C_FindObjectsInit(sess, only_data, 1);
       CHECKM(rv == CKR_OK, "page: cursor opens");
       rv = f->C_FindObjects(sess, warm, 4, &nwarm);
       CHECKM(rv == CKR_OK && nwarm == 2, "page: warm page holds both handles");
       rv = f->C_FindObjectsFinal(sess);
       CHECKM(rv == CKR_OK, "page: warm cursor closes");
-      rv = f->C_FindObjectsInit(sess, NULL_PTR, 0);
+      rv = f->C_FindObjectsInit(sess, only_data, 1);
       CHECKM(rv == CKR_OK, "page: cursor reopens");
       rv = f->C_CloseSession(sess);
       CHECKM(rv == CKR_OK, "page: session closes with a live cursor");

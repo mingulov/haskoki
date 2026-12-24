@@ -26,8 +26,10 @@ put docs/p11scope-trace.md '^haskoki-' '/'
 put docs/release-results.md '^Haskoki '
 put docs/use-in-ci.md ' HASKOKI: '
 
-# CK_INFO.libraryVersion is the first two numbers; the C tests check it.
-for f in cbits/function_tables.c tests/c/loader.c tests/c/consumer_discovery.c tests/c/release_smoke.c; do
+# C_GetInfo and the firmware versions take the first two numbers from this
+# header; the C tests check them.
+sed -i -E -e "s/(_VERSION_MAJOR )[0-9]+/\1$major/" -e "s/(_VERSION_MINOR )[0-9]+/\1$minor/" cbits/haskoki_version.h
+for f in tests/c/loader.c tests/c/consumer_discovery.c tests/c/release_smoke.c; do
   grep -q 'libraryVersion\.major' "$f" || { echo "set-version: no libraryVersion in $f" >&2; exit 1; }
   sed -i -E \
     -e "s/(libraryVersion\.major (==|=) )[0-9]+/\1$major/" \

@@ -292,22 +292,23 @@ createObject inst h frame =
       peek phObject
 
 -- | Find every visible object on a session (empty template; fails
--- unless every leg is OK).
+-- unless every leg is OK), without the built-in profile objects, which
+-- have numbers from 2^48 up.
 findAll :: StablePtr StdInstance -> CULong -> IO [CULong]
 findAll inst h =
   BS.useAsCStringLen (le64 0) $ \(cstr, len) -> do
     rvInit <- haskokiStdFindInit inst h (castPtr cstr) (fromIntegral len)
     assertEqual "find-init rv" (CULong 0) rvInit
-    allocaArray 8 $ \(pHandles :: Ptr CULong) ->
+    allocaArray 16 $ \(pHandles :: Ptr CULong) ->
       alloca $ \(pCount :: Ptr CULong) -> do
         poke pCount (CULong 0)
-        rvFind <- haskokiStdFind inst h 8 pHandles pCount
+        rvFind <- haskokiStdFind inst h 16 pHandles pCount
         assertEqual "find rv" (CULong 0) rvFind
         CULong n <- peek pCount
         hits <- peekArray (fromIntegral n) pHandles
         rvFinal <- haskokiStdFindFinal inst h
         assertEqual "find-final rv" (CULong 0) rvFinal
-        pure hits
+        pure (filter (< CULong (2 ^ (48 :: Int))) hits)
 
 -- | Read one attribute's bytes (code + bytes; bytes empty unless OK).
 getAttrBytes

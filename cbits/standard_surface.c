@@ -31,6 +31,7 @@
 #define CK_DECLARE_FUNCTION_POINTER(returnType, name) returnType (*name)
 #define CK_CALLBACK_FUNCTION(returnType, name) returnType (*name)
 /* NULL_PTR comes from the vendored PD header (always defined). */
+#include "haskoki_version.h"
 #include "pkcs11.h"
 
 #include "abi_probe.h"
@@ -624,8 +625,8 @@ CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo) {
   tmp.flags = flags;
   tmp.hardwareVersion.major = 1;
   tmp.hardwareVersion.minor = 0;
-  tmp.firmwareVersion.major = 0;
-  tmp.firmwareVersion.minor = 3;
+  tmp.firmwareVersion.major = HASKOKI_VERSION_MAJOR;
+  tmp.firmwareVersion.minor = HASKOKI_VERSION_MINOR;
   memcpy(pInfo, &tmp, sizeof(tmp));
   (void)haskoki_state_unlock();
   return CKR_OK;
@@ -757,8 +758,8 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   tmp.ulFreePrivateMemory = CK_UNAVAILABLE_INFORMATION;
   tmp.hardwareVersion.major = 1;
   tmp.hardwareVersion.minor = 0;
-  tmp.firmwareVersion.major = 0;
-  tmp.firmwareVersion.minor = 3;
+  tmp.firmwareVersion.major = HASKOKI_VERSION_MAJOR;
+  tmp.firmwareVersion.minor = HASKOKI_VERSION_MINOR;
   memcpy(tmp.utcTime, kUtc, sizeof(tmp.utcTime));
   memcpy(pInfo, &tmp, sizeof(tmp));
   (void)haskoki_state_unlock();
