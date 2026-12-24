@@ -257,7 +257,12 @@ namesCurve params = known || wellFormed
     wellFormed = case BS.unpack (BS.take 2 params) of
       [tag, len]
         | tag == 0x06 -> derLength len (BS.drop 2 params)
+            && oidNumbers (BS.drop (if len < 0x80 then 2 else 2 + fromIntegral (len - 0x80)) params)
       _ -> False
+    -- Every number of an OID ends in an octet below 0x80 and has no
+    -- leading 0x80 octet.
+    oidNumbers body = not (BS.null body) && BS.last body < 0x80
+      && and [next /= 0x80 | (b, next) <- BS.zip (BS.cons 0 body) body, b < 0x80]
     derLength len body
       | len > 0, len < 0x80 = BS.length body == fromIntegral len
       | len == 0x81, Just (n, rest) <- BS.uncons body =

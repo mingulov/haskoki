@@ -212,7 +212,7 @@ casePlan = do
     (planDerive defaultRules m testSession tlsPrfMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 48]))
   -- Output past the ceiling refuses typed.
-  expectDeny "over ceiling" CKR_ARGUMENTS_BAD
+  expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession tlsPrfMech baseHandle
       (encodeDeriveParams good [derivedTmpl (maxTlsPrfOutput + 1)]))
   -- A non-derivable base refuses at the key check.

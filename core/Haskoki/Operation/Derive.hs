@@ -225,7 +225,7 @@ planDerive rules model st mech baseH blob
                   "derived total exceeds the HKDF-Expand ceiling"
                   (FxDerive mech (Just (osId ost)) Nothing
                     (BS.singleton prf <> BS.singleton mode <> salt) info)
-                  CKR_ARGUMENTS_BAD
+                  CKR_KEY_SIZE_RANGE
   | mech == hkdfDeriveMech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -246,7 +246,7 @@ planDerive rules model st mech baseH blob
                   -- length: the mechanism doc says VALUE_LEN "should
                   -- be set" (non-mandatory), like the ECDH default.
                   (Just hashLen)
-                  CKR_ARGUMENTS_BAD
+                  CKR_KEY_SIZE_RANGE
   | Just r <- pubPrivRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -330,7 +330,7 @@ planDerive rules model st mech baseH blob
                     "derived total exceeds the ECDH secret width"
                     (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
                     (Just (ecdhSecretWidth mat))
-                    CKR_ARGUMENTS_BAD
+                    CKR_KEY_SIZE_RANGE
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "ECDH mechanism parameters rejected by the recipe")
   | Just r <- dhRecipeFor mech = case decodeDeriveParams blob of
@@ -358,7 +358,7 @@ planDerive rules model st mech baseH blob
                 "derived total exceeds the DH secret width"
                 (FxDerive mech (Just (osId ost)) Nothing dhBlob BS.empty)
                 (Just (dhSecretWidth mat))
-                CKR_ARGUMENTS_BAD
+                CKR_KEY_SIZE_RANGE
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "DH mechanism parameters rejected by the recipe")
   | Just r <- kdfRecipeFor mech = case decodeDeriveParams blob of
@@ -382,7 +382,7 @@ planDerive rules model st mech baseH blob
               "derived total exceeds the derive ceiling"
               (FxDerive mech (Just (osId ost)) Nothing info BS.empty)
               Nothing
-              CKR_ARGUMENTS_BAD
+              CKR_KEY_SIZE_RANGE
           -- Hash-KDF length rules (PKCS#11 SHA-1\/SHA-2\/SHA-3
           -- key derivation): no type and no length gives a generic
           -- secret of the digest width; a typed target without a
@@ -427,7 +427,7 @@ planDerive rules model st mech baseH blob
               "derived total exceeds the TLS-PRF ceiling"
               (FxDerive mech (Just (osId ost)) Nothing prfBlob BS.empty)
               Nothing
-              CKR_ARGUMENTS_BAD
+              CKR_KEY_SIZE_RANGE
   | Just r <- tlsKdfRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -449,7 +449,7 @@ planDerive rules model st mech baseH blob
               -- A master secret always has 48 bytes; the free
               -- derivation has no length of its own.
               (if tkKind r == TlsKdfFree then Nothing else Just 48)
-              CKR_ARGUMENTS_BAD
+              CKR_KEY_SIZE_RANGE
   | Just r <- tlsKeyMatRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -492,7 +492,7 @@ planDerive rules model st mech baseH blob
                 "derived total exceeds the 48-byte SSL3 master width"
                 (FxDerive mech (Just (osId ost)) Nothing mBlob BS.empty)
                 (Just 48)
-                CKR_ARGUMENTS_BAD
+                CKR_KEY_SIZE_RANGE
   | Just r <- ssl3RecipeFor mech
   , ssl3Kind r == Ssl3KeyMat = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
@@ -639,7 +639,7 @@ planDerive rules model st mech baseH blob
                       (FxDerive mech (Just (osId ost)) Nothing spBlob
                         (encodeSp800Lens (map fromInteger lens)))
                       Nothing
-                      CKR_ARGUMENTS_BAD
+                      CKR_KEY_SIZE_RANGE
                   | otherwise -> KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                       "derived length does not fit the counter/length widths")
                   where
@@ -814,7 +814,7 @@ planDerive rules model st mech baseH blob
                 "EXTRACT window exceeds the base key"
                 (FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty)
                 NoLenDefault
-                CKR_ARGUMENTS_BAD
+                CKR_KEY_SIZE_RANGE
                 Nothing
       where
         fx = FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty

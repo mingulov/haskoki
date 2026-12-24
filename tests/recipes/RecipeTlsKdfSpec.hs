@@ -280,7 +280,7 @@ casePlan = do
     (planDerive defaultRules m testSession masterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 48]))
   -- Output past the ceiling refuses typed.
-  expectDeny "over ceiling" CKR_ARGUMENTS_BAD
+  expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession kdfMech baseHandle
       (encodeDeriveParams kdfFrame [derivedTmpl (maxTlsKdfOutput + 1)]))
   -- A non-derive-marked base refuses typed.

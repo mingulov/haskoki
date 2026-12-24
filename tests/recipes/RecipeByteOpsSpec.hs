@@ -321,7 +321,7 @@ casePlan = do
     (planDerive defaultRules m testSession extractMech baseHandle
       (encodeDeriveParams extractFrame [derivedTmplNoLen]))
   -- EXTRACT past the base end refuses typed.
-  expectDeny "extract overrun" CKR_ARGUMENTS_BAD
+  expectDeny "extract overrun" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession extractMech baseHandle
       (encodeDeriveParams (encodeByteOpsParams 0 248 BS.empty) [derivedTmpl 16]))
   -- Any secret key serves as the base; a private key does not.

@@ -520,7 +520,7 @@ casePlanPbkd2 = do
       (encodeDeriveParams blob [derivedTmpl 64, derivedTmpl 64]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 128 total
     other -> assertFailure ("expected effect, got " ++ show other)
-  expectDeny "over ceiling" CKR_ARGUMENTS_BAD
+  expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
     (planDerive defaultRules m testSession pbkd2Mech baseHandle
       (encodeDeriveParams blob [derivedTmpl (maxDerivedTotal + 1)]))
   -- Bad blobs deny at the frame.
