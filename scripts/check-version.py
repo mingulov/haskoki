@@ -5,8 +5,10 @@ everywhere it is pinned.
 Asserts, for haskoki.cabal's version X.Y.Z.W:
   - CHANGELOG.md carries a matching "## [X.Y.Z.W]" section header
   - cbits/function_tables.c libraryVersion is {X, Y}
-  - src/Haskoki/Ctl.hs --version string contains X.Y.Z.W
+  - src/Haskoki/Ctl.hs takes --version from the package version
   - tests/c/loader.c, consumer_discovery.c, release_smoke.c pin lib X.Y
+
+scripts/set-version.sh writes these.
 
 Exit status: 0 iff all pins agree; otherwise FAIL with the mismatch.
 """
@@ -42,8 +44,8 @@ def main():
         return fail(f"function_tables.c libraryVersion != {{{x}, {y}}}")
 
     ctl = (ROOT / "src" / "Haskoki" / "Ctl.hs").read_text()
-    if full not in ctl:
-        return fail(f"Ctl.hs --version lacks {full}")
+    if "CURRENT_PACKAGE_VERSION" not in ctl:
+        return fail("Ctl.hs --version does not come from the package version")
 
     pins = {
         "tests/c/loader.c":

@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {- | @haskoki-ctl@ command logic.
 
 Pure-ish dispatch over @[String]@ so the contract suite exercises the
@@ -117,7 +118,7 @@ ctlHelp = unlines
 runCtl :: [String] -> IO CtlExit
 runCtl ["--help"] = pure (CtlExit 0 ctlHelp "")
 runCtl ["-h"] = pure (CtlExit 0 ctlHelp "")
-runCtl ["--version"] = pure (CtlExit 0 "haskoki-ctl 0.8.2.0\n" "")
+runCtl ["--version"] = pure (CtlExit 0 ("haskoki-ctl " ++ CURRENT_PACKAGE_VERSION ++ "\n") "")
 runCtl ("config" : "check" : rest) = do
   case flag "--config" rest of
     Nothing -> pure (CtlExit 2 "" "config check needs --config FILE\n")

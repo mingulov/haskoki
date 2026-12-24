@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {- | CLI contract suite (hermetic).
 
 @config check@, @capabilities@, the control file editor, and help text
@@ -109,7 +110,7 @@ caseVersionExact :: IO ()
 caseVersionExact = do
   r <- runCtl ["--version"]
   assertEqual "version exits 0" 0 (ceCode r)
-  assertEqual "complete version stdout" "haskoki-ctl 0.8.2.0\n" (ceOut r)
+  assertEqual "complete version stdout" ("haskoki-ctl " ++ CURRENT_PACKAGE_VERSION ++ "\n") (ceOut r)
   assertEqual "no stderr" "" (ceErr r)
 
 -- | The inspect entry normalizes spellings like the open: a query
