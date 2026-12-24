@@ -2224,7 +2224,8 @@ endAfterError inst sid name = do
           , "C_DigestEncryptUpdate", "C_SignEncryptUpdate"])
       , (OpDecrypt, ["C_Decrypt", "C_DecryptUpdate", "C_DecryptFinal"
           , "C_DecryptDigestUpdate", "C_DecryptVerifyUpdate"])
-      , (OpDigest, ["C_Digest", "C_DigestUpdate", "C_DigestKey", "C_DigestFinal"])
+      , (OpDigest, ["C_Digest", "C_DigestUpdate", "C_DigestKey", "C_DigestFinal"
+          , "C_AsyncComplete"]) -- only C_Digest runs that way
       , (OpSign, ["C_Sign", "C_SignUpdate", "C_SignFinal"])
       , (OpSignRecover, ["C_SignRecover"])
       , (OpVerify, ["C_Verify", "C_VerifyUpdate", "C_VerifyFinal"

@@ -319,6 +319,11 @@ static CK_RV c_verify_message(void) {
   return g_api->C_VerifyMessage(g_h, NULL_PTR, 0, DATA, g_tag, sizeof(g_tag));
 }
 
+static CK_RV two(CK_RV (*first)(void), CK_RV (*then)(void)) {
+  CK_RV rv = first();
+  return rv != CKR_OK ? rv : then();
+}
+
 struct step {
   const char *name;
   CK_RV (*start)(void);
@@ -385,6 +390,34 @@ static void message_errors(void) {
     live("");
     g_api->C_SessionCancel(g_h, ~0UL);
   }
+}
+
+/* C_AsyncComplete answers for C_Digest: its error ends the digest and the
+ * job. CKR_PENDING ends nothing. */
+static void async_errors(void) {
+  CK_SESSION_HANDLE h, outer = g_h;
+  CK_ASYNC_DATA done;
+  CK_UTF8CHAR name[] = "C_Digest";
+  CK_RV start, failed, again, rv;
+  CHECK(open_session(CKF_ASYNC_SESSION, &h) == CKR_OK, "async: session");
+  g_h = h;
+  start = two(i_digest, c_digest);
+  one_error("C_AsyncComplete");
+  failed = g_api->C_AsyncComplete(h, name, &done);
+  again = two(i_digest, c_digest);
+  CHECK(start == CKR_PENDING && failed == CKR_DEVICE_ERROR && again == CKR_PENDING,
+        "async: C_AsyncComplete ends the digest (0x%lx 0x%lx 0x%lx)", start, failed, again);
+  live("fail = [\"C_AsyncComplete:1:CKR_PENDING\"]\n");
+  do {
+    memset(&done, 0, sizeof(done));
+    rv = g_api->C_AsyncComplete(h, name, &done);
+    if (rv == CKR_PENDING) usleep(1000);
+  } while (rv == CKR_PENDING);
+  CHECK(rv == CKR_OK && done.ulValue == 32, "async: CKR_PENDING keeps the job (0x%lx)", rv);
+  live("");
+  CHECK(two(i_digest, c_digest) == CKR_PENDING && g_api->C_CloseSession(h) == CKR_OK,
+        "async: and the next one starts");
+  g_h = outer;
 }
 
 static void end_of_operation(void) {
@@ -456,6 +489,8 @@ static void end_of_operation(void) {
 
   /* pkcs11-proxy-ng has its own message parameters and message state. */
   if (!g_proxied) message_errors();
+  /* Nor does it carry asynchronous results. */
+  if (!g_proxied) async_errors();
 
   /* A combined call ends the cipher. The other operation got no data and
    * stays: its next part is still the first one. */
