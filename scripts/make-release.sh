@@ -204,6 +204,11 @@ cp licenses/ghc-LICENSE.txt "$OUT/licenses/GHC-copyright" \
   || fail "copy GHC license"
 cp licenses/libffi-LICENSE.txt "$OUT/licenses/libffi-LICENSE" \
   || fail "copy libffi license"
+SQLITE_VER=$(awk -F'"' '/^#define SQLITE_VERSION /{print $2}' /opt/sqlite/include/sqlite3.h)
+SQLITE_URL=$(awk '$1 == "url" {print $2}' /opt/sqlite/source)
+SQLITE_SUM=$(awk '$1 == "sha3-256" {print $2}' /opt/sqlite/source)
+[ -n "$SQLITE_VER" ] && [ -n "$SQLITE_URL" ] && [ -n "$SQLITE_SUM" ] \
+  || fail "cannot read the SQLite record under /opt/sqlite (use the toolchain image)"
 cp /usr/share/licenses/gmp/COPYING.LESSERv3 "$OUT/licenses/GMP-COPYING.LESSERv3" \
   && cp /usr/share/licenses/gmp/COPYINGv3 "$OUT/licenses/GMP-COPYINGv3" \
   || fail "copy GMP license"
@@ -230,12 +235,6 @@ check_no_hooks "$OUT/lib/libhaskoki.so" 'C_GetFunctionList'
 check_no_hooks "$OUT/bin/haskoki-ctl" 'main|hs_main'
 echo "STATIC: shipped module and operator tool contain no test-hook symbol"
 
-# A SQLite function that the module asks for by name comes from the SQLite
-# of the program, if it has one, and crashes on our handles.
-if nm -D "$OUT/lib/libhaskoki.so" | grep ' U sqlite3_'; then
-  fail "the module takes these SQLite functions from the program (see SQLite/Statements.hs, closeDb)"
-fi
-
 # Bundle every libHS* the module needs (GHC RTS closure, explicit).
 BUNDLED=0
 ldd "$SO" | awk '/libHS.*=>/ {print $3}' | sort -u | while read -r lib; do
@@ -245,6 +244,18 @@ done || fail "bundling GHC closure failed"
 BUNDLED=$(ls "$OUT/lib"/libHS*.so 2>/dev/null | wc -l)
 [ "$BUNDLED" -gt 0 ] || fail "no libHS bundled (closure parse broke?)"
 echo "bundled GHC closure libs: $BUNDLED"
+
+# SQLite is private to the bundle: a sqlite3_ name that a file imports comes
+# from the SQLite of the program, if it has one, and crashes on our handles;
+# one that a file exports can be taken over by it.
+for f in "$OUT"/lib/*.so "$OUT/bin/haskoki-ctl"; do
+  SYMS=$(nm -D "$f") || fail "nm -D failed on $f"
+  if printf '%s\n' "$SYMS" | grep -q ' sqlite3_'; then
+    printf '%s\n' "$SYMS" | grep ' sqlite3_' | head -5
+    fail "SQLite names are visible in $f (see Dockerfile and SQLite/Statements.hs, closeDb)"
+  fi
+done
+echo "STATIC: no SQLite name is imported or exported"
 
 # libgmp and libffi under names no other library asks for. The new name has
 # the length of the old one, so it is replaced in place in every string table.
@@ -431,6 +442,14 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "lib/libhaskoki.so, plus the pinned provider files"
   echo "(lib/$PROVIDER_FILES, ldd-verified inside this bundle)."
   echo ""
+  echo "## SQLite $SQLITE_VER"
+  echo ""
+  echo "Public domain (https://sqlite.org/copyright.html)."
+  echo "Source: $SQLITE_URL"
+  echo "SHA3-256: $SQLITE_SUM"
+  echo "Shipped bytes: statically linked into lib/libHSdirect-sqlite-*.so and"
+  echo "bin/haskoki-ctl."
+  echo ""
   echo "## GMP (lib/hskgmp.so.10)"
   echo ""
   echo "LGPL-3.0-or-later or GPL-2.0-or-later - full texts:"
@@ -518,6 +537,7 @@ ARTIFACT_SHA=$(cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs s
   echo "engine builds:"
   echo "  openssl4 prefix: /opt/openssl-4.1.0"
   /opt/openssl-4.1.0/bin/openssl version 2>/dev/null | sed 's/^/  pinned openssl: /' || echo "  pinned openssl: CLI unavailable"
+  echo "  sqlite: $SQLITE_VER, static libsqlite3.a into libHSdirect-sqlite and haskoki-ctl"
   echo "  linkage: static libcrypto.a into libhaskoki.so (extra-libraries: :libcrypto.a, exact filename)"
   echo "artifact sha256:"
   printf '%s\n' "$ARTIFACT_SHA"

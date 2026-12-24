@@ -6,3 +6,9 @@ packages: .
 -- relaxation until the ecosystem catches up; reproducibility comes
 -- from cabal.project.freeze, not from these bounds.
 allow-newer: all
+
+-- SQLite comes from the toolchain image, like OpenSSL (see the Dockerfile).
+package direct-sqlite
+  flags: +systemlib
+  extra-include-dirs: /opt/sqlite/include
+  extra-lib-dirs: /opt/sqlite/lib
