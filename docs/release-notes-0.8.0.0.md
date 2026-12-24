@@ -67,7 +67,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.8.0.0
   other processes, up to a minute. The setting `storage.allow_env_seams` has no
   effect any more.
 - `libhaskoki.so` exports only the PKCS#11 functions and its own functions, whose
-  names start with `haskoki_` or `HASKOKI_`.
+  names start with `haskoki_`, `HASKOKI_` or `hsk_`.
 
 ## Fixed
 

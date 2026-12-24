@@ -126,7 +126,9 @@ tokenShowCommand args = case filter (/= "--json") args of
             r <- try (readTokens store)
             case r of
               Left e -> failed (store ++ ": cannot be read: " ++ show (e :: SomeException))
-              Right (Left _) -> failed (store ++ ": cannot be read (see store check)")
+              Right (Left _) -> failed (store ++ ": cannot be read. If a program was"
+                ++ " killed while it changed the token, the next program that opens it repairs"
+                ++ " the store; otherwise see `haskoki-ctl store check`.")
               Right (Right tokens) -> pure
                 (0, render (sortOn (unSlotId . trSlot . fst) tokens) store, "")
     render tokens store
