@@ -288,6 +288,7 @@ if command -v pkcs11-tool > /dev/null 2>&1; then
     p11 --read-object --type cert --label "$k" -o "$k.der" > /dev/null || fail "read $k"
     "$OSSL" x509 -inform DER -in "$k.der" -pubkey -noout > "$k.pub" || fail "pubkey $k"
     q verify -check_ss_sig -CAfile "$k.der" "$k.der"
+    q x509 -inform DER -in "$k.der" -noout -checkend $((3650 * 24 * 3600))
   done
   check_sig 01 SHA256-RSA-PKCS seed-rsa.pub
   check_sig 02 ECDSA-SHA256 seed-ec.pub

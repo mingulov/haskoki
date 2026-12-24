@@ -51,7 +51,7 @@ absolute paths.
 | --- | --- |
 | `--label NAME` | Name of the token (default `haskoki-demo`). |
 | `--user-pin`, `--so-pin` | PINs, 4 to 32 characters (default `1234`, `5678`). |
-| `--seed-keys` | New keys: `seed-rsa` (ID `01`, RSA 2048), `seed-ec` (`02`, P-256), `seed-ed25519` (`03`), `seed-aes` (`04`, AES-256); certificates for the first two. |
+| `--seed-keys` | New keys: `seed-rsa` (ID `01`, RSA 2048), `seed-ec` (`02`, P-256), `seed-ed25519` (`03`), `seed-aes` (`04`, AES-256); certificates for the first two, valid for ten years. |
 | `--import FILE.pem ...` | Unencrypted RSA, EC, EdDSA or XDH private keys and X.509 certificates, one of each per file at most. |
 | `--slots N` | N tokens: `NAME`, `NAME-2`, and so on; the objects are on the first. |
 
