@@ -78,7 +78,7 @@ unverified — a missing C pin alone never makes a row model-only.
 | Encrypt, decrypt | AES-CBC/CBC-PAD/ECB, ARIA-CBC; dual ops | OpenSSL4 | `consumer_roundtrip`, `dual_routed`, `message_routed` (AES-CBC bytes) | partial: framed block modes stream multistage updates (16 MiB per-buffer bound on retained + current update); AEAD/asymmetric/CTS/OFB/key-wrap/XTS/RC4 buffer whole (bound effectively cumulative); one-shots buffer; further rows real engine-tested in-process; C-consumer coverage unverified |
 | Keygen (secret + pair) | AES, generic secret; RSA 1024 to 4096, EC P-256, ML-KEM, ML-DSA, SLH-DSA pairs | OpenSSL4 | `consumer_roundtrip`, `consumer_kem` (512/768/1024 sets) | partial: RSA under 1024 + unknown PQC sets refused; further rows real engine-tested in-process; C-consumer coverage unverified |
 | Wrap, unwrap, derive | AES-CBC / AES key wrap (incl. KWP); AES-CBC authenticated wrap/unwrap (3.2); HKDF-subset, ECDH1, DH, encrypt-data derives | OpenSSL4 | `consumer_roundtrip` wrap + derive legs; `consumer_authwrap` (3.2 tag-bound round-trip) | partial: demonstrated subset only; further rows real engine-tested in-process; C-consumer coverage unverified |
-| Random | `C_GenerateRandom` / `C_SeedRandom` on all tables | OpenSSL4 (`RAND_bytes_ex`, `RAND_add` mix) | `consumer_roundtrip` seed contract, `consumer_discovery` per-table calls | seeds capped at 1 MiB; caller bytes credited no entropy; replay asserted on synthetic only |
+| Random | `C_GenerateRandom` / `C_SeedRandom` on all tables | OpenSSL4 (`RAND_bytes_ex`, `RAND_add` mix) | `consumer_roundtrip` seed contract, `consumer_discovery` per-table calls | seeds capped at 1 MiB; caller bytes credited no entropy; replay asserted on the synthetic test engine only |
 | PQC | ML-KEM (+ keypair gen), ML-DSA (+ keypair gen), SLH-DSA (+ keypair gen), HashML-DSA + HashSLH-DSA (generic + 10 hash variants each): 28 tested rows | OpenSSL4 | `consumer_kem` (encap/decap, implicit rejection), `consumer_roundtrip` (PQC keypair + sign + verify) | rest of PQC catalog planned except explicitly unsupported HSS/XMSS rows (`docs/coverage.md`); no PQC conformance claim |
 | Message-family (v3 ops) | 20 message entries on 3.0, 3.1, 3.2 | OpenSSL4 via message planner | `tests/c/message_routed.c` (AES-CBC + HMAC-SHA256 bytes) | partial: fixed-mechanism reachability; direct-only at proxy (issue 23); no v3.0 conformance claim |
 | Async (3.2) | `C_AsyncComplete`, `C_AsyncGetID`, `C_AsyncJoin` on 3.2 only | OpenSSL4 (digest jobs) | `tests/c/async_routed.c` (pending + complete bytes) | partial: digest-only, explicit async session; direct-only at proxy (issue 24) |
@@ -178,11 +178,9 @@ exits via `_exit`, parent unaffected) runs in every
   table above names the demonstrated subset per row; genuinely
   unrouted calls keep their documented refusals (stubs in
   `cbits/function_tables.c`); see `docs/coverage.md`.
-- `haskoki-ctl scenario run` interprets scenarios against an owned
-  in-memory model; it never controls another live process.
 - Trace files: tracing is off by default; `[trace] enabled = true`
-  turns it on, writing one JSON record per successful control-plane
-  command to
+  turns it on, writing one JSON record per refused start or kept
+  failure cause to
   `./haskoki-<pid>.jsonl` in the host process's working directory,
   or the configured path (`HASKOKI_TRACE` overrides the path only;
   it does not enable tracing). Events append without rotation
@@ -232,16 +230,9 @@ exits via `_exit`, parent unaffected) runs in every
   pinned with `-z nodelete`, so
   `dlclose` never unloads it. Fork children of a booted process fail
   without entering Haskell (see Fork safety above).
-- Synthetic engine is a separate mode: native serving binds
-  OpenSSL4 unconditionally (`src/Haskoki/Ctl.hs` native-engine
-  line; `BackendEnv OpenSSL4` in `ffi/`), while synthetic bytes
-  appear only in `haskoki-ctl` scenario runs and engine suites.
-  `allow_synthetic_fallback = true` is refused at config parse
-  (`src/Haskoki/Runtime/Config.hs`; pinned by
-  `tests/model/ConfigHonestySpec.hs`), so no served call can
-  silently swap engines; OpenSSL serves real KAT-backed bytes
-  and synthetic serves labeled fakes, and the two are never
-  byte-compared (structural agreement only).
+- The synthetic engine is a part of the test suites
+  (`tests/synthetic`) and not in the module: every served call runs
+  OpenSSL4.
 - Proxy example moves the backend across a process boundary and
   nothing else: the pinned daemon listens on loopback over
   plaintext gRPC/h2c with `auth = "none"`

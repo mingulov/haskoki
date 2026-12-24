@@ -102,7 +102,7 @@ Pointer resolution: none — tags index a closed enumerant table,
 lengths are validated before splitting, values are owned bytes.
 Trust story: templates arrive as F9 frames from FFI callers
 (decoded by `parseTemplateFrame` into the entries above before
-any planner acts) and from scenario files;
+any planner acts);
 the entry-count bound, the value bound, the shape gate, and the
 contradiction check (`validateTemplate`) all run before any
 planner acts.

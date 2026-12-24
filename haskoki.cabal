@@ -57,7 +57,7 @@ extra-source-files:
   tests/ops/fixtures/*.toml
   tests/ops/fixtures/old/*.toml
   tests/ops/fixtures/*.md
-  docs/config-honesty.md
+  docs/configuration.md
   cabal.project.freeze
   tests/journeys/*.json
   tests/journeys/*.py

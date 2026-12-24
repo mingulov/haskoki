@@ -9,14 +9,13 @@ async, storage, and lifetime behavior needed by client authors.
 The configuration parser supports top-level scalars, sections, strings,
 integers, booleans, string arrays, and comments. It implements the subset
 used by the [example configurations](../tests/ops/fixtures), rather than a
-full TOML implementation. Unknown keys/sections reject. The control and
-scenario interfaces likewise use a small JSON reader. Accepted settings
-are listed in the [configuration reference](config-honesty.md).
+full TOML implementation. Unknown keys/sections reject. Accepted settings
+are listed in the [configuration reference](configuration.md).
 
-## Public slot indications and retained private proofs
+## Slot events
 
 The four public tables (2.40/3.0/3.1/3.2) share one interval-local
-`SlotEvents` service with Standard and the serving control owner.
+`SlotEvents` service.
 `C_WaitForSlotEvent` consumes a pending **slot flag**, not an edge log.
 All configured tokens start present at presence epoch zero, with flags clear.
 Repeated remove/insert/remove changes coalesce into one pending slot;
@@ -28,29 +27,16 @@ waiter fairness promise, or failure merely because a second waiter exists.
 The pending-slot policy is exercised by
 [NotificationsSpec](../tests/model/NotificationsSpec.hs).
 
-The retained **private** `EventQueue`/`TokenRegistry` utilities still use
-edge FIFO `DropOldest`/`DropNewest` policies and dropped counters.
-`EventsSpec` exercises those private overflow, Haskell callback and
-quiescence proofs. Public waits and serving presence controls do not use
-that registry. Its `reentrantSlotSnapshot` and `ReentryRejected` proof
-API does not make native slot queries callback-safe. The CLI's local
-scenario owner is likewise separate from another process's loaded module.
+Without `control.file` the slots are fixed software slots: always
+`CKF_TOKEN_PRESENT`, no `CKF_REMOVABLE_DEVICE`. With it every configured slot
+is removable for the whole interval, including while absent. `CKF_HW_SLOT`
+stays clear in both modes. Slot IDs, labels and provisioned token identity
+are fixed within the interval; removal does not delete a slot, and
+reinsertion restores its same token. Only `token_present` in the
+[live control file](live-control.md) produces presence changes.
 
-`control.test_enabled=false` gives fixed software slots: always
-`CKF_TOKEN_PRESENT`, no `CKF_REMOVABLE_DEVICE`. With test controls enabled,
-every configured slot remains removable for the whole interval, including
-while absent. `CKF_HW_SLOT` stays clear in both modes. Slot IDs, labels and
-provisioned token identity are fixed within the interval; removal does not
-delete a slot, and reinsertion restores its same token. Only the existing
-in-process `token.insert`/`token.remove` controls produce presence changes.
-
-`limits.events` must be positive and at least the catalog size at open;
-the public service never clamps the bound or drops an admitted slot flag.
-`limits.slots` still limits catalog admission. Presence epochs count true
-transitions and refuse overflow. The control command generation counts
-accepted mutations, including idempotent commands; stale expected generations
-and overflow refuse before cleanup. Neither counter is the stored token
-generation or a persistent async ID. See [configuration scope](config-honesty.md#serving-presence-and-private-scenario-scope).
+`limits.slots` limits catalog admission. Presence epochs count true
+transitions and refuse overflow; they are not the stored token generation.
 
 Memory mode has no persistent store; SQLite uses its configured store.
 Presence is not persisted: SQLite restart loads the provisioned tokens as
@@ -168,7 +154,7 @@ The `safe` foreign invoker establishes/restores a thread-local guard before
 any prohibited entry can inspect buffers, mutate state or acquire a lock.
 Only `C_GetFunctionList`, `C_GetInterfaceList`, `C_GetInterface`, and static
 `C_GetInfo` may reenter with their ordinary validation. All other native
-table calls and `HASKOKI_Control`, including SessionCancel, both wait modes,
+table calls, including SessionCancel, both wait modes,
 slot queries, nested Digest and Finalize, return `CKR_FUNCTION_FAILED`.
 The [engine notification tests](../tests/engine/NotificationsEngineSpec.hs)
 and [native callback consumer](../tests/c/notifications_routed.c)
@@ -678,7 +664,7 @@ tag's expected content (`caseDocCells` in
 | `store-commit-failed` | trace | the open's seed commit failed (rejected or outcome unknown): retry the open; if it persists, check disk space and run haskoki-ctl store check for store state | serving init |
 | `store-catalog-mismatch` | none | retained refusal (no longer produced): catalog/store drift reports as store-identity-refused | none (retained) |
 | `store-identity-refused` | trace, cli | stored token identity drifted from the catalog: run haskoki-ctl store check for the reconciler's report | serving init + CLI |
-| `store-demo-pins-refused` | trace, cli | the restricted profile refuses example PINs on a persistent store: replace the catalog PINs with private values and retry | serving init + CLI |
+| `store-demo-pins-refused` | trace, cli | refuse_example_pins refuses example PINs on a persistent store: replace the catalog PINs with private values and retry | serving init + CLI |
 | `store-missing` | cli | no store file at the path: for an ordinarily missing path, start the service once to initialize a fresh store; for a dangling link, remove the link and serve the real path, recreate the target, or restore a backup | CLI only |
 
 Reachability notes. `store-seating-refused` and `store-no-path`
@@ -719,17 +705,15 @@ token; all three name token serials only, never PIN bytes
 `tests/storage/StoreCtlSpec.hs`, `caseBoxSeedDemoPinsWarns` in
 `tests/model/FfiAsync/Standalone.hs`).
 A default refusal would contradict the maximal default, so the
-hard gate is opt-in under `profile = "restricted"`: the
-restricted profile refuses the seed at open, the freeze in
+hard gate is opt-in with `refuse_example_pins = true`: it
+refuses the seed at open, the freeze in
 migrate, and the plan in check, all as `store-demo-pins-refused`
 (`caseRestrictedSeedRefuses`, `caseRestrictedFreezeRefuses`).
 The gate covers the config-bearing paths only: the standalone
 store-box open is path-only (no `Config` reaches the seed, and
 the seed PINs are fixed values, not catalog-derived), so it
-warns under every profile instead of refusing under restricted
+always warns instead of refusing
 (`haskokiAsyncStoreOpen` in `ffi/Haskoki/FFI/Async.hs`).
-It is the one selectable profile value; full profile
-enforcement is a later milestone.
 
 `store check` of a rollback-journal store never writes: it opens
 the database read-only and refuses with `store-live` while any process
@@ -1199,10 +1183,8 @@ of `C_Sign` does not substitute for `C_Digest`.
 One async table of capacity `8` belongs to each standard instance;
 borrowed session views share its environment, backend, and table.
 The adapter uses a fixed two-poll submission policy, with one existing
-poll per valid Complete and completion when ready. Scenario-runner
-`scenario.async.enabled` and `scenario.async.pending_polls` do not
-configure this native policy. There are no new threads, timers, or
-configuration semantics.
+poll per valid Complete and completion when ready. There are no new
+threads, timers, or settings.
 
 Standard memory mode has no detached store: attached execution
 works, but GetID for a resolved live job and Join on a view without a
@@ -1323,7 +1305,7 @@ like the store itself.
 
 Trace and store files. Tracing is off by default; `[trace]
 enabled = true` turns it on, and the provider then writes the
-trace file, one JSON record per successful control-plane command
+trace file, one JSON record per refused start or kept failure cause
 (`./haskoki-<pid>.jsonl` in the host process's working
 directory, or the configured path; `HASKOKI_TRACE` overrides the
 path only and does not enable tracing; `{pid}` expansion,

@@ -52,6 +52,7 @@ spec = testGroup "Config"
   , testCase "a removed setting changes nothing" caseRemovedNoEffect
   , testCase "a removed setting that asked for something missing is refused" caseRemovedRefused
   , testCase "the two old spellings keep their effect" caseOldSpellings
+  , testCase "docs/configuration.md names every setting" caseDocumented
   , testCase "nbsp-padded storage path parses (runbook gate)" caseNbspPath
   , testCase "em-space padding parses (runbook gate)" caseEmSpacePath
   , testCase "em-space section switch is honored (runbook gate)" caseEmSpaceSection
@@ -449,6 +450,19 @@ caseOldSpellings = do
   assertEqual "the new name" (parseConfig restricted) (parseConfig (oldLine "" "refuse_example_pins" "true"))
   assertEqual "test_enabled" (Right (True, ["old name: control.test_enabled = true, now control.file"]))
     (first slotsRemovable <$> parseConfigNoting tested)
+
+-- | The table has one row for each setting, in the order of the
+-- parser's list, and the page names every removed one.
+caseDocumented :: IO ()
+caseDocumented = do
+  doc <- readFile "docs/configuration.md"
+  let dotted (section, key) = if null section then key else section ++ "." ++ key
+      (table, rest) = break (== "## No longer used") (lines doc)
+      whole section = ("[" ++ section ++ "]") `isInfixOf` unlines rest
+  assertEqual "the table" (map dotted settings)
+    [takeWhile (/= '`') name | '|' : ' ' : '`' : name <- table]
+  assertEqual "removed settings that the page does not name" []
+    [k | k <- removedSettings, not (whole (fst k)), not (("`" ++ dotted k ++ "`") `isInfixOf` unlines rest)]
 
 -- | The rehearsal runbook's config-path extraction must agree with
 -- the CLI on padding the CLI folds but POSIX awk does not: a later

@@ -130,36 +130,13 @@ user_pins = ["1234", "2345", "3456"]
 
 Objects and login state are scoped to their token. SQLite restart seats
 tokens as present with clear pending slot flags; removal/reinsertion does
-not reset their durable data. See the [configuration reference](config-honesty.md)
+not reset their durable data. See the [configuration reference](configuration.md)
 and [runtime limits](operations-notes.md).
 
-## Operator scenarios
+## Change a loaded token
 
-`haskoki-ctl scenario run` interprets an owned local model; it does not
-control another process's loaded module. From a source checkout, the
-[fixtures](../tests/ops/fixtures) provide normal, simulation, and multi-token
-examples:
-
-```sh
-"$HASKOKI_BUNDLE/bin/haskoki-ctl" scenario run \
-  --config tests/ops/fixtures/maximal-demo.toml \
-  --scenario tests/ops/fixtures/scenario.json
-# scenario-ok (owned logical simulation, 12 steps)
-
-"$HASKOKI_BUNDLE/bin/haskoki-ctl" scenario run \
-  --config tests/ops/fixtures/sim-demo.toml \
-  --scenario tests/ops/fixtures/sim-scenario.json
-# scenario-ok (owned logical simulation, 23 steps)
-```
-
-`scenario-ok` reports the owned logical simulation only: the simulator
-boundary is the [configuration reference](config-honesty.md#serving-presence-and-private-scenario-scope),
-and a passing scenario is not a statement about native serving.
-
-Simulation can add logical delay ticks, token-script actions, and fault
-windows. These are deterministic test controls, not real-time guarantees.
-Native presence changes instead use the loaded instance's in-process
-`HASKOKI_Control`, with test controls enabled.
+Failing and slow calls, a pulled token and more come from a small file that
+the loaded module looks at, see [live control](live-control.md).
 
 ## Native behavior checks
 
