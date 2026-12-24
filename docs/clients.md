@@ -76,6 +76,11 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
   derived from it by concatenation or XOR is not shorter and not extractable.
 - A key made without `CKA_SIGN`, `CKA_ENCRYPT` and so on can do what its type
   allows. An AES key can sign, because AES-CMAC exists.
+- A private key answers `CKA_PUBLIC_KEY_INFO`, computed from the key itself. So
+  `openssl pkey -pubout` and `openssl req -new -x509` work with pkcs11-provider
+  1.3.0 when the token has only the private key. pkcs11-provider 1.1 does not ask
+  for this attribute: with it only RSA keys work this way, and other keys need
+  the public key object.
 - `C_InitToken` wants the SO PIN of the token (5678, or `--so-pin` of `token new`),
   and refuses the label of another token (`CKR_ARGUMENTS_BAD`). A new label stays:
   `tokens.labels` in the configuration counts only when a token is made.

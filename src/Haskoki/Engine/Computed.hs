@@ -17,29 +17,46 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Engine.Backend
 import Haskoki.Model (ObjectState (..))
-import Haskoki.Object (ownsCheckValue)
+import Haskoki.Object (exportPrivateKeyInfo, isKeyClass, ownsCheckValue)
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
 
 -- | The attributes this module computes.
 computedAttrs :: [AttributeType]
-computedAttrs = [AttrCheckValue]
+computedAttrs = [AttrCheckValue, AttrPublicKeyInfo]
 
--- | The object with those of the named attributes that it owns but
--- does not store. A stored value wins: an empty check value means
--- that the caller wanted none.
+-- | The object with those of the named attributes that it owns. A
+-- stored check value wins: an empty one means that the caller wanted
+-- none.
 fillComputed
   :: CryptoBackend b => BackendEnv b -> [AttributeType] -> ObjectState -> IO ObjectState
 fillComputed be names ost = do
   let attrs = osAttrs ost
-      missing = [t | t <- computedAttrs, t `elem` names, Map.notMember t attrs]
-  new <- mapM (\t -> fmap ((,) t . ValBytes) <$> compute be t attrs) missing
-  pure ost { osAttrs = Map.union attrs (Map.fromList [e | Just e <- new]) }
+      wanted = [ t | t <- computedAttrs, t `elem` names
+               , t /= AttrCheckValue || Map.notMember t attrs ]
+  new <- mapM (\t -> fmap ((,) t . ValBytes) <$> compute be t attrs) wanted
+  pure ost { osAttrs = Map.union (Map.fromList [e | Just e <- new]) attrs }
 
 compute
   :: CryptoBackend b
   => BackendEnv b -> AttributeType -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
 compute be t attrs = case t of
   AttrCheckValue -> checkValue be attrs
+  AttrPublicKeyInfo -> publicKeyInfo be attrs
+  _ -> pure Nothing
+
+-- | @CKA_PUBLIC_KEY_INFO@ of a key: a public key is stored in this
+-- form, a private key gives it.
+publicKeyInfo
+  :: CryptoBackend b
+  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+publicKeyInfo be attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrValue attrs) of
+  (Just (ValULong c), Just (ValBytes mat))
+    | c == mustClassId "CKO_PUBLIC_KEY" -> pure (Just mat)
+    | c == mustClassId "CKO_PRIVATE_KEY" -> do
+        r <- pubFromPriv be (KeyDer (exportPrivateKeyInfo attrs mat))
+        pure $ case r of
+          EngineOk spki -> Just spki
+          EngineFail _ -> Nothing
   _ -> pure Nothing
 
 -- | A computed value that a template supplies must be the right one
@@ -53,12 +70,23 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
         fmap (\a -> DeltaCreateObjectFull oid a owner slot) <$> attrsOf attrs
       _ -> pure (Just op)
     attrsOf attrs = go attrs
-      [ (t, v) | t <- computedAttrs, Just (ValBytes v) <- [Map.lookup t attrs], not (BS.null v) ]
+      [ (t, v) | t <- computedAttrs, Just (ValBytes v) <- [Map.lookup t attrs], not (BS.null v)
+      -- A certificate keeps what the caller says about its key.
+      , t /= AttrPublicKeyInfo || isKeyClass attrs ]
     go attrs [] = pure (Just attrs)
     go attrs ((t, v) : rest) = do
       let bare = Map.delete t attrs
       right <- compute be t bare
-      if right == Just v then go bare rest else pure Nothing
+      same <- if t == AttrPublicKeyInfo && right /= Just v
+        then (== right) <$> encodedAgain v
+        else pure (right == Just v)
+      if same then go bare rest else pure Nothing
+    -- One key has several encodings (compressed points).
+    encodedAgain v = do
+      r <- checkKey be KeyHalfPublic v
+      pure $ case r of
+        EngineOk der -> Just der
+        EngineFail _ -> Nothing
 
 -- | @CKA_CHECK_VALUE@: three bytes of the SHA-1 of a certificate, or
 -- of the encryption of a zero block with a secret key. A key without
