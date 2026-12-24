@@ -17,7 +17,7 @@
 #
 # Run (from haskoki/), inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-lifecycle.sh
+#     haskoki-dev scripts/test-lifecycle.sh
 #
 # Exit status: 0 iff both probes pass.
 set -u

@@ -2673,7 +2673,7 @@ casePartialReloadIsUnknown =
     storeClose sR
 
 -- | The ROLLBACK-error-that-ends-the-transaction branch. SQLite
--- 3.45.0 offers no in-process primitive for it (a ROLLBACK that
+-- SQLite offers no in-process primitive for it (a ROLLBACK that
 -- fails while running still ends the transaction, but only an I\/O
 -- fault makes it fail), so the seam composes the native facts:
 -- after a still-active body ABORT the ROLLBACK is denied (it fails

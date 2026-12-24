@@ -7,7 +7,7 @@
 # (exit 3), never a pass.
 #   scripts/test-native-sanitizers.sh
 #   docker run --rm -e HASKOKI_IMAGE_ID=<id> -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-native-sanitizers.sh
+#     haskoki-dev scripts/test-native-sanitizers.sh
 #
 # Exit: 0 gate pass, 1 gate fail, 3 gate open (probe could not establish
 # that the sanitizers work here). A receipt is written in every case:
@@ -24,7 +24,7 @@ if [ -e "$ART" ]; then
   echo "previous sanitizer art moved aside: $PREV"
 fi
 mkdir -p "$ART/bin" "$ART/logs" || exit 1
-CC=${CC:-gcc}; OSSL=/opt/openssl-4.1.0
+CC=${CC:-gcc}; OSSL=/opt/openssl
 COMMON="-std=c11 -Wall -Wextra -Werror -pthread -Icbits -I$OSSL/include"
 SAN="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
 PLAIN="-O1 -g"

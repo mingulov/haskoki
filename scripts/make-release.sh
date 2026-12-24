@@ -22,11 +22,11 @@
 #     closure/ldd-libhaskoki.txt captured ldd (toolchain side)
 #     closure/ldd-haskoki-ctl.txt
 #     closure/review.txt         closure review (see below)
-#     toolchain-record.txt       compiler, sources lock, engine builds, ABI
+#     toolchain-record.txt       compiler, sources, engine builds, ABI
 #     INSTALL.md                 host deps + no-env setup (self-resolving bundle)
 #
 # Closure policy: the bundle needs nothing from the host but glibc.
-# libcrypto is linked in statically from /opt/openssl-4.1.0. libHS*,
+# libcrypto is linked in statically from /opt/openssl. libHS*,
 # libgmp and libffi ship in lib/. libgmp and libffi get other sonames:
 # the loader shares a library by soname, so under their own names a host
 # that loads its own libgmp or libffi later would be given ours, and ours
@@ -40,7 +40,7 @@
 #
 # Run (from haskoki/), inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/make-release.sh
+#     haskoki-dev scripts/make-release.sh
 #
 # Exit status: 0 iff the artifact is complete and the review gates hold.
 set -u
@@ -286,10 +286,10 @@ chmod 755 "$OUT"/lib/*.so*
 # this dir exists (dev tree keeps the baked default).
 mkdir -p "$OUT/lib/ossl-modules" || fail "cannot create provider dir"
 MODDIR=""
-for cand in /opt/openssl-4.1.0/lib64/ossl-modules /opt/openssl-4.1.0/lib/ossl-modules; do
+for cand in /opt/openssl/lib64/ossl-modules /opt/openssl/lib/ossl-modules; do
   if [ -f "$cand/legacy.so" ]; then MODDIR="$cand"; break; fi
 done
-[ -n "$MODDIR" ] || fail "pinned legacy.so not found (need ossl-modules under /opt/openssl-4.1.0 lib64/ or lib/)"
+[ -n "$MODDIR" ] || fail "pinned legacy.so not found (need ossl-modules under /opt/openssl lib64/ or lib/)"
 cp "$MODDIR/legacy.so" "$OUT/lib/ossl-modules/legacy.so" || fail "copy legacy.so"
 if readelf -d "$OUT/lib/ossl-modules/legacy.so" | grep 'NEEDED.*libcrypto'; then
   fail "legacy.so needs a shared libcrypto (want the static build of the image)"
@@ -341,6 +341,8 @@ echo "glibc floor: $FLOOR"
 PROVIDER_SHA=$(sha256sum "$OUT/lib/ossl-modules/legacy.so") \
   || fail "cannot hash provider files"
 [ -n "$PROVIDER_SHA" ] || fail "empty provider hash"
+FFI_VER=$(grep -m1 -o 'libffi [0-9][0-9.]*' "$(ghc-pkg field rts include-dirs --simple-output | awk '{print $1}')/ffi.h")
+[ -n "$FFI_VER" ] || fail "cannot read the libffi version from GHC's ffi.h"
 GMP_PKG=$(rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}' gmp) || fail "cannot name the gmp package"
 BUNDLED_LIST=$(ls "$OUT/lib"/libHS*.so | xargs -n1 basename | sort)
 [ -n "$BUNDLED_LIST" ] || fail "empty bundled-lib inventory for review record"
@@ -350,10 +352,10 @@ HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
   echo "closure review — haskoki $VER ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
   echo "module: $SO"
   echo ""
-  echo "libcrypto: STATIC, pinned /opt/openssl-4.1.0 build (libcrypto.a"
+  echo "libcrypto: STATIC, pinned /opt/openssl build (libcrypto.a"
   echo "linked into libhaskoki.so at build; ldd shows no libcrypto/libssl;"
   echo "no host-global libcrypto can interpose). Engine self-report:"
-  /opt/openssl-4.1.0/bin/openssl version 2>/dev/null || echo "(pinned openssl CLI not on PATH; see toolchain-record)"
+  /opt/openssl/bin/openssl version 2>/dev/null || echo "(pinned openssl CLI not on PATH; see toolchain-record)"
   echo ""
   echo "provider (shipped, \$ORIGIN-anchored): lib/$PROVIDER_FILES"
   echo "from the pinned prefix ($MODDIR);"
@@ -365,7 +367,7 @@ HOST_DEPS=$(cat "$OUT/closure/host-deps.txt") \
   printf '%s\n' "$BUNDLED_LIST"
   echo ""
   echo "bundled under a private soname: libgmp ($GMP_PKG),"
-  echo "libffi 3.4.6 (from the GHC distribution)"
+  echo "$FFI_VER (from the GHC distribution)"
   echo ""
   echo "host system deps:"
   printf '%s\n' "$HOST_DEPS"
@@ -419,10 +421,11 @@ done
 [ -n "$TABLE" ] || fail "empty GHC closure inventory table"
 
 # Component + attribution notices (third-party bytes shipped above).
-OSSL_URL=$(grep -m1 '^tarball-url' toolchain.lock | awk '{print $3}')
-OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
-[ -n "$OSSL_URL" ] || fail "cannot parse tarball-url from toolchain.lock"
-[ -n "$OSSL_SHA" ] || fail "cannot parse tarball-sha256 from toolchain.lock"
+OSSL_VER=$(/opt/openssl/bin/openssl version | awk '{print $2}')
+OSSL_URL=$(awk '$1 == "url" {print $2}' /opt/openssl/source)
+OSSL_SHA=$(awk '$1 == "sha256" {print $2}' /opt/openssl/source)
+[ -n "$OSSL_VER" ] && [ -n "$OSSL_URL" ] && [ -n "$OSSL_SHA" ] \
+  || fail "cannot read the OpenSSL record under /opt/openssl (use the toolchain image)"
 {
   echo "# Third-party notices — haskoki $VER"
   echo ""
@@ -433,11 +436,11 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo ""
   echo "Apache License 2.0 — full text: licenses/Haskoki-LICENSE."
   echo ""
-  echo "## OpenSSL 4.1.0 (libcrypto)"
+  echo "## OpenSSL $OSSL_VER (libcrypto)"
   echo ""
   echo "Apache License 2.0 — full text: licenses/OpenSSL-LICENSE.txt."
   echo "Source: $OSSL_URL"
-  echo "Tarball sha256: $OSSL_SHA (also pinned in toolchain.lock)."
+  echo "Tarball sha256: $OSSL_SHA"
   echo "Shipped bytes: libcrypto.a statically linked into"
   echo "lib/libhaskoki.so, plus the pinned provider files"
   echo "(lib/$PROVIDER_FILES, ldd-verified inside this bundle)."
@@ -479,13 +482,6 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
   echo "this-project is haskoki itself (Apache-2.0,"
   echo "licenses/Haskoki-LICENSE)."
   echo ""
-  echo "Unresolved for the final artifact pass:"
-  echo "- upstream per-package license texts for the individual"
-  echo "  GHC boot libraries beyond the distribution-level grant"
-  echo "  above;"
-  echo "- statically linked dependencies of bin/haskoki-ctl"
-  echo "  (outside the lib/libHS*.so closure inventoried here)."
-  echo ""
   echo "## Pinned PKCS#11 header (smoke/include/pkcs11.h)"
   echo ""
   echo "Public domain (\"This file is in the Public Domain\" — see the"
@@ -499,8 +495,8 @@ OSSL_SHA=$(grep -m1 '^tarball-sha256' toolchain.lock | awk '{print $3}')
 # Toolchain record inputs, captured + validated BEFORE the group
 # write (see the review record above): the source revision is the
 # --source-rev stamp when given, else rev-parse -- either way it
-# must be a full 40-hex SHA, and the freeze/lock digests must be
-# real 64-hex values, before success is reported.
+# must be a full 40-hex SHA, and the freeze digest must be a real
+# 64-hex value, before success is reported.
 RECORD_SHA="${SOURCE_REV:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
 case "$RECORD_SHA" in
   *[!0-9a-f]*) fail "cannot stamp source revision (want 40 hex): $RECORD_SHA" ;;
@@ -512,11 +508,6 @@ case "$FREEZE_SHA" in
   *[!0-9a-f]*) fail "cannot hash cabal.project.freeze" ;;
 esac
 [ "${#FREEZE_SHA}" -eq 64 ] || fail "cannot hash cabal.project.freeze"
-LOCK_SHA=$(sha256sum toolchain.lock 2>/dev/null | awk '{print $1}')
-case "$LOCK_SHA" in
-  *[!0-9a-f]*) fail "cannot hash toolchain.lock" ;;
-esac
-[ "${#LOCK_SHA}" -eq 64 ] || fail "cannot hash toolchain.lock"
 ARTIFACT_SHA=$(cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs sha256sum) \
   || fail "cannot hash artifact files"
 [ -n "$ARTIFACT_SHA" ] || fail "empty artifact hash listing"
@@ -527,16 +518,15 @@ ARTIFACT_SHA=$(cd "$OUT" && find lib bin smoke licenses -type f | sort | xargs s
   echo "git SHA: $RECORD_SHA"
   echo "git branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
   echo "host ABI: $(uname -srm)"
-  echo "builder image: ${HASKOKI_IMAGE:-haskoki-dev:ghc-9.10.3}"
+  echo "builder system: $(. /etc/os-release && echo "$PRETTY_NAME")"
   echo "ghc: $(ghc --version 2>/dev/null)"
   echo "cabal: $(cabal --version 2>/dev/null | head -1)"
   echo "cc: $(cc --version 2>/dev/null | head -1)"
   echo "builder glibc: $(ldd --version 2>/dev/null | head -1)"
   echo "freeze: cabal.project.freeze sha256 $FREEZE_SHA"
-  echo "toolchain.lock sha256 $LOCK_SHA"
   echo "engine builds:"
-  echo "  openssl4 prefix: /opt/openssl-4.1.0"
-  /opt/openssl-4.1.0/bin/openssl version 2>/dev/null | sed 's/^/  pinned openssl: /' || echo "  pinned openssl: CLI unavailable"
+  echo "  openssl4 prefix: /opt/openssl"
+  /opt/openssl/bin/openssl version 2>/dev/null | sed 's/^/  pinned openssl: /' || echo "  pinned openssl: CLI unavailable"
   echo "  sqlite: $SQLITE_VER, static libsqlite3.a into libHSdirect-sqlite and haskoki-ctl"
   echo "  linkage: static libcrypto.a into libhaskoki.so (extra-libraries: :libcrypto.a, exact filename)"
   echo "artifact sha256:"
@@ -566,7 +556,7 @@ grep -qx "git SHA: $RECORD_SHA" "$OUT/toolchain-record.txt" \
   echo ""
   echo "- Linux $(uname -m), glibc >= ${FLOOR#GLIBC_}."
   echo "- No packages to install: everything but glibc is in lib/."
-  echo "- libcrypto is statically linked from the pinned OpenSSL 4.1.0"
+  echo "- libcrypto is statically linked from the pinned OpenSSL 4.1"
   echo "  build; NO system libcrypto is used or required. (The legacy"
   echo "  cipher provider ships under \`lib/\` as pinned bytes, resolved"
   echo "  inside lib/ — never the host libcrypto. \`$PROVIDER_FILES\`.)"

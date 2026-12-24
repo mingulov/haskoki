@@ -11,7 +11,7 @@
 #   scripts/test-c-output.sh
 # Run inside the Docker toolchain image via bind mount:
 #   docker run --rm -v "$PWD:/work" -w /work \
-#     haskoki-dev:ghc-9.10.3 scripts/test-c-output.sh
+#     haskoki-dev scripts/test-c-output.sh
 #
 # Exit status: 0 iff the contracts pass.
 set -u

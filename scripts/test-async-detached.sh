@@ -15,7 +15,7 @@
 #
 #   Run (from haskoki/):
 #     docker run --rm -v "$PWD:/work" -w /work \
-#       haskoki-dev:ghc-9.10.3 scripts/test-async-detached.sh
+#       haskoki-dev scripts/test-async-detached.sh
 #
 # Matrix legs (V4b; a no-op when unset, validated before the build):
 #   HASKOKI_SOCKET_CPU=<id>  pin every proof to one CPU with

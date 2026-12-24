@@ -304,7 +304,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only (reviewed 11s-1): ISO/IEC 9796-1 signatures with message recovery (SIG+SIGR, input <= floor(k/2)). ANSI X9.31 is a DISTINCT mechanism (CKM_RSA_X9_31, served via core/Haskoki/Recipe/RsaX931.hs over the provider RSA_X931_PADDING path, digest-first ordering) \u2014 not a 9796-1 substitute. No 9796-1 provider path exists in pinned OpenSSL 4.1.0 (provider signature list carries no 9796 entry; X9.31 sign/verify confirmed working 2026-11-24 for the X9.31 rows only), and DIY 9796-1 padding plus recovery framing outside the provider would not be provider-backed execution. Real unsupported-with-reason (provider-absent); behavior/synthetic stay planned.",
+      "notes": "Catalog-only (reviewed 11s-1): ISO/IEC 9796-1 signatures with message recovery (SIG+SIGR, input <= floor(k/2)). ANSI X9.31 is a DISTINCT mechanism (CKM_RSA_X9_31, served via core/Haskoki/Recipe/RsaX931.hs over the provider RSA_X931_PADDING path, digest-first ordering) \u2014 not a 9796-1 substitute. No 9796-1 provider path exists in pinned OpenSSL 4.1 (provider signature list carries no 9796 entry; X9.31 sign/verify confirmed working 2026-11-24 for the X9.31 rows only), and DIY 9796-1 padding plus recovery framing outside the provider would not be provider-backed execution. Real unsupported-with-reason (provider-absent); behavior/synthetic stay planned.",
       "numeric_id": "0x00000002",
       "routes": [],
       "source_refs": [
@@ -570,7 +570,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "MD2 with RSA PKCS#1: no MD2 in either pinned OpenSSL 4.1.0 provider (default or legacy), so no real route; behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no MD2 in either pinned OpenSSL 4.1.0 provider, same digest probe 2026-11-24).",
+      "notes": "MD2 with RSA PKCS#1: no MD2 in either pinned OpenSSL 4.1 provider (default or legacy), so no real route; behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no MD2 in either pinned OpenSSL 4.1 provider, same digest probe 2026-11-24).",
       "numeric_id": "0x00000004",
       "routes": [],
       "source_refs": [
@@ -824,7 +824,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "RIPEMD-128 with RSA PKCS#1: no RIPEMD-128 in either pinned OpenSSL 4.1.0 provider (default or legacy), so no real route; behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no RIPEMD128 in either pinned OpenSSL 4.1.0 provider, same digest probe 2026-11-24).",
+      "notes": "RIPEMD-128 with RSA PKCS#1: no RIPEMD-128 in either pinned OpenSSL 4.1 provider (default or legacy), so no real route; behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no RIPEMD128 in either pinned OpenSSL 4.1 provider, same digest probe 2026-11-24).",
       "numeric_id": "0x00000007",
       "routes": [],
       "source_refs": [
@@ -4904,7 +4904,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "X9.42 MQV derive: needs the MQV two-key agreement; neither pinned OpenSSL 4.1.0 provider offers MQV key exchange.\nReal unsupported-with-reason: neither pinned provider offers MQV key exchange (plain X9.42 DH derive is served). Real/behavior/synthetic unsupported-with-reason: the MQV derive needs the MQV two-key agreement (static + ephemeral halves under CK_X9_42_MQV_DERIVE_PARAMS); neither pinned provider offers MQV key-exchange (DH, X25519, X448, ECDH, TLS1-PRF, HKDF, SCRYPT only \u2014 `openssl list -key-exchange-algorithms` on the pinned libcrypto), so no route exists.",
+      "notes": "X9.42 MQV derive: needs the MQV two-key agreement; neither pinned OpenSSL 4.1 provider offers MQV key exchange.\nReal unsupported-with-reason: neither pinned provider offers MQV key exchange (plain X9.42 DH derive is served). Real/behavior/synthetic unsupported-with-reason: the MQV derive needs the MQV two-key agreement (static + ephemeral halves under CK_X9_42_MQV_DERIVE_PARAMS); neither pinned provider offers MQV key-exchange (DH, X25519, X448, ECDH, TLS1-PRF, HKDF, SCRYPT only \u2014 `openssl list -key-exchange-algorithms` on the pinned libcrypto), so no route exists.",
       "numeric_id": "0x00000033",
       "routes": [],
       "source_refs": [
@@ -7851,7 +7851,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over SHA-512/t: t arrives via CK_MAC_GENERAL_PARAMS (t in bits, v3.2 section 6.27.4) but neither pinned OpenSSL 4.1.0 provider has a general-t SHA-512 digest; see GAP-SPECIALS.\nThe t parameter is specified (CK_MAC_GENERAL_PARAMS, t in bits); the missing piece is the general-t backend, not the parameter shape; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own HMAC rows; neither pinned provider exposes general-t).",
+      "notes": "HMAC over SHA-512/t: t arrives via CK_MAC_GENERAL_PARAMS (t in bits, v3.2 section 6.27.4) but neither pinned OpenSSL 4.1 provider has a general-t SHA-512 digest; see GAP-SPECIALS.\nThe t parameter is specified (CK_MAC_GENERAL_PARAMS, t in bits); the missing piece is the general-t backend, not the parameter shape; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own HMAC rows; neither pinned provider exposes general-t).",
       "numeric_id": "0x00000051",
       "routes": [],
       "source_refs": [
@@ -7879,7 +7879,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over SHA-512/t (general length): neither pinned OpenSSL 4.1.0 provider has a general-t SHA-512 digest, so no backend exists; see GAP-SPECIALS.\nGeneral-length sibling of CKM_SHA512_T_HMAC (output length via CK_MAC_GENERAL_PARAMS, v3.2 section 6.27.3). General-t backend missing; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own HMAC rows; neither pinned provider exposes general-t).",
+      "notes": "HMAC over SHA-512/t (general length): neither pinned OpenSSL 4.1 provider has a general-t SHA-512 digest, so no backend exists; see GAP-SPECIALS.\nGeneral-length sibling of CKM_SHA512_T_HMAC (output length via CK_MAC_GENERAL_PARAMS, v3.2 section 6.27.3). General-t backend missing; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own HMAC rows; neither pinned provider exposes general-t).",
       "numeric_id": "0x00000052",
       "routes": [],
       "source_refs": [
@@ -7907,7 +7907,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SHA-512/t key derivation: neither pinned OpenSSL 4.1.0 provider has a general-t SHA-512 digest, so no backend exists for the width-parameterized derivation (v3.2 section 6.27.5 specifies a ceil(t/8) width without a t parameter); see GAP-SPECIALS.\nTruncation-width sibling of the SHA-KD rows. General-t backend missing; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own KD rows; neither pinned provider exposes general-t) (extends the CKM_SHA512_T_HMAC stance).",
+      "notes": "SHA-512/t key derivation: neither pinned OpenSSL 4.1 provider has a general-t SHA-512 digest, so no backend exists for the width-parameterized derivation (v3.2 section 6.27.5 specifies a ceil(t/8) width without a t parameter); see GAP-SPECIALS.\nTruncation-width sibling of the SHA-KD rows. General-t backend missing; see source-issues.json GAP-SPECIALS. Real/behavior/synthetic unsupported-with-reason: no backend digest for general-t SHA-512 (the default provider exposes full SHA-512 and SHA-384 plus the fixed 224/256 variants, which already have their own KD rows; neither pinned provider exposes general-t) (extends the CKM_SHA512_T_HMAC stance).",
       "numeric_id": "0x00000053",
       "routes": [],
       "source_refs": [
@@ -11254,7 +11254,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1.0 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00000141",
       "routes": [],
       "source_refs": [
@@ -11298,7 +11298,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1.0 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00000142",
       "routes": [],
       "source_refs": [
@@ -11398,7 +11398,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1.0 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no CDMF primitive in the pinned OpenSSL 4.1 build (CDMF-ECB/CDMF-CBC fetch-absent in the default+legacy providers); IBM proprietary cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00000145",
       "routes": [],
       "source_refs": [
@@ -11564,7 +11564,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no 8-bit DES OFB in the pinned OpenSSL 4.1.0 build (DES-OFB8 fetch-absent in the default+legacy providers; DES-OFB serves 64-bit feedback as CKM_DES_OFB64 and DES-CFB8 covers 8-bit CFB).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no 8-bit DES OFB in the pinned OpenSSL 4.1 build (DES-OFB8 fetch-absent in the default+legacy providers; DES-OFB serves 64-bit feedback as CKM_DES_OFB64 and DES-CFB8 covers 8-bit CFB).",
       "numeric_id": "0x00000151",
       "routes": [],
       "source_refs": [
@@ -11852,7 +11852,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "MD2 digest: absent from either pinned OpenSSL 4.1.0 provider digest list (default or legacy); no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no MD2 in either pinned OpenSSL 4.1.0 provider (probed 2026-11-24: absent from the digest list)).",
+      "notes": "MD2 digest: absent from either pinned OpenSSL 4.1 provider digest list (default or legacy); no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no MD2 in either pinned OpenSSL 4.1 provider (probed 2026-11-24: absent from the digest list)).",
       "numeric_id": "0x00000200",
       "routes": [],
       "source_refs": [
@@ -11880,7 +11880,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over MD2: the pinned OpenSSL 4.1.0 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported (no MD2 in either pinned OpenSSL 4.1.0 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no HMAC-MD2 route exists.",
+      "notes": "HMAC over MD2: the pinned OpenSSL 4.1 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported (no MD2 in either pinned OpenSSL 4.1 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no HMAC-MD2 route exists.",
       "numeric_id": "0x00000201",
       "routes": [],
       "source_refs": [
@@ -11908,7 +11908,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over MD2: the pinned OpenSSL 4.1.0 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported (no MD2 in either pinned OpenSSL 4.1.0 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no HMAC-MD2 route exists.",
+      "notes": "HMAC over MD2: the pinned OpenSSL 4.1 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported (no MD2 in either pinned OpenSSL 4.1 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no HMAC-MD2 route exists.",
       "numeric_id": "0x00000202",
       "routes": [],
       "source_refs": [
@@ -12514,7 +12514,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "RIPEMD-128 digest: the pinned OpenSSL 4.1.0 providers have only RIPEMD-160; no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no RIPEMD-128 in either pinned OpenSSL 4.1.0 provider (only RIPEMD-160; probed 2026-11-24)).",
+      "notes": "RIPEMD-128 digest: the pinned OpenSSL 4.1 providers have only RIPEMD-160; no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no RIPEMD-128 in either pinned OpenSSL 4.1 provider (only RIPEMD-160; probed 2026-11-24)).",
       "numeric_id": "0x00000230",
       "routes": [],
       "source_refs": [
@@ -12542,7 +12542,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over RIPEMD-128: neither pinned OpenSSL 4.1.0 provider (default or legacy) has a RIPEMD-128 digest (only RIPEMD-160), so no route exists.\nReal unsupported (no RIPEMD128 in either pinned OpenSSL 4.1.0 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a RIPEMD-128 digest (only RIPEMD-160), so no HMAC-RIPEMD128 route exists.",
+      "notes": "HMAC over RIPEMD-128: neither pinned OpenSSL 4.1 provider (default or legacy) has a RIPEMD-128 digest (only RIPEMD-160), so no route exists.\nReal unsupported (no RIPEMD128 in either pinned OpenSSL 4.1 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a RIPEMD-128 digest (only RIPEMD-160), so no HMAC-RIPEMD128 route exists.",
       "numeric_id": "0x00000231",
       "routes": [],
       "source_refs": [
@@ -12570,7 +12570,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over RIPEMD-128: neither pinned OpenSSL 4.1.0 provider (default or legacy) has a RIPEMD-128 digest (only RIPEMD-160), so no route exists.\nReal unsupported (no RIPEMD128 in either pinned OpenSSL 4.1.0 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a RIPEMD-128 digest (only RIPEMD-160), so no HMAC-RIPEMD128 route exists.",
+      "notes": "HMAC over RIPEMD-128: neither pinned OpenSSL 4.1 provider (default or legacy) has a RIPEMD-128 digest (only RIPEMD-160), so no route exists.\nReal unsupported (no RIPEMD128 in either pinned OpenSSL 4.1 provider (same digest probe, 2026-11-24: absent from the digest list)). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a RIPEMD-128 digest (only RIPEMD-160), so no HMAC-RIPEMD128 route exists.",
       "numeric_id": "0x00000232",
       "routes": [],
       "source_refs": [
@@ -14048,7 +14048,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: RSA SecurID key generation (pkcs11-curr 2.53.8.2) mints keys for the proprietary RSA SecurID time-based OTP algorithm (CKO_OTP_KEY/CKK_SECURID objects, CKA_OTP_* attributes) -- no public construction, no OpenSSL 4.1.0 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
+      "notes": "Catalog-only: RSA SecurID key generation (pkcs11-curr 2.53.8.2) mints keys for the proprietary RSA SecurID time-based OTP algorithm (CKO_OTP_KEY/CKK_SECURID objects, CKA_OTP_* attributes) -- no public construction, no OpenSSL 4.1 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
       "numeric_id": "0x00000280",
       "routes": [],
       "source_refs": [
@@ -14087,7 +14087,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: RSA SecurID OTP retrieval/verification (pkcs11-curr 2.53.8.3) runs the proprietary RSA SecurID algorithm over token clock state via C_Sign/C_Verify with CK_OTP_PARAMS (pData NULL) -- no public construction, no OpenSSL 4.1.0 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: RSA SecurID OTP retrieval/verification (pkcs11-curr 2.53.8.3) runs the proprietary RSA SecurID algorithm over token clock state via C_Sign/C_Verify with CK_OTP_PARAMS (pData NULL) -- no public construction, no OpenSSL 4.1 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
       "numeric_id": "0x00000282",
       "routes": [],
       "source_refs": [
@@ -14286,7 +14286,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: ActivIdentity ACTI OTP retrieval/verification (pkcs11-curr 2.53.10.3) runs the proprietary ACTI algorithm via C_Sign/C_Verify with CK_OTP_PARAMS -- same position as SecurID: no public construction, no OpenSSL 4.1.0 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit and VerifyInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: ActivIdentity ACTI OTP retrieval/verification (pkcs11-curr 2.53.10.3) runs the proprietary ACTI algorithm via C_Sign/C_Verify with CK_OTP_PARAMS -- same position as SecurID: no public construction, no OpenSSL 4.1 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit and VerifyInit probed 0x70 in 11n).",
       "numeric_id": "0x000002a0",
       "routes": [],
       "source_refs": [
@@ -14325,7 +14325,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: ActivIdentity ACTI key generation (pkcs11-curr 2.53.10.2) mints keys for the proprietary ACTI OTP algorithm (CKO_OTP_KEY/CKK_ACTI objects) -- no public construction, no OpenSSL 4.1.0 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
+      "notes": "Catalog-only: ActivIdentity ACTI key generation (pkcs11-curr 2.53.10.2) mints keys for the proprietary ACTI OTP algorithm (CKO_OTP_KEY/CKK_ACTI objects) -- no public construction, no OpenSSL 4.1 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
       "numeric_id": "0x000002a1",
       "routes": [],
       "source_refs": [
@@ -17382,7 +17382,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1.0 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
       "numeric_id": "0x00000331",
       "routes": [],
       "source_refs": [
@@ -17426,7 +17426,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1.0 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
       "numeric_id": "0x00000332",
       "routes": [],
       "source_refs": [
@@ -17526,7 +17526,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1.0 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no RC5 primitive in the pinned OpenSSL 4.1 build (RC5-ECB/RC5-CBC fetch-absent in the default+legacy providers); the parameterized (rounds/word-size/effective-bits) rows would need a struct codec on top of a primitive that does not exist.",
       "numeric_id": "0x00000335",
       "routes": [],
       "source_refs": [
@@ -19483,7 +19483,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "MD2 key derivation: the pinned OpenSSL 4.1.0 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported-with-reason: MD2 absent from both providers (extends the CKM_MD2 precedent). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no MD2-KD route exists (extends the CKM_MD2_HMAC stance).",
+      "notes": "MD2 key derivation: the pinned OpenSSL 4.1 default provider has no MD2 digest (absent from the legacy set too), so no route exists.\nReal unsupported-with-reason: MD2 absent from both providers (extends the CKM_MD2 precedent). Real/behavior/synthetic unsupported-with-reason: provider 4.1.0 default set has no MD2 digest (absent from the legacy set too; the module loads both providers), so no MD2-KD route exists (extends the CKM_MD2_HMAC stance).",
       "numeric_id": "0x00000391",
       "routes": [],
       "source_refs": [
@@ -20348,7 +20348,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "PBE with MD2 and DES-CBC: no MD2 digest in the pinned OpenSSL 4.1.0 default+legacy providers, so the KDF root cannot run provider-backed; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: no MD2 digest primitive in the pinned OpenSSL 4.1.0 default+legacy providers (digest-list probe), so the KDF root cannot run provider-backed (the DES cipher itself is served via legacy since slice 11p); behavior/synthetic stay planned, mirroring CKM_MD2.",
+      "notes": "PBE with MD2 and DES-CBC: no MD2 digest in the pinned OpenSSL 4.1 default+legacy providers, so the KDF root cannot run provider-backed; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: no MD2 digest primitive in the pinned OpenSSL 4.1 default+legacy providers (digest-list probe), so the KDF root cannot run provider-backed (the DES cipher itself is served via legacy since slice 11p); behavior/synthetic stay planned, mirroring CKM_MD2.",
       "numeric_id": "0x000003a0",
       "routes": [],
       "source_refs": [
@@ -25164,7 +25164,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001001",
       "routes": [],
       "source_refs": [
@@ -25208,7 +25208,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001002",
       "routes": [],
       "source_refs": [
@@ -25252,7 +25252,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001003",
       "routes": [],
       "source_refs": [
@@ -25296,7 +25296,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001004",
       "routes": [],
       "source_refs": [
@@ -25340,7 +25340,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001005",
       "routes": [],
       "source_refs": [
@@ -25384,7 +25384,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001006",
       "routes": [],
       "source_refs": [
@@ -25428,7 +25428,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1.0 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no SKIPJACK primitive in the pinned OpenSSL 4.1 build (all mode fetches absent in the default+legacy providers); engine-backed rule forbids in-house implementation (11o SHA512_T precedent).",
       "numeric_id": "0x00001007",
       "routes": [],
       "source_refs": [
@@ -25472,7 +25472,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001008",
       "routes": [],
       "source_refs": [
@@ -25500,7 +25500,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001009",
       "routes": [],
       "source_refs": [
@@ -25528,7 +25528,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "SKIPJACK: absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: SKIPJACK absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x0000100a",
       "routes": [],
       "source_refs": [
@@ -25556,7 +25556,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.0.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
+      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
       "numeric_id": "0x00001010",
       "routes": [],
       "source_refs": [
@@ -25584,7 +25584,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.0.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
+      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
       "numeric_id": "0x00001011",
       "routes": [],
       "source_refs": [
@@ -25612,7 +25612,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.0.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
+      "notes": "KEA (FORTEZZA-era) mechanism: obsolete, with no provider surface in the pinned OpenSSL 4.1.\nUnsupported-with-reason (behavior, synthetic, real): obsolete FORTEZZA-era KEA; no provider surface.",
       "numeric_id": "0x00001012",
       "routes": [],
       "source_refs": [
@@ -25640,7 +25640,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: FORTEZZA timestamp (pkcs11-hist 2.2) produces single-part DSA signatures over (hash, current time) for FORTEZZA card tokens -- hardware-bound (FORTEZZA CIPG), needs DSA keys and trusted wall-clock semantics no software backend reproduces honestly, and OpenSSL 4.1.0 offers no such primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: FORTEZZA timestamp (pkcs11-hist 2.2) produces single-part DSA signatures over (hash, current time) for FORTEZZA card tokens -- hardware-bound (FORTEZZA CIPG), needs DSA keys and trusted wall-clock semantics no software backend reproduces honestly, and OpenSSL 4.1 offers no such primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
       "numeric_id": "0x00001020",
       "routes": [],
       "source_refs": [
@@ -25752,7 +25752,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1.0 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00001031",
       "routes": [],
       "source_refs": [
@@ -25796,7 +25796,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1.0 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00001032",
       "routes": [],
       "source_refs": [
@@ -25840,7 +25840,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1.0 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no BATON primitive in the pinned OpenSSL 4.1 build (BATON-ECB/BATON-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00001033",
       "routes": [],
       "source_refs": [
@@ -25884,7 +25884,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001034",
       "routes": [],
       "source_refs": [
@@ -25912,7 +25912,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001035",
       "routes": [],
       "source_refs": [
@@ -25940,7 +25940,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001036",
       "routes": [],
       "source_refs": [
@@ -27383,7 +27383,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "EC MQV derive: needs the MQV two-key agreement on EC keys; neither pinned OpenSSL 4.1.0 provider offers MQV key exchange.\nReal unsupported (no MQV key agreement in either pinned OpenSSL 4.1.0 provider). Real/behavior/synthetic unsupported-with-reason: the EC MQV derive needs the MQV two-key agreement on EC keys; neither pinned provider offers MQV key-exchange (DH, X25519, X448, ECDH, TLS1-PRF, HKDF, SCRYPT only \u2014 `openssl list -key-exchange-algorithms` on the pinned libcrypto), so no route exists.",
+      "notes": "EC MQV derive: needs the MQV two-key agreement on EC keys; neither pinned OpenSSL 4.1 provider offers MQV key exchange.\nReal unsupported (no MQV key agreement in either pinned OpenSSL 4.1 provider). Real/behavior/synthetic unsupported-with-reason: the EC MQV derive needs the MQV two-key agreement on EC keys; neither pinned provider offers MQV key-exchange (DH, X25519, X448, ECDH, TLS1-PRF, HKDF, SCRYPT only \u2014 `openssl list -key-exchange-algorithms` on the pinned libcrypto), so no route exists.",
       "numeric_id": "0x00001052",
       "routes": [],
       "source_refs": [
@@ -27936,7 +27936,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no JUNIPER primitive in the pinned OpenSSL 4.1.0 build (JUNIPER-ECB/JUNIPER-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no JUNIPER primitive in the pinned OpenSSL 4.1 build (JUNIPER-ECB/JUNIPER-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00001061",
       "routes": [],
       "source_refs": [
@@ -27980,7 +27980,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no JUNIPER primitive in the pinned OpenSSL 4.1.0 build (JUNIPER-ECB/JUNIPER-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no JUNIPER primitive in the pinned OpenSSL 4.1 build (JUNIPER-ECB/JUNIPER-CBC fetch-absent in the default+legacy providers); classified cipher, engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00001062",
       "routes": [],
       "source_refs": [
@@ -28024,7 +28024,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001063",
       "routes": [],
       "source_refs": [
@@ -28052,7 +28052,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001064",
       "routes": [],
       "source_refs": [
@@ -28080,7 +28080,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "BATON/JUNIPER (historical classified cipher): absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: BATON/JUNIPER (historical classified) absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001065",
       "routes": [],
       "source_refs": [
@@ -28108,7 +28108,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: FASTHASH digest (pkcs11-hist 2.13) follows MISSI's unpublished U.S. government message-digest algorithm (40-byte output, no parameter) -- no public construction, no OpenSSL 4.1.0 primitive, no test vectors, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native DigestInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: FASTHASH digest (pkcs11-hist 2.13) follows MISSI's unpublished U.S. government message-digest algorithm (40-byte output, no parameter) -- no public construction, no OpenSSL 4.1 primitive, no test vectors, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native DigestInit probed 0x70 in 11n).",
       "numeric_id": "0x00001070",
       "routes": [],
       "source_refs": [
@@ -31122,7 +31122,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST R 34.10 signature: no GOST signatures in either pinned OpenSSL 4.1.0 provider (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST signatures in either pinned OpenSSL 4.1.0 provider).",
+      "notes": "GOST R 34.10 signature: no GOST signatures in either pinned OpenSSL 4.1 provider (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST signatures in either pinned OpenSSL 4.1 provider).",
       "numeric_id": "0x00001201",
       "routes": [],
       "source_refs": [
@@ -31150,7 +31150,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST R 34.10 with GOST R 34.11: no GOST signatures in either pinned OpenSSL 4.1.0 provider (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST signatures in either pinned OpenSSL 4.1.0 provider).",
+      "notes": "GOST R 34.10 with GOST R 34.11: no GOST signatures in either pinned OpenSSL 4.1 provider (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST signatures in either pinned OpenSSL 4.1 provider).",
       "numeric_id": "0x00001202",
       "routes": [],
       "source_refs": [
@@ -31178,7 +31178,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST key wrap: GOST is absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "GOST key wrap: GOST is absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001203",
       "routes": [],
       "source_refs": [
@@ -31206,7 +31206,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST R 34.10 derive: no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets), so no route exists.\nReal unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded). Real/behavior/synthetic unsupported-with-reason: no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets), so no GOSTR3410-DERIVE route exists (extends the GOST family stance).",
+      "notes": "GOST R 34.10 derive: no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets), so no route exists.\nReal unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded). Real/behavior/synthetic unsupported-with-reason: no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets), so no GOSTR3410-DERIVE route exists (extends the GOST family stance).",
       "numeric_id": "0x00001204",
       "routes": [],
       "source_refs": [
@@ -31234,7 +31234,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST R 34.11 digest: no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets); no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets); probed 2026-11-24).",
+      "notes": "GOST R 34.11 digest: no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets); no synthetic route (historical, no demand); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets); probed 2026-11-24).",
       "numeric_id": "0x00001210",
       "routes": [],
       "source_refs": [
@@ -31262,7 +31262,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "HMAC over GOST R 34.11-94: neither pinned OpenSSL 4.1.0 provider (default or legacy) has a GOST digest, so no route exists.\nReal unsupported (no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets); same probe, 2026-11-24). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a GOST R 34.11-94 digest, so no HMAC-GOST route exists.",
+      "notes": "HMAC over GOST R 34.11-94: neither pinned OpenSSL 4.1 provider (default or legacy) has a GOST digest, so no route exists.\nReal unsupported (no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets); same probe, 2026-11-24). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a GOST R 34.11-94 digest, so no HMAC-GOST route exists.",
       "numeric_id": "0x00001211",
       "routes": [],
       "source_refs": [
@@ -31363,7 +31363,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no GOST 28147-89 primitive in the pinned OpenSSL 4.1.0 build (GOST28147/GOST28147-ECB/GOST28147-CBC fetch-absent in the default+legacy providers).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no GOST 28147-89 primitive in the pinned OpenSSL 4.1 build (GOST28147/GOST28147-ECB/GOST28147-CBC fetch-absent in the default+legacy providers).",
       "numeric_id": "0x00001221",
       "routes": [],
       "source_refs": [
@@ -31407,7 +31407,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no GOST 28147-89 primitive in the pinned OpenSSL 4.1.0 build (GOST28147/GOST28147-ECB/GOST28147-CBC fetch-absent in the default+legacy providers).",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no GOST 28147-89 primitive in the pinned OpenSSL 4.1 build (GOST28147/GOST28147-ECB/GOST28147-CBC fetch-absent in the default+legacy providers).",
       "numeric_id": "0x00001222",
       "routes": [],
       "source_refs": [
@@ -31451,7 +31451,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST 28147-89 MAC: no GOST provider in the pinned OpenSSL 4.1.0 build (absent from both provider sets), so no route exists.\nReal unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a GOST 28147 cipher, so no GOST-MAC route exists (extends the GOST family stance).",
+      "notes": "GOST 28147-89 MAC: no GOST provider in the pinned OpenSSL 4.1 build (absent from both provider sets), so no route exists.\nReal unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded). Real/behavior/synthetic unsupported-with-reason: neither pinned 4.1.0 provider has a GOST 28147 cipher, so no GOST-MAC route exists (extends the GOST family stance).",
       "numeric_id": "0x00001223",
       "routes": [],
       "source_refs": [
@@ -31479,7 +31479,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "GOST key wrap: GOST is absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "GOST key wrap: GOST is absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: GOST absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00001224",
       "routes": [],
       "source_refs": [
@@ -32343,7 +32343,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "AES-CFB64: neither pinned OpenSSL 4.1.0 provider has an AES CFB64 mode (only CFB/CFB8/CFB1/OFB), and CFB128 output cannot be sliced into CFB64 feedback.\nReal unsupported-with-reason: neither pinned 4.1.0 provider has an AES CFB64 mode (fetch probe: only CFB/CFB8/CFB1/OFB). Behavior/synthetic unsupported-with-reason (named gap): no fallback construction (slicing CFB128 output is not CFB64 feedback); the Cipher recipe docstring declares the gap.",
+      "notes": "AES-CFB64: neither pinned OpenSSL 4.1 provider has an AES CFB64 mode (only CFB/CFB8/CFB1/OFB), and CFB128 output cannot be sliced into CFB64 feedback.\nReal unsupported-with-reason: neither pinned 4.1.0 provider has an AES CFB64 mode (fetch probe: only CFB/CFB8/CFB1/OFB). Behavior/synthetic unsupported-with-reason (named gap): no fallback construction (slicing CFB128 output is not CFB64 feedback); the Cipher recipe docstring declares the gap.",
       "numeric_id": "0x00002105",
       "routes": [],
       "source_refs": [
@@ -35768,7 +35768,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Stance (slice 11p): unsupported-with-reason. no Salsa20 primitive in the pinned OpenSSL 4.1.0 build (SALSA20 fetch-absent in the default+legacy providers, which ship only ChaCha20); engine-backed rule forbids in-house implementation.",
+      "notes": "Stance (slice 11p): unsupported-with-reason. no Salsa20 primitive in the pinned OpenSSL 4.1 build (SALSA20 fetch-absent in the default+legacy providers, which ship only ChaCha20); engine-backed rule forbids in-house implementation.",
       "numeric_id": "0x00004020",
       "routes": [],
       "source_refs": [
@@ -35929,7 +35929,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Salsa20-Poly1305: Salsa20 is absent from both providers in pinned OpenSSL 4.1.0; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: Salsa20 absent from both providers in pinned OpenSSL 4.1.0 (fetch probe 2026-11-24: absent with both providers loaded).",
+      "notes": "Salsa20-Poly1305: Salsa20 is absent from both providers in pinned OpenSSL 4.1; behavior/synthetic stay planned.\nSee spec/source-issues.json. Real unsupported-with-reason: Salsa20 absent from both providers in pinned OpenSSL 4.1 (fetch probe 2026-11-24: absent with both providers loaded).",
       "numeric_id": "0x00004022",
       "routes": [],
       "source_refs": [
@@ -36125,7 +36125,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "XEdDSA: not in either pinned OpenSSL 4.1.0 provider signature list (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no XEdDSA in either pinned OpenSSL 4.1.0 provider signature list).",
+      "notes": "XEdDSA: not in either pinned OpenSSL 4.1 provider signature list (default or legacy); behavior stays planned.\nSee spec/source-issues.json. Real unsupported (no XEdDSA in either pinned OpenSSL 4.1 provider signature list).",
       "numeric_id": "0x00004029",
       "routes": [],
       "source_refs": [

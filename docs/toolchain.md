@@ -11,16 +11,18 @@ image and the larger developer image below have different purposes.
 
 ## Pinned environment
 
-[toolchain.lock](../toolchain.lock) and
-[cabal.project.freeze](../cabal.project.freeze) record GHC 9.10.3, OpenSSL
-4.1.0, package versions, and the Hackage index state. The Cabal file uses
-GHC 9.10 warning classes; older compilers are not supported.
+The [Dockerfile](../Dockerfile) names GHC, cabal, OpenSSL and SQLite with
+their checksums, and
+[cabal.project.freeze](../cabal.project.freeze) the Hackage packages and the
+index date. The Cabal file uses GHC 9.10 warning classes; older compilers are
+not supported.
 
-The OpenSSL prefix must be `/opt/openssl-4.1.0`, with headers under `include`
-and the static archive under `lib/libcrypto.a`, selected by exact filename
-(`extra-libraries: :libcrypto.a`), so a neighboring shared library cannot
-change the link result; the release builder checks the module closure.
-Bundled provider modules must resolve inside the artifact.
+The image has OpenSSL in `/opt/openssl`, GHC in `/opt/ghc` and SQLite in
+`/opt/sqlite`. The paths carry no version, so an update does not change them.
+OpenSSL is selected by exact filename (`extra-libraries: :libcrypto.a`), so a
+neighboring shared library cannot change the link result; the release builder
+checks the module closure. Bundled provider modules must resolve inside the
+artifact.
 
 The image is AlmaLinux 9 with the official GHC and cabal binaries. The old
 base is deliberate: a program needs at least the glibc it was linked with, so
@@ -37,14 +39,14 @@ only: rebuild it when those change, not when the source does.
 
 ```sh
 docker build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" \
-  -t haskoki-dev:ghc-9.10.3 .
+  -t haskoki-dev .
 docker run --rm -v "$PWD:/work" -w /work \
-  haskoki-dev:ghc-9.10.3 \
+  haskoki-dev \
   sh -c 'cabal build all --enable-tests && cabal test all'
 ```
 
 Scripts that launch the builder honor `HASKOKI_IMAGE`, defaulting to
-`haskoki-dev:ghc-9.10.3`. After a change of the image start
+`haskoki-dev`. After a change of the image start
 with empty build directories (`dist-newstyle`, `dist-bundle`).
 The release nm gate compiles its header-dependent fixtures inside that
 image when the host lacks the pinned headers, so no host OpenSSL
@@ -54,31 +56,44 @@ separate core test package.
 
 ## Optional native build
 
-Install GHC 9.10.3 and Cabal (with [ghcup](https://www.haskell.org/ghcup/), or
-from the distribution where it has this version), a C compiler and the libgmp
-headers, then prepare OpenSSL. On Ubuntu 26.04:
+You need GHC and Cabal of the versions in the Dockerfile (with
+[ghcup](https://www.haskell.org/ghcup/), or from the distribution where it has
+them), a C compiler and the libgmp headers, and OpenSSL and SQLite built the
+way the Dockerfile builds them. On Ubuntu 26.04, from the repository root:
 
 ```sh
-sudo apt-get install ghc cabal-install build-essential libgmp-dev
-curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-4.1.0/openssl-4.1.0.tar.gz
-echo '50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd  openssl-4.1.0.tar.gz' | sha256sum -c -
-tar -xzf openssl-4.1.0.tar.gz
+sudo apt-get install build-essential libgmp-dev unzip
+v() { sed -n "s/^ARG $1=//p" Dockerfile; }
+src=$PWD; tmp=$(mktemp -d); cd "$tmp"
+
+curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-$(v OPENSSL_VERSION)/openssl-$(v OPENSSL_VERSION).tar.gz"
+echo "$(v OPENSSL_SHA256)  openssl-$(v OPENSSL_VERSION).tar.gz" | sha256sum -c -
+tar -xzf openssl-*.tar.gz
 (
-  cd openssl-4.1.0
-  perl ./Configure --prefix=/opt/openssl-4.1.0 \
-    --openssldir=/opt/openssl-4.1.0/ssl --libdir=lib \
-    no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)"
+  cd openssl-*/
+  perl ./Configure --prefix=/opt/openssl --openssldir=/opt/openssl/ssl \
+    --libdir=lib no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)"
   make -j"$(nproc)"
   sudo make install_sw
-  /opt/openssl-4.1.0/bin/openssl version
 )
+
+n=$(v SQLITE_VERSION | awk -F. '{printf "%d%02d%02d00", $1, $2, $3}')
+curl -fsSLO "https://sqlite.org/$(v SQLITE_YEAR)/sqlite-amalgamation-$n.zip"
+openssl dgst -sha3-256 "sqlite-amalgamation-$n.zip"   # compare with SQLITE_SHA3_256
+unzip -q "sqlite-amalgamation-$n.zip"
+(
+  cd "sqlite-amalgamation-$n"
+  cc -O2 -fPIC -pthread -fvisibility=hidden -DSQLITE_USE_URI=1 -DHAVE_USLEEP=1 -c sqlite3.c
+  ar rcs libsqlite3.a sqlite3.o
+  sudo install -D -m 644 libsqlite3.a /opt/sqlite/lib/libsqlite3.a
+  sudo install -D -m 644 sqlite3.h /opt/sqlite/include/sqlite3.h
+  sudo install -m 644 sqlite3ext.h /opt/sqlite/include/
+)
+cd "$src"
 ```
 
-The version must be `OpenSSL 4.1.0 23 Oct 2026`. The upstream OpenSSL test
-suite is not run by this recipe (`no-tests`); Haskoki's engine and native
-smoke checks exercise the resulting crypto build.
-
-From the repository root:
+The upstream test suites of OpenSSL and SQLite are not run; Haskoki's engine,
+storage and native checks exercise the result. Then:
 
 ```sh
 cabal update
@@ -86,9 +101,8 @@ cabal build all --enable-tests
 cabal test all
 ```
 
-Use a clean prefix with the layout above. If an existing installation has
-`lib64` or shared libraries, rebuild it with the pinned layout or supply an
-isolated static prefix through a git-ignored `cabal.project.local`.
+This recipe is for development. The release bundle and its records need the
+toolchain image.
 
 ## Building a released source archive
 
@@ -102,7 +116,7 @@ With the native prerequisites above, or a prepared developer image:
 HASKOKI_VERSION=0.5.0.0  # example; substitute any published release
 tar -xzf "haskoki-$HASKOKI_VERSION.tar.gz"
 cd "haskoki-$HASKOKI_VERSION"
-printf 'packages: .\nallow-newer: all\n' > cabal.project
+printf 'packages: .\n' > cabal.project
 cabal update
 cabal build all --enable-tests
 cabal test all
@@ -111,12 +125,14 @@ cabal test all
 For the Docker route, replace the last three commands with:
 
 ```sh
-docker run --rm -v "$PWD:/src" -w /src haskoki-dev:ghc-9.10.3 \
+docker run --rm -v "$PWD:/src" -w /src haskoki-dev \
   sh -c 'cabal update && cabal build all --enable-tests && cabal test all'
 ```
 
-The archive's freeze pins dependency resolution. GitHub's bundle job checks
-source archives outside the checkout before release.
+The archive's freeze pins dependency resolution. A build made this way uses the
+SQLite that comes with the `direct-sqlite` package; the `package direct-sqlite`
+lines of the repository's `cabal.project` select the one in `/opt/sqlite`.
+GitHub's sdist job checks the source archive outside the checkout before release.
 
 ## Building the client source archive
 
@@ -136,7 +152,7 @@ HASKOKI_CLIENT_VERSION=$(grep -m1 '^version:' client/haskoki-client.cabal | awk 
 mkdir -p /tmp/sdist-client
 tar -xzf "dist-newstyle/sdist/haskoki-client-$HASKOKI_CLIENT_VERSION.tar.gz" -C /tmp/sdist-client
 cd "/tmp/sdist-client/haskoki-client-$HASKOKI_CLIENT_VERSION"
-printf 'packages: .\nallow-newer: all\n' > cabal.project
+printf 'packages: .\n' > cabal.project
 cabal update
 cabal build all --enable-tests
 cabal test all
@@ -145,7 +161,7 @@ cabal test all
 For the Docker route, replace the last three commands with:
 
 ```sh
-docker run --rm -v "$PWD:/src" -w /src haskoki-dev:ghc-9.10.3 \
+docker run --rm -v "$PWD:/src" -w /src haskoki-dev \
   sh -c 'cabal update && cabal build all --enable-tests && cabal test all'
 ```
 

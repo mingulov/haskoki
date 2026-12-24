@@ -182,7 +182,7 @@ itself (`pcPersist` performed by storage) is a runtime step the
 program names but does not perform. Build and run with
 `cabal build exe:logout-journey` and `cabal run exe:logout-journey`;
 any violated expectation exits nonzero, so the run is the check.
-(Wired as an `executable` stanza: the pinned cabal-install 3.12.1.0
+(Wired as an `executable` stanza: the pinned cabal-install
 plans no `example` component.)
 
 ### Independent policy oracle

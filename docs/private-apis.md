@@ -34,7 +34,7 @@ downstream API); re-adding a public library must re-audit them.
 ## Why it holds (solver semantics, probed)
 
 Three independent mechanisms, each verified by mutation
-against the pinned toolchain (cabal-install 3.12.1.0):
+against the pinned toolchain (cabal-install):
 
 - **No main library.** A package without a main `library`
   stanza fails every bare out-of-tree package goal with

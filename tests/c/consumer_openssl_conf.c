@@ -53,8 +53,8 @@ static int mapped(const char *name) {
 
 int main(int argc, char **argv) {
   static const char *const legacy[] = {
-      "/opt/openssl-4.1.0/lib64/ossl-modules/legacy.so",
-      "/opt/openssl-4.1.0/lib/ossl-modules/legacy.so"};
+      "/opt/openssl/lib64/ossl-modules/legacy.so",
+      "/opt/openssl/lib/ossl-modules/legacy.so"};
   char dir[] = "/tmp/haskoki-conf-XXXXXX";
   char marker[256], conf[256];
   void *handle;

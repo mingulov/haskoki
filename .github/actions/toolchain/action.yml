@@ -1,5 +1,5 @@
 name: Toolchain image
-description: Load haskoki-dev:ghc-9.10.3 (Dockerfile) from the build cache and let its user write the checkout
+description: Load haskoki-dev (Dockerfile) from the build cache and let its user write the checkout
 runs:
   using: composite
   steps:
@@ -10,7 +10,7 @@ runs:
         DOCKER_BUILD_SUMMARY: "false"
       with:
         context: .
-        tags: haskoki-dev:ghc-9.10.3
+        tags: haskoki-dev
         load: true
         cache-from: type=gha,scope=toolchain-${{ runner.arch }}
         cache-to: type=gha,scope=toolchain-${{ runner.arch }},mode=max,ignore-error=true
@@ -19,4 +19,4 @@ runs:
         # The image runs as uid 1000, the runner as another user.
         sudo chown -R 1000:1000 .
         sudo chmod -R a+rwX .
-        echo 'IN_IMAGE=docker run --rm --network host -v ${{ github.workspace }}:/work -w /work haskoki-dev:ghc-9.10.3' >> "$GITHUB_ENV"
+        echo 'IN_IMAGE=docker run --rm --network host -v ${{ github.workspace }}:/work -w /work haskoki-dev' >> "$GITHUB_ENV"

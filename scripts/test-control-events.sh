@@ -15,7 +15,7 @@
 #
 #   Run (from haskoki/):
 #     docker run --rm -v "$PWD:/work" -w /work \
-#       haskoki-dev:ghc-9.10.3 scripts/test-control-events.sh
+#       haskoki-dev scripts/test-control-events.sh
 #
 # Exit status: 0 iff the C proof passes.
 set -u

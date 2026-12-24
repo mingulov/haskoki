@@ -9,7 +9,7 @@
 #
 #   Run (from haskoki/):
 #     docker run --rm -v "$PWD:/work" -w /work \
-#       haskoki-dev:ghc-9.10.3 scripts/test-crypto-routed.sh
+#       haskoki-dev scripts/test-crypto-routed.sh
 #
 # Exit status: 0 iff the C proof passes.
 set -u
