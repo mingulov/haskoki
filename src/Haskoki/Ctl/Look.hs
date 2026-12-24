@@ -36,7 +36,7 @@ import Haskoki.Der (curveNameOf)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Session (TokenAuth (..))
-import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..))
+import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..), tokenBlank)
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadCredentials, loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
@@ -164,7 +164,9 @@ userPin tries t
   | tkUserPinSet t = pin tries (taUserLocked auth) (taUserAttempts auth)
   | otherwise = NoPin
   where auth = trAuth (tkRecord t)
-soPin tries t = pin tries (taSoLocked auth) (taSoAttempts auth)
+soPin tries t
+  | tokenBlank (tkRecord t) = NoPin
+  | otherwise = pin tries (taSoLocked auth) (taSoAttempts auth)
   where auth = trAuth (tkRecord t)
 
 pin :: Int -> Bool -> Int -> Pin
@@ -263,6 +265,7 @@ tokenLabel = T.unpack . TE.decodeUtf8With lenientDecode . BC8.pack . trLabel
 
 tokenLines :: Int -> Token -> [String]
 tokenLines tries token =
+  if tokenBlank t then ["slot " ++ show (unSlotId (trSlot t)) ++ ": blank token, C_InitToken makes it ready"] else
   ("slot " ++ show (unSlotId (trSlot t)) ++ ": token " ++ quoted (tokenLabel t)
     ++ (if null objects then ", no objects" else ""))
   : ("  user PIN " ++ state (userPin tries token) ++ "; SO PIN " ++ state (soPin tries token)
@@ -298,6 +301,7 @@ storeJson tries store tokens = JObj
       [ JObj
           [ ("slot", JNum (fromIntegral (unSlotId (trSlot t))))
           , ("label", JStr (tokenLabel t))
+          , ("initialized", JBool (not (tokenBlank t)))
           , ("user_pin", pinJson (userPin tries token))
           , ("so_pin", pinJson (soPin tries token))
           , ("objects", JArr (map (object . seen) (tkObjects token)))

@@ -36,6 +36,7 @@ module Haskoki.Runtime.Storage
   , defaultLimits
     -- * Records
   , TokenRecord (..)
+  , tokenBlank
   , CredentialRecord (..)
   , ObjectRecord (..)
   , ObjectPut (..)

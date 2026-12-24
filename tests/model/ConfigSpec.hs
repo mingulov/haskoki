@@ -618,6 +618,8 @@ caseWords = mapM_ check
   , (["[tokens]", "user_pins = 58213946"], "tokens.user_pins must be a list of texts in quotes")
   , (["[tokens]", "user_pins = ['123']"], "tokens.user_pins: the PIN of \"haskoki-demo\" has 3 characters, it must have 4 to 32")
   , (["[tokens]", "labels = ['a', 'a']"], "tokens.labels has \"a\" twice")
+  , (["[tokens]", "labels = ['a', '']", "so_pins = ['5678', '5678']"], "a token with the label \"\" is blank: C_InitToken gives it its PINs, so write \"\" for it in tokens.so_pins and tokens.user_pins")
+  , (["[tokens]", "labels = ['a', '']", "so_pins = ['', '']"], "tokens.so_pins: the PIN of \"a\" has 0 characters, it must have 4 to 32")
   ]
   where check (doc, why) = assertEqual why (Left ("FILE: " ++ why))
           (either (Left . renderConfigError "FILE") Right (parseConfig (unlines doc)))
@@ -677,6 +679,10 @@ casePinsLeftOut = do
   assertEqual "labels only" (Right [("a", "5678", "1234"), ("b", "5678", "1234")])
     (entries ["labels = ['a', 'b']"])
   assertEqual "a user PIN only" (Right [("haskoki-demo", "5678", "9999")]) (entries ["user_pins = ['9999']"])
+  assertEqual "blank tokens have none" (Right [("a", "5678", "1234"), ("", "", ""), ("", "", "")])
+    (entries ["labels = ['a', '', '']"])
+  assertEqual "blank tokens in full" (Right [("", "", ""), ("a", "8765", "4321")])
+    (entries ["labels = ['', 'a']", "so_pins = ['', '8765']", "user_pins = ['', '4321']"])
 
 -- | An NBSP-indented section header still switches sections, so a
 -- @path@ under a later section never selects the store.

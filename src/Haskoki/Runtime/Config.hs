@@ -487,8 +487,8 @@ build kvs = do
   limSessions' <- getInt kvs ("limits", "sessions") (1, anyInt) (limSessions dl)
   limObjects' <- getInt kvs ("limits", "objects") (1, anyInt) (limObjects dl)
   tokLabels <- getStrArr kvs ("tokens", "labels") ["haskoki-demo"]
-  tokSo <- getStrArr kvs ("tokens", "so_pins") ("5678" <$ tokLabels)
-  tokUser <- getStrArr kvs ("tokens", "user_pins") ("1234" <$ tokLabels)
+  tokSo <- getStrArr kvs ("tokens", "so_pins") (map (unlessBlank "5678") tokLabels)
+  tokUser <- getStrArr kvs ("tokens", "user_pins") (map (unlessBlank "1234") tokLabels)
   tokIdsRaw <- getStrArr kvs ("tokens", "token_ids") []
   tokEntries <- parseTokenCatalog kvs tokLabels tokSo tokUser
   tokIds <- parseTokenIds kvs tokLabels tokIdsRaw
@@ -508,11 +508,15 @@ build kvs = do
         refuseExample || Map.lookup ("", "profile") kvs == Just (TStr "restricted")
     }
 
+-- | The default PIN of a token: a blank one has none.
+unlessBlank :: String -> String -> String
+unlessBlank pin label = if null label then "" else pin
+
 -- | Validate the @[tokens]@ parallel arrays into @(label, soPin,
 -- userPin)@ triples (slot = index). An absent section (none of the
 -- keys present) is the home token only (@[]@); a key left out has
--- its default; the lists must be equally long, non-empty, non-empty-labeled,
--- uniquely labeled, at most 16 entries (the seating bound:
+-- its default; the lists must be equally long, non-empty, uniquely
+-- labeled (an empty label is a blank token, which has no PINs either), at most 16 entries (the seating bound:
 -- 'Haskoki.Rules.rulesMaxTokens' via 'Haskoki.Session.admitToken'
 -- - exceeding it refuses the open loudly, never truncates
 -- silently), with labels fitting the
@@ -541,8 +545,7 @@ parseTokenCatalog kvs labels soPins userPins
       ("tokens." ++ name ++ " has " ++ show n ++ " entries for " ++ show nL
         ++ " tokens; without it every token has the example PIN"))
   | null labels = wrong "tokens.labels is empty: name one token at least"
-  | any null labels = wrong "tokens.labels has an empty label"
-  | twice : _ <- labels \\ nub labels = wrong ("tokens.labels has " ++ shown twice ++ " twice")
+  | twice : _ <- named \\ nub named = wrong ("tokens.labels has " ++ shown twice ++ " twice")
   | nL > 16 = wrong ("tokens.labels has " ++ show nL ++ " entries, 16 are possible")
   | Just bad <- find ((> 32) . length) labels = wrong
       ("tokens.labels: " ++ shown bad ++ " has more than 32 characters")
@@ -556,6 +559,7 @@ parseTokenCatalog kvs labels soPins userPins
       [ ("tokens", "labels"), ("tokens", "so_pins"), ("tokens", "user_pins")
       , ("tokens", "token_ids")
       ]
+    named = filter (not . null) labels
     nL = length labels
     nS = length soPins
     nU = length userPins
@@ -563,6 +567,10 @@ parseTokenCatalog kvs labels soPins userPins
     -- rules project the same policy any instance would report.
     policy = effectivePolicy defaultRules
     checkEntry :: (String, String, String) -> Either ConfigError ()
+    checkEntry ("", so, user)
+      | null so && null user = pure ()
+      | otherwise = wrong ("a token with the label \"\" is blank: C_InitToken gives it its PINs, so"
+          ++ " write \"\" for it in tokens.so_pins and tokens.user_pins")
     checkEntry (label, so, user) = do
       checkRole label "tokens.so_pins" so
       checkRole label "tokens.user_pins" user

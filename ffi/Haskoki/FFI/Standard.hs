@@ -688,6 +688,10 @@ data ServingCredential = ServingCredential
   , scUserPin :: !(Maybe ByteString)
   } deriving (Eq)
 
+-- | A token that C_InitToken has not made ready yet: it has no label.
+scBlank :: ServingCredential -> Bool
+scBlank = null . scLabel
+
 -- | 'Show' redacts both PINs (kind and length only); the label
 -- renders normally. Explicit inspection reads the exported
 -- fields (never 'Show').
@@ -1201,7 +1205,8 @@ newServingView mStore cfg = do
         entry slot (configured, so, user) = let label = labelOf slot configured in case (mStore, rowOf slot) of
           (_, Just c) -> ServingCredential label (crSoPin c) (crUserPin c)
           (Nothing, Nothing) ->
-            ServingCredential label (BC8.pack so) (Just (BC8.pack user))
+            ServingCredential label (BC8.pack so)
+              (if null label then Nothing else Just (BC8.pack user))
           -- Store-backed and no row: the entry keeps the label only
           -- and is never read for authentication (the slot starts
           -- dirty and its re-sync refuses).
@@ -2880,6 +2885,10 @@ ckrSessionExists = stdRvOf CKR_SESSION_EXISTS
 ckrPinLenRange :: CULong
 ckrPinLenRange = stdRvOf CKR_PIN_LEN_RANGE
 
+-- | @CKR_TOKEN_NOT_INITIALIZED@, a code of the control layer only.
+ckrTokenNotInitialized :: CULong
+ckrTokenNotInitialized = 0x208
+
 -- | @CKR_USER_PIN_NOT_INITIALIZED@ (0x102).
 ckrUserPinNotInitialized :: CULong
 ckrUserPinNotInitialized = stdRvOf CKR_USER_PIN_NOT_INITIALIZED
@@ -3040,6 +3049,10 @@ haskokiStdOpenSessionWithNotifyWith observe =
 -- points ('Just' there, 'Nothing' elsewhere), so a test can hold
 -- the view's entry across the rollback the seam injects. The
 -- plain seam above ignores the key and behaves identically.
+--
+-- A blank token has no session, so no login and no object: "C_InitToken
+-- needs to be called before any other token related operations can be
+-- completed" (PKCS#11 v3.2 section 5.1.3).
 haskokiStdOpenSessionWithNotifyWithKey
   :: (SessionOpenPoint -> Maybe (StablePtr AsyncCtx) -> IO ())
   -> StablePtr StdInstance -> CULong -> CULong -> CULong
@@ -3052,7 +3065,7 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
         (m0, slots) <- snapshotPresence (siEnv inst) (siSlots inst)
         case tokenSlot slots slot of
           Left rv -> pure rv
-          Right slotId -> do
+          Right slotId -> refuseBlank inst slotId $ do
             let sid = SessionId (mNextSession m0)
                 req = Request Pkcs11_3_2 F_OpenSession Nothing Nothing
                   (BC8.pack ("slot=" ++ show slot ++ if ro == 0 then ",rw" else ",ro")) []
@@ -3574,7 +3587,8 @@ foreign export ccall "haskoki_std_token_user_init" haskokiStdTokenUserInit
   :: StablePtr StdInstance -> CULong -> Ptr CULong -> IO CULong
 
 -- | Project a seated slot's user-PIN-initialized bit (1 set, 0
--- unset) for the @CKF_USER_PIN_INITIALIZED@ token flag. The bit
+-- unset) for the @CKF_USER_PIN_INITIALIZED@ token flag; 2 is a blank
+-- token, which has no @CKF_TOKEN_INITIALIZED@ either. The bit
 -- comes from the serving view, so an 'C_InitToken' clears it
 -- and an SO 'C_InitPIN' sets it immediately; a dirty entry
 -- that would not re-sync fails closed. Bad slots refuse
@@ -3596,7 +3610,8 @@ haskokiStdTokenUserInit ctx slot pInit =
               then pure ckrGeneralError
               else do
                 serving <- readIORef (siServing inst)
-                poke pInit (if isJust (scUserPin (servingFor serving sid)) then 1 else 0)
+                let entry = servingFor serving sid
+                poke pInit (if scBlank entry then 2 else if isJust (scUserPin entry) then 1 else 0)
                 pure ckrOk
 
 -- ---------------------------------------------------------------------------
@@ -4395,6 +4410,14 @@ settleServingAfterFailure inst slot = do
   ok <- resyncServing inst slot
   if ok then pure () else markServingDirty inst slot
 
+-- | Go on, unless the token is blank. One whose credentials cannot be read
+-- goes on too: the login refuses.
+refuseBlank :: StdInstance -> SlotId -> IO CULong -> IO CULong
+refuseBlank inst slot act = do
+  _ <- refreshServing inst slot
+  blank <- scBlank . (`servingFor` slot) <$> readIORef (siServing inst)
+  if blank then pure ckrTokenNotInitialized else act
+
 -- | Decode the fixed 32-byte InitToken label: trailing spaces
 -- and NULs strip, and 1..32 remaining bytes become the stored
 -- label (byte-preserving). An all-blank label refuses.
@@ -4452,8 +4475,8 @@ setPinRole m sid = do
 -- its strike alone, and a durable write that does not land
 -- fails with @CKR_GENERAL_ERROR@ (fail-closed: the denial
 -- code never answers for an uncounted attempt).
--- @CKF_TOKEN_INITIALIZED@ stays set on every token, matching
--- the always-reinit behavior above.
+-- A blank token ('scBlank') has no SO PIN yet: it takes the
+-- caller's, and has @CKF_TOKEN_INITIALIZED@ from then on.
 -- The new label is durable: later opens serve it whatever
 -- @tokens.labels@ says.
 haskokiStdInitToken
@@ -4509,11 +4532,14 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                               -- consumes one SO strike (the
                               -- refusal persists its counter
                               -- delta, fail-closed).
-                              let verdict
-                                    | pinsMatch soPin (scSoPin (servingFor serving slotId)) = "ok"
-                                    | otherwise = "bad"
+                              -- A blank token takes any PIN.
+                              let entry = servingFor serving slotId
+                                  verdict
+                                    | scBlank entry = ""
+                                    | pinsMatch soPin (scSoPin entry) = ",so:ok"
+                                    | otherwise = ",so:bad"
                               let req = Request Pkcs11_3_2 F_InitToken Nothing Nothing
-                                    (BC8.pack ("slot=" ++ show (unSlotId slotId) ++ ",so:" ++ verdict)) []
+                                    (BC8.pack ("slot=" ++ show (unSlotId slotId) ++ verdict)) []
                               case planCall (envRules (siEnv inst)) m0 req of
                                 Immediate pc
                                   | pcCode pc == CKR_OK -> do

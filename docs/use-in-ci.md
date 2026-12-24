@@ -54,10 +54,23 @@ absolute paths.
 | `--seed-keys` | New keys: `seed-rsa` (ID `01`, RSA 2048), `seed-ec` (`02`, P-256), `seed-ed25519` (`03`), `seed-aes` (`04`, AES-256); certificates for the first two, valid for ten years. |
 | `--import FILE.pem ...` | Unencrypted RSA, EC, EdDSA or XDH private keys and X.509 certificates, one of each per file at most. |
 | `--slots N` | N tokens: `NAME`, `NAME-2`, and so on; the objects are on the first. |
+| `--blank N` | N more slots, each with a [blank token](configuration.md#a-blank-token) for a client that calls `C_InitToken` itself. |
 
 An imported object is labelled with its file name without the extension, and
 its `CKA_ID` is that label. A certificate gets the label and ID of the key it
 belongs to. `pkcs11-tool` selects a signing key by `--id`, not by `--label`.
+
+A test of the setup itself, on a blank token in the second slot:
+
+```sh
+haskoki-ctl token new --dir /tmp/token --label ci --blank 1
+. /tmp/token/env.sh
+pkcs11-tool --module "$HASKOKI_MODULE" --slot-index 1 --init-token --label mine --so-pin 87654321
+pkcs11-tool --module "$HASKOKI_MODULE" --token-label mine --login --login-type so --so-pin 87654321 \
+  --init-pin --pin 4321
+```
+
+`haskoki-ctl token reset --dir /tmp/token` makes it blank again.
 
 ## Look into the token
 
@@ -80,6 +93,20 @@ same as JSON. It reads the store file, so it works while your client runs.
 Session objects live only in the client's process and are not listed. After too
 many wrong PINs it says `locked`: `haskoki-ctl store unlock --dir /tmp/token`
 unlocks both PINs and keeps the objects.
+
+## Make calls fail
+
+The new token has a [control file](live-control.md), so a job can test how the
+client copes with errors:
+
+```sh
+export HASKOKI_TRACE=/tmp/trace.jsonl
+haskoki-ctl live set report 'C_Sign*:3-5:CKR_DEVICE_ERROR'   # calls 3 to 5
+my-client-test
+grep '"rule"' /tmp/trace.jsonl          # nothing found: the rule never fired
+haskoki-ctl live drop-sessions          # closes the sessions of a running client
+haskoki-ctl live clear
+```
 
 ## Start again from the new token
 

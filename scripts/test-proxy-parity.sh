@@ -1203,6 +1203,11 @@ for scen in $RUN_LIST; do
     printf 'schema_version = 1\n[control]\nfile = "%s/live.toml"\n[trace]\nenabled = true\npath = "%s/trace.jsonl"\n' \
       "$HASKOKI_LIVE_DIR" "$HASKOKI_LIVE_DIR" > "$backend"
   fi
+  if [ "$base" = "consumer_blank_token" ]; then
+    export HASKOKI_BLANK_SHARED=1
+    backend="$TMPD/blank.toml"
+    printf 'schema_version = 1\n[tokens]\nlabels = ["app", ""]\n' > "$backend"
+  fi
   start_daemon "$backend" "$TMPD/server-$base.log"
   run_parity "$base"
   stop_daemon

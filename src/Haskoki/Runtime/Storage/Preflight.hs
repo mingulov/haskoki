@@ -65,7 +65,7 @@ import System.Posix.Unistd (fileSynchronise)
 import Haskoki.Runtime.Catalog (catalogCredential, demoCredentialIds, desiredTokens, isDemoCredential, tokenSerial)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage
-  ( CredentialRecord (..), DesiredToken (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..)
+  ( CredentialRecord (..), DesiredToken (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..), tokenBlank
   , labelNotes, reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
 import Haskoki.Runtime.Storage.SQLite
   ( MigrateTxnError (..), MigrationHooks, OwnedStoreFile, OwnerState (..), SQLiteMigration (..), StoreSnapshot (..)
@@ -281,7 +281,8 @@ renderPlan p = unlines $
   , "lock: " ++ ownerWord (sopOwner p)
   , "schema: " ++ show (sopSchema p) ++ " (this build: " ++ show sqliteSchemaVersion ++ ")"
   , "tokens: " ++ ids (sopStoredTokens p)
-  , "credentials: " ++ ids (sopCredentialTokens p)
+  ] ++ ["blank: " ++ ids blank | let blank = map trId (filter tokenBlank (snapTokens (sopSnapshot p))), not (null blank)] ++
+  [ "credentials: " ++ ids (sopCredentialTokens p)
   , "credentials-absent: " ++ ids (sopAbsentCredentials p)
   , "identity: " ++ either (("refused: " ++) . renderIdentityRefusal) (const "ok") (sopIdentity p)
   ] ++ map ("label: " ++) (sopLabelNotes p) ++

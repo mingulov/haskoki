@@ -2,6 +2,7 @@
 -}
 module Haskoki.Runtime.Storage.Records
   ( TokenRecord (..)
+  , tokenBlank
   , CredentialRecord (..)
   , ObjectRecord (..)
   , ObjectPut (..)
@@ -44,6 +45,11 @@ data TokenRecord = TokenRecord
   , trLabel :: !String
   , trAuth :: !TokenAuth
   } deriving (Eq, Show)
+
+-- | A token that C_InitToken has not made ready yet. It is stored
+-- without a label, which no other token is.
+tokenBlank :: TokenRecord -> Bool
+tokenBlank = null . trLabel
 
 -- | One persisted token credential: the provisioned SO PIN
 -- (always present once the row exists) and the provisioned user

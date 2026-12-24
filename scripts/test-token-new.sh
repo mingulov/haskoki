@@ -83,7 +83,9 @@ refused "label" --dir r5 --label ""
 refused "label" --dir r6 --label 1234567890123456789012345678901 --slots 2
 refused "PIN" --dir r7 --user-pin 12
 refused "slots" --dir r8 --slots 17
-for d in r1 r2 r3 r4 r5 r6 r7 r8; do
+refused "--blank must be 1..15" --dir r9 --blank 16
+refused "--blank must be 1..13" --dir r9 --slots 3 --blank 14
+for d in r1 r2 r3 r4 r5 r6 r7 r8 r9; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
 
@@ -117,6 +119,32 @@ if command -v pkcs11-tool > /dev/null; then
     LC_ALL=C "$CTL" $look > look.out 2>&1 || { cat look.out; fail "$look with LC_ALL=C"; }
     grep -qF '"M?ller"' look.out || { cat look.out; fail "$look with LC_ALL=C: no label"; }
   done
+fi
+
+# --- blank tokens: the client sets them up ---------------------------------
+"$CTL" token new --dir blank --label ci --blank 2 > blank.out || fail "token new --blank"
+grep -q 'slot 0 "ci" slot 1 blank slot 2 blank$' blank.out || { cat blank.out; fail "--blank does not name slots 1 and 2"; }
+"$CTL" token show --dir blank > look.out || fail "token show with blank tokens"
+grep -qx 'slot 1: blank token, C_InitToken makes it ready' look.out || { cat look.out; fail "token show: no blank token"; }
+"$CTL" token show --dir blank --json | grep -q '"initialized":false' || fail "token show --json: no blank token"
+"$CTL" store check --dir blank > check.out || { cat check.out; fail "store check with blank tokens"; }
+grep -q '^blank: 0000000000000002 0000000000000003$' check.out || { cat check.out; fail "store check: no blank token"; }
+"$CTL" config check --config blank/haskoki.toml > check.out 2>&1 || { cat check.out; fail "config check with blank tokens"; }
+grep -qx config-ok check.out && [ "$(wc -l < check.out)" -eq 1 ] || { cat check.out; fail "config check: a note about blank tokens"; }
+if command -v pkcs11-tool > /dev/null; then
+  (
+    . "$WORK/blank/env.sh"
+    p11() { pkcs11-tool --module "$HASKOKI_MODULE" "$@" > init.out 2>&1 || { cat init.out; exit 1; }; }
+    p11 --slot-index 1 --init-token --label mine --so-pin 87654321
+    p11 --token-label mine --init-pin --login --login-type so --so-pin 87654321 --pin 4321
+    p11 --token-label mine --login --pin 4321 --keygen --key-type AES:32 --label k
+  ) || fail "pkcs11-tool does not set up the blank token"
+  "$CTL" token show --dir blank > look.out || fail "token show after C_InitToken"
+  grep -q '^slot 1: token "mine"$' look.out || { cat look.out; fail "the token has no name"; }
+  "$CTL" config check --config blank/haskoki.toml > check.out 2>&1 || { cat check.out; fail "config check after C_InitToken"; }
+  ! grep -q 'note:' check.out || { cat check.out; fail "a note about a token that was blank"; }
+  "$CTL" token reset --dir blank && "$CTL" token show --dir blank | grep -q '^slot 1: blank' \
+    || fail "token reset does not make it blank again"
 fi
 
 # --- a moved token, and a program that does not get HASKOKI_CONFIG ----------

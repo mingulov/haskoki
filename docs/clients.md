@@ -108,6 +108,17 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 - An AES-GCM IV longer than 128 bytes.
 - ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
 
+## A token that can do less
+
+Haskoki serves more than most devices. To see what the client does on a smaller
+token, list what that token has in the [control file](live-control.md):
+
+```sh
+haskoki-ctl live set mechanisms CKM_RSA_PKCS_KEY_PAIR_GEN,CKM_RSA_PKCS,CKM_SHA256
+```
+
+Every other mechanism, here RSA-PSS and all of EC, now answers `CKR_MECHANISM_INVALID`.
+
 ## Defaults
 
 - Three wrong PINs lock the user PIN. `haskoki-ctl store unlock` unlocks it, and
@@ -122,7 +133,8 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
   1.3.0 when the token has only the private key. pkcs11-provider 1.1 does not ask
   for this attribute: with it only RSA keys work this way, and other keys need
   the public key object.
-- `C_InitToken` wants the SO PIN of the token (5678, or `--so-pin` of `token new`),
+- `C_InitToken` on a [blank token](configuration.md#a-blank-token) (`token new --blank 1`)
+  takes any SO PIN, on another one it wants the SO PIN of the token (5678, or `--so-pin` of `token new`),
   and refuses the label of another token (`CKR_ARGUMENTS_BAD`). A new label stays:
   `tokens.labels` in the configuration counts only when a token is made.
 

@@ -74,7 +74,7 @@ foreign import ccall safe "ctl_token.h hsk_tk_create"
 -- | What to make, checked.
 data Plan = Plan
   { pDir :: FilePath
-  , pLabels :: [String] -- ^ every token, slot 0 first
+  , pLabels :: [String] -- ^ every token, slot 0 first; "" is a blank one
   , pUserPin :: String
   , pSoPin :: String
   , pSeed :: Bool
@@ -88,6 +88,11 @@ plan a dir = do
     Just s -> case readMaybe s :: Maybe Int of
       Just n | n >= 1, n <= 16 -> Right n
       _ -> Left ("--slots must be 1..16, not " ++ s)
+  blank <- case given "--blank" a of
+    Nothing -> Right 0
+    Just s -> case readMaybe s :: Maybe Int of
+      Just n | n >= 1, n + slots <= 16 -> Right n
+      _ -> Left ("--blank must be 1.." ++ show (16 - slots) ++ ", a module has 16 slots at most, not " ++ s)
   let label = fromMaybe homeLabel (given "--label" a)
       labels = label : [label ++ "-" ++ show n | n <- [2 .. slots]]
   unless (not (null label) && all printable label && all ((<= 32) . length) labels) $
@@ -96,7 +101,7 @@ plan a dir = do
   userPin <- pin "--user-pin" (fromMaybe "1234" (given "--user-pin" a))
   soPin <- pin "--so-pin" (fromMaybe "5678" (given "--so-pin" a))
   when (any isControl dir) $ Left "the directory name has control characters"
-  pure (Plan dir labels userPin soPin (not (null (givenAll "--seed-keys" a))) (givenAll "--import" a))
+  pure (Plan dir (labels ++ replicate blank "") userPin soPin (not (null (givenAll "--seed-keys" a))) (givenAll "--import" a))
   where
     printable c = c >= ' ' && c <= '~'
     pin name p = case checkPinLength (effectivePolicy defaultRules) (length p) of
@@ -121,6 +126,7 @@ tokenNew = Command
       , Option "--user-pin" "PIN" False False "4 to 32 characters (1234)"
       , Option "--so-pin" "PIN" False False "4 to 32 characters (5678)"
       , Option "--slots" "N" False False "N tokens: NAME, NAME-2, ..."
+      , Option "--blank" "N" False False "and N more slots with a blank token, for C_InitToken"
       , Option "--seed-keys" "" False False "make RSA, EC, Ed25519 and AES keys and two certificates"
       , Option "--import" "FILE.pem" False True "private keys and certificates to put on the token"
       , Option "--module" "LIB" False False "another libhaskoki.so than the one next to this program"
@@ -290,14 +296,14 @@ configText p = unlines
   , ""
   , "[tokens]"
   , "labels = " ++ list (pLabels p)
-  , "so_pins = " ++ list (replicate slots (pSoPin p))
-  , "user_pins = " ++ list (replicate slots (pUserPin p))
+  , "so_pins = " ++ list (pins pSoPin)
+  , "user_pins = " ++ list (pins pUserPin)
   , ""
   , "[control]"
   , "file = \"live.toml\"   # see haskoki-ctl live --help"
   ]
   where
-    slots = length (pLabels p)
+    pins which = [if null label then "" else which p | label <- pLabels p]
     list xs = "[" ++ foldr1 (\x acc -> x ++ ", " ++ acc) (map quoted xs) ++ "]"
     quoted s = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) s ++ "\""
 
@@ -351,7 +357,7 @@ summary p modulePath report = unlines $
   [ "token-new: " ++ pDir p
   , "  module:   " ++ modulePath
   , "  tokens:   " ++ unwords
-      ["slot " ++ show n ++ " \"" ++ l ++ "\"" | (n, l) <- zip [0 :: Int ..] (pLabels p)]
+      ["slot " ++ show n ++ (if null l then " blank" else " \"" ++ l ++ "\"") | (n, l) <- zip [0 :: Int ..] (pLabels p)]
   , "  user PIN: " ++ pUserPin p ++ "   SO PIN: " ++ pSoPin p
   ] ++ objectLines ++
   [ ""
