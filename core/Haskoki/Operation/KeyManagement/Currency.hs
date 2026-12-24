@@ -535,19 +535,23 @@ dropKwPadding bs = case tlv bs of
 -- | A secret key cut to the length that the template gives:
 -- @CKA_VALUE_LEN@, else the fixed length of the key type, else all
 -- @n@ bytes. The padding is at most 7 bytes, so a length below
--- @n-7@ or above @n@ is refused.
+-- @n-7@ or above @n@ is refused, and so is a length that the key
+-- type does not have.
 cutKwSecret :: Map.Map AttributeType AttributeValue -> ByteString -> Maybe ByteString
 cutKwSecret attrs bs
-  | want >= max 1 (n - 7), want <= n = Just (BS.take (fromInteger want) bs)
+  | want >= max 1 (n - 7), want <= n, maybe True (want `elem`) lengths =
+      Just (BS.take (fromInteger want) bs)
   | otherwise = Nothing
   where
     n = toInteger (BS.length bs)
     want = case Map.lookup AttrValueLen attrs of
       Just (ValULong m) -> toInteger m
-      _ -> case Map.lookup AttrKeyType attrs of
-        Just (ValULong k)
-          | Just (DomainLengths [d]) <- secretKeyDomain k -> toInteger d
-        _ -> n
+      _ | Just [d] <- lengths -> d
+        | otherwise -> n
+    lengths = case Map.lookup AttrKeyType attrs of
+      Just (ValULong k)
+        | Just (DomainLengths ds) <- secretKeyDomain k -> Just (map toInteger ds)
+      _ -> Nothing
 
 -- | Store driver-supplied key material on a pending object.
 storeMaterial :: ByteString -> PendingObject -> PendingObject
