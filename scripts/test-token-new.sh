@@ -51,7 +51,7 @@ T="$WORK/a token"
 for f in haskoki.toml token.sqlite env.sh haskoki.module openssl.cnf; do
   [ -f "$T/$f" ] || fail "missing $f"
 done
-grep -qF "path = \"$T/token.sqlite\"" "$T/haskoki.toml" || fail "store path is not absolute"
+! grep -F "$WORK" "$T/haskoki.toml" || fail "haskoki.toml does not work in another place"
 grep -qF ". '$T/env.sh'" new.out || fail "the line to paste is missing"
 (
   . "$T/env.sh"
@@ -82,14 +82,14 @@ done
 "$CTL" token new --dir three --label ci --slots 3 > three.out || fail "token new --slots"
 grep -q 'slot 0 "ci" slot 1 "ci-2" slot 2 "ci-3"$' three.out \
   || { cat three.out; fail "--slots does not name ci, ci-2, ci-3 from slot 0"; }
-sed 's/"ci"/"renamed"/' three/haskoki.toml > renamed.toml
+sed 's/"ci"/"renamed"/' three/haskoki.toml > three/renamed.toml
 cp three/token.sqlite three.before
 # The label of the store serves; both checks tell the user who edited it.
 want='the token in slot 0 is named "ci", not "renamed"'
-"$CTL" store check --path three/token.sqlite --config renamed.toml > check.out 2>&1 \
+"$CTL" store check --path three/token.sqlite --config three/renamed.toml > check.out 2>&1 \
   || { cat check.out; fail "store check refuses a renamed slot 0"; }
 grep -qF "$want" check.out || { cat check.out; fail "store check does not name both labels"; }
-"$CTL" config check --config renamed.toml > check.out || fail "config check"
+"$CTL" config check --config three/renamed.toml > check.out || fail "config check"
 grep -qF "note: $want" check.out || { cat check.out; fail "config check does not name both labels"; }
 cmp -s three.before three/token.sqlite || fail "a check changed the store"
 "$CTL" config check --config three/haskoki.toml > check.out || fail "config check"
@@ -108,6 +108,28 @@ if command -v pkcs11-tool > /dev/null; then
     LC_ALL=C "$CTL" $look > look.out 2>&1 || { cat look.out; fail "$look with LC_ALL=C"; }
     grep -qF '"M?ller"' look.out || { cat look.out; fail "$look with LC_ALL=C: no label"; }
   done
+fi
+
+# --- a moved token, and a program that does not get HASKOKI_CONFIG ----------
+"$CTL" token new --dir place/one --label moved > /dev/null || fail "token new --dir place/one"
+mkdir -p home/.config elsewhere && mv place/one home/.config/haskoki || fail "mv"
+(cd elsewhere && env -i HOME="$WORK/home" "$CTL" token show) > moved.out || fail "token show without HASKOKI_CONFIG"
+grep -qF 'token "moved"' moved.out || { cat moved.out; fail "the moved token is not the one in ~/.config/haskoki"; }
+if command -v pkcs11-tool > /dev/null; then
+  MODULE=$(. three/env.sh && echo "$HASKOKI_MODULE")
+  (cd elsewhere && env -i HOME="$WORK/home" "$(command -v pkcs11-tool)" --module "$MODULE" -L) > moved.out \
+    || { cat moved.out; fail "pkcs11-tool without HASKOKI_CONFIG"; }
+  grep -Eq 'token label +: moved$' moved.out || { cat moved.out; fail "the module does not read ~/.config/haskoki"; }
+fi
+[ -z "$(ls -A elsewhere)" ] || fail "a store in the working directory"
+# A set-uid program does not take the file from its caller.
+if [ "$(id -u)" = 0 ] && command -v setpriv > /dev/null; then
+  cp "$CTL" suid-ctl && chmod 4755 suid-ctl && chmod 755 . || fail "suid-ctl"
+  asked() { HOME=/ HASKOKI_CONFIG="$WORK/three/haskoki.toml" "$@" token show > suid.out 2>&1; }
+  asked ./suid-ctl || { cat suid.out; fail "token show with HASKOKI_CONFIG"; }
+  ! asked setpriv --reuid 65534 --regid 65534 --clear-groups ./suid-ctl \
+    || { cat suid.out; fail "a set-uid program reads HASKOKI_CONFIG"; }
+  grep -q "set HASKOKI_CONFIG" suid.out || { cat suid.out; fail "set-uid: another failure"; }
 fi
 
 # --- seeded and imported keys ----------------------------------------------
