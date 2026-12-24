@@ -335,8 +335,8 @@ int main(int argc, char **argv) {
   infoL.cryptokiVersion = info3.cryptokiVersion;
   CHECK(memcmp(&infoL, &info3, sizeof(CK_INFO)) == 0,
         "GetInfo otherwise identical via legacy and 3.2");
-  CHECK(info3.libraryVersion.major == 0 && info3.libraryVersion.minor == 8,
-        "library version 0.8");
+  CHECK(info3.libraryVersion.major == 0 && info3.libraryVersion.minor == 9,
+        "library version 0.9");
   CHECK(memcmp(info3.manufacturerID, "                                ", 32) !=
             0 &&
             memcmp(info3.libraryDescription,

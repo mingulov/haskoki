@@ -153,8 +153,8 @@ int main(int argc, char **argv) {
   memset(&info, 0, sizeof(info));
   rv = f->C_GetInfo(&info);
   CHECK(rv == CKR_OK && info.libraryVersion.major == 0 &&
-            info.libraryVersion.minor == 8,
-        "C_GetInfo reports lib 0.8");
+            info.libraryVersion.minor == 9,
+        "C_GetInfo reports lib 0.9");
   n = 8;
   rv = f->C_GetSlotList(0, slots, &n);
   CHECK(rv == CKR_OK && n == 1, "one slot enumerated");
