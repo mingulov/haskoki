@@ -217,7 +217,7 @@ assertCauseRow tag reason [line] = do
   assertBool "keeps the code" ("\"ckr\":5," `isInfixOf` line)
   assertBool "sync mode" ("\"mode\":\"sync\"," `isInfixOf` line)
   assertBool ("exact reason for " ++ tag)
-    (("\"reason\":\"" ++ tag ++ ": " ++ reason ++ "\",") `isInfixOf` line)
+    (("\"reason\":\"" ++ tag ++ ": " ++ reason ++ "\"}") `isInfixOf` line)
 assertCauseRow tag _ other =
   assertFailure ("expected exactly one cause row for " ++ tag ++ ", got: " ++ show other)
 
