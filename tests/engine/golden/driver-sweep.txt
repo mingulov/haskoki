@@ -50983,22 +50983,22 @@ CKM_AES_CBC|unwrap|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect 
 CKM_AES_CBC|unwrap|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_AES_CBC|unwrap|malformed|present|GotCryptoError CryptoFailed "driver: cipher (mechanism, key length, params) rejected by the recipe"
 CKM_AES_CBC|unwrap|malformed|present-der|GotCryptoError CryptoBadKey "driver" "block ciphers need raw symmetric key bytes"
-CKM_AES_CBC|auth-wrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-wrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
-CKM_AES_CBC|auth-unwrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CBC|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|empty|missing|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|empty|present|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|malformed|present|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-wrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|empty|nokey|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|empty|missing|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|empty|present|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|empty|present-der|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
+CKM_AES_CBC|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
 CKM_AES_CBC|derive|empty|nokey|CryptoUnsupported<=fx>
 CKM_AES_CBC|derive|empty|missing|CryptoUnsupported<=fx>
 CKM_AES_CBC|derive|empty|present|CryptoUnsupported<=fx>
@@ -51714,22 +51714,22 @@ CKM_AES_GCM|unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_AES_GCM|unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_AES_GCM|unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_GCM|unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_GCM|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_AES_GCM|auth-wrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-wrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_GCM|auth-unwrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
 CKM_AES_GCM|derive|empty|nokey|CryptoUnsupported<=fx>
 CKM_AES_GCM|derive|empty|missing|CryptoUnsupported<=fx>
 CKM_AES_GCM|derive|empty|present|CryptoUnsupported<=fx>
@@ -51860,22 +51860,22 @@ CKM_AES_CCM|unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_AES_CCM|unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_AES_CCM|unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_CCM|unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-wrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|empty|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|empty|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|empty|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|empty|present-der|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
-CKM_AES_CCM|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
+CKM_AES_CCM|auth-wrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-wrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|empty|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|empty|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|empty|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|empty|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|malformed|nokey|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|malformed|missing|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|malformed|present|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
+CKM_AES_CCM|auth-unwrap|malformed|present-der|GotCryptoError CryptoFailed "driver: malformed auth-wrap params"
 CKM_AES_CCM|derive|empty|nokey|CryptoUnsupported<=fx>
 CKM_AES_CCM|derive|empty|missing|CryptoUnsupported<=fx>
 CKM_AES_CCM|derive|empty|present|CryptoUnsupported<=fx>

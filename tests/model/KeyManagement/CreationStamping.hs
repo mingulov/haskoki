@@ -675,7 +675,7 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
   assertImportHistory "rsa-comp" poRsa
   -- Authenticated unwrap stamps the same import history.
   poAuth <- unwrapPending "auth"
-    (planAuthUnwrapKey defaultRules m5 st aesCbcMech iv16 wrapH
+    (planAuthUnwrapKey defaultRules m5 st gcmMech (gcmFrame iv16) wrapH
       (BS.replicate 64 0) "auth-aad" bareTmpl)
   assertImportHistory "auth" poAuth
   -- Explicit caller flags win on the child but history stays

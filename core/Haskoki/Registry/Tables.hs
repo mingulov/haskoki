@@ -956,8 +956,6 @@ cipherDescs =
       | name == "CKM_AES_CBC" =
           [ mechRoute OpWrap "CKM_AES_CBC" ["A20", "A37", "A39"]
           , mechRoute OpUnwrap "CKM_AES_CBC" ["A20", "A37", "A39"]
-          , mechRoute OpAuthWrap "CKM_AES_CBC" ["A23", "A37"]
-          , mechRoute OpAuthUnwrap "CKM_AES_CBC" ["A23", "A37"]
           ]
       -- The AES key-wrap rows serve the object path (plain
       -- wrap/unwrap only: the authenticated construction is
@@ -992,6 +990,8 @@ aeadDescs =
       , mechRoute OpDecrypt (gcmName r) ["A16", "A37", "A39"]
       , mechRoute OpMessageEncrypt (gcmName r) ["A16", "A37", "A39"]
       , mechRoute OpMessageDecrypt (gcmName r) ["A16", "A37", "A39"]
+      , mechRoute OpAuthWrap (gcmName r) ["A23", "A37"]
+      , mechRoute OpAuthUnwrap (gcmName r) ["A23", "A37"]
       ]
       KeyBytes 16 32
   | r <- gcmRecipes
@@ -1003,6 +1003,8 @@ aeadDescs =
       , mechRoute OpDecrypt (ccmName r) ["A16", "A37", "A39"]
       , mechRoute OpMessageEncrypt (ccmName r) ["A16", "A37", "A39"]
       , mechRoute OpMessageDecrypt (ccmName r) ["A16", "A37", "A39"]
+      , mechRoute OpAuthWrap (ccmName r) ["A23", "A37"]
+      , mechRoute OpAuthUnwrap (ccmName r) ["A23", "A37"]
       ]
       KeyBytes 16 32
   | r <- ccmRecipes

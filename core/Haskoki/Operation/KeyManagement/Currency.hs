@@ -300,7 +300,10 @@ finishWork model st pw res
     , pcReleases = []
     , pcReasons = ["wrapped blob ready"]
     }
-  (PwUnwrap po _, GotBytes bs) -> case unpadPkcs7 16 bs of
+  -- An authenticated unwrap answers the key itself.
+  (PwUnwrap po WrapAuthenticated, GotBytes bs) ->
+    publishUnwrap bs po
+  (PwUnwrap po WrapOrdinary, GotBytes bs) -> case unpadPkcs7 16 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject Rejection
       { rejCode = CKR_WRAPPED_KEY_INVALID

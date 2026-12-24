@@ -118,11 +118,8 @@ answers @ciphertext || secret@ (the finisher splits at the
 mechanism's ciphertext length); 'FxWrap'\/'FxUnwrap' run raw AES-CBC
 (the planner pads) or the RSA cipher (the payload travels raw:
 v1.5 takes empty parameters, OAEP the labeled params);
-'FxAuthWrap'\/'FxAuthUnwrap' compose AES-CBC
-with an HMAC-SHA-256 tag over @ivLen:u32be iv aadLen:u32be aad ct@
-(the 'Haskoki.Engine.Driver.AuthWrap' tag input, binding the IV,
-the associated data, and the ciphertext) under a domain-separated
-tag key; 'FxDerive' runs HKDF extract, expand ('hkdfExpand') or
+'FxAuthWrap'\/'FxAuthUnwrap' run the AEAD message of the mechanism
+over the key; 'FxDerive' runs HKDF extract, expand ('hkdfExpand') or
 extract-then-expand ('hkdfExtractExpand') with the PRF HMAC
 for the HKDF mechanism, backend ECDH agreement ('ecdhDerive',
 truncated to the planned length) for the ECDH mechanisms, digest
@@ -146,7 +143,6 @@ module Haskoki.Engine.Driver
   , hmacSpecFor
   , cipherSpecFor
   , aeadSpecFor
-  , authWrapLengthsOk
   , rsaPkcs1SpecFor
   , rsaPkcs1CipherFor
   , rsaPssSpecFor
@@ -195,6 +191,9 @@ module Haskoki.Engine.Driver
   , keyMatParamsFor
   ) where
 
+import Data.Maybe (isNothing)
+import Haskoki.Recipe.Ccm (ccmRecipeFor)
+import Haskoki.Recipe.Gcm (gcmRecipeFor)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 
@@ -215,7 +214,6 @@ import Haskoki.Engine.Driver.Aead
   , runAead
   , runAeadMessage
   )
-import Haskoki.Engine.Driver.AuthWrap (authWrapLengthsOk, runAuthWrap)
 import Haskoki.Engine.Driver.ByteOps
   ( ByteOpsExec (..)
   , byteOpsNeedsAux
@@ -983,20 +981,22 @@ runEffect env resolve fx = case fx of
     | Just r <- wrapCompRsaRecipeFor _mech -> withKey resolve mkey $ \key ->
         runRsaCompUnwrap env r key params input
     | otherwise -> pure (unsupported fx)
+  -- The frame carries the message parameters and the associated data;
+  -- the planner admits GCM and CCM only.
   FxAuthWrap _mech mkey params input
-    | _mech /= aesCbcMech -> pure (unsupported fx)
+    | isNothing (gcmRecipeFor _mech) && isNothing (ccmRecipeFor _mech) -> pure (unsupported fx)
     | otherwise -> case decodeWrapParams params of
         Nothing -> pure (GotCryptoError (CryptoFailed
           "driver: malformed auth-wrap params"))
-        Just (iv, aad) -> withKey resolve mkey $ \key ->
-          runAuthWrap env True _mech key iv aad input
+        Just (aead, aad) -> withKey resolve mkey $ \key ->
+          runAeadMessage env DirEncrypt _mech key aead aad input
   FxAuthUnwrap _mech mkey params input
-    | _mech /= aesCbcMech -> pure (unsupported fx)
+    | isNothing (gcmRecipeFor _mech) && isNothing (ccmRecipeFor _mech) -> pure (unsupported fx)
     | otherwise -> case decodeWrapParams params of
         Nothing -> pure (GotCryptoError (CryptoFailed
           "driver: malformed auth-wrap params"))
-        Just (iv, aad) -> withKey resolve mkey $ \key ->
-          runAuthWrap env False _mech key iv aad input
+        Just (aead, aad) -> withKey resolve mkey $ \key ->
+          runAeadMessage env DirDecrypt _mech key aead aad input
   FxDerive mech mkey mkey2 params info outLen
     -- HKDF-DATA executes the same KDF as HKDF-DERIVE (the planner
     -- owns the output-class difference); the effect carries the

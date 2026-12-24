@@ -28539,7 +28539,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Reviewed: 16-byte IV mechanism parameter, PKCS#11 padding handled at the operation layer; the synthetic primitive is a length-preserving reversible stream construction, explicitly not AES. Wrap/unwrap/authenticated routes promoted (planWrapKey/planUnwrapKey/planAuthWrapKey/planAuthUnwrapKey; 16-byte IV; PKCS#7 pad; 32-byte tag binds AAD); real execution pinned (SP 800-38A F.2.5 wrap vector, authwrap roundtrip, OperationSmokeSpec AES-256-CBC KAT). Completed to the block-cipher-shape recipe (codec renamed iv16-params/1 -> iv-bytes/1: the IV width is mechanism-keyed through the recipe, 16 here); block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: NIST SP 800-38A F.2 rows at 128/192/256 (F.2.5 coincides with the original pin)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Reviewed: 16-byte IV mechanism parameter, PKCS#11 padding handled at the operation layer; the synthetic primitive is a length-preserving reversible stream construction, explicitly not AES. Wrap/unwrap routes promoted (planWrapKey/planUnwrapKey; 16-byte IV; PKCS#7 pad); real execution pinned (SP 800-38A F.2.5 wrap vector, OperationSmokeSpec AES-256-CBC KAT). Completed to the block-cipher-shape recipe (codec renamed iv16-params/1 -> iv-bytes/1: the IV width is mechanism-keyed through the recipe, 16 here); block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): 16-byte IV mechanism parameters, keys 16/24/32 bytes. Real execution pinned (OpenSSLSpec caseCipherKats against the pinned libcrypto: NIST SP 800-38A F.2 rows at 128/192/256 (F.2.5 coincides with the original pin)); synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); init enforces mechanism parameters (RecipeCipherSpec).",
       "numeric_id": "0x00001082",
       "routes": [
         {
@@ -28618,30 +28618,6 @@
           ],
           "operation": "unwrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "iv-bytes/1"
-        },
-        {
-          "acceptance_cases": [
-            "A23",
-            "A37"
-          ],
-          "key_constraints": [
-            "wrapping-key"
-          ],
-          "operation": "authenticated-wrap",
-          "output_rule": "synthetic-authwrap/v1",
-          "parameter_codec": "iv-bytes/1"
-        },
-        {
-          "acceptance_cases": [
-            "A23",
-            "A37"
-          ],
-          "key_constraints": [
-            "unwrapping-key"
-          ],
-          "operation": "authenticated-unwrap",
-          "output_rule": "synthetic-authwrap/v1",
           "parameter_codec": "iv-bytes/1"
         }
       ],
@@ -29224,7 +29200,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "Reviewed: caller-supplied IV (1..128 bytes, its length is ulIvLen alone, ulIvBits is not read), NIST SP 800-38D tag widths (32/64/96/104/112/120/128 bits), AAD bound at seal; encrypt answers ciphertext with the tag appended, decrypt splits at the tag length and fails authentication on tamper or short input (core/Haskoki/Recipe/Gcm.hs, gcm-params/1). Real execution is native EVP AES-GCM pinned against Python cryptography (OpenSSLSpec caseAeadReal); synthetic execution is a deterministic PRF keystream plus tag, explicitly not GCM. No wrap/unwrap routes: key wrapping stays CBC-shaped, RSA wrap is T8. Message functions take CK_GCM_MESSAGE_PARAMS with every CKG_ generator, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
+      "notes": "Reviewed: caller-supplied IV (1..128 bytes, its length is ulIvLen alone, ulIvBits is not read), NIST SP 800-38D tag widths (32/64/96/104/112/120/128 bits), AAD bound at seal; encrypt answers ciphertext with the tag appended, decrypt splits at the tag length and fails authentication on tamper or short input (core/Haskoki/Recipe/Gcm.hs, gcm-params/1). Real execution is native EVP AES-GCM pinned against Python cryptography (OpenSSLSpec caseAeadReal); synthetic execution is a deterministic PRF keystream plus tag, explicitly not GCM. No plain wrap/unwrap (CK_GCM_WRAP_PARAMS), so no CKF_WRAP; C_WrapKeyAuthenticated and C_UnwrapKeyAuthenticated take CK_GCM_MESSAGE_PARAMS (PKCS#11 v3.2 section 6.13.3; tests/c/consumer_authwrap.c against Python cryptography). Message functions take CK_GCM_MESSAGE_PARAMS with every CKG_ generator, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
       "numeric_id": "0x00001087",
       "routes": [
         {
@@ -29277,6 +29253,30 @@
           ],
           "operation": "message-decrypt",
           "output_rule": "synthetic-aead/v1",
+          "parameter_codec": "gcm-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A23",
+            "A37"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "authenticated-wrap",
+          "output_rule": "synthetic-authwrap/v1",
+          "parameter_codec": "gcm-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A23",
+            "A37"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "authenticated-unwrap",
+          "output_rule": "synthetic-authwrap/v1",
           "parameter_codec": "gcm-params/1"
         }
       ],
@@ -29331,7 +29331,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "AEAD-shape recipe (core/Haskoki/Recipe/Ccm.hs): ccm-params/1 canonical image (tag length, nonce length, data length u64be, nonce, AAD; nonce 7..13 bytes, tag even 4..16 bytes per NIST SP 800-38C), keys 16/24/32 bytes, single-part only, ulDataLen enforced against the input at operation time. Real execution pinned (OpenSSLSpec caseAeadCcmReal against the pinned libcrypto: wycheproof aes_ccm_test.json group 0 tcId 1+2); synthetic seal/open pinned (SyntheticSpec caseAeadCcmRoundtrip); init enforces mechanism parameters (RecipeCcmSpec). Message functions take the native message structure, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
+      "notes": "AEAD-shape recipe (core/Haskoki/Recipe/Ccm.hs): ccm-params/1 canonical image (tag length, nonce length, data length u64be, nonce, AAD; nonce 7..13 bytes, tag even 4..16 bytes per NIST SP 800-38C), keys 16/24/32 bytes, single-part only, ulDataLen enforced against the input at operation time. C_WrapKeyAuthenticated and C_UnwrapKeyAuthenticated take CK_CCM_MESSAGE_PARAMS and set the length from the key (PKCS#11 v3.2 section 6.13.5; tests/c/consumer_authwrap.c against Python cryptography). Real execution pinned (OpenSSLSpec caseAeadCcmReal against the pinned libcrypto: wycheproof aes_ccm_test.json group 0 tcId 1+2); synthetic seal/open pinned (SyntheticSpec caseAeadCcmRoundtrip); init enforces mechanism parameters (RecipeCcmSpec). Message functions take the native message structure, output in one piece at the end (core/Haskoki/Recipe/MessageAead.hs).",
       "numeric_id": "0x00001088",
       "routes": [
         {
@@ -29384,6 +29384,30 @@
           ],
           "operation": "message-decrypt",
           "output_rule": "synthetic-aead/v1",
+          "parameter_codec": "ccm-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A23",
+            "A37"
+          ],
+          "key_constraints": [
+            "wrapping-key"
+          ],
+          "operation": "authenticated-wrap",
+          "output_rule": "synthetic-authwrap/v1",
+          "parameter_codec": "ccm-params/1"
+        },
+        {
+          "acceptance_cases": [
+            "A23",
+            "A37"
+          ],
+          "key_constraints": [
+            "unwrapping-key"
+          ],
+          "operation": "authenticated-unwrap",
+          "output_rule": "synthetic-authwrap/v1",
           "parameter_codec": "ccm-params/1"
         }
       ],

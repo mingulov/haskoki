@@ -19,6 +19,7 @@ KeyManagement seams align to parse-first after the same change.
 {-# LANGUAGE OverloadedStrings #-}
 module DecodedRequestSpec (spec) where
 
+import Haskoki.Recipe.Gcm (encodeGcmParams)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Exception (bracket)
@@ -1391,17 +1392,17 @@ caseUnwrapDoubleFault = do
   assertEqual "unwrap double-fault (handle) code" CKR_UNWRAPPING_KEY_HANDLE_INVALID codeH
 
 -- | Authenticated unwrap at a full store refuses the validation
--- code first: a short IV and a wrong-length blob refuse
+-- code first: a bad parameter and a wrong-length blob refuse
 -- their own codes - never the bound code.
 caseAuthUnwrapDoubleFault :: IO ()
 caseAuthUnwrapDoubleFault = do
   (mFull, st, hW) <- fillWithWrapper
   codeIv <- denyCodeOf
-    (planAuthUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 8 0) hW
+    (planAuthUnwrapKey rulesB mFull st (MechanismId 0x1087) BS.empty hW
       (BS.replicate 48 0x61) BS.empty (aesTmpl 16))
   assertEqual "auth-unwrap double-fault (IV) code" CKR_MECHANISM_PARAM_INVALID codeIv
   codeBlob <- denyCodeOf
-    (planAuthUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
+    (planAuthUnwrapKey rulesB mFull st (MechanismId 0x1087) (encodeGcmParams (BS.replicate 12 0) BS.empty 16) hW
       (BS.replicate 16 0x61) BS.empty (aesTmpl 16))
   assertEqual "auth-unwrap double-fault (blob) code" CKR_WRAPPED_KEY_LEN_RANGE codeBlob
 
