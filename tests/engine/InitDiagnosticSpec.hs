@@ -1929,6 +1929,7 @@ storeBattery =
   , StoreSecondWriter "store is in use (pid 1): /tmp/x"
   , StoreSchemaVersion 3 "9"
   , StoreQuarantined (TokenId 1) "prior failure"
+  , StoreUnknownAttribute "new\1040\nname"
   , StoreCorrupt "bad row"
   , StoreLimit "too big"
   , StoreFull "no space"

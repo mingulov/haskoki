@@ -117,6 +117,7 @@ module Haskoki.Runtime.Storage
   , encodeAttrsDoc
   , objectRecordBytes
   , decodeAttrsDoc
+  , unknownAttrName
   , encodeJobRecord
   , decodeJobRecord
   , execStateName

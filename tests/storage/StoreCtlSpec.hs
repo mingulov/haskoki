@@ -121,6 +121,7 @@ spec mkScope = testGroup "Store commands"
   , testCase "migrate: an unknown COMMIT outcome uses the migrate-commit-unknown tag" caseMigrateCommitUnknownTag
   , testCase "migrate: a non-interrupt async exception is rethrown, not reported" caseMigrateAsyncRethrown
   , testCase "config check looks at the store" caseConfigCheckStore
+  , testCase "an attribute of a newer version is named" caseNewerAttribute
   , testCase "check: an interrupt is exit 130, never store-unreadable" caseCheckInterrupt130
   , testCase "check: a relative path through an absolute symlink reaches the target" (caseCheckRelativeThroughAbsoluteLink mkScope)
   , testCase "check: a relative path with dotdot through an absolute symlink reaches the target" (caseCheckRelativeDotDotThroughAbsoluteLink mkScope)
@@ -871,6 +872,19 @@ caseCheckUnsupported = withScratch "ctl-check" $ \dir -> do
   r <- check store cfgPath
   assertEqual "exit 1" 1 (ceCode r)
   assertBool "tag" ("store-unsupported-version:" `isPrefixOf` ceErr r)
+
+-- An attribute of a newer version is not damage, and every command says so.
+caseNewerAttribute :: IO ()
+caseNewerAttribute = withScratch "ctl-newer" $ \dir -> do
+  seedTokenDir dir
+  let store = dir </> "token.sqlite"; cfg = dir </> "haskoki.toml"
+  rawExec store "UPDATE objects SET attributes_json = '{\"from-the-future\":true,' || substr(attributes_json, 2)"
+  mapM_ (\args -> do
+      r <- runCtl args
+      assertEqual (unwords args) (1, "") (ceCode r, ceOut r)
+      assertBool (unwords args ++ ": " ++ ceErr r) ("store-unsupported-version:" `isPrefixOf` ceErr r
+        && "the attribute \"from-the-future\"" `isInfixOf` ceErr r))
+    [["store", "check", "--path", store, "--config", cfg], ["config", "check", "--dir", dir], ["token", "show", "--dir", dir]]
 
 -- @config check@ finds what @C_Initialize@ would refuse, and leaves a
 -- store alone.

@@ -651,7 +651,7 @@ itself is dropped.
 | `store-reload-refused` | The store has more than the limits allow. |
 | `store-seating-refused` | The configuration has more tokens than fit. |
 | `store-unreadable` | The store cannot be opened; the reason says why. |
-| `store-unsupported-version` | The store is of a newer version. |
+| `store-unsupported-version` | A newer version wrote the store, or an object in it with an attribute that this version does not know. The reason has the name. |
 
 Output and receipts name token ids (as 16 hex digits, the same text as the
 token serial), labels, versions, paths and reasons. They never print a PIN

@@ -159,6 +159,9 @@ data StoreError
   | StoreSecondWriter !String
   | StoreQuarantined !TokenId !String
   | StoreSchemaVersion { sevExpected :: !Int, sevFound :: !String }
+  | StoreUnknownAttribute !String
+    -- ^ An object has an attribute that this version does not know: a
+    -- newer version wrote it. The store is healthy.
   | StoreCorrupt !String
   | StoreLimit !String
   | StoreFull !String

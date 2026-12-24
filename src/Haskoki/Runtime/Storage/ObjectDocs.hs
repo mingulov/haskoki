@@ -6,12 +6,15 @@ module Haskoki.Runtime.Storage.ObjectDocs
   , decodeObjectRecord
   , encodeAttrsDoc
   , decodeAttrsDoc
+  , unknownAttrName
   , knownMaterialEncodings
   ) where
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Control.Monad (guard)
+import Data.List (find)
+import Data.Maybe (isNothing)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Types
   ( ObjectId (..)
@@ -114,6 +117,12 @@ decodeAttrsDoc :: String -> Maybe (Map AttributeType AttributeValue)
 decodeAttrsDoc s = do
   JObject pairs <- parseJson s
   decodeAttrPairs pairs
+
+-- | The first name in attribute-document bytes that is no attribute here.
+unknownAttrName :: String -> Maybe String
+unknownAttrName s = case parseJson s of
+  Just (JObject pairs) -> find (isNothing . nameAttr) (map fst pairs)
+  _ -> Nothing
 
 -- Identifier projections ('unTokenId' et al.) come from 'Haskoki.Types'.
 
