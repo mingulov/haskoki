@@ -69,6 +69,14 @@ grep -v '^HASKOKI_MODULE=/' "$T/token.env" | cmp - want.env || fail "token.env d
   "$CTL" live clear && [ ! -e "$T/live.toml" ]
 ) || fail "live does not work after env.sh"
 
+# --- a token for each --label -----------------------------------------------
+"$CTL" token new --dir named --label alpha --label "beta two" > named.out || fail "two labels refused"
+grep -qF 'labels = ["alpha", "beta two"]' named/haskoki.toml || fail "the labels are not in haskoki.toml"
+"$CTL" token show --dir named > named.show || fail "token show of two named tokens"
+grep -qF 'slot 1: token "beta two"' named.show || fail "the second token has not its name"
+refused "two tokens cannot have the name" --dir bad --label alpha --label alpha
+refused "--slots goes with one --label" --dir bad --label alpha --label beta --slots 2
+
 # --- refusals --------------------------------------------------------------
 refused "not empty" --dir "a token"
 "$OSSL" genpkey -algorithm ED25519 -out ok.pem 2>/dev/null || fail "genpkey"
