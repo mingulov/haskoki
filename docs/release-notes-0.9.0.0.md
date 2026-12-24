@@ -83,7 +83,8 @@ See [live control](live-control.md).
   `store inspect`, `store reset`, `scenario run` and `--async-home` are gone. Use
   `store check`, `token show`, `token reset` and `live`.
 - **`capabilities --json`, `token show --json` and the trace** have new field names, which
-  now stay.
+  now stay. The trace no longer has the fields that never said anything (`interface`,
+  `mechanism`, `session`, `object`, `input_len`, `output_len`, `secret`).
 - **Settings** that did nothing are no longer used. Files that have them still load, and
   `config check` names them. The private control entry `HASKOKI_Control` is gone; live
   control does the same under any client.
@@ -98,6 +99,9 @@ See [live control](live-control.md).
   `C_DeriveKey` and `C_GenerateKey` with a mechanism that cannot do it
   `CKR_MECHANISM_INVALID`; a derived key over the maximum `CKR_KEY_SIZE_RANGE`; an unknown
   ML-KEM, ML-DSA or SLH-DSA parameter set `CKR_PARAMETER_SET_NOT_SUPPORTED`.
+- **A wrong `CKA_CHECK_VALUE` or `CKA_PUBLIC_KEY_INFO`** in a template is refused with
+  `CKR_ATTRIBUTE_VALUE_INVALID`; 0.8 ignored it. Leave the attribute out, or give it
+  empty.
 - **The way back.** 0.8 cannot open a store after you used a new attribute, a key template
   or a blank token.
 - The `shell` command of the image makes its token with `token new`. For a session made
