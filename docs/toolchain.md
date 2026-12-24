@@ -14,8 +14,7 @@ image and the larger developer image below have different purposes.
 The [Dockerfile](../Dockerfile) names GHC, cabal, OpenSSL and SQLite with
 their checksums, and
 [cabal.project.freeze](../cabal.project.freeze) the Hackage packages and the
-index date. The Cabal file uses GHC 9.10 warning classes; older compilers are
-not supported.
+index date. GHC 9.14 is the only compiler line that is tested.
 
 The image has OpenSSL in `/opt/openssl`, GHC in `/opt/ghc` and SQLite in
 `/opt/sqlite`. The paths carry no version, so an update does not change them.

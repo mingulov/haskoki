@@ -18,8 +18,8 @@ ARG BASE=almalinux:9
 
 # Static libcrypto; haskoki.cabal names the prefix.
 FROM ${BASE} AS openssl-build
-ARG OPENSSL_VERSION=4.1.0
-ARG OPENSSL_SHA256=50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd
+ARG OPENSSL_VERSION=4.1.1
+ARG OPENSSL_SHA256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
 ARG JOBS=
 RUN dnf -y -q install gcc make perl-core && dnf clean all
 WORKDIR /tmp/ossl-build
@@ -60,22 +60,22 @@ RUN n=$(echo "$SQLITE_VERSION" | awk -F. '{printf "%d%02d%02d00", $1, $2, $3}') 
  && rm -rf /tmp/sqlite-build/*
 
 # The official compiler and cabal binaries; sums from the SHA256SUMS files
-# next to the downloads. There is no rocky8 build of them for aarch64; the
-# deb11 one needs glibc 2.31 and so runs here too.
+# next to the downloads. GHC has no rocky8 build for aarch64; the deb10 one
+# needs an older glibc and so runs here too.
 FROM ${BASE} AS ghc
-ARG GHC_VERSION=9.10.3
-ARG GHC_SHA256_X86_64=d0504f094b827e64653f8e8d7b4b3029bf7ff026f5091c0b22366dcd1b032f2d
-ARG GHC_SHA256_AARCH64=052789dfe7f6fba6dc3822de0da272e8a5bd358c37adae17d8e82cff39bc1008
-ARG CABAL_VERSION=3.12.1.0
-ARG CABAL_SHA256_X86_64=24f0a74ba6269204e108327b925de2202e1bfdddb3bd020174a1d76a7feaf42f
-ARG CABAL_SHA256_AARCH64=c14e8198407f37f7276c77b5cefef60ee6a929b4c22d7316577ce8e2301a758e
+ARG GHC_VERSION=9.14.2
+ARG GHC_SHA256_X86_64=87ec329e5d9fcd5c35f986d62f911d5a9b8b36f331c2c7294c2eb981ac6a59ea
+ARG GHC_SHA256_AARCH64=9901be702a83a47a1306a4a4d21d203ce98a95cd0dcbf11b3a1a982d347d0a03
+ARG CABAL_VERSION=3.18.2.0
+ARG CABAL_SHA256_X86_64=b4f4c83135da77cfc18ccd6056398ca714a2dad86d5f635621ffdda8f9afe587
+ARG CABAL_SHA256_AARCH64=e4d940131ab0b78943a4b5ce64a9ef5acc452ea849df197787eaeecb1c3bf276
 RUN dnf -y -q install gcc gcc-c++ make xz diffutils findutils && dnf clean all
 WORKDIR /tmp/ghc
 # Profiling libraries, documentation and the compiler as a static library are
 # most of the size, and nothing here uses them.
 RUN case $(uname -m) in \
       x86_64)  f=ghc-${GHC_VERSION}-x86_64-rocky8-linux.tar.xz sum=${GHC_SHA256_X86_64} ;; \
-      aarch64) f=ghc-${GHC_VERSION}-aarch64-deb11-linux.tar.xz sum=${GHC_SHA256_AARCH64} ;; \
+      aarch64) f=ghc-${GHC_VERSION}-aarch64-deb10-linux.tar.xz sum=${GHC_SHA256_AARCH64} ;; \
       *) echo "no GHC archive chosen for $(uname -m)"; exit 1 ;; \
     esac \
  && curl -fsSLO "https://downloads.haskell.org/~ghc/${GHC_VERSION}/$f" \
@@ -86,8 +86,8 @@ RUN case $(uname -m) in \
  && find . \( -name '*_p.a' -o -name '*.p_hi' -o -name '*_p-ghc*.so' -o -name '*.p_dyn_hi' \
       -o -name "libHSghc-${GHC_VERSION}-*.a" \) -delete
 RUN case $(uname -m) in \
-      x86_64)  f=cabal-install-${CABAL_VERSION}-x86_64-linux-rocky8.tar.xz sum=${CABAL_SHA256_X86_64} ;; \
-      aarch64) f=cabal-install-${CABAL_VERSION}-aarch64-linux-deb11.tar.xz sum=${CABAL_SHA256_AARCH64} ;; \
+      x86_64)  f=cabal-install-${CABAL_VERSION}-x86_64-linux-unknown.tar.xz sum=${CABAL_SHA256_X86_64} ;; \
+      aarch64) f=cabal-install-${CABAL_VERSION}-aarch64-linux-unknown.tar.xz sum=${CABAL_SHA256_AARCH64} ;; \
       *) echo "no cabal archive chosen for $(uname -m)"; exit 1 ;; \
     esac \
  && curl -fsSLO "https://downloads.haskell.org/~cabal/cabal-install-${CABAL_VERSION}/$f" \
