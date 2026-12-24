@@ -170,6 +170,8 @@ caseCbcValueLength = withKek ckkAes aesCbc $ \c -> do
   assertEqual "DES3 takes its 24" (Right (Just (material 24))) des3
   des <- at ckkDes Nothing
   assertEqual "DES cannot be cut from 32" (Left CKR_WRAPPED_KEY_LEN_RANGE) des
+  chacha <- at ckkChacha20 (Just 31)
+  assertEqual "ChaCha20 has no length 31" (Left CKR_WRAPPED_KEY_LEN_RANGE) chacha
 
 privateT :: Word64 -> [(AttributeType, AttributeValue)]
 privateT kty =
