@@ -17,7 +17,8 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.8.2.0
   the key ends. Without it `C_UnwrapKey` answers `CKR_TEMPLATE_INCOMPLETE`.
 - **A renamed token:** 0.8.1.0 and older cannot open a store after `C_InitToken` gave
   a token a new label (`CKR_GENERAL_ERROR` in `C_Initialize`), until the new label is
-  in `tokens.labels`. This version can.
+  in `tokens.labels` (ASCII labels only; rename the token with this version first).
+  This version can.
 - **Return codes:** if your tests compare them, see the table below.
 
 ## Fixed

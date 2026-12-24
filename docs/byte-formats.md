@@ -245,7 +245,7 @@ values are bounded at 4 MiB. The generated attribute inventory maps IDs;
 
 `frameErrorRV` maps truncation/over-count to `CKR_ARGUMENTS_BAD`, unknown
 types to `CKR_ATTRIBUTE_TYPE_INVALID`, and invalid values to
-`CKR_TEMPLATE_INCONSISTENT`.
+`CKR_ATTRIBUTE_VALUE_INVALID`.
 [StandardSurfaceSpec](../tests/model/StandardSurfaceSpec.hs) covers empty,
 malformed, bounded, typed, and native-encoding cases. No caller pointer is
 embedded in the copied frame.
