@@ -170,7 +170,8 @@ import Haskoki.Recipe.ByteOps
   , byteOpsRecipes
   )
 import Haskoki.Recipe.TlsKdf
-  ( TlsKdfRecipe (..)
+  ( TlsKdfKind (..)
+  , TlsKdfRecipe (..)
   , tlsKdfCodecFor
   , tlsKdfRecipes
   )
@@ -262,7 +263,8 @@ hmacDescs =
       , mechRoute OpMessageSign (hrName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (hrName r) ["A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      -- Any generic secret; the bounds are those of its keygen.
+      KeyBytes 1 1024
   | r <- hmacRecipes
   ]
 
@@ -519,8 +521,12 @@ cmacDescs =
       , mechRoute OpMessageSign (rcName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (rcName r) ["A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      unit lo hi
   | r <- cmacRecipes
+  -- The text gives the DES3 sizes no meaning.
+  , let (unit, lo, hi)
+          | rcDes3 r = (MechanismSpecific, 0, 0)
+          | otherwise = (KeyBytes, 16, 32)
   ]
 
 -- | The 3DES-MAC behavior group, derived from the recipe table:
@@ -553,7 +559,7 @@ cbcmacDescs =
       , mechRoute OpMessageSign (cbmName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (cbmName r) ["A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBytes 16 32
   | r <- cbcmacRecipes
   ]
 
@@ -570,7 +576,7 @@ xcbcDescs =
       , mechRoute OpMessageSign (xcbName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (xcbName r) ["A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBytes 16 32
   | r <- xcbcRecipes
   ]
 
@@ -587,7 +593,7 @@ gmacDescs =
       , mechRoute OpMessageSign (gmName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (gmName r) ["A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBytes 16 32
   | r <- gmacRecipes
   ]
 
@@ -647,7 +653,7 @@ sp800Descs =
       (sp800CodecFor r)
       [ mechRoute OpDerive (rsName r) ["A20", "A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBits 8 8192
   | r <- sp800Recipes
   ]
 
@@ -675,8 +681,11 @@ tlsKdfDescs =
       (tlsKdfCodecFor r)
       [ mechRoute OpDerive (tkName r) ["A20", "A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      unit lo hi
   | r <- tlsKdfRecipes
+  , let (unit, lo, hi)
+          | tkKind r == TlsKdfFree = (MechanismSpecific, 0, 0)
+          | otherwise = (KeyBytes, 48, 48)
   ]
 
 -- | The IKE behavior group, derived from the recipe table: one
@@ -764,8 +773,12 @@ ssl3Descs =
   [ promotedDesc (ssl3Name r) allBaselines (ssl3Family r)
       (ssl3CodecFor r)
       (ssl3Routes r)
-      MechanismSpecific 0 0
+      unit lo hi
   | r <- ssl3Recipes
+  , let (unit, lo, hi)
+          | ssl3Kind r `elem` [Ssl3Master, Ssl3MasterDh] = (KeyBytes, 48, 48)
+          | ssl3Kind r == Ssl3KeyMat = (MechanismSpecific, 0, 0)
+          | otherwise = (KeyBits, 8, 8192)
   ]
   where
     ssl3Family r = case ssl3Kind r of
@@ -882,7 +895,7 @@ dhDescs =
       (dhCodecFor r)
       [ mechRoute OpDerive (dhName r) ["A20", "A37", "A39"]
       ]
-      MechanismSpecific 0 0
+      KeyBits 1024 4096
   | r <- dhRecipes
   ]
 

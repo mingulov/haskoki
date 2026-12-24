@@ -3333,9 +3333,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 1024,
+        "max_key_size": 4096
       },
       "notes": "DH recipe (core/Haskoki/Recipe/Dh.hs): PKCS#3 agreement on CKK_DH bases. Null-KDF (raw secret at the prime byte width, left-padded (PKCS #3; the shim sets DH padding)) only; every other KDF selector is a typed refusal (deferred dimension). The peer rides as bare big-endian bytes (the PKCS#11 parameter form); the shim range-checks 1 < y < p - 1 natively and rebuilds the peer on the base's domain (named-group bases need named-group peers, explicit p/g/q otherwise; OSSL_PARAM BN import reads native-endian). Real KAT pinned (OpenSSLSpec caseDhAgree: ffdhe2048 CLI vectors both directions + range refusals); synthetic 512-byte max-width constructions pinned (SyntheticSpec caseDh); planner width ceiling + driver truncation pinned (RecipeDhSpec, RoutingE2ESpec caseDriverDh).",
       "numeric_id": "0x00000021",
@@ -4794,9 +4794,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 1024,
+        "max_key_size": 4096
       },
       "notes": "DH recipe (core/Haskoki/Recipe/Dh.hs): X9.42 agreement on CKK_X9_42_DH bases (q-carrying domains). Null-KDF only; every other KDF selector is a typed refusal (deferred dimension). C intake takes the CK_X9_42_DH1_DERIVE_PARAMS struct with CKD_NULL and empty shared data (non-empty shared data refuses: the recipe has no shared slot); the peer still rides as bare bytes downstream. Agreement commutativity on a q-domain pinned via minted X9.42 pairs (OpenSSLSpec caseDhKeygen); synthetic/driver/planner floors shared with the PKCS#3 row (SyntheticSpec caseDh, RecipeDhSpec, RoutingE2ESpec caseDriverDh).",
       "numeric_id": "0x00000031",
@@ -7153,11 +7153,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000049",
       "routes": [
         {
@@ -7261,11 +7261,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x0000004a",
       "routes": [
         {
@@ -7517,11 +7517,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 32-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 32-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x0000004d",
       "routes": [
         {
@@ -7625,11 +7625,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x0000004e",
       "routes": [
         {
@@ -7933,9 +7933,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.2 extended master secret P_hash with the selected hash over \"extended master secret\" ++ session_hash (RFC 7627). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x00000056",
@@ -8013,9 +8013,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.2 extended master secret P_hash with the selected hash over \"extended master secret\" ++ session_hash (RFC 7627); the DH leg takes the same pre-master input shape (own vectors \u2014 the oracle probes availability only). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x00000057",
@@ -12010,11 +12010,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 16-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 16-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000211",
       "routes": [
         {
@@ -12118,11 +12118,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..16, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..16, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000212",
       "routes": [
         {
@@ -12299,11 +12299,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 20-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 20-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000221",
       "routes": [
         {
@@ -12407,11 +12407,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..20, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..20, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000222",
       "routes": [
         {
@@ -12672,11 +12672,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 20-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 20-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000241",
       "routes": [
         {
@@ -12780,11 +12780,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..20, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..20, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000242",
       "routes": [
         {
@@ -12961,9 +12961,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "Reviewed: fixed-length HMAC sign/verify with NULL mechanism parameters (the general-length variant CKM_SHA256_HMAC_GENERAL is a separate mechanism, not covered). Key-size bounds are mechanism-specific and recorded as unspecified until measured. Synthetic MAC is 32 bytes; paired fixture keys exercise the 64-byte pair-identity signature shape. Completed to the HMAC-shape recipe (codec unchanged: no-params/1): Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec).",
       "numeric_id": "0x00000251",
@@ -13074,11 +13074,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000252",
       "routes": [
         {
@@ -13255,11 +13255,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000256",
       "routes": [
         {
@@ -13363,11 +13363,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000257",
       "routes": [
         {
@@ -13544,11 +13544,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 48-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 48-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000261",
       "routes": [
         {
@@ -13652,11 +13652,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..48, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..48, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000262",
       "routes": [
         {
@@ -13833,11 +13833,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 64-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 64-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000271",
       "routes": [
         {
@@ -13941,11 +13941,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..64, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..64, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x00000272",
       "routes": [
         {
@@ -14438,11 +14438,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 32-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 32-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002b1",
       "routes": [
         {
@@ -14546,11 +14546,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..32, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002b2",
       "routes": [
         {
@@ -14800,11 +14800,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 28-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002b6",
       "routes": [
         {
@@ -14908,11 +14908,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..28, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002b7",
       "routes": [
         {
@@ -15162,11 +15162,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 48-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 48-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002c1",
       "routes": [
         {
@@ -15270,11 +15270,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..48, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..48, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002c2",
       "routes": [
         {
@@ -15524,11 +15524,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 64-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with NULL mechanism parameters (full 64-byte tag). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces empty params (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002d1",
       "routes": [
         {
@@ -15632,11 +15632,11 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 1,
+        "max_key_size": 1024
       },
-      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..64, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key-size bounds mechanism-specific, recorded unspecified.",
+      "notes": "Reviewed: HMAC-shape sign/verify with CK_MAC_GENERAL_PARAMS (mac-general/1: 8-byte big-endian tag length 1..64, tag truncated to that length). Real execution pinned (OpenSSLSpec HMAC KATs: RFC 4231 TC1 key (20x0x0b) and message ('Hi There'); SHA-1/SHA-2 tags coincide with the RFC 2202/4231 vectors, MD5/RIPEMD160/SHA-3 pinned against the CPython hashlib reference); synthetic per-algorithm widths pinned (SyntheticSpec); init enforces the in-range length (RecipeHmacSpec). Key sizes: the generic-secret range.",
       "numeric_id": "0x000002d2",
       "routes": [
         {
@@ -18604,9 +18604,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "SSL3 master derive (RFC 6101 section 6.1): MD5(pre_master + SHA1(pad + pre_master + CR + SR)) over pads A, BB, CCC; fixed 48-byte CKK_GENERIC_SECRET output from a generic-secret base (CKA_VALUE_LEN must be 48). Parameters are the canonical frame (ssl3-master-params/1: length-prefixed randoms, no fixed width \u2014 the oracle sends 28-byte randoms); the native struct decodes in the FFI (NULL-or-live pVersion is never written back). Stance revoked in slice 11n: the 'obsolete SSL3' non-implementation note confused the dead protocol with its KDF, which is a pure MD5/SHA-1 composition fully defined by RFC 6101 and backed by the pinned provider. Real execution pinned by KeyManagementSpec caseRealSsl3Vector (master48 KAT-exact vs hashlib). Synthetic execution is deterministic around the synthetic digest stream.",
       "numeric_id": "0x00000371",
@@ -18764,9 +18764,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "SSL3 DH master derive (RFC 6101 section 6.1 over a DH-derived base): same construction and 48-byte output as CKM_SSL3_MASTER_KEY_DERIVE; the DH variant tolerates a NULL pVersion. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by KeyManagementSpec caseRealSsl3Vector (masterDH32 KAT-exact vs hashlib).",
       "numeric_id": "0x00000373",
@@ -18917,9 +18917,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.0 master secret PRF(pms, \"master secret\", client_random ++ server_random) over the legacy MD5/SHA-1 construction (RFC 2246 section 5). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x00000375",
@@ -19077,9 +19077,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.0 master secret PRF(pms, \"master secret\", client_random ++ server_random) over the legacy MD5/SHA-1 construction (RFC 2246 section 5); the DH leg takes the same pre-master input shape (own vectors \u2014 the oracle probes availability only). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x00000377",
@@ -19233,9 +19233,9 @@
           "CKF_SIGN",
           "CKF_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 8,
+        "max_key_size": 8192
       },
       "notes": "SSL3 MD5 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 48-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BYTES (4 to 8) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (vector prefix KAT-exact vs hashlib).",
       "numeric_id": "0x00000380",
@@ -19320,9 +19320,9 @@
           "CKF_SIGN",
           "CKF_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 8,
+        "max_key_size": 8192
       },
       "notes": "SSL3 SHA-1 MAC (RFC 6101: H(secret + pad2 + H(secret + pad1 + data)), 40-byte 0x36/0x5c pads, truncated to the requested length): one-shot sign/verify over generic-secret keys; the length parameter is in BYTES (4 to 8) via the shared mac-general/1 codec, passed through raw at the FFI. Stance revoked in slice 11n (see CKM_SSL3_MASTER_KEY_DERIVE). Real execution pinned by RoutingE2ESpec caseDriverSsl3Mac (vector prefix KAT-exact vs hashlib).",
       "numeric_id": "0x00000381",
@@ -21258,9 +21258,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 8,
+        "max_key_size": 8192
       },
       "notes": "SP 800-108 counter KDF (core/Haskoki/Recipe/Sp800108.hs): K(i) = PRF(KI, [i]_r || Label || 0x00 || Context || [L]_l) (NIST SP 800-108 section 5.1 over an HMAC or AES-CMAC PRF); the native CK_SP800_108_KDF_PARAMS struct carries no IV. Parameters are the canonical frame (sp800-params/1: PRF code, counter/length widths, IV, flattened fixed input); the native struct decodes in the FFI (canonical profile only: HMAC or AES-CMAC PRF with a frame code, iteration variable first (big-endian width, or the NULL/0 placeholder outside counter mode), byte arrays flattened in order, an optional DKM length last with SUM_OF_KEYS, zero additional keys). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 64KiB ceiling with the L-fit check and the counter-fit check (past 2^r - 1 iterations refuses; the counter never wraps). The driver composes the mode over the HMAC route or the CMAC composition (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverSp800: HMAC-SHA256 KATs triple-verified against the oracle reference and the provider KBKDF CLI); planner, profile, and PRF-code pins (RecipeSp800108Spec); synthetic construction (SyntheticSpec caseSp800).",
       "numeric_id": "0x000003ac",
@@ -21338,9 +21338,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 8,
+        "max_key_size": 8192
       },
       "notes": "SP 800-108 feedback KDF (core/Haskoki/Recipe/Sp800108.hs): K(i) = PRF(KI, K(i-1) || Label || 0x00 || Context || [L]_l) with K(0) = IV (NIST SP 800-108 section 5.2 over an HMAC or AES-CMAC PRF); the native CK_SP800_108_FEEDBACK_KDF_PARAMS struct carries the IV (an empty IV is the zero IV). Parameters are the canonical frame (sp800-params/1: PRF code, counter/length widths, IV, flattened fixed input); the native struct decodes in the FFI (canonical profile only: HMAC or AES-CMAC PRF with a frame code, iteration variable first (big-endian width, or the NULL/0 placeholder outside counter mode), byte arrays flattened in order, an optional DKM length last with SUM_OF_KEYS, zero additional keys). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 64KiB ceiling with the L-fit check and the counter-fit check (past 2^r - 1 iterations refuses; the counter never wraps). The driver composes the mode over the HMAC route or the CMAC composition (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverSp800: HMAC-SHA256 KATs triple-verified against the oracle reference and the provider KBKDF CLI); planner, profile, and PRF-code pins (RecipeSp800108Spec); synthetic construction (SyntheticSpec caseSp800).",
       "numeric_id": "0x000003ad",
@@ -21418,9 +21418,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bits",
+        "min_key_size": 8,
+        "max_key_size": 8192
       },
       "notes": "SP 800-108 double-pipeline KDF (core/Haskoki/Recipe/Sp800108.hs): A(i) = PRF(KI, A(i-1)), K(i) = PRF(KI, A(i) || Label || 0x00 || Context || [L]_l) with A(0) = fixed || [L]_l (NIST SP 800-108 section 5.3 over an HMAC or AES-CMAC PRF); the native CK_SP800_108_KDF_PARAMS struct carries no IV. Parameters are the canonical frame (sp800-params/1: PRF code, counter/length widths, IV, flattened fixed input); the native struct decodes in the FFI (canonical profile only: HMAC or AES-CMAC PRF with a frame code, iteration variable first (big-endian width, or the NULL/0 placeholder outside counter mode), byte arrays flattened in order, an optional DKM length last with SUM_OF_KEYS, zero additional keys). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 64KiB ceiling with the L-fit check and the counter-fit check (past 2^r - 1 iterations refuses; the counter never wraps). The driver composes the mode over the HMAC route or the CMAC composition (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverSp800: HMAC-SHA256 KATs triple-verified against the oracle reference and the provider KBKDF CLI); planner, profile, and PRF-code pins (RecipeSp800108Spec); synthetic construction (SyntheticSpec caseSp800).",
       "numeric_id": "0x000003ae",
@@ -21992,9 +21992,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.2 master secret P_hash with the selected hash over \"master secret\" ++ client_random ++ server_random (RFC 5246 section 5). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x000003e0",
@@ -22152,9 +22152,9 @@
         "flags": [
           "CKF_DERIVE"
         ],
-        "key_size_unit": "mechanism-specific",
-        "min_key_size": 0,
-        "max_key_size": 0
+        "key_size_unit": "bytes",
+        "min_key_size": 48,
+        "max_key_size": 48
       },
       "notes": "TLS-KDF recipe (core/Haskoki/Recipe/TlsKdf.hs): the TLS 1.2 master secret P_hash with the selected hash over \"master secret\" ++ client_random ++ server_random (RFC 5246 section 5); the DH leg takes the same pre-master input shape (own vectors \u2014 the oracle probes availability only). Parameters are the canonical frame (tls-kdf-params/1: PRF code, label, seed, context); the native struct decodes in the FFI (canonical profile only: exact-32-byte randoms, NULL-or-live pVersion which is never written back, hash PRFs from the served HMAC space). The output length arrives via the derived template CKA_VALUE_LEN, capped by the 8160-byte ceiling. The driver executes the legacy construction or P_hash over the HMAC route (real HMAC on the real backend, test constructions on synthetic). Vectors pinned (RoutingE2ESpec caseDriverTlsKdf: triple-verified against the oracle reference and the provider TLS1-PRF CLI); planner and native-profile pins (RecipeTlsKdfSpec); synthetic construction (SyntheticSpec caseTlsKdf); real KATs (KeyManagementSpec caseRealTlsKdfVector).",
       "numeric_id": "0x000003e2",
@@ -22908,9 +22908,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): plain row, empty params, first 8 bytes of the final CBC-MAC block (the spec half-block rule); keys 128/192/256-bit CKK_CAMELLIA (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend CAMELLIA-128/192/256-ECB route (single-block calls, zero IV) \u2014 real Camellia on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac: oracle camellia_mac vector; CLI+pinned-python chaining vectors); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00000553",
@@ -23021,9 +23021,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): GENERAL row, mac-general/1 tag length 1..16, first bytes of the final CBC-MAC block; keys 128/192/256-bit CKK_CAMELLIA (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend CAMELLIA-128/192/256-ECB route (single-block calls, zero IV) \u2014 real Camellia on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00000554",
@@ -23883,9 +23883,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): plain row, empty params, first 8 bytes of the final CBC-MAC block (the spec half-block rule); keys 128/192/256-bit CKK_ARIA (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend ARIA-128/192/256-ECB route (single-block calls, zero IV) \u2014 real ARIA on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac: oracle aria_mac vector; CLI+pinned-python chaining vectors); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00000563",
@@ -23996,9 +23996,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): GENERAL row, mac-general/1 tag length 1..16, first bytes of the final CBC-MAC block; keys 128/192/256-bit CKK_ARIA (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend ARIA-128/192/256-ECB route (single-block calls, zero IV) \u2014 real ARIA on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00000564",
@@ -28717,9 +28717,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): plain row, empty params, first 8 bytes of the final CBC-MAC block (the spec half-block rule); keys 128/192/256-bit CKK_AES (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend AES-128/192/256-ECB route (single-block calls, zero IV) \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac: FIPS-197 anchor; CLI+pinned-python chaining vectors); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00001083",
@@ -28830,9 +28830,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CBC-MAC recipe (core/Haskoki/Recipe/CbcMac.hs): GENERAL row, mac-general/1 tag length 1..16, first bytes of the final CBC-MAC block; keys 128/192/256-bit CKK_AES (16/24/32 bytes); input zero-pads to the 16-byte block. The driver executes CBC-MAC chaining over the backend AES-128/192/256-ECB route (single-block calls, zero IV) \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCbcMac); constructions pinned (SyntheticSpec caseCbcMac); params/init/map pinned (RecipeCbcMacSpec).",
       "numeric_id": "0x00001084",
@@ -29571,9 +29571,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CMAC recipe (core/Haskoki/Recipe/Cmac.hs): AES rows, full 16-byte tag. The driver executes the SP 800-38B composition over the backend ECB route (single-block calls; Rb 0x87/0x1b by block width) \u2014 real AES/3DES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCmac: RFC 4494 AES-128 vectors + pinned-CLI AES-192/256 and 3DES vectors); constructions pinned (SyntheticSpec caseCmac); params/init/map pinned (RecipeCmacSpec).",
       "numeric_id": "0x0000108a",
@@ -29684,9 +29684,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "CMAC recipe (core/Haskoki/Recipe/Cmac.hs): AES rows, GENERAL truncation 1..16. The driver executes the SP 800-38B composition over the backend ECB route (single-block calls; Rb 0x87/0x1b by block width) \u2014 real AES/3DES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverCmac: RFC 4494 AES-128 vectors + pinned-CLI AES-192/256 and 3DES vectors); constructions pinned (SyntheticSpec caseCmac); params/init/map pinned (RecipeCmacSpec).",
       "numeric_id": "0x0000108b",
@@ -29797,9 +29797,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "XCBC-MAC recipe (core/Haskoki/Recipe/XcbcMac.hs, RFC 3566): empty params, 128-bit AES keys only, full 16-byte tag. The driver composes the RFC 3566 subkey schedule (K1/K2/K3 via AES-128-ECB) plus CBC-MAC chaining with 10* padding over the backend AES-128-ECB route \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverXcbc: RFC 3566 cases #1-#4); constructions pinned (SyntheticSpec caseXcbc); params/init/map pinned (RecipeXcbcMacSpec).",
       "numeric_id": "0x0000108c",
@@ -29910,9 +29910,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "XCBC-MAC recipe (core/Haskoki/Recipe/XcbcMac.hs, RFC 3566): empty params, 128-bit AES keys only, first 12 bytes of the 16-byte tag. The driver composes the RFC 3566 subkey schedule (K1/K2/K3 via AES-128-ECB) plus CBC-MAC chaining with 10* padding over the backend AES-128-ECB route \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverXcbc: RFC 3566 cases #1-#4); constructions pinned (SyntheticSpec caseXcbc); params/init/map pinned (RecipeXcbcMacSpec).",
       "numeric_id": "0x0000108d",
@@ -30021,9 +30021,9 @@
           "CKF_SIGN",
           "CKF_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 32,
+        "min_key_size": 16
       },
       "notes": "GMAC recipe (core/Haskoki/Recipe/Gmac.hs): gcm-params/1 image (tag width from the SP 800-38D approved set per PKCS #11 v3.2 section 6.13.6, caller IV 1..128 bytes); keys 128/192/256-bit CKK_AES. The message travels as the GCM AAD with empty plaintext (the params AAD field carries no meaning on the sign path and is ignored); the tag is the GCM authentication tag. The driver executes over the backend AES-GCM route \u2014 real AES-GCM on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverGmac: Python-cryptography AESGCM tags, the AEAD oracle root); constructions pinned (SyntheticSpec caseGmac); params/init/map pinned (RecipeGmacSpec). Message flags withdrawn (v0.5): PKCS#11 v3.2 defines no message-API parameter shape for GMAC, so CKF_MESSAGE_SIGN/VERIFY are not advertised; the message-sign/verify routes stay for classic-shaped CK_GCM_PARAMS and native CK_GCM_MESSAGE_PARAMS refuses with CKR_MECHANISM_PARAM_INVALID (MessageFlagBatterySpec, message_routed gmac-shape).",
       "numeric_id": "0x0000108e",
@@ -34099,9 +34099,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-160 HMAC (HMAC recipe stem + D_BLAKE2B160): HMAC over native nn=20 BLAKE2b (RFC 2104 two-pass; EVP_MAC takes no size parameter), full 20-byte tags; generic-secret and CKK_BLAKE2B_160_HMAC keys (init matrix). Vectors pinned (OpenSSLSpec HMAC KATs vs hashlib).",
       "numeric_id": "0x0000400d",
@@ -34207,9 +34207,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-160 HMAC-GENERAL: 1..20-byte tags via mac-general/1 over the native sized HMAC; same backend route as the plain row. Out-of-range lengths refuse CKR_MECHANISM_PARAM_INVALID. Truncation pinned (OpenSSLSpec + SyntheticSpec).",
       "numeric_id": "0x0000400e",
@@ -34536,9 +34536,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-256 HMAC (HMAC recipe stem + D_BLAKE2B256): HMAC over native nn=32 BLAKE2b (RFC 2104 two-pass; EVP_MAC takes no size parameter), full 32-byte tags; generic-secret and CKK_BLAKE2B_256_HMAC keys (init matrix). Vectors pinned (OpenSSLSpec HMAC KATs vs hashlib).",
       "numeric_id": "0x00004012",
@@ -34644,9 +34644,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-256 HMAC-GENERAL: 1..32-byte tags via mac-general/1 over the native sized HMAC; same backend route as the plain row. Out-of-range lengths refuse CKR_MECHANISM_PARAM_INVALID. Truncation pinned (OpenSSLSpec + SyntheticSpec).",
       "numeric_id": "0x00004013",
@@ -34973,9 +34973,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-384 HMAC (HMAC recipe stem + D_BLAKE2B384): HMAC over native nn=48 BLAKE2b (RFC 2104 two-pass; EVP_MAC takes no size parameter), full 48-byte tags; generic-secret and CKK_BLAKE2B_384_HMAC keys (init matrix). Vectors pinned (OpenSSLSpec HMAC KATs vs hashlib).",
       "numeric_id": "0x00004017",
@@ -35081,9 +35081,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-384 HMAC-GENERAL: 1..48-byte tags via mac-general/1 over the native sized HMAC; same backend route as the plain row. Out-of-range lengths refuse CKR_MECHANISM_PARAM_INVALID. Truncation pinned (OpenSSLSpec + SyntheticSpec).",
       "numeric_id": "0x00004018",
@@ -35410,9 +35410,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-512 HMAC (HMAC recipe stem + D_BLAKE2B512): HMAC-BLAKE2B-512, full 64-byte tags; generic-secret and CKK_BLAKE2B_512_HMAC keys (init matrix). Vectors pinned (RoutingE2ESpec + OpenSSLSpec HMAC KATs vs the pinned CLI).",
       "numeric_id": "0x0000401c",
@@ -35518,9 +35518,9 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY"
         ],
-        "key_size_unit": "mechanism-specific",
-        "max_key_size": 0,
-        "min_key_size": 0
+        "key_size_unit": "bytes",
+        "max_key_size": 1024,
+        "min_key_size": 1
       },
       "notes": "BLAKE2B-512 HMAC-GENERAL: 1..64-byte tags via mac-general/1; same backend route as the plain row. Truncation pinned (RoutingE2ESpec + SyntheticSpec prefixes).",
       "numeric_id": "0x0000401d",
