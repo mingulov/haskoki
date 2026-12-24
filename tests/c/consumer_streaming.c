@@ -16,6 +16,9 @@
  *   - C_GetOperationState/C_SetOperationState resume digests, a
  *     cipher and a MAC mid-stream, and refuse what they cannot
  *     (direct topology only)
+ *   - stream ciphers give out each part whole, inside a block too: with
+ *     length queries, short buffers, saved state and combined calls
+ *     (direct topology only)
  *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module (or, in proxy topology, the pkcs11-proxy-ng
@@ -599,6 +602,122 @@ static void operation_state_scenario(CK_FUNCTION_LIST_PTR f) {
          "state: sessions close");
 }
 
+/* Stream ciphers in parts that never end at a block: each update answers
+ * as many bytes as it got and the final none. */
+static void stream_cipher_scenario(CK_FUNCTION_LIST_PTR f) {
+  static const CK_BYTE value[17] = "0123456789abcdef";
+  static const CK_ULONG parts[] = { 0, 1, 4093, 14, 1, 65537, 3 };
+  const CK_ULONG total = 2 * LEN_1M + 5;
+  CK_AES_CTR_PARAMS ctr = { 32, { 0 } };
+  CK_BYTE iv[16] = { 9 }, state[1024], small[8], dgWhole[32], dgParts[32];
+  struct { const char *name; CK_MECHANISM m; } modes[] = {
+    { "CTR", { CKM_AES_CTR, &ctr, sizeof(ctr) } },
+    { "OFB", { CKM_AES_OFB, iv, sizeof(iv) } },
+    { "CFB128", { CKM_AES_CFB128, iv, sizeof(iv) } },
+    { "CFB8", { CKM_AES_CFB8, iv, sizeof(iv) } },
+  };
+  CK_MECHANISM sha = { CKM_SHA256, NULL_PTR, 0 };
+  CK_SESSION_HANDLE a = 0, b = 0;
+  CK_BYTE_PTR whole = (CK_BYTE_PTR)malloc(total);
+  CK_BYTE_PTR split = (CK_BYTE_PTR)malloc(total);
+  CK_OBJECT_HANDLE key;
+  size_t i;
+
+  CHECKC(whole && split, "stream: buffers");
+  if (!whole || !split) return;
+  ctr.cb[0] = 0xa5;
+  CHECKC(f->C_OpenSession(0, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR,
+                          NULL_PTR, &a) == CKR_OK &&
+         f->C_OpenSession(0, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR,
+                          NULL_PTR, &b) == CKR_OK, "stream: sessions");
+  key = secret_key(f, a, CKK_AES, value);
+  for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+    const char *name = modes[i].name;
+    CK_SESSION_HANDLE s = a;
+    CK_ULONG n, at = 0, k = 0, stateLen, same = 1;
+    CK_RV rv;
+
+    n = total;
+    CHECKC(f->C_EncryptInit(a, &modes[i].m, key) == CKR_OK &&
+           f->C_Encrypt(a, g_buf8, total, whole, &n) == CKR_OK && n == total,
+           "stream: %s in one part", name);
+
+    rv = f->C_EncryptInit(a, &modes[i].m, key);
+    while (rv == CKR_OK && at < total) {
+      CK_ULONG len = parts[k++ % (sizeof(parts) / sizeof(parts[0]))];
+      if (len > total - at) len = total - at;
+      n = len; /* exactly the room a stream cipher needs */
+      rv = f->C_EncryptUpdate(s, g_buf8 + at, len, split + at, &n);
+      same = same && n == len;
+      at += len;
+    }
+    n = 0;
+    CHECKC(rv == CKR_OK && same && f->C_EncryptFinal(s, small, &n) == CKR_OK &&
+           n == 0 && memcmp(whole, split, total) == 0,
+           "stream: %s in parts", name);
+
+    /* 5 bytes, then a query and a short buffer, which use nothing up,
+     * then the rest in the other session. */
+    memset(split, 0, 64);
+    n = 5;
+    CHECKC(f->C_EncryptInit(a, &modes[i].m, key) == CKR_OK &&
+           f->C_EncryptUpdate(a, g_buf8, 5, split, &n) == CKR_OK && n == 5,
+           "stream: %s stops inside a block", name);
+    CHECKC(f->C_EncryptUpdate(a, g_buf8 + 5, 20, NULL_PTR, &n) == CKR_OK &&
+           n == 20, "stream: %s length query", name);
+    n = 19;
+    CHECKC(f->C_EncryptUpdate(a, g_buf8 + 5, 20, split + 5, &n) ==
+           CKR_BUFFER_TOO_SMALL && n == 20, "stream: %s short buffer", name);
+    stateLen = sizeof(state);
+    CHECKC(f->C_GetOperationState(a, state, &stateLen) == CKR_OK &&
+           f->C_SetOperationState(b, state, stateLen, key, 0) == CKR_OK,
+           "stream: %s state inside a block", name);
+    n = 20;
+    CHECKC(f->C_EncryptUpdate(b, g_buf8 + 5, 20, split + 5, &n) == CKR_OK &&
+           n == 20 && memcmp(whole, split, 25) == 0,
+           "stream: %s goes on elsewhere", name);
+    n = 1;
+    CHECKC(f->C_EncryptUpdate(a, g_buf8 + 5, 1, split, &n) == CKR_OK &&
+           n == 1 && split[0] == whole[5], "stream: %s goes on here", name);
+    n = 0;
+    CHECKC(f->C_EncryptFinal(a, small, &n) == CKR_OK && n == 0 &&
+           f->C_EncryptFinal(b, NULL_PTR, &n) == CKR_OK && n == 0 &&
+           f->C_EncryptFinal(b, small, &n) == CKR_OK && n == 0,
+           "stream: %s finals give nothing", name);
+
+    /* Combined calls, both directions. */
+    rv = f->C_EncryptInit(a, &modes[i].m, key);
+    if (rv == CKR_OK) rv = f->C_DigestInit(a, &sha);
+    for (at = 0; rv == CKR_OK && at < 1000; at += n) {
+      n = 1000 - at < 77 ? 1000 - at : 77;
+      rv = f->C_DigestEncryptUpdate(a, g_buf8 + at, n, split + at, &n);
+    }
+    n = sizeof(dgWhole);
+    CHECKC(rv == CKR_OK && at == 1000 && memcmp(whole, split, 1000) == 0 &&
+           f->C_DigestFinal(a, dgWhole, &n) == CKR_OK &&
+           (n = 0, f->C_EncryptFinal(a, small, &n) == CKR_OK) && n == 0,
+           "stream: %s digest-encrypt", name);
+    rv = f->C_DecryptInit(a, &modes[i].m, key);
+    if (rv == CKR_OK) rv = f->C_DigestInit(a, &sha);
+    for (at = 0; rv == CKR_OK && at < 1000; at += n) {
+      n = 1000 - at < 33 ? 1000 - at : 33;
+      rv = f->C_DecryptDigestUpdate(a, whole + at, n, split + at, &n);
+    }
+    n = 0;
+    CHECKC(rv == CKR_OK && at == 1000 && memcmp(g_buf8, split, 1000) == 0 &&
+           f->C_DecryptFinal(a, small, &n) == CKR_OK && n == 0,
+           "stream: %s decrypt-digest", name);
+    n = sizeof(dgParts);
+    CHECKC(f->C_DigestFinal(a, dgParts, &n) == CKR_OK &&
+           memcmp(dgParts, dgWhole, 32) == 0,
+           "stream: %s decrypt-digest saw every byte", name);
+  }
+  CHECKC(f->C_CloseSession(a) == CKR_OK && f->C_CloseSession(b) == CKR_OK,
+         "stream: sessions close");
+  free(whole);
+  free(split);
+}
+
 /* One AES-CBC-PAD encryption saved part way, in a fresh session. */
 static CK_ULONG keyed_state(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE *s,
                             CK_OBJECT_HANDLE *key, const CK_BYTE *value,
@@ -766,6 +885,7 @@ int main(int argc, char **argv) {
   if (!isProxy) {
     other_input_scenario(legacy);
     operation_state_scenario(legacy);
+    stream_cipher_scenario(legacy);
     operation_state_instances(legacy);
   }
 
