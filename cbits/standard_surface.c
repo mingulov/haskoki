@@ -3292,23 +3292,31 @@ typedef enum hkdf_class {
 
 /* Native PRF hash mechanism onto the engine-local digest code
  * (core/Haskoki/Recipe/Kdf.hs kdfCodeDigest): the served class is
- * the seven SHA-2 hashes. Anything else (SHA-3, MD5, HMAC
- * mechanisms, unknown ids) maps to 0 and refuses UNSERVED. */
+ * SHA-1 and the six SHA-2 hashes, each named by the hash or by its
+ * HMAC mechanism (Java 25 and GnuTLS pass the latter). Anything else
+ * (SHA-3, MD5, unknown ids) maps to 0 and refuses UNSERVED. */
 static uint64_t hkdf_prf_code(CK_MECHANISM_TYPE prf) {
   switch (prf) {
   case CKM_SHA_1:
+  case CKM_SHA_1_HMAC:
     return 2ULL;
   case CKM_SHA224:
+  case CKM_SHA224_HMAC:
     return 3ULL;
   case CKM_SHA256:
+  case CKM_SHA256_HMAC:
     return 4ULL;
   case CKM_SHA384:
+  case CKM_SHA384_HMAC:
     return 5ULL;
   case CKM_SHA512:
+  case CKM_SHA512_HMAC:
     return 6ULL;
   case CKM_SHA512_224:
+  case CKM_SHA512_224_HMAC:
     return 7ULL;
   case CKM_SHA512_256:
+  case CKM_SHA512_256_HMAC:
     return 8ULL;
   default:
     return 0ULL;
