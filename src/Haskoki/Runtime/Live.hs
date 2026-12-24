@@ -39,7 +39,6 @@ module Haskoki.Runtime.Live
   , currentSettings
   ) where
 
-import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
 import Control.Monad (foldM, forM_, when)
 import qualified Data.ByteString as BS
@@ -134,32 +133,86 @@ data LiveSettings = LiveSettings
 
 -- | An absent file.
 noEffects :: LiveSettings
-noEffects = LiveSettings Nothing Nothing Nothing Nothing Nothing Nothing
-  Nothing Nothing Nothing Nothing Nothing Nothing Map.empty
+noEffects = LiveSettings
+  { lsWriteProtected = Nothing
+  , lsTokenPresent = Nothing
+  , lsFail = Nothing
+  , lsDelay = Nothing
+  , lsDropSessions = Nothing
+  , lsPinChangeRequired = Nothing
+  , lsProtectedAuth = Nothing
+  , lsMaxSessions = Nothing
+  , lsMaxObjects = Nothing
+  , lsAttributes = Nothing
+  , lsHideMechanisms = Nothing
+  , lsLongOutput = Nothing
+  , lsSlots = Map.empty
+  }
+
+-- | One key of the file: its name, where it can stand, its values and
+-- its field.
+data LiveKey = forall a. LiveKey
+  !String !Place !(Kind a) !(LiveSettings -> Maybe a) !(Maybe a -> LiveSettings -> LiveSettings)
+
+-- | Whether a slot table can have the key.
+data Place = AnyTable | TopOnly
+  deriving (Eq)
+
+data Kind a where
+  Flag :: Kind Bool
+  Number :: !Int -> Kind Int
+    -- ^ From this value to 1000000000.
+  Entries :: !(String -> Either String a) -> !(a -> String) -> Kind [a]
+    -- ^ How to read one entry, and how to write it.
+
+-- | Every key. A new one needs a field, an empty value in 'noEffects'
+-- and a line here.
+liveKeys :: [LiveKey]
+liveKeys =
+  [ LiveKey "write_protected" AnyTable Flag lsWriteProtected (\v s -> s { lsWriteProtected = v })
+  , LiveKey "token_present" AnyTable Flag lsTokenPresent (\v s -> s { lsTokenPresent = v })
+  , LiveKey "fail" AnyTable (Entries failRule showFail) lsFail (\v s -> s { lsFail = v })
+  , LiveKey "delay_ms" AnyTable (Entries delayRule (\(DelayRule f ms) -> f ++ ":" ++ show ms))
+      lsDelay (\v s -> s { lsDelay = v })
+  , LiveKey "drop_sessions" AnyTable (Number 0) lsDropSessions (\v s -> s { lsDropSessions = v })
+  , LiveKey "pin_change_required" AnyTable Flag lsPinChangeRequired (\v s -> s { lsPinChangeRequired = v })
+  , LiveKey "protected_auth" AnyTable Flag lsProtectedAuth (\v s -> s { lsProtectedAuth = v })
+  , LiveKey "max_sessions" TopOnly (Number 1) lsMaxSessions (\v s -> s { lsMaxSessions = v })
+  , LiveKey "max_objects" TopOnly (Number 1) lsMaxObjects (\v s -> s { lsMaxObjects = v })
+  , LiveKey "attributes" AnyTable (Entries attrRule showAttr) lsAttributes (\v s -> s { lsAttributes = v })
+  , LiveKey "hide_mechanisms" AnyTable (Entries hidden fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
+  , LiveKey "long_output" AnyTable (Entries longRule (\(LongRule f n) -> f ++ ":" ++ show n))
+      lsLongOutput (\v s -> s { lsLongOutput = v })
+  ]
+  where
+    showFail (FailRule f calls c) = f ++ ":" ++ (case calls of
+      EveryCall -> "*"
+      OnlyCall n -> show n) ++ ":" ++ c
+    showAttr (AttrRule a _ r) = a ++ ":" ++ (case r of
+      AnswerMissing -> "missing"
+      AnswerStop -> "stop"
+      AnswerLength n -> "length:" ++ show n
+      AnswerValue v -> "value:" ++ concatMap byte (BS.unpack v))
+    byte w = (if w < 16 then "0" else "") ++ showHex w ""
+
+keyName :: LiveKey -> String
+keyName (LiveKey name _ _ _ _) = name
+
+findKey :: String -> Either String LiveKey
+findKey key = maybe (Left ("unknown key: " ++ key ++ " (one of "
+  ++ intercalate ", " (map keyName liveKeys) ++ ")")) Right (find ((== key) . keyName) liveKeys)
 
 -- | The settings that hold for the token in one slot ('Nothing' = a
 -- call that names no slot).
 forSlot :: Maybe Int -> LiveSettings -> LiveSettings
 forSlot slot s = case slot >>= (`Map.lookup` lsSlots s) of
   Nothing -> s { lsSlots = Map.empty }
-  Just t -> LiveSettings
-    { lsWriteProtected = pick lsWriteProtected
-    , lsTokenPresent = pick lsTokenPresent
-    , lsFail = pick lsFail
-    , lsDelay = pick lsDelay
-    , lsDropSessions = pick lsDropSessions
-    , lsPinChangeRequired = pick lsPinChangeRequired
-    , lsProtectedAuth = pick lsProtectedAuth
-    , lsMaxSessions = lsMaxSessions s
-    , lsMaxObjects = lsMaxObjects s
-    , lsAttributes = pick lsAttributes
-    , lsHideMechanisms = pick lsHideMechanisms
-    , lsLongOutput = pick lsLongOutput
-    , lsSlots = Map.empty
-    }
-    where
-      pick :: (LiveSettings -> Maybe a) -> Maybe a
-      pick field = field t <|> field s
+  Just t -> foldr (over t) s { lsSlots = Map.empty } liveKeys
+  where
+    over :: LiveSettings -> LiveKey -> LiveSettings -> LiveSettings
+    over t (LiveKey _ place _ get put) all_
+      | place == AnyTable, Just v <- get t = put (Just v) all_
+      | otherwise = all_
 
 -- | Parse the file for a module with these slots: the TOML subset of
 -- the configuration file, with @[slot.N]@ as the only sections.
@@ -176,58 +229,41 @@ parseLive slots body = do
       n <- number =<< stripPrefix "slot." section
       if section == "slot." ++ show n then Just n else Nothing
     add s ((section, key), val) = case slotOf section of
-      Nothing -> setting key val s
+      Nothing -> snd <$> setting key val s
       Just slot -> either (Left . (("[" ++ section ++ "]: ") ++)) Right $ do
         when (slot `notElem` slots) $ Left
           ("there is no such slot (one of " ++ intercalate ", " (map show slots) ++ ")")
-        t <- setting key val (Map.findWithDefault noEffects slot (lsSlots s))
-        checkSlotTable key t
+        (place, t) <- setting key val (Map.findWithDefault noEffects slot (lsSlots s))
+        when (place == TopOnly) $
+          Left (key ++ " counts for the whole module: set it above the slot tables")
+        checkSlotTable t
         Right s { lsSlots = Map.insert slot t (lsSlots s) }
 
--- | What only makes sense above the slot tables.
-checkSlotTable :: String -> LiveSettings -> Either String ()
-checkSlotTable key t
-  | key `elem` ["max_sessions", "max_objects"] =
-      Left (key ++ " counts for the whole module: set it above the slot tables")
-  | (name : _) <- filter (`elem` slotlessFunctions) functions =
-      Left (name ++ " names no slot: set it above the slot tables")
-  | otherwise = Right ()
+-- | A rule for a function that names no slot only makes sense above the
+-- slot tables.
+checkSlotTable :: LiveSettings -> Either String ()
+checkSlotTable t = case filter (`elem` slotlessFunctions) functions of
+  name : _ -> Left (name ++ " names no slot: set it above the slot tables")
+  [] -> Right ()
   where
     functions = [f | FailRule f _ _ <- fromMaybe [] (lsFail t)]
       ++ [f | DelayRule f _ <- fromMaybe [] (lsDelay t)]
 
-setting :: String -> TomlVal -> LiveSettings -> Either String LiveSettings
-setting key val s = case (key, val) of
-  ("write_protected", TBool b) -> Right s { lsWriteProtected = Just b }
-  ("token_present", TBool b) -> Right s { lsTokenPresent = Just b }
-  ("fail", TArr entries) -> (\rs -> s { lsFail = Just rs }) <$> mapM failRule entries
-  ("delay_ms", TArr entries) -> (\rs -> s { lsDelay = Just rs }) <$> mapM delayRule entries
-  ("drop_sessions", TInt n)
-    | n >= 0 && n <= 1000000000 -> Right s { lsDropSessions = Just (fromInteger n) }
-    | otherwise -> Left "drop_sessions must be 0 to 1000000000"
-  ("pin_change_required", TBool b) -> Right s { lsPinChangeRequired = Just b }
-  ("protected_auth", TBool b) -> Right s { lsProtectedAuth = Just b }
-  ("max_sessions", TInt n) -> (\v -> s { lsMaxSessions = Just v }) <$> bound n
-  ("max_objects", TInt n) -> (\v -> s { lsMaxObjects = Just v }) <$> bound n
-  ("attributes", TArr entries) ->
-    (\rs -> s { lsAttributes = Just rs }) <$> mapM attrRule entries
-  ("hide_mechanisms", TArr entries) ->
-    (\ms -> s { lsHideMechanisms = Just ms }) <$> mapM hidden entries
-  ("long_output", TArr entries) ->
-    (\rs -> s { lsLongOutput = Just rs }) <$> mapM longRule entries
-  _ | key `elem` liveKeys -> Left (key ++ ": wrong type of value")
-    | otherwise -> Left ("unknown key: " ++ key)
+-- | Set one key, and say where it can stand.
+setting :: String -> TomlVal -> LiveSettings -> Either String (Place, LiveSettings)
+setting key val s = do
+  LiveKey _ place kind _ put <- findKey key
+  v <- decode kind
+  Right (place, put (Just v) s)
   where
-    bound n
-      | n >= 1 && n <= 1000000000 = Right (fromInteger n)
-      | otherwise = Left (key ++ " must be 1 to 1000000000")
-
-liveKeys :: [String]
-liveKeys =
-  [ "write_protected", "token_present", "fail", "delay_ms", "drop_sessions"
-  , "pin_change_required", "protected_auth", "max_sessions", "max_objects"
-  , "attributes", "hide_mechanisms", "long_output"
-  ]
+    decode :: Kind a -> Either String a
+    decode kind = case (kind, val) of
+      (Flag, TBool b) -> Right b
+      (Number low, TInt n)
+        | n >= toInteger low && n <= 1000000000 -> Right (fromInteger n)
+        | otherwise -> Left (key ++ " must be " ++ show low ++ " to 1000000000")
+      (Entries entry _, TArr texts) -> mapM entry texts
+      _ -> Left (key ++ ": wrong type of value")
 
 failRule :: String -> Either String FailRule
 failRule entry = case splitColon entry of
@@ -339,78 +375,41 @@ renderLive :: LiveSettings -> String
 renderLive s = unlines (table s
   ++ concat [("[slot." ++ show n ++ "]") : table t | (n, t) <- Map.toList (lsSlots s)])
   where
-    table t = concat
-      [ line "write_protected" bool (lsWriteProtected t)
-      , line "token_present" bool (lsTokenPresent t)
-      , list "fail" [ f ++ ":" ++ calls n ++ ":" ++ c | FailRule f n c <- entries lsFail t ] (lsFail t)
-      , list "delay_ms" [ f ++ ":" ++ show ms | DelayRule f ms <- entries lsDelay t ] (lsDelay t)
-      , line "drop_sessions" show (lsDropSessions t)
-      , line "pin_change_required" bool (lsPinChangeRequired t)
-      , line "protected_auth" bool (lsProtectedAuth t)
-      , line "max_sessions" show (lsMaxSessions t)
-      , line "max_objects" show (lsMaxObjects t)
-      , list "attributes" [ a ++ ":" ++ answer r | AttrRule a _ r <- entries lsAttributes t ] (lsAttributes t)
-      , list "hide_mechanisms" (map fst (entries lsHideMechanisms t)) (lsHideMechanisms t)
-      , list "long_output" [ f ++ ":" ++ show n | LongRule f n <- entries lsLongOutput t ] (lsLongOutput t)
-      ]
-    line :: String -> (a -> String) -> Maybe a -> [String]
-    line key text = maybe [] (\v -> [key ++ " = " ++ text v])
-    list :: String -> [String] -> Maybe [a] -> [String]
-    list key texts = line key (const ("[" ++ intercalate ", " (map show texts) ++ "]"))
-    entries :: (LiveSettings -> Maybe [a]) -> LiveSettings -> [a]
-    entries field = fromMaybe [] . field
-    bool b = if b then "true" else "false"
-    calls EveryCall = "*"
-    calls (OnlyCall n) = show n
-    answer a = case a of
-      AnswerMissing -> "missing"
-      AnswerStop -> "stop"
-      AnswerLength n -> "length:" ++ show n
-      AnswerValue v -> "value:" ++ concatMap byte (BS.unpack v)
-    byte w = (if w < 16 then "0" else "") ++ showHex w ""
+    table t = concatMap (line t) liveKeys
+    line :: LiveSettings -> LiveKey -> [String]
+    line t (LiveKey key _ kind get _) = [key ++ " = " ++ text kind v | Just v <- [get t]]
+    text :: Kind a -> a -> String
+    text kind v = case kind of
+      Flag -> if v then "true" else "false"
+      Number _ -> show v
+      Entries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
 
 -- | Replace one setting from command-line text, above the slot tables
 -- or in one of them. A list takes its entries separated by commas; an
 -- empty text clears the key.
 setLiveKey :: [Int] -> Maybe Int -> String -> String -> LiveSettings -> Either String LiveSettings
-setLiveKey slots slot key text s
-  | key `notElem` liveKeys =
-      Left ("unknown key: " ++ key ++ " (one of " ++ intercalate ", " liveKeys ++ ")")
-  | otherwise = do
-      new <- case slot of
-        Nothing -> change s
-        Just n -> do
-          t <- change (Map.findWithDefault noEffects n (lsSlots s))
-          Right s { lsSlots = (if t == noEffects then Map.delete n else Map.insert n t) (lsSlots s) }
-      -- What the module would refuse is refused here, in its words.
-      parseLive slots (renderLive new)
+setLiveKey slots slot key text s = do
+  found <- findKey key
+  new <- case slot of
+    Nothing -> change found s
+    Just n -> do
+      t <- change found (Map.findWithDefault noEffects n (lsSlots s))
+      Right s { lsSlots = (if t == noEffects then Map.delete n else Map.insert n t) (lsSlots s) }
+  -- What the module would refuse is refused here, in its words.
+  parseLive slots (renderLive new)
   where
-    change t
-      | null (trimmed text) = Right (without t)
-      | otherwise = value >>= \val -> setting key val t
-    without t = case key of
-      "write_protected" -> t { lsWriteProtected = Nothing }
-      "token_present" -> t { lsTokenPresent = Nothing }
-      "fail" -> t { lsFail = Nothing }
-      "delay_ms" -> t { lsDelay = Nothing }
-      "pin_change_required" -> t { lsPinChangeRequired = Nothing }
-      "protected_auth" -> t { lsProtectedAuth = Nothing }
-      "max_sessions" -> t { lsMaxSessions = Nothing }
-      "max_objects" -> t { lsMaxObjects = Nothing }
-      "attributes" -> t { lsAttributes = Nothing }
-      "hide_mechanisms" -> t { lsHideMechanisms = Nothing }
-      "long_output" -> t { lsLongOutput = Nothing }
-      _ -> t { lsDropSessions = Nothing }
-    value
-      | key `elem` ["fail", "delay_ms", "attributes", "hide_mechanisms", "long_output"] =
-          Right (TArr (map trimmed (commas text)))
-      | key `elem` ["drop_sessions", "max_sessions", "max_objects"] =
-          maybe (Left (key ++ " needs a number"))
-          (Right . TInt . toInteger) (number (trimmed text))
-      | otherwise = case trimmed text of
-          "true" -> Right (TBool True)
-          "false" -> Right (TBool False)
-          _ -> Left (key ++ " needs true or false")
+    word = trimmed text
+    change (LiveKey _ _ kind _ put) t
+      | null word = Right (put Nothing t)
+      | otherwise = value kind >>= \val -> snd <$> setting key val t
+    value :: Kind a -> Either String TomlVal
+    value kind = case kind of
+      Entries _ _ -> Right (TArr (map trimmed (commas text)))
+      Number _ -> maybe (Left (key ++ " needs a number")) (Right . TInt . toInteger) (number word)
+      Flag -> case word of
+        "true" -> Right (TBool True)
+        "false" -> Right (TBool False)
+        _ -> Left (key ++ " needs true or false")
     commas t = case break (== ',') t of
       (a, ',' : rest) -> a : commas rest
       (a, _) -> [a]
