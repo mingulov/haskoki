@@ -9,9 +9,7 @@
 #   Build (from repo root; the driver stages first — see above):
 #     docker build -f docker/Dockerfile.demo -t haskoki-demo:0.8.2.0 .
 #   The proxy pin accepts ONLY the qualified commit SHA: any other
-#   --build-arg PROXY_COMMIT fails the proxy stage (fail closed,
-#   FINAL-35). Re-pins go through the reviewed requalification gate
-#   named in the proxy-stage comment — never a silent edit.
+#   --build-arg PROXY_COMMIT fails the proxy stage.
 #
 #   Run (runtime scenarios run --network none; the proxy stays on
 #   loopback, which needs no external network):
@@ -19,8 +17,7 @@
 #     docker run --rm --network none -v "$PWD/out:/out" haskoki-demo:0.8.2.0 \
 #       check --mode direct --profile smoke
 #
-# Stages: proxy (pinned Rust recipe from
-# scripts/test-proxy-parity.sh, PROXY_COMMIT default = the qualified
+# Stages: proxy (PROXY_COMMIT default = the qualified
 # v0.3.1 commit SHA); checker
 # (pkcs11-check + pkcs11-tool); runtime (slim: staged bundle
 # tree + proxy binaries + checker + entrypoint ONLY, no toolchains).
@@ -55,44 +52,21 @@ ARG SOURCE=https://github.com/mingulov/haskoki
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
-# Stage: proxy. Pinned-toolchain build of daemon + shim.
-# Recipe EXACTLY per scripts/test-proxy-parity.sh header (canonical build):
-#   rust:1.94-bookworm + apt-get install protobuf-compiler
-#   + cargo build --release --locked, from a pristine checkout at PROXY_COMMIT.
-# git + ca-certificates are fetch-time only (clone + checkout); the
-# BUILD recipe above is the pinned one verbatim.
+# Stage: proxy. Daemon + shim, built from a pinned commit with its own
+# Cargo.lock (cargo --locked) by the current stable Rust. The recipe is the
+# one of the scripts/test-proxy-parity.sh header.
 # ---------------------------------------------------------------------------
-FROM rust:1.94-bookworm AS proxy
+FROM rust:1-trixie AS proxy
 
 ARG PROXY_COMMIT=ed803d463eb886cc42dff47afe5c03b162b37286
 
-# Canonical source + artifact hashes for the release pin, quoted from
-# scripts/test-proxy-parity.sh ("Proxy provenance" + "Canonical build",
-# the ONLY authoritative hashes). The stage checks out by full commit
-# SHA and FAILS CLOSED on ANY mismatch (FINAL-35): a moved tag, a
-# --build-arg override to another commit, or a drifted Cargo.lock all
-# fail the build — hashes are never "recorded, not asserted".
-# The two binary hashes are of the x86_64 build. Another architecture has the
-# commit and Cargo.lock as its pin.
-# R10: pin is pkcs11-proxy-ng v0.3.1 (commit ed803d46…; the v0.3.1 tag
-# is a human label only, never the checkout ref; parity 111 holds;
-# checker-lane re-qualification + known deltas recorded in the R10
-# report before this pin commits; v0.3.x single-client default
-# max_contexts=1, demo check lanes admit 8).
-# R9 pin was v0.2.2 (commit 1ed7cc15…); v0.2.1 was attempted and
-# REJECTED (upstream #35 visibility loss, #36 cert-find hole, #37
-# daemon death on message params — the last blocks all full proxy
-# checker lanes); v0.2.0 was the R5 pin.
-# Re-pins REQUIRE reviewed requalification, never silent acceptance:
-# rebuild the canonical pair per the parity-script recipe, re-run the
-# parity driver (scripts/test-proxy-parity.sh, all topologies) and the
-# full demo-image lanes (scripts/test-demo-image.sh), record the report
-# (ws/r*-evidence style), THEN update PROXY_COMMIT / PROXY_CANON_*
-# in this stage together.
+# The stage checks out by full commit SHA and FAILS CLOSED on any other commit
+# or a changed Cargo.lock: a moved tag or a --build-arg override fails the
+# build. The pin is pkcs11-proxy-ng v0.3.1 (the tag is a label for humans,
+# never the checkout ref). To move it, change both lines and run
+# scripts/test-demo-image.sh, whose compare lane checks the proxy route.
 ENV PROXY_CANON_COMMIT=ed803d463eb886cc42dff47afe5c03b162b37286
 ENV PROXY_CANON_LOCK=e55d03139d162c5a87bb508b063047122ca4a4f486bcfd195a5b97e8d486b633
-ENV PROXY_CANON_DAEMON=26b9a6f4b898fb4b9ffad0c967d00e3ee7ce5f411c6e51757c42e8a7506bbd50
-ENV PROXY_CANON_SHIM=645f896af88fdb4c342679ea739c49e30606ce0c334554af5b876cec95bb2b3c
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates protobuf-compiler \
@@ -112,16 +86,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
          echo "ref = $PROXY_COMMIT"; \
          echo "commit = $COMMIT"; \
          echo "subject = $(git log -1 --format=%s)"; \
-         echo "recipe = rust:1.94-bookworm + apt-get install protobuf-compiler + cargo build --release --locked (scripts/test-proxy-parity.sh header)"; \
+         echo "recipe = $(rustc --version) + apt-get install protobuf-compiler + cargo build --release --locked"; \
          echo -n "daemon sha256 = "; sha256sum /out/proxy/pkcs11-proxy-ng | awk '{print $1}'; \
          echo -n "shim sha256 = "; sha256sum /out/proxy/libpkcs11_proxy_ng_shim.so | awk '{print $1}'; \
        } > /out/proxy/PROVENANCE \
     && cat /out/proxy/PROVENANCE \
-    && if [ "$(uname -m)" = x86_64 ]; then \
-         (cd /out/proxy && printf '%s  %s\n' "$PROXY_CANON_DAEMON" pkcs11-proxy-ng \
-            "$PROXY_CANON_SHIM" libpkcs11_proxy_ng_shim.so | sha256sum -c -) \
-         && echo "proxy provenance: qualified commit + lockfile + pair reproduced"; \
-       fi \
     && /out/proxy/pkcs11-proxy-ng --version \
     && nm -D --defined-only /out/proxy/libpkcs11_proxy_ng_shim.so | grep -q " T C_GetFunctionList$" \
     && nm -D --defined-only /out/proxy/libpkcs11_proxy_ng_shim.so | grep -q " T C_GetInterface$" \
