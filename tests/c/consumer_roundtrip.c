@@ -5596,6 +5596,12 @@ int main(int argc, char **argv) {
         rv = f->C_GetAttributeValue(wsess, dobj, gcls, 1);
         CHECKC(rv == CKR_OK && gotcls == CKO_DATA,
                "HKDF-DATA class reads DATA");
+        /* The standard names the hash; pkcs11-check looks at that here. */
+        hkdf.prfHashMechanism = CKM_SHA256_HMAC;
+        rv = f->C_DeriveKey(wsess, &ddat, sealedKey, dattmpl, 3, &bad);
+        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
+               "HKDF-DATA with an HMAC PRF refused");
+        hkdf.prfHashMechanism = CKM_SHA256;
         /* Key-class templates deny typed. */
         rv = f->C_DeriveKey(wsess, &ddat, sealedKey, ktmpl, 5, &bad);
         CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT && bad == 0,

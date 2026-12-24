@@ -228,7 +228,28 @@ static void kat(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE sess,
   CHECKC(unwrap(f, sess, m, kek, out, 0, aad, sizeof(aad), 1)
              == CKR_WRAPPED_KEY_LEN_RANGE, "%s: empty blob refused", name);
   CHECKC(unwrap(f, sess, m, kek, out, 16, aad, sizeof(aad), 0)
-             == CKR_TEMPLATE_INCOMPLETE, "%s: typeless template refused", name);
+             == CKR_OK, "%s: a generic secret without a key type", name);
+  {
+    CK_KEY_TYPE kt = 0;
+    CK_OBJECT_CLASS cls = 0;
+    CK_ATTRIBUTE t[] = { { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+                         { CKA_CLASS, &cls, sizeof(cls) } };
+    CK_ATTRIBUTE get[] = { { CKA_CLASS, &cls, sizeof(cls) },
+                           { CKA_KEY_TYPE, &kt, sizeof(kt) } };
+    CK_OBJECT_HANDLE h = 0;
+    rv = f->C_UnwrapKeyAuthenticated(sess, m, kek, out, 16, t, 1, aad,
+                                     sizeof(aad), &h);
+    CHECKC(rv == CKR_OK && f->C_GetAttributeValue(sess, h, get, 2) == CKR_OK
+               && cls == CKO_SECRET_KEY && kt == CKK_GENERIC_SECRET,
+           "%s: a generic secret without a class (rv=0x%lx)", name,
+           (unsigned long)rv);
+    cls = CKO_PRIVATE_KEY;
+    h = 0;
+    rv = f->C_UnwrapKeyAuthenticated(sess, m, kek, out, 16, t, 2, aad,
+                                     sizeof(aad), &h);
+    CHECKC(rv == CKR_TEMPLATE_INCOMPLETE && h == 0,
+           "%s: private key without a key type refused", name);
+  }
 }
 
 static void run_authwrap_scenario(CK_FUNCTION_LIST_3_2_PTR f) {
