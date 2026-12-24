@@ -504,7 +504,7 @@ caseCurated = do
     , MechanismId Gen.ckm_ML_DSA_EXTERNAL_MU
     ]
     (behaviorIds reg)
-  -- The full header inventory (464 canonical ids) is folded in
+  -- The full header inventory (465 canonical ids) is folded in
   -- from the generated table; pin the cardinality, the reviewed
   -- members, ascending order, and the catalog projection.
   let inv = inventoryIds reg

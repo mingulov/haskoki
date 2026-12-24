@@ -495,7 +495,7 @@ import Data.Text (Text)
 import Data.Word (Word64)
 
 -- | Full header inventory: @(numeric id, canonical name, aliases)@,
--- ascending by id. 464 rows covering all 480 header CKM names.
+-- ascending by id. 465 rows covering all 480 header CKM names and one of a draft.
 generatedInventory :: [(Word64, Text, [Text])]
 generatedInventory =
   [ (0x0, "CKM_RSA_PKCS_KEY_PAIR_GEN", [])

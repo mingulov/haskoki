@@ -101,7 +101,7 @@ capabilities = Command
   }
 
 -- | Full-baseline mechanism names from the generated header
--- inventory (464 canonical; labels, not a conformance claim).
+-- inventory (465 canonical; labels, not a conformance claim).
 baselineMechanisms :: [String]
 baselineMechanisms = sort [T.unpack name | (_, name, _) <- generatedInventory]
 
