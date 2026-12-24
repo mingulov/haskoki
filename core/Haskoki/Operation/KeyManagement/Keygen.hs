@@ -120,7 +120,7 @@ kemAlgOf pubA privA = do
                     (who ++ " template KEM set contradicts its parameter set"))
               Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
                 (who ++ " KEM parameter set is malformed"))
-        | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
             ("unknown ML-KEM parameter set: " ++ show ckp))
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         (who ++ " KEM parameter set is malformed"))
@@ -152,7 +152,7 @@ mldsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
               "keypair templates disagree on the ML-DSA parameter set")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private ML-DSA parameter set is malformed")
-    | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
         ("unknown ML-DSA parameter set: " ++ show ckp))
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public ML-DSA parameter set is malformed")
@@ -160,7 +160,7 @@ mldsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
     Nothing -> Right 2
     Just (ValULong ckp)
       | ckp `elem` [1, 2, 3] -> Right (fromIntegral ckp)
-      | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
           ("unknown ML-DSA parameter set: " ++ show ckp))
     Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
       "private ML-DSA parameter set is malformed")
@@ -184,7 +184,7 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
               "keypair templates disagree on the SLH-DSA parameter set")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private SLH-DSA parameter set is malformed")
-    | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
         ("unknown SLH-DSA parameter set: " ++ show ckp))
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public SLH-DSA parameter set is malformed")
@@ -192,7 +192,7 @@ slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
     Nothing -> Right 1
     Just (ValULong ckp)
       | ckp `elem` [1 .. 12] -> Right (fromIntegral ckp)
-      | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
           ("unknown SLH-DSA parameter set: " ++ show ckp))
     Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
       "private SLH-DSA parameter set is malformed")

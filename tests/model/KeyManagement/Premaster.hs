@@ -1243,7 +1243,7 @@ caseMldsaSetPlanner = do
   -- Disagreement and unknown sets refuse.
   assertEqual "set disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf mldsaPubTmpl (withSet mldsaPrivTmpl 3))
-  assertEqual "unknown set" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "unknown set" (Left CKR_PARAMETER_SET_NOT_SUPPORTED)
     (argsOf (withSet noSet 7) mldsaPrivTmpl)
   -- The tag-8 frame pins the CKP id big-endian.
   assertEqual "frame tag 8" (BS.pack [8, 0, 2]) (encodeGenArgs (GenMlDsa 2))
