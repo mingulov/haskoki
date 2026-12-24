@@ -6,6 +6,7 @@ module KeyManagement.KeygenSweep
   , keygenSweepTable
   , sweepLengths
   , caseKeygenSweep
+  , caseKeygenForeignMechanism
   , genSweepKey
   , sweepTmpl
   ) where
@@ -279,3 +280,18 @@ sweepTmpl kt n =
   , (AttrToken, ValBool False)
   , (AttrSign, ValBool True)
   ]
+
+-- | A mechanism that makes no key is refused as such, whatever
+-- parameter it carries.
+caseKeygenForeignMechanism :: IO ()
+caseKeygenForeignMechanism = do
+  m <- seedModel
+  st <- getSession m
+  let aesCbc = MechanismId 0x1082
+      iv = BS.replicate 16 7
+  mapM_
+    (\params -> case planGenerateKey defaultRules m st aesCbc params (sweepTmpl ckkAes 16) of
+      KeyDenied deny ->
+        assertEqual "code" CKR_MECHANISM_INVALID (kdCode deny)
+      other -> assertFailure ("must refuse: " ++ show other))
+    [iv, BS.empty]

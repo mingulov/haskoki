@@ -32,7 +32,8 @@ import Haskoki.Operation.KeyManagement.Types
 import Haskoki.Recipe.Kdf (decodePbkd2Params, maxPbkd2Iters)
 import Haskoki.Recipe.Pbe (PbeKind (..), PbeRecipe (pbeKind), pbeIvLen, pbeKeyLen, pbeParamsValid, pbeRecipeFor)
 import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
-import Haskoki.Registry (MechanismId (..))
+import Haskoki.Registry (MechanismId (..), curatedRegistry, lookupBehavior)
+import Haskoki.Registry.Types (Descriptor (..), Operation (..), RoutePolicy (..))
 import Haskoki.Registry.Generated (ckm_ML_KEM_KEY_PAIR_GEN)
 import Haskoki.Rules (Rules)
 import Haskoki.Session (admitCode, admitObjects)
@@ -799,7 +800,15 @@ planGenerateKey rules model st mech params tmpl =
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
   where
+    makesKey = case lookupBehavior curatedRegistry mech of
+      Just d -> any ((== OpGenerateKey) . routeOperation) (descRoutes d)
+      Nothing -> False
     validated
+      -- A mechanism that makes no key is no mechanism of this
+      -- call, whatever parameter it carries.
+      | not makesKey =
+          Left (KeyDeny CKR_MECHANISM_INVALID
+            ("not a key-generation mechanism: " ++ show mech))
       -- Only the pre-master keygens (the client version),
       -- PBKD2 (the v2 frame), and PBE (the v1 frame) take
       -- mechanism parameters; every other keygen refuses
