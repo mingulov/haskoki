@@ -29,7 +29,8 @@ Without `control.file` nothing is looked at.
 | `protected_auth = true` | The token has its own PIN pad. |
 | `write_protected = true` | `CKF_WRITE_PROTECTED`; read/write sessions and every change to token objects, PINs or the token fail with `CKR_TOKEN_WRITE_PROTECTED`. Session objects, login and cryptography work. Also a setting of the configuration file, for a token that is always protected. |
 | `attributes = ["CKA_ID:length:300"]` | `C_GetAttributeValue` reports something else, see [wrong answers](#wrong-answers). |
-| `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`. |
+| `mechanisms = ["CKM_RSA_PKCS", "CKM_SHA256"]` | The token has only these: `C_GetMechanismList` gives no others, and every call with another one returns `CKR_MECHANISM_INVALID`. |
+| `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`, but it works. |
 
 [Rules](configuration.md#rules-of-the-control-file) has the ways to write the
 function, the calls and the code, and says which rule wins.
@@ -81,8 +82,14 @@ Only the answer changes. Search, use and storage work with the real value. An
 attribute that is missing or sensitive stays so with `length`. The attributes
 that are templates themselves take only `missing` and `stop`.
 
-A hidden mechanism still works when a client uses it: only the list is wrong,
-and a test can see whether the client trusts the list.
+A mechanism of `hide_mechanisms` still works when a client uses it: only the
+list is wrong, and a test can see whether the client trusts the list. To see
+what a client does on a token without RSA-PSS, name the others in `mechanisms`:
+what it leaves out is refused by every `C_*Init`, message calls too, and by
+generating, wrapping, unwrapping, deriving, encapsulating and decapsulating.
+A mechanism inside the parameters of another, such as the hash of OAEP, is not
+looked at. A name that Haskoki does not serve stays missing, and an empty list
+leaves no mechanism at all.
 
 | Entry of `output` | A `C_Sign` that succeeds and gives data |
 |---|---|

@@ -190,7 +190,9 @@ extern void *haskoki_std_get(void);
 extern void *haskoki_instance_get(void);
 extern int haskoki_std_live_on(void *std);
 extern uint64_t haskoki_std_live_enter(void *std, const char *name, int where,
-                                       uint64_t handle, uint64_t *effect);
+                                       uint64_t handle,
+                                       const uint64_t *mechanism,
+                                       uint64_t *effect);
 extern unsigned long haskoki_wait_for_slot_event(void *instance,
                                                  unsigned long flags,
                                                  unsigned long *p_slot);
@@ -242,7 +244,7 @@ unsigned long haskoki_live_start(void *std) {
     return CKR_OK;
   }
   rv = (CK_RV)haskoki_std_live_enter(std, "C_Initialize", LIVE_MODULE, 0,
-                                     (uint64_t *)&e);
+                                     NULL, (uint64_t *)&e);
   live_before(&e);
   atomic_store(&g_live_on, 1);
   g_live_started = live_report(&e, CKR_OK);
@@ -258,10 +260,12 @@ void haskoki_live_stop(void) { atomic_store(&g_live_on, 0); }
  * brings the token in line with the file. Whatever keeps us from asking
  * (a notification callback, no live interval, a refused lock) is the
  * implementation's to report. The delay runs outside the lock, so other
- * threads go on. *e says what else happens to the call. */
+ * threads go on. *e says what else happens to the call. The mechanism is
+ * the one the call takes, or NULL. */
 static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
-                        live_effect *e) {
+                        const CK_MECHANISM *mechanism, live_effect *e) {
   CK_RV rv = CKR_OK;
+  const CK_MECHANISM_TYPE *type = mechanism != NULL ? &mechanism->mechanism : NULL;
   void *std;
   memset(e, 0, sizeof(*e));
   if (!atomic_load(&g_live_on)) return CKR_OK;
@@ -270,6 +274,7 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
   std = haskoki_live_interval() ? haskoki_std_get() : NULL;
   if (std != NULL) {
     rv = (CK_RV)haskoki_std_live_enter(std, name, where, (uint64_t)handle,
+                                       (const uint64_t *)type,
                                        (uint64_t *)e);
   }
   (void)haskoki_state_unlock();
@@ -301,7 +306,7 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
                                      void *pReserved) {
   void *started = haskoki_instance_get();
   live_effect e, ignored;
-  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, &e);
+  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, NULL, &e);
   if (rv != CKR_OK) return rv;
   if (!atomic_load(&g_live_on) || started == NULL ||
       (flags & CKF_DONT_BLOCK) != 0) {
@@ -310,7 +315,7 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
   rv = g_inner.C_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
   while (rv == CKR_NO_EVENT) {
     live_sleep(50);
-    (void)live_enter(NULL, LIVE_MODULE, 0, &ignored);
+    (void)live_enter(NULL, LIVE_MODULE, 0, NULL, &ignored);
     rv = (CK_RV)haskoki_wait_for_slot_event(started, CKF_DONT_BLOCK, pSlot);
   }
   return live_report(&e, rv);
