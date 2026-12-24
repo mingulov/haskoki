@@ -251,7 +251,7 @@ authProbeMain path = do
     _ -> exitImmediately (ExitFailure 5)
   where
     sqliteCfg = defaultConfig
-      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+      { cfgStorage = StorageCfg StorageSQLite (Just path) }
 
 -- | Open one read/write session on slot 0 for the probe.
 openProbeSession :: StablePtr StdInstance -> IO (Maybe CULong)
@@ -309,7 +309,7 @@ splitScript = go
 -- from the journey suite).
 provisionCfg :: FilePath -> Config
 provisionCfg path = defaultConfig
-  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True
+  { cfgStorage = StorageCfg StorageSQLite (Just path)
   , cfgTokens = TokensCfg [("haskoki-demo", "5678", "1234"), ("haskoki-ops", "6789", "2345")]
   }
 

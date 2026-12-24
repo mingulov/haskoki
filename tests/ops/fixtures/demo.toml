@@ -1,0 +1,5 @@
+# A memory token with the default settings.
+schema_version = 1
+
+[storage]
+kind = "memory"

@@ -376,10 +376,9 @@ static void new_store(const char *leg) {
   f = fopen(g_cfg, "w");
   if (f == NULL) die("config");
   fprintf(f,
-          "schema_version = 1\nprofile = \"real-crypto\"\n"
+          "schema_version = 1\n"
           "[storage]\nkind = \"sqlite\"\npath = \"%s\"\n"
-          "[engine]\nkind = \"openssl\"\nallow_synthetic_fallback = false\n"
-          "private_library_context = true\n[trace]\nenabled = false\n",
+          "[trace]\nenabled = false\n",
           g_db);
   fclose(f);
   if (setenv("HASKOKI_CONFIG", g_cfg, 1) != 0) die("setenv");

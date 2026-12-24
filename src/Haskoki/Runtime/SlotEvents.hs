@@ -51,7 +51,7 @@ data WaitMode = Block | DontBlock
 data SlotWait = SlotReady !SlotId | SlotNoEvent | SlotWaitClosed
   deriving (Eq, Show)
 
-data SlotConfigError = DuplicateSlot | TooManyPendingSlots | InvalidEventBound
+data SlotConfigError = DuplicateSlot
   deriving (Eq, Show)
 
 data PresenceError
@@ -94,18 +94,16 @@ data SlotEvents = SlotEvents
   , eventsObserve :: !NotificationHooks
   }
 
-newSlotEvents :: Int -> [SlotDefinition] -> IO (Either SlotConfigError SlotEvents)
+newSlotEvents :: [SlotDefinition] -> IO (Either SlotConfigError SlotEvents)
 newSlotEvents = newSlotEventsWith (const (pure ())) 0
 
 -- | Constructor injection is internal to Haskell fixtures. Production uses
 -- epoch zero and no-op observations through 'newSlotEvents'.
 newSlotEventsWith
-  :: NotificationHooks -> Word64 -> Int -> [SlotDefinition]
+  :: NotificationHooks -> Word64 -> [SlotDefinition]
   -> IO (Either SlotConfigError SlotEvents)
-newSlotEventsWith hooks epoch bound definitions
-  | bound <= 0 = pure (Left InvalidEventBound)
+newSlotEventsWith hooks epoch definitions
   | Map.size slots /= length definitions = pure (Left DuplicateSlot)
-  | Map.size slots > bound = pure (Left TooManyPendingSlots)
   | otherwise = do
       state <- newTVarIO (ServiceState slots Seq.empty False)
       pure (Right (SlotEvents state hooks))

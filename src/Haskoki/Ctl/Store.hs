@@ -24,7 +24,7 @@ import qualified Database.SQLite3 as S
 import System.IO (hFlush, stdout)
 
 import Haskoki.Runtime.Catalog (asyncHomeConfig, demoCredentialIds, renderDemoPinWarning)
-import Haskoki.Runtime.Config (Config (..), ConfigError (..), Profile (..), loadConfigFile)
+import Haskoki.Runtime.Config (Config (..), ConfigError (..), loadConfigFile)
 import Haskoki.Runtime.Storage (StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
 import Haskoki.Runtime.Storage.SQLite (resolveStoreSpelling, sqliteSchemaVersion)
@@ -193,13 +193,12 @@ storeCheckCommand args0 =
                   Right () -> checkSelected eff path cfgPath asyncHome cfg
       _ -> pure (2, "", checkUsage)) `catch` onCheckInterrupt
 
--- | The restricted-profile demo gate over a plan: under the
--- restricted profile, a plan that would seed or freeze
--- example PINs refuses (identity refusals keep precedence:
+-- | The @refuse_example_pins@ gate over a plan: a plan that
+-- would seed or freeze example PINs refuses (identity refusals keep precedence:
 -- the migration reports those first too).
 demoGate :: Config -> StoreOpenPlan -> Maybe (String, String)
 demoGate cfg plan
-  | cfgProfile cfg /= ProfileRestricted = Nothing
+  | not (cfgRefuseExamplePins cfg) = Nothing
   | otherwise = case (planVerdict plan, planDemoPins cfg plan) of
       (VerdictIdentityRefused _, _) -> Nothing
       (_, []) -> Nothing

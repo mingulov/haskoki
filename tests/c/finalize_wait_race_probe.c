@@ -127,11 +127,8 @@ static char g_cfg_path[4096];
 
 static void write_config(void) {
   static const char body[] = "schema_version = 1\n"
-                             "profile = \"demo-maximal\"\n"
                              "[storage]\n"
                              "kind = \"memory\"\n"
-                             "[engine]\n"
-                             "kind = \"synthetic\"\n"
                              "[trace]\n"
                              "enabled = false\n";
   char tmpl[4096];

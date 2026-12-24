@@ -184,7 +184,7 @@ testCancelledOpenRetriesClose =
   bracket (makeTempDir "haskoki-storage-cancelretry") removeDirectoryRecursive $ \dir -> do
     let path = dir </> "store.db"
         cfg = defaultConfig
-          { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True
+          { cfgStorage = StorageCfg StorageSQLite (Just path)
           }
     env <- newEnv (rulesFromConfig cfg)
     base <- scriptedFaults [FaultClose]

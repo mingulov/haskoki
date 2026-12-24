@@ -39,14 +39,9 @@ chmod 755 "$run" || fail "cannot chmod run dir"
 
 cat > "$run/backend.toml" <<EOF
 schema_version = 1
-profile = "real-crypto"
 [storage]
 kind = "sqlite"
 path = "$run/uri.sqlite"
-[engine]
-kind = "openssl"
-allow_synthetic_fallback = false
-private_library_context = true
 [trace]
 enabled = false
 EOF

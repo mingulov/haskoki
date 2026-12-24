@@ -34,7 +34,6 @@ import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Engine.Backend (BackendError (..), EngineResult (..), CryptoBackend (..), ResourceSaveability (..), UnsaveableReason (..))
 import Haskoki.Engine.Driver (drainReleases)
 import Haskoki.FFI.Async (AsyncCtx (..), asyncLiveHandles)
-import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.FFI.Instance
 import Haskoki.FFI.Standard
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -87,10 +86,9 @@ isNull p = castStablePtrToPtr p == nullPtr
 
 cfgTwo :: Bool -> Config
 cfgTwo removable = defaultConfig
-  { cfgControl = (cfgControl defaultConfig) 
+  { cfgControl = (cfgControl defaultConfig)
       { ccFile = if removable then Just "/nonexistent/haskoki-live.toml" else Nothing }
   , cfgTokens = TokensCfg [("haskoki-demo", "5678", "1234"), ("second", "5678", "1234")]
-  , cfgLimits = (cfgLimits defaultConfig) { limEvents = 2, limJobs = 32 }
   }
 
 initial :: Bool -> [SlotSnapshot]
@@ -228,23 +226,17 @@ caseServingAcquisitionUnwind = withPrivateDir $ \tmp ->
       assertEqual (stage ++ " releases exactly once") want =<< readIORef counts
       bracket (openStdInstance cfg) haskokiStdClose $ \retry -> assertBool (stage ++ " retry succeeds") (not (isNull retry))
 
--- Catches event-bound clamping and silent catalog truncation. Limits supplied
+-- Catches silent catalog truncation. Limits supplied
 -- as resolved Config also exercise admission below the parser boundary.
 caseServingConfigLimits :: Assertion
 caseServingConfigLimits = do
-  forM_ [0, 1] $ \bound -> do
-    let cfg = (cfgTwo True) { cfgLimits = (cfgLimits (cfgTwo True)) { limEvents = bound } }
-    bad <- try (buildInstance cfg) :: IO (Either SomeException Instance)
-    assertBool "Instance refuses insufficient event bound" (case bad of Left _ -> True; Right _ -> False)
-    sp <- openStdInstance cfg
-    assertBool "Standard proof refuses insufficient event bound" (isNull sp)
   let small = (cfgTwo True) { cfgLimits = (cfgLimits (cfgTwo True)) { limSlots = 1 } }
   bad <- try (buildInstance small) :: IO (Either SomeException Instance)
   assertBool "Instance refuses catalog beyond slot limit" (case bad of Left _ -> True; Right _ -> False)
   sp <- openStdInstance small
   assertBool "Standard refuses whole catalog instead of truncating" (isNull sp)
   bracket (openStdInstance (cfgTwo True)) haskokiStdClose $ \ok -> do
-    assertBool "catalog-sized event bound accepted" (not (isNull ok))
+    assertBool "the whole catalog opens" (not (isNull ok))
     std <- deRefStablePtr ok
     forM_ [SlotId 0, SlotId 1] $ \slot -> do
       r <- atomically (publishPresenceSTM (siSlots std) slot False)
@@ -326,7 +318,7 @@ withRemovalFixture tag hooks epoch removable action = withPrivateDir $ \tmp -> d
   bracket (removeDB path) (const (removeDB path)) $ \_ -> allocaBytes 192 $ \buffers -> do
     pokeArray buffers (replicate 192 (0xa5 :: Word8))
     ledger <- newIORef emptyLedger
-    hub <- newSlotEventsWith hooks epoch 2 [SlotDefinition (SlotId 0) removable, SlotDefinition (SlotId 1) removable] >>= mustRight
+    hub <- newSlotEventsWith hooks epoch [SlotDefinition (SlotId 0) removable, SlotDefinition (SlotId 1) removable] >>= mustRight
     bracket (openStdInstanceWithSlots (ledgerAcquisition ledger) cfg hub) haskokiStdClose $ \ctx -> do
       assertBool "SQLite fixture opens" (not (isNull ctx))
       inst <- deRefStablePtr ctx
@@ -573,7 +565,7 @@ withWaitInterval hooks action = do
   let cfg = (cfgTwo True) { cfgTrace = (cfgTrace defaultConfig) { tcEnabled = False } }
   original <- buildInstance cfg
   closeSlotEvents (instSlots original)
-  hub <- newSlotEventsWith hooks 0 2 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True]
+  hub <- newSlotEventsWith hooks 0 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True]
     >>= either (assertFailure . show) pure
   bracket (newInstanceCell (original { instSlots = hub })) haskokiInstanceClose $ \cell -> do
     Just ops <- readLiveInstance cell
@@ -643,7 +635,7 @@ caseServingFinalizeOrder runFinalizeProbe = do
           previous <- tryReadMVar emptyClosed
           when (isNothing previous) (putMVar emptyClosed ())
         _ -> pure ()
-  withWaitInterval emptyHook $ \cell ops close ->
+  withWaitInterval emptyHook $ \cell _ close ->
     withWaitThread (ffiWait cell 0) $ \a -> withWaitThread (ffiWait cell 0) $ \b -> do
       replicateM_ 2 (waitBounded "empty pre-retry" (atomically (readTQueue retrySeen)))
       mapM_ (waitParked . fst) [a, b]
@@ -691,7 +683,7 @@ caseServingFinalizeOrder runFinalizeProbe = do
       inspect >>= assertEqual "exactly one normal output write" [waitSentinel, 0, waitSentinel]
       schedule 3 "claim-close-delayed-output"
 
-  withWaitInterval (const (pure ())) $ \oldCell old closeOld -> do
+  withWaitInterval (const (pure ())) $ \oldCell _ closeOld -> do
     -- A C entrant has retained this exact cell but has not entered the FFI.
     let capturedCell = oldCell
     closeOld
@@ -961,7 +953,7 @@ foreign import ccall unsafe "haskoki_in_notify"
 
 withNotifyInstance :: NotifyInvoker -> (StablePtr StdInstance -> StdInstance -> IO a) -> IO a
 withNotifyInstance invoker action = do
-  hub <- newSlotEvents 2 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
+  hub <- newSlotEvents [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
   bracket (openStdInstanceWithNotify stdAcquisition (cfgTwo True) hub invoker) haskokiStdClose $ \ptr -> do
     assertBool "notification owner acquired" (not (isNull ptr))
     deRefStablePtr ptr >>= action ptr
@@ -1067,7 +1059,7 @@ caseNativeNotifyRetirement = runInBoundThread $ allocaBytes 1 $ \cookie -> do
   -- Finalize retires pairs and views of sessions that are still open.
   do
     retained <- newIORef Nothing
-    hub <- newSlotEvents 2 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
+    hub <- newSlotEvents [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
     bracket (openStdInstanceWithNotify stdAcquisition (cfgTwo True) hub notifyInvoke) haskokiStdClose $ \ptr -> do
       inst <- deRefStablePtr ptr
       writeIORef retained (Just inst)
@@ -1136,15 +1128,14 @@ sha256Abc = [0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0x
 
 withDigestOwner :: Config -> NotifyInvoker -> (StablePtr StdInstance -> StdInstance -> IO a) -> IO a
 withDigestOwner cfg invoker action = do
-  hub <- newSlotEvents 2 [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
+  hub <- newSlotEvents [SlotDefinition (SlotId 0) True, SlotDefinition (SlotId 1) True] >>= mustRight
   bracket (openStdInstanceWithNotify stdAcquisition cfg hub invoker) haskokiStdClose $ \ptr -> do
     assertBool "real OpenSSL Standard owner acquired" (not (isNull ptr))
     deRefStablePtr ptr >>= action ptr
 
 notifyConfig :: Config
 notifyConfig = (cfgTwo True)
-  { cfgEngine = EngineCfg EngineOpenSSL False True
-  , cfgTrace = (cfgTrace defaultConfig) { tcEnabled = False }
+  { cfgTrace = (cfgTrace defaultConfig) { tcEnabled = False }
   }
 
 initDigest :: StablePtr StdInstance -> CULong -> Assertion

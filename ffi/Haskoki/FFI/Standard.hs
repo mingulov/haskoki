@@ -529,7 +529,6 @@ import Haskoki.Runtime.Config
   , StorageKind (..)
   , ControlCfg (..)
   , Limits (..)
-  , Profile (..)
   , slotsRemovable
   )
 import Haskoki.Runtime.Live
@@ -980,7 +979,7 @@ openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $ do
   let catalog = effectiveCatalog cfg
   when (Map.size catalog > limSlots (cfgLimits cfg)) $
     ioError (userError "serving catalog exceeds limits.slots")
-  slots <- newSlotEvents (limEvents (cfgLimits cfg))
+  slots <- newSlotEvents
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
   openStdInstanceWithSlots sa cfg slots
@@ -1584,7 +1583,7 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
           let seedCreds =
                 [c | t <- seeds, Just c <- [catalogCredential cfg (trId t)]]
               demoSeeds = [crToken c | c <- seedCreds, isDemoCredential c]
-          if cfgProfile cfg == ProfileRestricted && not (null demoSeeds)
+          if cfgRefuseExamplePins cfg && not (null demoSeeds)
             then do
               storeClose store
               pure (Left (StdStoreDemoPinsRefused demoSeeds))

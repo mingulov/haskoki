@@ -429,13 +429,8 @@ HASKOKI_PARITY_STORAGE="${HASKOKI_PARITY_STORAGE:-memory sqlite}"
 # Backend config for the daemon side (real-crypto engine, trace off).
 cat > "$TMPD/backend.toml" <<'EOF'
 schema_version = 1
-profile = "real-crypto"
 [storage]
 kind = "memory"
-[engine]
-kind = "openssl"
-allow_synthetic_fallback = false
-private_library_context = true
 [trace]
 enabled = false
 EOF
@@ -452,7 +447,6 @@ write_cert_backend() {
   fi
   cat > "$2" <<EOF
 schema_version = 1
-profile = "real-crypto"
 [tokens]
 labels = ["haskoki-demo", "certificates-B"]
 so_pins = ["5678", "5678"]
@@ -465,10 +459,6 @@ EOF
       || fail "cannot write cert backend path"
   fi
   cat >> "$2" <<'EOF'
-[engine]
-kind = "openssl"
-allow_synthetic_fallback = false
-private_library_context = true
 [trace]
 enabled = false
 EOF

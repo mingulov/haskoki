@@ -28,12 +28,9 @@ store with a new path to start over.
 ```sh
 cat > backend.toml <<EOF
 schema_version = 1
-profile = "demo-maximal"
 [storage]
 kind = "sqlite"
 path = "$PWD/token.sqlite"
-[engine]
-kind = "openssl"
 [trace]
 enabled = false
 EOF

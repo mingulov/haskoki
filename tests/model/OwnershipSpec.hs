@@ -2572,7 +2572,7 @@ caseRetirementRollback = do
                   Left f -> assertFailure ("hook close faulted: " ++ show f)
               [] -> pure ()
       hook _ = pure ()
-  eSlots <- newSlotEventsWith hook 0 2 [SlotDefinition (SlotId 0) True]
+  eSlots <- newSlotEventsWith hook 0 [SlotDefinition (SlotId 0) True]
   slots <- case eSlots of
     Right s -> pure s
     Left err -> assertFailure ("slot events refused: " ++ show err)

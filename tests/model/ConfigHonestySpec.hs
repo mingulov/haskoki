@@ -1,14 +1,8 @@
-{- | Config-honesty contracts: every known knob is ENFORCED
-(validated or behavior-selecting, with a behavior contract test),
-refused with an exact error (parseable-but-dishonest values fail
-loudly at parse, hence at startup), or CONFIG-NOT-POLICY
-(documented reserved, with a doc-claim test proving the doc).
-
-Layout: one group per knob family, review-proposed never-knobs,
-dogfood + startup refusal, catalog audit. Startup-NULL pins live
-in the engine suite ('FfiAcquireSpec', next to
-'caseCryptoEnvGarbage') because
-this suite mutates @HASKOKI_CONFIG@ process-wide.
+{- | What the settings do: the trace, the limits, names that never were
+settings, a refused file at startup, and the encoding of the file.
+Startup-NULL pins live in the engine suite ('FfiAcquireSpec', next to
+'caseCryptoEnvGarbage') because this suite mutates @HASKOKI_CONFIG@
+process-wide.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module ConfigHonestySpec (spec) where
@@ -16,7 +10,7 @@ module ConfigHonestySpec (spec) where
 import Control.Exception (IOException, bracket, try)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
-import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort, (\\))
+import Data.List (isInfixOf, isPrefixOf, isSuffixOf, (\\))
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, listDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (getEnvironment, getExecutablePath)
@@ -42,68 +36,23 @@ import Haskoki.Runtime.Trace (DrainReport (..), TraceEvent (..), drainTracer, dr
 spec :: TestTree
 spec = testGroup "Config honesty"
   [ testGroup "top-level"
-    [ testCase "seed: non-default refused" caseSeedRefused
-    , testCase "seed: default accepted" caseSeedDefault
-    , testCase "schema_version: non-1 refused" caseSchemaRefused
-    , testCase "profile: unknown refused" caseProfileRefused
-    , testCase "profile: restricted parses" caseProfileRestricted
-    , testCase "profile: catalog class Reserved" caseProfileReserved
-    , testCase "profile: disclosed as reserved" caseProfileDisclosed
-    , testCase "interfaces: bad member refused" caseInterfacesBad
-    , testCase "interfaces: empty refused" caseInterfacesEmpty
-    , testCase "interfaces: declared set reported" caseInterfacesReported
-    , testCase "interfaces: catalog class Reserved" caseInterfacesReserved
-    , testCase "interfaces: disclosed as reserved" caseInterfacesDisclosed
+    [ testCase "schema_version: non-1 refused" caseSchemaRefused
     ]
   , testGroup "storage"
     [ testCase "storage.kind: unknown refused" caseStorageKindBad
     , testCase "storage.path: memory-plus-path refused" caseStoragePathMemory
-    , testCase "storage.busy_timeout_ms: non-default refused" caseBusyRefused
-    , testCase "storage.busy_timeout_ms: default accepted" caseBusyDefault
-    , testCase "storage.exclusive_provider_ownership: false refused" caseExclRefused
-    , testCase "storage.exclusive_provider_ownership: true accepted" caseExclTrue
-    , testCase "storage.allow_env_seams: accepted without effect" caseAllowEnvSeams
-    ]
-  , testGroup "engine"
-    [ testCase "engine.kind: unknown refused" caseEngineKindBad
-    , testCase "engine.kind: catalog class Reserved" caseEngineKindReserved
-    , testCase "engine.kind: disclosed as reserved" caseEngineKindDisclosed
-    , testCase "engine.allow_synthetic_fallback: true refused" caseFallbackRefused
-    , testCase "engine.allow_synthetic_fallback: false accepted" caseFallbackFalse
-    , testCase "engine.private_library_context: false refused" casePrivCtxRefused
-    , testCase "engine.private_library_context: default is true" casePrivCtxDefault
-    , testCase "engine.private_library_context: true accepted" casePrivCtxTrue
-    ]
-  , testGroup "async"
-    [ testCase "async.executor: non-logical refused" caseExecutorBad
-    , testCase "async.persist_detached: both values parse (reserved)" casePersistParses
-    , testCase "async.persist_detached: disclosed in capabilities" casePersistDisclosed
     ]
   , testGroup "trace"
     [ testCase "trace.enabled: false writes nothing" caseTraceDisabled
     , testCase "trace.path: enabled writes the file" caseTracePath
     , testCase "trace.queue_limit: bounds the queue" caseQueueLimit
-    , testCase "trace.redact_secrets: false refused" caseRedactRefused
-    , testCase "trace.redact_secrets: true accepted" caseRedactTrue
     , testCase "trace.enabled: override alone writes nothing" caseTraceOverrideWritesNothing
     , testCase "trace.enabled: enabled override writes the override path" caseTraceOverrideWritesPath
     , testCase "trace.enabled: default instance writes no working-dir file" caseTraceDefaultWritesNothing
     ]
-  , testGroup "control"
-    [ testCase "control.enabled: false refused" caseCtlEnabledRefused
-    , testCase "control.enabled: true accepted" caseCtlEnabledTrue
-    , testCase "control.response_budget_bytes: non-65536 refused" caseBudgetRefused
-    ]
-  , testGroup "fixtures"
-    [ testCase "fixtures.set: non-default refused" caseFixSetRefused
-    , testCase "fixtures.apply: non-default refused" caseFixApplyRefused
-    , testCase "fixtures: defaults accepted" caseFixDefaults
-    ]
   , testGroup "limits"
     [ testCase "limits.sessions: tracks enforcement" caseSessionsTrack
     , testCase "limits: zero refused" caseLimitsZero
-    , testCase "limits.reserved: parse (no enforcement)" caseReservedParse
-    , testCase "limits.reserved: disclosed in capabilities" caseReservedDisclosed
     ]
   , testGroup "never-knobs"
     [ testCase "seclevel refused as unknown" caseSeclevelUnknown
@@ -113,10 +62,8 @@ spec = testGroup "Config honesty"
     , testCase "async.max-queue refused as unknown" caseMaxQueueUnknown
     , testCase "async.waiters refused as unknown" caseWaitersUnknown
     ]
-  , testGroup "dogfood"
-    [ testCase "dogfood: defaultConfig is honest" caseDogfoodDefault
-    , testCase "dogfood: all fixtures honest" caseDogfoodFixtures
-    , testCase "refusal: dishonest file fails resolve" caseStartupRefusalResolve
+  , testGroup "startup"
+    [ testCase "refusal: dishonest file fails resolve" caseStartupRefusalResolve
     , testCase "refusal: config check rejects dishonesty" caseStartupRefusalCheck
     ]
   , testGroup "encoding"
@@ -132,24 +79,6 @@ spec = testGroup "Config honesty"
     , testCase "ctl derivation never crosses versions or kinds" caseCtlBinNeverCrossesVersionKind
     , testCase "ctl derivation rejects non-cabal paths" caseCtlBinRejectsNonCabalPath
     ]
-  , testGroup "audit"
-    [ testCase "key table matches the parser catalog" caseKeyTableMatches
-    , testCase "key table: missing key is caught (negative control)" caseKeyTableMissing
-    , testCase "key table: wrong class is caught (negative control)" caseKeyTableWrongClass
-    , testCase "key table: extra key is caught (negative control)" caseKeyTableExtra
-    , testCase "every reserved key is on a reserved-*/template-bounds line" caseReservedOnLines
-    , testCase "reserved disclosure: dropped line is caught (negative control)" caseReservedLineMissing
-    , testCase "reserved disclosure: dropped limits lines are caught (negative control)" caseReservedLimitsLineMissing
-    , testCase "reserved disclosure: dropped top-level lines are caught (negative control)" caseReservedTopLineMissing
-    , testCase "every key carries an effective record" caseEffectiveComplete
-    , testCase "every reserved key is disclosed in capabilities" caseReservedDisclosedComplete
-    , testCase "resource inventory names the open dimensions" caseResourceInventory
-    , testCase "catalog names every reserved knob" caseAuditReserved
-    , testCase "catalog names every never-knob" caseAuditNeverKnobs
-    , testCase "catalog names every refusal rule" caseAuditRefusals
-    , testCase "catalog carries the dogfood matrix" caseAuditDogfood
-    , testCase "token identity rows state the durable rule" caseIdentityRows
-    ]
   ]
 
 -- | 30s backstop for every IO case (no-wedge rule).
@@ -160,30 +89,9 @@ withTimeout what action = do
     Nothing -> assertFailure ("wedge detected: " ++ what) >> error "unreachable"
     Just r -> pure r
 
-fixture :: FilePath -> FilePath
-fixture name = "tests/ops/fixtures/" ++ name
-
 -- ---------------------------------------------------------------------------
 -- Top-level
 -- ---------------------------------------------------------------------------
-
--- | @seed@ has no reader (repo-wide grep: only 'Config.hs'
--- defines/stores it; nothing selects behavior by it), so any
--- non-default value promises determinism control that does not
--- exist. Previously parsed fine (Right).
-caseSeedRefused :: IO ()
-caseSeedRefused =
-  case parseConfig "schema_version = 1\nseed = 42\n" of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" seedMsg msg
-    other -> assertFailure ("non-default seed must be refused, got: " ++ show other)
-  where
-    seedMsg = "seed is reserved (no determinism seeding reads it yet): the only accepted value is 1234"
-
-caseSeedDefault :: IO ()
-caseSeedDefault =
-  case parseConfig "schema_version = 1\nseed = 1234\n" of
-    Right cfg -> assertEqual "seed default" 1234 (cfgSeed cfg)
-    other -> assertFailure ("default seed must parse, got: " ++ show other)
 
 -- | ENFORCED-by-validation: schema_version /= 1 errors.
 caseSchemaRefused :: IO ()
@@ -192,84 +100,6 @@ caseSchemaRefused =
     Left (CfgInvalid msg) ->
       assertEqual "exact refusal" "unsupported schema_version: 2" msg
     other -> assertFailure ("schema_version=2 must be refused, got: " ++ show other)
-
--- | Reserved but validated: unknown profile errors (reported half
--- is pinned by CtlSpec caseCapabilities "names the profile").
-caseProfileRefused :: IO ()
-caseProfileRefused =
-  case parseConfig "schema_version = 1\nprofile = \"prod\"\n" of
-    Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "unknown profile: prod" msg
-    other -> assertFailure ("unknown profile must be refused, got: " ++ show other)
-
--- | The restricted profile value parses (the one selectable
--- value: it refuses demo-PIN seeds and freezes).
-caseProfileRestricted :: IO ()
-caseProfileRestricted =
-  case parseConfig "schema_version = 1\nprofile = \"restricted\"\n" of
-    Right cfg -> assertEqual "restricted profile" ProfileRestricted (cfgProfile cfg)
-    other -> assertFailure ("restricted must parse, got: " ++ show other)
-
--- | CONFIG-NOT-POLICY, except the one selectable value: only
--- Ctl reporting reads 'cfgProfile' for every value (the label
--- plus the demo-maximal target mark), while the serving open
--- and the store tools read it for the 'ProfileRestricted'
--- demo-PIN refusal alone (repo-wide audit), so the catalog
--- class stays Reserved, disclosed loudly like the other
--- reserved knobs, with the selectable value named.
-caseProfileReserved :: IO ()
-caseProfileReserved =
-  assertEqual "profile class" (Just Reserved)
-    (lookup ("", "profile") configKeyCatalog)
-
-caseProfileDisclosed :: IO ()
-caseProfileDisclosed = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "reserved-profile line present" (reservedProfileLine `isInfixOf` ceOut r)
-  where
-    reservedProfileLine = "reserved-profile: profile reserved (validated label, reported only; only the restricted value selects behavior: demo-PIN seed/freeze refusal)"
-
--- | Reserved but validated: interfaces must be a non-empty subset
--- of 2.40/3.0/3.1/3.2. Scope note (S2b): the declared set is
--- validated + reported, but no native path gates behavior on it
--- (repo-wide grep: only Ctl reporting reads 'cfgInterfaces');
--- see docs/config-honesty.md.
-caseInterfacesBad :: IO ()
-caseInterfacesBad =
-  case parseConfig "schema_version = 1\ninterfaces = [\"9.9\"]\n" of
-    Left (CfgInvalid _) -> pure ()
-    other -> assertFailure ("bad interfaces member must be refused, got: " ++ show other)
-
-caseInterfacesEmpty :: IO ()
-caseInterfacesEmpty =
-  case parseConfig "schema_version = 1\ninterfaces = []\n" of
-    Left (CfgInvalid _) -> pure ()
-    other -> assertFailure ("empty interfaces must be refused, got: " ++ show other)
-
-caseInterfacesReported :: IO ()
-caseInterfacesReported = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "declared set reported"
-    ("interfaces: 2.40 3.0 3.1 3.2" `isInfixOf` ceOut r)
-
--- | CONFIG-NOT-POLICY: no native path gates behavior on the
--- declared set (repo-wide audit: only Ctl reporting reads
--- 'cfgInterfaces'), so the catalog class is Reserved, disclosed
--- loudly like the other reserved knobs.
-caseInterfacesReserved :: IO ()
-caseInterfacesReserved =
-  assertEqual "interfaces class" (Just Reserved)
-    (lookup ("", "interfaces") configKeyCatalog)
-
-caseInterfacesDisclosed :: IO ()
-caseInterfacesDisclosed = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "reserved-interfaces line present" (reservedInterfacesLine `isInfixOf` ceOut r)
-  where
-    reservedInterfacesLine = "reserved-interfaces: interfaces reserved (validated subset, reported only; native serves all interfaces regardless)"
 
 -- ---------------------------------------------------------------------------
 -- Storage
@@ -297,141 +127,6 @@ caseStoragePathMemory =
   where
     pathMsg = "storage.path is only meaningful with storage.kind=sqlite (memory ignores it; refusing rather than silently ignoring)"
 
--- | SQLite opens with a pinned @PRAGMA busy_timeout = 5000@
--- ('Storage.SQLite', no knob read), so any other value is a false
--- tuning promise. Previously parsed fine.
-caseBusyRefused :: IO ()
-caseBusyRefused =
-  case parseConfig (unlines ["schema_version = 1", "[storage]", "busy_timeout_ms = 100"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" busyMsg msg
-    other -> assertFailure ("non-default busy_timeout_ms must be refused, got: " ++ show other)
-  where
-    busyMsg = "storage.busy_timeout_ms is not honored (SQLite opens with the pinned 5000ms busy timeout): the only accepted value is 5000"
-
-caseBusyDefault :: IO ()
-caseBusyDefault =
-  case parseConfig (unlines ["schema_version = 1", "[storage]", "busy_timeout_ms = 5000"]) of
-    Right cfg -> assertEqual "busy default" 5000 (scBusyTimeoutMs (cfgStorage cfg))
-    other -> assertFailure ("default busy_timeout_ms must parse, got: " ++ show other)
-
--- | Haskoki processes share a store with each other only, so @false@
--- promises something that never happens.
-caseExclRefused :: IO ()
-caseExclRefused =
-  case parseConfig (unlines ["schema_version = 1", "[storage]", "exclusive_provider_ownership = false"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" exclMsg msg
-    other -> assertFailure ("exclusive=false must be refused, got: " ++ show other)
-  where
-    exclMsg = "storage.exclusive_provider_ownership=false is not supported (haskoki processes share a store, other programs must not write to it): must be true"
-
-caseExclTrue :: IO ()
-caseExclTrue =
-  case parseConfig (unlines ["schema_version = 1", "[storage]", "exclusive_provider_ownership = true"]) of
-    Right cfg -> assertEqual "exclusive true" True (scExclusiveOwnership (cfgStorage cfg))
-    other -> assertFailure ("exclusive=true must parse, got: " ++ show other)
-
--- | Configs written by earlier versions carry the key: it parses and
--- changes nothing.
-caseAllowEnvSeams :: IO ()
-caseAllowEnvSeams = do
-  let parse extra = parseConfig (unlines (["schema_version = 1", "[storage]"] ++ extra))
-  case (parse [], parse ["allow_env_seams = false"], parse ["allow_env_seams = true"]) of
-    (Right a, Right b, Right c) -> do
-      assertEqual "false changes nothing" a b
-      assertEqual "true changes nothing" a c
-    other -> assertFailure ("allow_env_seams must parse, got: " ++ show other)
-
--- ---------------------------------------------------------------------------
--- Engine (knobs + never-knobs)
--- ---------------------------------------------------------------------------
-
--- | Reserved but validated: kind validates + observably selects
--- the reported active catalog (CtlSpec caseCapabilities).
--- Headline answer (S2a): NOTHING routes native backends by
--- engine.kind - all four native opens bind @BackendEnv OpenSSL4@
--- ('Standard.hs' engine-policy doc, CtlSpec caseNativeScope);
--- kind describes the configured engine only, disclosed by the
--- native-engine report line.
-caseEngineKindBad :: IO ()
-caseEngineKindBad =
-  case parseConfig (unlines ["schema_version = 1", "[engine]", "kind = \"boringssl\""]) of
-    Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "unknown engine.kind: boringssl" msg
-    other -> assertFailure ("unknown engine.kind must be refused, got: " ++ show other)
-
--- | CONFIG-NOT-POLICY: nothing routes native backends by
--- engine.kind (repo-wide audit: only Ctl reporting reads
--- 'ecKind', for the reported catalog plus the engine line; all
--- four native opens bind BackendEnv OpenSSL4 regardless), so the
--- catalog class is Reserved, disclosed loudly like the other
--- reserved knobs.
-caseEngineKindReserved :: IO ()
-caseEngineKindReserved =
-  assertEqual "engine.kind class" (Just Reserved)
-    (lookup ("engine", "kind") configKeyCatalog)
-
-caseEngineKindDisclosed :: IO ()
-caseEngineKindDisclosed = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "reserved-engine line present" (reservedEngineLine `isInfixOf` ceOut r)
-  where
-    reservedEngineLine = "reserved-engine: engine.kind reserved (validated selector, reported catalog only; native always binds OpenSSL4)"
-
--- | No synthetic-fallback logic exists on any path (repo-wide
--- grep: the accessor is never read), so @true@ promises a crypto
--- fallback that cannot happen. Previously parsed fine.
-caseFallbackRefused :: IO ()
-caseFallbackRefused =
-  case parseConfig (unlines ["schema_version = 1", "[engine]", "allow_synthetic_fallback = true"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" fallbackMsg msg
-    other -> assertFailure ("fallback=true must be refused, got: " ++ show other)
-  where
-    fallbackMsg = "engine.allow_synthetic_fallback=true is not supported (no synthetic fallback exists on any path): must be false"
-
-caseFallbackFalse :: IO ()
-caseFallbackFalse =
-  case parseConfig (unlines ["schema_version = 1", "[engine]", "allow_synthetic_fallback = false"]) of
-    Right cfg -> assertEqual "fallback false" False (ecAllowSyntheticFallback (cfgEngine cfg))
-    other -> assertFailure ("fallback=false must parse, got: " ++ show other)
-
--- | Native OpenSSL4 paths ALWAYS open a private OSSL_LIB_CTX
--- ('OpenSSL4.hs': one private libctx per 'BackendEnv'), so @false@
--- promises a shared context that never happens - and the old
--- default (@False@) was the dishonest value. The default is now
--- @True@ and @false@ is refused. Previously parsed fine (both).
-casePrivCtxRefused :: IO ()
-casePrivCtxRefused =
-  case parseConfig (unlines ["schema_version = 1", "[engine]", "private_library_context = false"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" privMsg msg
-    other -> assertFailure ("private_library_context=false must be refused, got: " ++ show other)
-  where
-    privMsg = "engine.private_library_context=false is not supported (native OpenSSL4 paths always open a private OSSL_LIB_CTX): must be true"
-
-casePrivCtxDefault :: IO ()
-casePrivCtxDefault =
-  assertEqual "default is private" True (ecPrivateLibraryContext (cfgEngine defaultConfig))
-
-casePrivCtxTrue :: IO ()
-casePrivCtxTrue =
-  case parseConfig (unlines ["schema_version = 1", "[engine]", "private_library_context = true"]) of
-    Right cfg -> assertEqual "private true" True (ecPrivateLibraryContext (cfgEngine cfg))
-    other -> assertFailure ("private_library_context=true must parse, got: " ++ show other)
-
--- ---------------------------------------------------------------------------
--- Async
--- ---------------------------------------------------------------------------
-
--- | ENFORCED-by-validation: only the logical executor exists.
-caseExecutorBad :: IO ()
-caseExecutorBad = mapM_ refusal ["[async]", "[scenario.async]"]
-  where
-    refusal header =
-      case parseConfig (unlines ["schema_version = 1", header, "executor = \"threads\""]) of
-        Left (CfgInvalid msg) ->
-          assertEqual ("exact refusal (" ++ header ++ ")") "scenario.async.executor must be \"logical\": threads" msg
-        other -> assertFailure ("non-logical executor must be refused, got: " ++ show other)
-
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
 withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
@@ -453,28 +148,6 @@ withPrivateDir = bracket create (\d -> try' (removeDirectoryRecursive d))
     try' act = do
       _ <- (try act :: IO (Either IOException ()))
       pure ()
-
--- | CONFIG-NOT-POLICY: detached records always commit to the store
--- ('Detached/Detach.hs' detach path, unconditional 'storeCommit';
--- durability follows storage.kind), so the knob selects nothing -
--- but both values stay parseable (fixtures use both) with a loud
--- capabilities disclosure (reserved-knob shape).
-casePersistParses :: IO ()
-casePersistParses = do
-  case parseConfig (unlines ["schema_version = 1", "[async]", "persist_detached = true"]) of
-    Right _ -> pure ()
-    other -> assertFailure ("persist=true must parse, got: " ++ show other)
-  case parseConfig (unlines ["schema_version = 1", "[async]", "persist_detached = false"]) of
-    Right _ -> pure ()
-    other -> assertFailure ("persist=false must parse, got: " ++ show other)
-
-casePersistDisclosed :: IO ()
-casePersistDisclosed = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "reserved-async line present" (reservedAsyncLine `isInfixOf` ceOut r)
-  where
-    reservedAsyncLine = "reserved-async: persist_detached reserved (detached records always commit to the store; durability follows storage.kind, no knob effect)"
 
 -- ---------------------------------------------------------------------------
 -- Trace
@@ -530,8 +203,7 @@ caseTracePath = withTimeout "trace path" $ withPrivateDir $ \tmp -> do
 caseQueueLimit :: IO ()
 caseQueueLimit = withTimeout "queue limit" $ do
   let small = defaultConfig
-        { cfgLimits = (cfgLimits defaultConfig) { limEvents = 8, limJobs = 8 }
-        , cfgTrace = (cfgTrace defaultConfig) { tcQueueLimit = 1 }
+        { cfgTrace = (cfgTrace defaultConfig) { tcQueueLimit = 1 }
         }
   inst <- buildInstance small
   mapM_ (\_ -> emitTrace (instTracer inst) honestyEvent 0) [1 .. 9 :: Int]
@@ -541,23 +213,6 @@ caseQueueLimit = withTimeout "queue limit" $ do
   mapM_ (\_ -> emitTrace (instTracer inst2) honestyEvent 0) [1 .. 9 :: Int]
   drops2 <- droppedTraces (instTracer inst2)
   assertEqual "9 emits under 4096 drop 0" 0 drops2
-
--- | Redaction is unconditional (the renderer + 'Show'
--- instances always redact; no knob read), so @false@ promises
--- visible secrets that never appear. Previously parsed fine.
-caseRedactRefused :: IO ()
-caseRedactRefused =
-  case parseConfig (unlines ["schema_version = 1", "[trace]", "redact_secrets = false"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" redactMsg msg
-    other -> assertFailure ("redact=false must be refused, got: " ++ show other)
-  where
-    redactMsg = "trace.redact_secrets=false is not supported (secrets are always redacted): must be true"
-
-caseRedactTrue :: IO ()
-caseRedactTrue =
-  case parseConfig (unlines ["schema_version = 1", "[trace]", "redact_secrets = true"]) of
-    Right cfg -> assertEqual "redact true" True (tcRedactSecrets (cfgTrace cfg))
-    other -> assertFailure ("redact=true must parse, got: " ++ show other)
 
 -- | The trace override alone does not enable tracing: resolving
 -- no config file with a path override ('resolveFrom', what every
@@ -614,66 +269,6 @@ caseTraceDefaultWritesNothing = withTimeout "trace default off e2e" $ do
     isTrace n = "haskoki-" `isPrefixOf` n && ".jsonl" `isSuffixOf` n
 
 -- ---------------------------------------------------------------------------
--- Control
--- ---------------------------------------------------------------------------
-
--- | The control plane is always on (nothing reads
--- 'ccEnabled'; dispatch has no disabled arm), so @false@ promises
--- a closed control plane that stays open. Previously parsed fine.
-caseCtlEnabledRefused :: IO ()
-caseCtlEnabledRefused =
-  case parseConfig (unlines ["schema_version = 1", "[control]", "enabled = false"]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" ctlMsg msg
-    other -> assertFailure ("control.enabled=false must be refused, got: " ++ show other)
-  where
-    ctlMsg = "control.enabled=false is not supported (the control plane is always on): must be true"
-
-caseCtlEnabledTrue :: IO ()
-caseCtlEnabledTrue =
-  case parseConfig (unlines ["schema_version = 1", "[control]", "enabled = true"]) of
-    Right cfg -> assertEqual "control on" True (ccEnabled (cfgControl cfg))
-    other -> assertFailure ("control.enabled=true must parse, got: " ++ show other)
-
--- | ENFORCED-by-validation: the section 5.1 budget is fixed at 65536.
-caseBudgetRefused :: IO ()
-caseBudgetRefused =
-  case parseConfig (unlines ["schema_version = 1", "[control]", "response_budget_bytes = 100"]) of
-    Left (CfgInvalid msg) ->
-      assertEqual "exact refusal" "control.response_budget_bytes is fixed at 65536 by the section 5.1 protocol" msg
-    other -> assertFailure ("non-65536 budget must be refused, got: " ++ show other)
-
--- ---------------------------------------------------------------------------
--- Fixtures
--- ---------------------------------------------------------------------------
-
--- | No fixture application reads these knobs (repo-wide grep:
--- only defaults + fixtures mention the values), so only the
--- documented placeholders are accepted. Previously parsed fine (both).
-caseFixSetRefused :: IO ()
-caseFixSetRefused =
-  case parseConfig (unlines ["schema_version = 1", "[fixtures]", "set = \"full-demo\""]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" fixSetMsg msg
-    other -> assertFailure ("non-default fixtures.set must be refused, got: " ++ show other)
-  where
-    fixSetMsg = "fixtures.set is reserved (no fixture application reads it yet): the only accepted value is \"minimal-demo\""
-
-caseFixApplyRefused :: IO ()
-caseFixApplyRefused =
-  case parseConfig (unlines ["schema_version = 1", "[fixtures]", "apply = \"always\""]) of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal" fixApplyMsg msg
-    other -> assertFailure ("non-default fixtures.apply must be refused, got: " ++ show other)
-  where
-    fixApplyMsg = "fixtures.apply is reserved (no fixture application reads it yet): the only accepted value is \"new-store-only\""
-
-caseFixDefaults :: IO ()
-caseFixDefaults =
-  case parseConfig (unlines ["schema_version = 1", "[fixtures]", "set = \"minimal-demo\"", "apply = \"new-store-only\""]) of
-    Right cfg -> do
-      assertEqual "set default" "minimal-demo" (fcSet (cfgFixtures cfg))
-      assertEqual "apply default" "new-store-only" (fcApply (cfgFixtures cfg))
-    other -> assertFailure ("fixture defaults must parse, got: " ++ show other)
-
--- ---------------------------------------------------------------------------
 -- Limits (knobs + never-knobs)
 -- ---------------------------------------------------------------------------
 
@@ -723,33 +318,9 @@ caseLimitsZero =
       assertEqual "exact refusal" "all [limits] values must be >= 1" msg
     other -> assertFailure ("zero limit must be refused, got: " ++ show other)
 
--- | CONFIG-NOT-POLICY (found items): transcript_bytes,
--- aggregate_payload_bytes and attribute_depth have no reader and
--- no dedicated disclosure line - same treatment as the
--- reserved knobs: parse + validate + report, disclosed reserved
--- (never silently ignored again).
-caseReservedParse :: IO ()
-caseReservedParse =
-  case parseConfig (unlines ["schema_version = 1", "[limits]"
-                            , "transcript_bytes = 11", "aggregate_payload_bytes = 12", "attribute_depth = 3"]) of
-    Right cfg -> do
-      assertEqual "transcript" 11 (limTranscriptBytes (cfgLimits cfg))
-      assertEqual "aggregate" 12 (limAggregatePayloadBytes (cfgLimits cfg))
-      assertEqual "depth" 3 (limAttributeDepth (cfgLimits cfg))
-    other -> assertFailure ("reserved limits must parse, got: " ++ show other)
-
-caseReservedDisclosed :: IO ()
-caseReservedDisclosed = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "reserved-limits line present" (reservedLimitsLine `isInfixOf` ceOut r)
-  where
-    reservedLimitsLine = "reserved-limits: transcript_bytes/aggregate_payload_bytes/attribute_depth reserved (parse+report, no enforcement effect; buffer_bytes/attribute_entries: see template-bounds)"
-
 -- ---------------------------------------------------------------------------
 -- Never-knobs (S2a + S2c): review-proposed names with no config
--- surface. Each must reject as unknown (never silently ignored);
--- docs/config-honesty.md lists them as explicitly non-config.
+-- surface. Each must reject as unknown (never silently ignored).
 -- ---------------------------------------------------------------------------
 
 caseSeclevelUnknown :: IO ()
@@ -791,54 +362,14 @@ caseWaitersUnknown =
     other -> assertFailure ("async.waiters must be rejected as unknown, got: " ++ show other)
 
 -- ---------------------------------------------------------------------------
--- Dogfood + startup refusal
+-- Startup refusal
 -- ---------------------------------------------------------------------------
-
--- | Every refusal-prone knob of 'defaultConfig' sits on its honest
--- value (regression pin: a default flipped back to a dishonest
--- value fails here, not silently in production).
-caseDogfoodDefault :: IO ()
-caseDogfoodDefault = do
-  let cfg = defaultConfig
-  assertEqual "seed" 1234 (cfgSeed cfg)
-  assertEqual "busy" 5000 (scBusyTimeoutMs (cfgStorage cfg))
-  assertEqual "exclusive" True (scExclusiveOwnership (cfgStorage cfg))
-  assertBool "memory has no path" (scPath (cfgStorage cfg) == Nothing)
-  assertEqual "no fallback" False (ecAllowSyntheticFallback (cfgEngine cfg))
-  assertEqual "private libctx" True (ecPrivateLibraryContext (cfgEngine cfg))
-  assertEqual "redact" True (tcRedactSecrets (cfgTrace cfg))
-  assertEqual "control on" True (ccEnabled (cfgControl cfg))
-  assertEqual "fixture set" "minimal-demo" (fcSet (cfgFixtures cfg))
-  assertEqual "fixture apply" "new-store-only" (fcApply (cfgFixtures cfg))
-
--- | All six shipped fixtures satisfy the honesty rules (parse under
--- the refusing parser); zero exemptions.
-caseDogfoodFixtures :: IO ()
-caseDogfoodFixtures = withTimeout "fixture dogfood" $ do
-  results <- mapM loadConfigFile fixtures
-  case sequence results of
-    Left err -> assertFailure ("all fixtures must be honest: " ++ show err)
-    Right cfgs -> do
-      assertEqual "six fixtures" 6 (length cfgs)
-      -- The reserved knobs keep their disclosed values (maximal sets
-      -- persist=true, real-crypto sets persist=false + private
-      -- libctx=true): both parse, both disclosed.
-      case cfgs of
-        maximal : _ -> assertEqual "maximal persist" True (acPersistDetached (cfgAsync maximal))
-        [] -> assertFailure "six fixtures expected, got none"
-  where
-    fixtures =
-      [ fixture "maximal-demo.toml", fixture "persistent-demo.toml"
-      , fixture "real-crypto.toml", fixture "small-limits.toml"
-      , fixture "sim-demo.toml", fixture "multi-token.toml"
-      ]
 
 dishonestToml :: String
 dishonestToml = unlines
   [ "schema_version = 1"
-  , "profile = \"demo-maximal\""
-  , "[control]"
-  , "enabled = false"
+  , "[trace]"
+  , "redact_secrets = false"
   ]
 
 -- | The startup path ('resolveFrom', what every native open calls)
@@ -851,7 +382,7 @@ caseStartupRefusalResolve = withTimeout "startup refusal" $ withPrivateDir $ \tm
       Left (CfgInvalid msg) -> assertEqual "exact error" ctlMsg msg
       other -> assertFailure ("dishonest file must fail resolve, got: " ++ show other)
   where
-    ctlMsg = "control.enabled=false is not supported (the control plane is always on): must be true"
+    ctlMsg = "trace.redact_secrets = false is not supported; the setting is no longer used"
     writeTempDishonest dir name = do
       let path = dir </> name
       writeFile path dishonestToml
@@ -864,284 +395,12 @@ caseStartupRefusalCheck = withTimeout "config check refusal" $ withPrivateDir $ 
   bracket (writeTempDishonest tmp "haskoki-dishonest-check.toml") removeFile $ \path -> do
     r <- runCtl ["config", "check", "--config", path]
     assertBool "config check rejects dishonesty" (ceCode r /= 0)
-    assertBool "names the knob" ("control.enabled" `isInfixOf` (ceOut r ++ ceErr r))
+    assertBool "names the knob" ("trace.redact_secrets" `isInfixOf` (ceOut r ++ ceErr r))
   where
     writeTempDishonest dir name = do
       let path = dir </> name
       writeFile path dishonestToml
       pure path
-
--- ---------------------------------------------------------------------------
--- Catalog audit: docs/config-honesty.md is complete 1:1 against
--- the knob table - every reserved knob, every never-knob, every
--- refusal rule, and the dogfood matrix must be named there.
--- ---------------------------------------------------------------------------
-
-honestyCatalog :: IO String
-honestyCatalog = withTimeout "read catalog" (readFile "docs/config-honesty.md")
-
-caseAuditReserved :: IO ()
-caseAuditReserved = do
-  doc <- honestyCatalog
-  mapM_ (\k -> assertBool ("reserved named: " ++ k) (k `isInfixOf` doc))
-    [ "buffer_bytes", "attribute_entries"
-    , "transcript_bytes", "aggregate_payload_bytes", "attribute_depth"
-    , "persist_detached", "template-bounds"
-    , "reserved-profile", "reserved-interfaces", "reserved-engine"
-    , "reserved-storage"
-    ]
-
-caseAuditNeverKnobs :: IO ()
-caseAuditNeverKnobs = do
-  doc <- honestyCatalog
-  mapM_ (\k -> assertBool ("never-knob named: " ++ k) (k `isInfixOf` doc))
-    [ "seclevel", "max-tls", "native-engine"
-    , "admission", "max-queue", "waiters"
-    ]
-
-caseAuditRefusals :: IO ()
-caseAuditRefusals = do
-  doc <- honestyCatalog
-  mapM_ (\k -> assertBool ("refusal named: " ++ k) (k `isInfixOf` doc))
-    [ "seed", "storage.path", "busy_timeout_ms"
-    , "exclusive_provider_ownership", "allow_synthetic_fallback"
-    , "private_library_context", "redact_secrets", "control.enabled"
-    , "fixtures.set", "fixtures.apply"
-    ]
-
-caseAuditDogfood :: IO ()
-caseAuditDogfood = do
-  doc <- honestyCatalog
-  mapM_ (\k -> assertBool ("dogfood named: " ++ k) (k `isInfixOf` doc))
-    [ "maximal-demo.toml", "persistent-demo.toml", "real-crypto.toml"
-    , "small-limits.toml", "sim-demo.toml", "multi-token.toml"
-    , "defaultConfig"
-    ]
-
--- ---------------------------------------------------------------------------
--- Mechanical comparison: documented key table vs the parser catalog
--- ---------------------------------------------------------------------------
-
-classToken :: KeyClass -> String
-classToken Enforced = "E"
-classToken Refused = "R"
-classToken EnforcedRefused = "E/R"
-classToken Reserved = "D"
-
-dotted :: TomlKey -> String
-dotted ("", k) = k
-dotted (sec, k) = sec ++ "." ++ k
-
--- | Rows of the "Accepted settings" table: @| `key` | CLASS | ...@.
-docKeyRows :: String -> [(String, String)]
-docKeyRows doc = concatMap row (lines section)
-  where
-    afterHead = drop 1 (dropWhile (not . ("## Accepted settings" `isPrefixOf`)) (lines doc))
-    section = unlines (takeWhile (not . ("## " `isPrefixOf`)) afterHead)
-    row ln = case splitCells ln of
-      (kc : cc : _)
-        | ('`' : k) <- kc, not (null k), last k == '`'
-        , cc `elem` ["E", "R", "E/R", "D"] -> [(init k, cc)]
-      _ -> []
-    splitCells ln = case ln of
-      ('|' : rest) -> map trimSp (splitBar rest)
-      _ -> []
-    splitBar str = case break (== '|') str of
-      (c, []) -> [c]
-      (c, _ : more) -> c : splitBar more
-    trimSp = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
-
--- | Empty when the table and the catalog are set-equal with equal class.
-compareKeyTable :: String -> [String]
-compareKeyTable doc =
-  [ "documented but not in parser: " ++ k | k <- docKeys \\ catKeys ]
-  ++ [ "in parser but not documented: " ++ k | k <- catKeys \\ docKeys ]
-  ++ [ "duplicate documented key: " ++ k | k <- docKeys \\ uniq docKeys ]
-  ++ [ "class mismatch for " ++ k ++ ": doc " ++ c ++ ", parser " ++ classToken pc
-     | (k, c) <- rows, Just pc <- [lookup k cat], classToken pc /= c ]
-  where
-    rows = docRows
-    docRows = docKeyRows doc
-    docKeys = sort (map fst docRows)
-    cat = [ (dotted k, c) | (k, c) <- configKeyCatalog ]
-    catKeys = sort (map fst cat)
-    uniq = foldr (\x acc -> if x `elem` acc then acc else x : acc) []
-
-caseKeyTableMatches :: IO ()
-caseKeyTableMatches = do
-  doc <- honestyCatalog
-  assertEqual "55 catalog keys" 55 (length configKeyCatalog)
-  assertEqual "doc table vs parser catalog" [] (compareKeyTable doc)
-
-dropRow :: String -> String -> String
-dropRow key = unlines . filter (not . (("| `" ++ key ++ "` |") `isPrefixOf`)) . lines
-
-caseKeyTableMissing :: IO ()
-caseKeyTableMissing = do
-  doc <- honestyCatalog
-  assertEqual "scratch doc without tokens.token_ids"
-    ["in parser but not documented: tokens.token_ids"]
-    (compareKeyTable (dropRow "tokens.token_ids" doc))
-
-caseKeyTableWrongClass :: IO ()
-caseKeyTableWrongClass = do
-  doc <- honestyCatalog
-  let from = "| `limits.attribute_depth` | D |" :: String
-      to = "| `limits.attribute_depth` | E |" :: String
-      mutate ln
-        | from `isPrefixOf` ln = to ++ drop (length from) ln
-        | otherwise = ln
-  assertEqual "scratch doc with a flipped class"
-    ["class mismatch for limits.attribute_depth: doc E, parser D"]
-    (compareKeyTable (unlines (map mutate (lines doc))))
-
-caseKeyTableExtra :: IO ()
-caseKeyTableExtra = do
-  doc <- honestyCatalog
-  let extra = "| `trace.level` | E | invented | none |"
-      ls = lines doc
-      (pre, post) = break ("| `trace.enabled`" `isPrefixOf`) ls
-  assertEqual "scratch doc with an invented key"
-    ["documented but not in parser: trace.level"]
-    (compareKeyTable (unlines (pre ++ [extra] ++ post)))
-
--- | Lines of the capabilities report that disclose reserved knobs.
-reservedLines :: String -> [String]
-reservedLines out =
-  [ ln | ln <- lines out
-       , "reserved-" `isPrefixOf` ln || "template-bounds" `isPrefixOf` ln ]
-
--- | Reserved (class D) keys whose bare name appears on no such line.
-undisclosedReserved :: String -> [String]
-undisclosedReserved out =
-  [ dotted k | (k@(_, leaf), Reserved) <- configKeyCatalog
-             , not (any (leaf `isInfixOf`) (reservedLines out)) ]
-
-caseReservedOnLines :: IO ()
-caseReservedOnLines = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "reserved keys in the catalog" 11
-    (length [ () | (_, Reserved) <- configKeyCatalog ])
-  assertEqual "undisclosed reserved keys" [] (undisclosedReserved (ceOut r))
-
-caseReservedLineMissing :: IO ()
-caseReservedLineMissing = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  let without = unlines (filter (not . ("reserved-async" `isPrefixOf`)) (lines (ceOut r)))
-  assertEqual "capabilities without the reserved-async line"
-    ["async.persist_detached", "scenario.async.persist_detached"] (undisclosedReserved without)
-
--- ---------------------------------------------------------------------------
--- Effective inventory: every catalog key carries a non-empty Effective
--- record, every reserved key is named by a capabilities disclosure line,
--- and the resource section names the open dimensions.
--- ---------------------------------------------------------------------------
-
--- | Effective cells of the "Accepted settings" table: @| `key` | CLASS | ... | Effective |@.
-docEffectiveCells :: String -> [(String, String)]
-docEffectiveCells doc = concatMap row (lines section)
-  where
-    afterHead = drop 1 (dropWhile (not . ("## Accepted settings" `isPrefixOf`)) (lines doc))
-    section = unlines (takeWhile (not . ("## " `isPrefixOf`)) afterHead)
-    row ln = case splitCells ln of
-      (kc : cc : _ : _ : eff : _)
-        | ('`' : k) <- kc, not (null k), last k == '`'
-        , cc `elem` ["E", "R", "E/R", "D"] -> [(init k, eff)]
-      _ -> []
-    splitCells ln = case ln of
-      ('|' : rest) -> map trimSp (splitBar rest)
-      _ -> []
-    splitBar str = case break (== '|') str of
-      (c, []) -> [c]
-      (c, _ : more) -> c : splitBar more
-    trimSp = reverse . dropWhile (== ' ') . reverse . dropWhile (== ' ')
-
-caseEffectiveComplete :: IO ()
-caseEffectiveComplete = do
-  doc <- honestyCatalog
-  let cells = docEffectiveCells doc
-      catKeys = sort [dotted k | (k, _) <- configKeyCatalog]
-  assertEqual "every key carries a non-empty effective record" []
-    ([k | k <- catKeys, k `notElem` map fst cells]
-     ++ [k | (k, v) <- cells, null v])
-
-caseReservedDisclosedComplete :: IO ()
-caseReservedDisclosedComplete = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertEqual "every reserved key named by a disclosure line" []
-    (undisclosedReserved (ceOut r))
-
--- | Negative control for the limits leaves: dropping the
--- @reserved-limits@ line must surface the three unbounded leaves,
--- and dropping both limits disclosure lines must surface all five,
--- so the disclosure check cannot pass on a report that lost them.
-caseReservedLimitsLineMissing :: IO ()
-caseReservedLimitsLineMissing = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
-  let out = ceOut r
-      without tags = unlines
-        [ ln | ln <- lines out
-             , not (any (`isPrefixOf` ln) tags) ]
-  assertEqual "capabilities without the reserved-limits line"
-    (sort ["limits.transcript_bytes", "limits.aggregate_payload_bytes"
-          , "limits.attribute_depth"])
-    (sort (undisclosedReserved (without ["reserved-limits"])))
-  assertEqual "capabilities without both limits disclosure lines"
-    (sort ["limits.buffer_bytes", "limits.transcript_bytes"
-          , "limits.aggregate_payload_bytes", "limits.attribute_entries"
-          , "limits.attribute_depth"])
-    (sort (undisclosedReserved (without ["reserved-limits", "template-bounds"])))
-
--- | Negative control for the reserved top-level/engine leaves:
--- dropping the three new disclosure lines (plus reserved-async,
--- whose storage.kind mention also covers the "kind" leaf) must
--- surface exactly profile, interfaces, engine.kind and both
--- persist_detached spellings.
-caseReservedTopLineMissing :: IO ()
-caseReservedTopLineMissing = withTimeout "capabilities run" $ do
-  r <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
-  let without tags = unlines
-        [ ln | ln <- lines (ceOut r)
-             , not (any (`isPrefixOf` ln) tags) ]
-  assertEqual "capabilities without the new disclosure lines"
-    (sort ["async.persist_detached", "scenario.async.persist_detached"
-          , "engine.kind", "interfaces", "profile"])
-    (sort (undisclosedReserved
-            (without ["reserved-async", "reserved-profile"
-                     , "reserved-interfaces", "reserved-engine"])))
-
-caseResourceInventory :: IO ()
-caseResourceInventory = do
-  doc <- honestyCatalog
-  assertBool "resource section present"
-    ("## Resource bounds and aggregate costs" `isInfixOf` doc)
-  -- Scoped to the section body: the dimension names also occur in
-  -- the settings table, so whole-document matching is vacuous.
-  let section = sectionBody "## Resource bounds and aggregate costs" doc
-  mapM_ (\dim -> assertBool ("open dimension named: " ++ dim) (dim `isInfixOf` section))
-    ["limits.transcript_bytes", "limits.aggregate_payload_bytes"
-    , "limits.attribute_depth", "R32", "A44"]
-  mapM_ (\ref -> assertBool ("measurement outcome named: " ++ ref) (ref `isInfixOf` section))
-    ["buffered-updates", "appendBuffered"]
-
--- | The body of a @## @ section: the lines after its heading up to
--- the next @## @ heading or the end of the document.
-sectionBody :: String -> String -> String
-sectionBody heading doc =
-  unlines (takeWhile (not . isSection) (drop 1 (dropWhile (/= heading) (lines doc))))
-  where isSection ln = "## " `isPrefixOf` ln
-
--- | The identity rows state the durable rule against the landed
--- storage truth: the serial is the 16-character TokenId, and
--- config PINs only seed fresh stores.
-caseIdentityRows :: IO ()
-caseIdentityRows = do
-  doc <- honestyCatalog
-  assertBool "token_ids row states the durable serial rule"
-    ("serial is the 16-character TokenId" `isInfixOf` doc)
-  assertBool "PIN authority states durable-first"
-    ("durable credentials win" `isInfixOf` doc)
 
 -- ---------------------------------------------------------------------------
 -- Encoding: the config file is UTF-8 regardless of locale

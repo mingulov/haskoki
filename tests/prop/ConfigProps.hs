@@ -26,8 +26,9 @@ import Test.Tasty.QuickCheck
 import Gen (propWith)
 import Haskoki.Runtime.Config
   ( ConfigError (..)
-  , configKeyCatalog
   , parseConfig
+  , removedSettings
+  , settings
   )
 
 spec :: Maybe Int -> Int -> TestTree
@@ -98,11 +99,11 @@ pParseDeterministic = forAll genDoc $ \doc ->
   parseConfig doc == parseConfig (reverse (reverse doc))
 {-# ANN pParseDeterministic "HLint: ignore Redundant reverse" #-}
 
--- | Any well-formed assignment outside the catalog refuses with
+-- | Any well-formed assignment that is no setting, now or earlier, refuses with
 -- CfgUnknownKey (the documented unknown-key contract).
 pUnknownRefuse :: Property
 pUnknownRefuse = forAll genPair $ \(sec, key) ->
-  (sec, key) `notElem` map fst configKeyCatalog ==>
+  (sec, key) `notElem` (settings ++ removedSettings) ==>
     let doc = "schema_version = 1\n"
           ++ (if null sec then "" else "[" ++ sec ++ "]\n")
           ++ key ++ " = true\n"

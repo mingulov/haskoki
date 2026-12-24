@@ -1118,7 +1118,7 @@ withSurfaceStore envLock tag wrap action = do
     when exists (removeDirectoryRecursive dir)
     createDirectoryIfMissing True dir
     writeFile path $ unlines
-      [ "schema_version = 1", "profile = \"demo-maximal\""
+      [ "schema_version = 1"
       , "[tokens]", "labels = [\"haskoki-demo\", \"other\"]"
       , "so_pins = [\"5678\", \"6789\"]", "user_pins = [\"1234\", \"2345\"]"
       , "[storage]", "kind = \"sqlite\"", "path = \"" ++ dir ++ "/jobs.db\""

@@ -109,14 +109,9 @@ tcp_accepts "$PORT" && fail "proxy port $PORT already busy (one run at a time)"
 # Fresh stores per side (reset between runs).
 cat > "$run/backend-direct.toml" <<EOF
 schema_version = 1
-profile = "real-crypto"
 [storage]
 kind = "sqlite"
 path = "$run/direct.sqlite"
-[engine]
-kind = "openssl"
-allow_synthetic_fallback = false
-private_library_context = true
 [trace]
 enabled = false
 EOF

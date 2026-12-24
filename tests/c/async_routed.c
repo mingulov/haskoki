@@ -1291,7 +1291,6 @@ static void fixture_configure(int sqlite) {
   if (!file) fixture_fail("config-open");
   int written = fprintf(file,
       "schema_version = 1\n"
-      "profile = \"real-crypto\"\n"
       "[tokens]\n"
       "labels = [\"haskoki-demo\"]\n"
       "so_pins = [\"5678\"]\n"
@@ -1301,10 +1300,6 @@ static void fixture_configure(int sqlite) {
   int path_written = 0;
   if (sqlite) path_written = fprintf(file, "path = \"%s/jobs.db\"\n", fixture_dir);
   int engine_written = fprintf(file,
-      "[engine]\n"
-      "kind = \"openssl\"\n"
-      "allow_synthetic_fallback = false\n"
-      "private_library_context = true\n"
       "[trace]\n"
       "enabled = false\n");
   int closed = fclose(file);

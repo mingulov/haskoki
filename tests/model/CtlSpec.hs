@@ -27,11 +27,9 @@ spec = testGroup "Haskoki-ctl"
   [ testCase "config check accepts the example TOMLs" caseConfigAccept
   , testCase "config check rejects a bad key" caseConfigReject
   , testCase "capabilities reports catalog + gaps" caseCapabilities
-  , testCase "capabilities scopes the native engine binding" caseNativeScope
   , testCase "help never claims to reach into another process" caseHelpHonest
   , testCase "live edits the control file and refuses bad values" caseLive
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
-  , testCase "interfaces line names configured and effective values" caseInterfacesEffective
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseInspectQueryRefused
   , testCase "doctor maps a NULL case to cause and fix" caseDoctorNull
@@ -52,92 +50,50 @@ fixture name = "tests/ops/fixtures/" ++ name
 
 caseConfigAccept :: IO ()
 caseConfigAccept = do
-  r1 <- runCtl ["config", "check", "--config", fixture "maximal-demo.toml"]
-  r2 <- runCtl ["config", "check", "--config", fixture "persistent-demo.toml"]
-  r3 <- runCtl ["config", "check", "--config", fixture "real-crypto.toml"]
-  assertEqual "maximal ok" 0 (ceCode r1)
-  assertEqual "persistent ok" 0 (ceCode r2)
-  assertEqual "real-crypto ok" 0 (ceCode r3)
+  r1 <- runCtl ["config", "check", "--config", fixture "demo.toml"]
+  r2 <- runCtl ["config", "check", "--config", fixture "multi-token.toml"]
+  assertEqual "demo ok" (CtlExit 0 "config-ok\n" "") r1
+  assertEqual "multi-token ok" (CtlExit 0 "config-ok\n" "") r2
 
 caseConfigReject :: IO ()
 caseConfigReject = do
-  r <- runCtl ["config", "check", "--config", fixture "scenario.json"]
-  assertBool "scenario.json is not a config" (ceCode r /= 0)
+  r <- runCtl ["config", "check", "--config", fixture "PROVENANCE.md"]
+  assertBool "a text file is not a config" (ceCode r /= 0)
 
 caseCapabilities :: IO ()
 caseCapabilities = do
-  r <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
+  r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
-  let out = ceOut r
-  assertBool "names the profile" ("real-crypto" `isInfixOf` out)
-  assertBool "reports the active catalog" ("active-catalog" `isInfixOf` out)
-  assertBool "reports the gap set" ("gap-set" `isInfixOf` out)
-  r2 <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertBool "demo-maximal labeled as target" ("target-profile" `isInfixOf` ceOut r2)
-  -- The catalogs derive from the registry (no stale gaps,
-  -- no phantom routes). Both engines serve all 338 tested
-  -- behaviors (OpenSSL included: every behavior runs on real
-  -- libcrypto since the KEM pair went real); both cover the
-  -- 464-mechanism baseline exactly once.
-  checkCatalog (ceOut r2) 338 126 "synthetic"
-  checkCatalog out 338 126 "openssl"
+  let out = lines (ceOut r)
+      active = reportLine "active-catalog:" out
+      gaps = reportLine "gap-set:" out
+  assertEqual "the report" (["interfaces: 3.2 3.1 3.0 (C_GetInterface), 2.40 (C_GetFunctionList)"
+      , "storage: memory", "template-bounds: entries=64 bytes=4194304"], ["limit.slots: 16"
+      , "limit.sessions: 1024", "limit.objects: 100000", "tokens.count: 0", "tokens.labels: "])
+    (take 3 out, drop 5 out)
+  -- The catalogs derive from the registry: every tested behavior is
+  -- served, and both together are the 464-mechanism baseline.
+  assertEqual "active count" 338 (length active)
+  assertEqual "gap count" 126 (length gaps)
+  assertBool "active/gaps disjoint" (null [n | n <- active, n `elem` gaps])
+  mapM_ (\n -> assertBool ("serves " ++ n) (n `elem` active))
+    [ "CKM_HOTP", "CKM_RSA_PKCS", "CKM_AES_GCM", "CKM_HOTP_KEY_GEN", "CKM_AES_KEY_GEN"
+    , "CKM_ML_KEM", "CKM_ML_KEM_KEY_PAIR_GEN" ]
+  assertBool "gaps XMSS" ("CKM_XMSS" `elem` gaps)
+  assertBool "no bare HMAC phantom" ("CKM_HMAC" `notElem` active ++ gaps)
   where
-    reportLine prefix text =
-      case [drop (length prefix) ln | ln <- lines text, prefix `isInfixOf` ln] of
+    reportLine prefix out =
+      case [drop (length prefix) ln | ln <- out, prefix `isInfixOf` ln] of
         (l : _) -> words l
         [] -> []
-    checkCatalog text wantActive wantGaps engine = do
-      let active = reportLine "active-catalog:" text
-          gaps = reportLine "gap-set:" text
-      assertEqual (engine ++ " active count") wantActive (length active)
-      assertEqual (engine ++ " gap count") wantGaps (length gaps)
-      assertEqual (engine ++ " covers baseline") 464 (length active + length gaps)
-      assertBool (engine ++ " active/gaps disjoint")
-        (null [n | n <- active, n `elem` gaps])
-      assertBool (engine ++ " serves HOTP") ("CKM_HOTP" `elem` active)
-      assertBool (engine ++ " serves raw RSA") ("CKM_RSA_PKCS" `elem` active)
-      assertBool (engine ++ " serves GCM") ("CKM_AES_GCM" `elem` active)
-      assertBool (engine ++ " gaps XMSS") ("CKM_XMSS" `elem` gaps)
-      assertBool (engine ++ " no bare HMAC phantom")
-        (not ("CKM_HMAC " `isInfixOf` text))
-      case engine of
-        "synthetic" -> assertBool "synthetic mints HOTP keys"
-          ("CKM_HOTP_KEY_GEN" `elem` active)
-        _ -> do
-          assertBool "real mints HOTP keys"
-            ("CKM_HOTP_KEY_GEN" `elem` active)
-          assertBool "real mints AES keys"
-            ("CKM_AES_KEY_GEN" `elem` active)
-          assertBool "real serves KEM"
-            ("CKM_ML_KEM" `elem` active)
-          assertBool "real mints KEM pairs"
-            ("CKM_ML_KEM_KEY_PAIR_GEN" `elem` active)
-
--- | The report pins the native binding scope. All four
--- native opens ('haskoki_std_open', 'haskokiCryptoOpen',
--- 'haskokiAsyncOpen', 'haskokiAsyncOpenOn') bind @BackendEnv
--- OpenSSL4@ regardless of @engine.kind@; the exact scope sentence
--- below must appear for BOTH engine selections.
-caseNativeScope :: IO ()
-caseNativeScope = do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0 (synthetic)" 0 (ceCode r)
-  assertBool "synthetic config states the native binding"
-    (nativeScopeLine `isInfixOf` ceOut r)
-  r2 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
-  assertEqual "exit 0 (openssl)" 0 (ceCode r2)
-  assertBool "openssl config states the same binding"
-    (nativeScopeLine `isInfixOf` ceOut r2)
-  where
-    nativeScopeLine = "native-engine: EngineOpenSSL (native paths always run OpenSSL4; engine/active-catalog describe the configured engine)"
 
 -- | Mirrors the install smoke's membership leg in-process.
 -- The smoke asserts CKM_SHA256 over the C-served catalog; this case
--- asserts the same name over the configured-engine catalog behind
+-- asserts the same name over the catalog behind
 -- @capabilities@ (guard pin: serving already provides it).
 caseSha256Served :: IO ()
 caseSha256Served = do
-  r <- runCtl ["capabilities", "--config", fixture "real-crypto.toml"]
+  r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
   let active = case [words (drop (length prefix) ln)
                     | ln <- lines (ceOut r), prefix `isInfixOf` ln] of
@@ -145,18 +101,6 @@ caseSha256Served = do
         [] -> []
       prefix = "active-catalog:"
   assertBool "CKM_SHA256 served" ("CKM_SHA256" `elem` active)
-
--- | The @interfaces:@ line names the configured set plus the
--- effective native set the module actually serves (3.2/3.1/3.0
--- via C_GetInterface/C_GetInterfaceList, 2.40 via
--- C_GetFunctionList): configured values stay distinct from the
--- served set.
-caseInterfacesEffective :: IO ()
-caseInterfacesEffective = do
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "configured set marked plus effective native set"
-    ("(configured set; effective native: 3.2 3.1 3.0 via C_GetInterface/C_GetInterfaceList, 2.40 via C_GetFunctionList)" `isInfixOf` ceOut r)
 
 -- | --version prints the complete cabal version stdout, byte-exact:
 -- derivation must not append, truncate, or reformat it. Update the
@@ -260,13 +204,12 @@ caseConfigInit = do
 -- as one JSON object (stable key order, byte-identical reruns).
 caseCapabilitiesJson :: IO ()
 caseCapabilitiesJson = do
-  r1 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml", "--json"]
+  r1 <- runCtl ["capabilities", "--config", fixture "demo.toml", "--json"]
   assertEqual "json exits 0" 0 (ceCode r1)
-  r2 <- runCtl ["capabilities", "--config", fixture "real-crypto.toml", "--json"]
+  r2 <- runCtl ["capabilities", "--config", fixture "demo.toml", "--json"]
   assertEqual "reruns are byte-identical" (ceOut r1) (ceOut r2)
   mapM_ (\k -> assertBool ("key present: " ++ k) (("\"" ++ k ++ "\":") `isInfixOf` ceOut r1))
-    [ "profile", "engine", "native-engine", "template-bounds"
-    , "interfaces", "active-catalog", "gap-set", "limit.slots", "tokens.count"
+    [ "interfaces", "storage", "template-bounds", "active-catalog", "gap-set", "limit.slots", "tokens.count"
     ]
   assertBool "catalog serves CKM_SHA256" ("\"CKM_SHA256\"" `isInfixOf` ceOut r1)
 
@@ -328,7 +271,7 @@ caseFlagOptionShaped = do
   assertEqual "nothing on stdout" "" (ceOut r1)
   r2 <- runCtl ["config", "check", "--config", "--bogus"]
   assertEqual "option-shaped check reports usage" 2 (ceCode r2)
-  r3 <- runCtl ["capabilities", "--json", "--config", fixture "real-crypto.toml"]
+  r3 <- runCtl ["capabilities", "--json", "--config", fixture "demo.toml"]
   assertEqual "flag order still resolves" 0 (ceCode r3)
 
 caseHelpHonest :: IO ()

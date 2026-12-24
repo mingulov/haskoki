@@ -472,14 +472,9 @@ static void write_sql_config(void) {
   snprintf(g_sql_db, sizeof(g_sql_db), "%s/store.db", tmpl);
   snprintf(body, sizeof(body),
            "schema_version = 1\n"
-           "profile = \"real-crypto\"\n"
            "[storage]\n"
            "kind = \"sqlite\"\n"
            "path = \"%s\"\n"
-           "[engine]\n"
-           "kind = \"openssl\"\n"
-           "allow_synthetic_fallback = false\n"
-           "private_library_context = true\n"
            "[trace]\n"
            "enabled = false\n",
            g_sql_db);
