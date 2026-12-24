@@ -113,7 +113,7 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
       ("certificate date: " ++ show e)
     Right () -> case checkCertificateTemplate attrs of
       Left TemplateIncomplete -> templateReject CKR_TEMPLATE_INCOMPLETE
-        "x509 certificate template requires certificate type, value and subject"
+        "the certificate or trust template lacks a required attribute"
       Left e -> templateReject CKR_TEMPLATE_INCONSISTENT
         ("certificate template: " ++ show e)
       Right () -> case importMaterial attrs of

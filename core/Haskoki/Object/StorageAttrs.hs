@@ -44,6 +44,7 @@ import Haskoki.Model
   )
 import Haskoki.Session (SessionLogin (LoginContextUser, LoginUser))
 import Haskoki.Object.PlanCerts
+import Haskoki.Object.TemplateValidation (trustAttrs)
 import Haskoki.Registry.KeyMatrix (keyTypeServes)
 import Haskoki.Registry.Types (Operation (..))
 
@@ -221,9 +222,9 @@ certificateDefaults :: Maybe AttributeValue -> Map AttributeType AttributeValue
 certificateDefaults certType = Map.fromList
   [(AttrTrusted, ValBool False), (AttrCertificateCategory, ValULong 0)]
   `Map.union` empties ([AttrStartDate, AttrEndDate, AttrPublicKeyInfo] ++ case certType of
-    Just (ValULong 0) -> [AttrId, AttrIssuer, AttrSerialNumber] ++ keyHashes -- CKC_X_509
-    Just (ValULong 1) -> [AttrSerialNumber] -- CKC_X_509_ATTR_CERT
-    Just (ValULong 2) -> AttrIssuer : keyHashes -- CKC_WTLS
+    Just (ValULong 0) -> [AttrId, AttrIssuer, AttrSerialNumber, AttrUrl] ++ keyHashes -- CKC_X_509
+    Just (ValULong 1) -> [AttrAcIssuer, AttrSerialNumber, AttrAttrTypes] -- CKC_X_509_ATTR_CERT
+    Just (ValULong 2) -> AttrIssuer : AttrUrl : keyHashes -- CKC_WTLS
     _ -> [])
   where keyHashes = [AttrHashOfSubjectPublicKey, AttrHashOfIssuerPublicKey]
 
@@ -253,7 +254,10 @@ effectiveAttrs attrs
   | hasClass (mustClassId "CKO_CERTIFICATE") =
       attrs `Map.union` storageDefaults `Map.union` certificateDefaults (Map.lookup AttrCertificateType attrs)
   | hasClass (mustClassId "CKO_DATA") =
-      attrs `Map.union` storageDefaults `Map.union` empties [AttrApplication, AttrValue]
+      attrs `Map.union` storageDefaults `Map.union` empties [AttrApplication, AttrObjectId, AttrValue]
+  | hasClass (mustClassId "CKO_TRUST") =
+      attrs `Map.union` storageDefaults `Map.union` empties [AttrHashOfCertificate]
+        `Map.union` Map.fromList [(t, ValULong 0) | t <- trustAttrs] -- CKT_TRUST_UNKNOWN
   | isStorageObject attrs = Map.union attrs storageDefaults
   | otherwise = attrs
   where

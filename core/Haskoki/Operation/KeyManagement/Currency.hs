@@ -249,9 +249,7 @@ finishWork model st pw res
   | pendingWantsTrusted pw
   , ssLogin st /= LoginSO = rejectOf (KeyDeny CKR_ATTRIBUTE_READ_ONLY
       "only the security officer may complete TRUSTED=true objects")
-  -- The token may have become write-protected while a job ran.
-  | Left deny <- admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw) =
-      rejectOf (KeyDeny (admitCode deny) "the token is write-protected")
+  | Left deny <- admitted = rejectOf deny
   | otherwise = case (pw, res) of
   (PwGeneratePair pub priv, GotBytes bs) -> case decodeKeyPair bs of
     Just (privM, Just pubM) ->
@@ -434,6 +432,16 @@ finishWork model st pw res
       , rejCause = keptCause (workFunction w) ans code
       }
   where
+    admitted
+      -- Nobody can know the check value of a key that is generated here.
+      | workFunction pw == F_GenerateKey
+      , any (maybe False (/= ValBytes BS.empty) . Map.lookup AttrCheckValue . poAttrs) (pendingObjects pw) =
+          Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+            "CKA_CHECK_VALUE is not the one of the generated key")
+      -- The token may have become write-protected while a job ran.
+      | Left deny <- admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw) =
+          Left (KeyDeny (admitCode deny) "the token is write-protected")
+      | otherwise = Right ()
     publish :: PendingObject -> PendingObject -> PlanResult
     publish pub priv = case publishPending model st [pub, priv] of
       Left deny -> rejectOf deny

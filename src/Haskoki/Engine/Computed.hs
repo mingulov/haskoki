@@ -1,0 +1,104 @@
+{- | Attributes that only the engine can compute. An object does not
+store them: they are filled in when a call names them.
+-}
+{-# LANGUAGE OverloadedStrings #-}
+module Haskoki.Engine.Computed
+  ( computedAttrs
+  , fillComputed
+  , settleComputed
+  ) where
+
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as BS
+import Data.Map.Strict (Map)
+import qualified Data.Map.Strict as Map
+import Data.Word (Word64)
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
+import Haskoki.Engine.Backend
+import Haskoki.Model (ObjectState (..))
+import Haskoki.Object (ownsCheckValue)
+import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
+
+-- | The attributes this module computes.
+computedAttrs :: [AttributeType]
+computedAttrs = [AttrCheckValue]
+
+-- | The object with those of the named attributes that it owns but
+-- does not store. A stored value wins: an empty check value means
+-- that the caller wanted none.
+fillComputed
+  :: CryptoBackend b => BackendEnv b -> [AttributeType] -> ObjectState -> IO ObjectState
+fillComputed be names ost = do
+  let attrs = osAttrs ost
+      missing = [t | t <- computedAttrs, t `elem` names, Map.notMember t attrs]
+  new <- mapM (\t -> fmap ((,) t . ValBytes) <$> compute be t attrs) missing
+  pure ost { osAttrs = Map.union attrs (Map.fromList [e | Just e <- new]) }
+
+compute
+  :: CryptoBackend b
+  => BackendEnv b -> AttributeType -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+compute be t attrs = case t of
+  AttrCheckValue -> checkValue be attrs
+  _ -> pure Nothing
+
+-- | A computed value that a template supplies must be the right one
+-- (PKCS#11 v3.2 section 4.11); it is then not stored. 'Nothing' when
+-- one is wrong.
+settleComputed :: CryptoBackend b => BackendEnv b -> StateDelta -> IO (Maybe StateDelta)
+settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle ops
+  where
+    settle op = case op of
+      DeltaCreateObjectFull oid attrs owner slot ->
+        fmap (\a -> DeltaCreateObjectFull oid a owner slot) <$> attrsOf attrs
+      _ -> pure (Just op)
+    attrsOf attrs = go attrs
+      [ (t, v) | t <- computedAttrs, Just (ValBytes v) <- [Map.lookup t attrs], not (BS.null v) ]
+    go attrs [] = pure (Just attrs)
+    go attrs ((t, v) : rest) = do
+      let bare = Map.delete t attrs
+      right <- compute be t bare
+      if right == Just v then go bare rest else pure Nothing
+
+-- | @CKA_CHECK_VALUE@: three bytes of the SHA-1 of a certificate, or
+-- of the encryption of a zero block with a secret key. A key without
+-- a block cipher takes the SHA-1 of its value, as the text says for
+-- generic secret, ChaCha20 and Salsa20 keys.
+checkValue
+  :: CryptoBackend b
+  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+checkValue be attrs = case (ownsCheckValue attrs, Map.lookup AttrValue attrs) of
+  (True, Just (ValBytes v)) | not (BS.null v) -> first3 <$> case cipherOf v of
+    Just (spec, iv, block) -> cipherEncrypt be spec (KeyBytes v) iv (BS.replicate block 0)
+    Nothing -> digestOneShot be D_SHA1 v
+  _ -> pure Nothing
+  where
+    first3 r = case r of
+      EngineOk out -> Just (BS.take 3 out)
+      EngineFail _ -> Nothing
+    cipherOf v = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
+      (Just (ValULong c), Just (ValULong k))
+        | c == mustClassId "CKO_SECRET_KEY" -> blockCipher k (BS.length v)
+      _ -> Nothing
+
+-- | The ECB cipher of a key type (or CBC, which is the same for one
+-- block and a zero IV), its IV and its block size.
+blockCipher :: Word64 -> Int -> Maybe (CipherSpec, ByteString, Int)
+blockCipher k len
+  | is "CKK_AES" = ecb 16 =<< sized C_AES128_ECB C_AES192_ECB C_AES256_ECB
+  | is "CKK_ARIA" = ecb 16 =<< sized C_ARIA128_ECB C_ARIA192_ECB C_ARIA256_ECB
+  | is "CKK_CAMELLIA" = ecb 16 =<< sized C_CAMELLIA128_ECB C_CAMELLIA192_ECB C_CAMELLIA256_ECB
+  | is "CKK_DES3" || is "CKK_DES2" = ecb 8 C_DES3_ECB
+  | is "CKK_DES" = ecb 8 C_DES_ECB
+  | is "CKK_SEED" = ecb 16 C_SEED_ECB
+  | is "CKK_IDEA" = ecb 8 C_IDEA_ECB
+  | is "CKK_CAST" = ecb 8 C_CAST_ECB
+  | is "CKK_CAST3" = ecb 8 C_CAST3_ECB
+  | is "CKK_CAST128" = ecb 8 C_CAST128_ECB
+  | is "CKK_RC2" = ecb 8 (C_RC2_ECB (8 * len))
+  | is "CKK_BLOWFISH" = Just (C_BLOWFISH_CBC, BS.replicate 8 0, 8)
+  | otherwise = Nothing
+  where
+    is name = k == mustKeyTypeId name
+    ecb block spec = Just (spec, BS.empty, block)
+    sized a b c = lookup len [(16, a), (24, b), (32, c)]

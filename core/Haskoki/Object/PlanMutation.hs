@@ -6,6 +6,7 @@ module Haskoki.Object.PlanMutation
   , planSetAttributes
   ) where
 
+import qualified Data.ByteString as BS
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -121,6 +122,9 @@ setAttributePolicy cur t v
   | t == AttrDestroyable = ratchet (flagOr destroyableDefault AttrDestroyable cur) False
       "CKA_DESTROYABLE can only change true->false"
   | t == AttrTrusted = Nothing
+  | t `elem` certModifiable cur = Nothing
+  -- No value destroys the check value; another one cannot be right.
+  | t == AttrCheckValue, ownsCheckValue cur, v == ValBytes BS.empty = Nothing
   -- Modifiable on public and private keys (footnote 8 of their
   -- tables); NSS sets it on a key it has just unwrapped.
   | t == AttrSubject
@@ -209,7 +213,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
     | not (objectCopyable src) ->
         templateReject CKR_ACTION_PROHIBITED
           "source object is not copyable (CKA_COPYABLE=false)"
-    | otherwise -> case dropUnkept <$> checkDuplicates tmpl of
+    | otherwise -> case dropUnkept (osAttrs src) <$> checkDuplicates tmpl of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right overRaw -> case wrongShape (Map.toList overRaw) of
@@ -302,7 +306,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                         Just (CKR_ATTRIBUTE_READ_ONLY,
                           "copy cannot name a sealed component: " ++ show t)
                     | copyIsNoop srcAttrs srcViewLocal t v = go rest
-                    | t == AttrValue, isDataSource
+                    | t `elem` [AttrValue, AttrObjectId], isDataSource
                     , flagOr modifiableDefault AttrModifiable srcAttrs = go rest
                     | copyExempt t = case exemptRefusal t v of
                         Just refusal -> Just refusal
@@ -385,7 +389,7 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
         (objectToken ost || tmplWantsToken tmpl) ->
         templateReject (admitCode deny)
           "cannot modify token objects here: read-only session or write-protected token"
-    | otherwise -> case dropUnkept <$> checkDuplicates tmpl of
+    | otherwise -> case dropUnkept (osAttrs ost) <$> checkDuplicates tmpl of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right over -> case wrongShape (Map.toList over) of
@@ -398,6 +402,9 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
                   "only the security officer may set TRUSTED=true"
             | otherwise -> case firstRefusal (osAttrs ost) (Map.toList over) of
                 Just (code, msg) -> templateReject code msg
+                _ | not (checkTrustChange (Map.union over (osAttrs ost))) ->
+                      templateReject CKR_TEMPLATE_INCONSISTENT
+                        "a trusted certificate needs its hash and hash algorithm"
                 Nothing -> Immediate PreparedCommit
                   { pcCode = CKR_OK
                   , pcDelta = StateDelta [DeltaSetAttributes (osId ost) over]
@@ -409,6 +416,13 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
                   }
   where
     firstRefusal _ [] = Nothing
+    -- Trusted certificates cannot be modified (PKCS#11 v3.2 section
+    -- 4.6.2); the trust itself can be taken back.
+    firstRefusal cur ((t, v) : _)
+      | t /= AttrTrusted, Map.lookup t cur /= Just v
+      , Map.lookup AttrClass cur == Just (ValULong ckoCertificate)
+      , Map.lookup AttrTrusted cur == Just (ValBool True) =
+          Just (CKR_ATTRIBUTE_READ_ONLY, "a trusted certificate cannot be modified")
     firstRefusal cur ((t, v) : rest) = case setAttributePolicy cur t v of
       Just refusal -> Just refusal
       Nothing -> firstRefusal cur rest

@@ -324,6 +324,7 @@ import Haskoki.Engine.Backend
   , generateRandomMaxBytes
   , seedRandomMaxBytes
   )
+import Haskoki.Engine.Computed (computedAttrs, fillComputed, settleComputed)
 import Haskoki.Engine.Driver (KeyResolver, digestAlgFor, drainReleases, encodeResult, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4, digestExport, digestImport)
 import Haskoki.FFI.Async
@@ -1669,14 +1670,11 @@ parseTemplateFrameWith decode bs = case takeU64le bs of
 parseCreationFrame :: ByteString -> Either FrameError [(AttributeType, AttributeValue)]
 parseCreationFrame = parseTemplateFrameWith decodeCreationRecords
 
--- | Decode the records of a template that creates an object. A token
--- without @CKA_CHECK_VALUE@ support ignores it there (PKCS#11 v3.2
--- section 4.11). The token assigns @CKA_UNIQUE_ID@ itself (section
--- 4.4.1).
+-- | Decode the records of a template that creates an object. The token
+-- assigns @CKA_UNIQUE_ID@ itself (PKCS#11 v3.2 section 4.4.1).
 decodeCreationRecords :: [(Word64, ByteString)] -> Either FrameError [(AttributeType, AttributeValue)]
 decodeCreationRecords recs = do
-  entries <- decodeFrameRecords
-    (filter ((/= Just "CKA_CHECK_VALUE") . attributeNameById . fst) recs)
+  entries <- decodeFrameRecords recs
   if any ((== AttrUniqueId) . fst) entries
     then Left (FrameReadOnly AttrUniqueId)
     else Right entries
@@ -2561,6 +2559,7 @@ reloadAfterFull store res = case res of
 faultRv :: ModelFault -> CULong
 faultRv fault = case fault of
   FaultStoreFull _ -> stdRvOf CKR_DEVICE_MEMORY
+  FaultAttributeValue _ -> stdRvOf CKR_ATTRIBUTE_VALUE_INVALID
   _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:
@@ -2617,7 +2616,10 @@ publishCommit inst pc = publishCommitWithCred inst Nothing pc
 -- the committed store half (the granted provisioning shape).
 publishCommitWithCred :: StdInstance -> Maybe CredentialUpdate -> PreparedCommit -> IO (Either ModelFault ())
 publishCommitWithCred inst mCred pc = do
-  pr <- publishStdWithCred inst mCred (pcDelta pc)
+  settled <- settleComputed (siBackend inst) (pcDelta pc)
+  pr <- case settled of
+    Nothing -> pure (Left (FaultAttributeValue "a supplied value is not the computed one"))
+    Just delta -> publishStdWithCred inst mCred delta
   case pr of
     -- Drain-then-report - a faulted publish still drains
     -- (same orphan analysis as 'commitAndTryDeliver''s fault arm:
@@ -3674,6 +3676,20 @@ checkImportedKey be entries = case importCheck entries of
         , rejCause = Nothing
         }
 
+-- | The model with the computed attributes among the named ones filled
+-- into the object of the handle, or into every object.
+withComputed :: StdInstance -> [AttributeType] -> Maybe CULong -> Model -> IO Model
+withComputed inst names mh m
+  | not (any (`elem` computedAttrs) names) = pure m
+  | otherwise = do
+      objects <- case mh of
+        Nothing -> traverse fill (mObjects m)
+        Just (CULong h) -> case resolveHandle m (ExternalHandle (fromIntegral h)) of
+          Nothing -> pure (mObjects m)
+          Just ost -> (\o -> Map.insert (osId ost) o (mObjects m)) <$> fill ost
+      pure m { mObjects = objects }
+  where fill = fillComputed (siBackend inst) names
+
 -- | Create an object from a template frame.
 haskokiStdCreateObject
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr CULong
@@ -3738,6 +3754,7 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
                 Left ferr -> pure (frameErrorRV ferr)
                 Right entries -> do
                   m0 <- snapshotModel (siEnv inst)
+                    >>= withComputed inst (map fst entries) (Just (CULong o))
                   -- Decoded frame straight to the planner.
                   let dreq = DRCopyObject (SessionId (fromIntegral h))
                         (ExternalHandle (fromIntegral o)) entries
@@ -3841,7 +3858,9 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
         rule <- (`attributeAnswer` ckaId) <$>
           liveSettings inst (ssSlot <$> lookupSession m0 sid)
         real <- case attributeNameById ckaId >>= attributeTypeByName of
-          Just t -> readAttr inst m0 t
+          Just t -> do
+            m <- withComputed inst [t] (Just (CULong o)) m0
+            readAttr inst m t
           Nothing -> case rule of
             -- The object still has to be there.
             Just (AnswerValue _) -> readAttr inst m0 AttrClass
@@ -3964,7 +3983,7 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
         case eTmpl of
           Left ferr -> pure (frameErrorRV ferr)
           Right entries -> do
-            m0 <- snapshotModel (siEnv inst)
+            m0 <- snapshotModel (siEnv inst) >>= withComputed inst (map fst entries) Nothing
             -- Decoded frame straight to the planner.
             let dreq = DRFindObjects sid entries
             case planDecoded (envRules (siEnv inst)) m0 dreq of

@@ -336,27 +336,29 @@ static void leg_lifecycle(void) {
     {CKA_START_DATE, (CK_VOID_PTR)"20250101", 8},
     {CKA_END_DATE, (CK_VOID_PTR)"20260101", 8},
   };
+#define COVER_RV(i) (cover[i].type == CKA_ISSUER || \
+    cover[i].type == CKA_SERIAL_NUMBER ? CKR_OK : CKR_ATTRIBUTE_READ_ONLY)
   static const char *cnames[] = {"copy-refuse-class", "copy-refuse-type",
-    "copy-refuse-value", "copy-refuse-subject", "copy-refuse-issuer",
-    "copy-refuse-serial", "copy-refuse-public-key-info",
+    "copy-refuse-value", "copy-refuse-subject", "copy-set-issuer",
+    "copy-set-serial", "copy-refuse-public-key-info",
     "copy-refuse-hash-subject", "copy-refuse-hash-issuer",
     "copy-refuse-trusted", "copy-refuse-category",
     "copy-refuse-start-date", "copy-refuse-end-date"};
   for (unsigned i = 0; i < N(cover); ++i) {
     CK_OBJECT_HANDLE n = SENTINEL;
-    /* Every member refuses read-only (the set path's code). */
-    RV(a.CopyObject(h, o, &cover[i], 1, &n), CKR_ATTRIBUTE_READ_ONLY,
-      cnames[i]);
-    REQUIRE(n == SENTINEL, "copy-refuse-canary");
+    /* The issuer and the serial number may change (4.6.3, footnote 8);
+     * every other member refuses read-only (the set path's code). */
+    RV(a.CopyObject(h, o, &cover[i], 1, &n), COVER_RV(i), cnames[i]);
+    REQUIRE((n == SENTINEL) == (COVER_RV(i) != CKR_OK), "copy-refuse-canary");
   }
   static const char *snames[] = {"set-refuse-class", "set-refuse-type",
-    "set-refuse-value", "set-refuse-subject", "set-refuse-issuer",
-    "set-refuse-serial", "set-refuse-public-key-info",
+    "set-refuse-value", "set-refuse-subject", "set-issuer",
+    "set-serial", "set-refuse-public-key-info",
     "set-refuse-hash-subject", "set-refuse-hash-issuer",
     "set-refuse-category", "set-refuse-start-date", "set-refuse-end-date"};
   for (unsigned i = 0; i < N(cover); ++i) {
     if (cover[i].type == CKA_TRUSTED) continue;
-    RV(a.SetAttributeValue(h, o, &cover[i], 1), CKR_ATTRIBUTE_READ_ONLY,
+    RV(a.SetAttributeValue(h, o, &cover[i], 1), COVER_RV(i),
       snames[i < 9 ? i : i - 1]);
     STEP(read_exact(h, o, CKA_LABEL, (const CK_BYTE *)"lifecycle-src", 13,
       "set-refuse-label-intact"));
