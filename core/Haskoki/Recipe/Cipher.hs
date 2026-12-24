@@ -122,8 +122,8 @@ cipherIvCodec = ParameterCodec "iv-bytes" 1
 cipherCtrCodec :: ParameterCodec
 cipherCtrCodec = ParameterCodec "ctr-params" 1
 
--- | The KW-PKCS7 parameter codec: empty (default section 4.3 AIV) or the
--- raw 8-byte alternate initial value, never a struct.
+-- | The key-wrap parameter codec: empty (the default initial value)
+-- or the raw alternate initial value, never a struct.
 cipherKwPkcs7Codec :: ParameterCodec
 cipherKwPkcs7Codec = ParameterCodec "optional-wrap-iv" 1
 
@@ -137,7 +137,7 @@ cipherCodecFor :: BlockCipherRecipe -> ParameterCodec
 cipherCodecFor r
   | crName r `elem` ctrNames = cipherCtrCodec
   | crName r `elem` rc2Names = cipherRc2Codec
-  | crName r == kwPkcs7Name = cipherKwPkcs7Codec
+  | crName r == kwPkcs7Name || crName r `elem` wrapNames = cipherKwPkcs7Codec
   | crIvBytes r == 0 = cipherPlainCodec
   | otherwise = cipherIvCodec
 
@@ -160,6 +160,8 @@ cipherParamsValid r params
       _ -> False
   | crName r == kwPkcs7Name =
       BS.null params || BS.length params == 8
+  | crName r `elem` wrapNames =
+      BS.null params || BS.length params == kwIvLen (crName r)
   | otherwise = BS.length params == crIvBytes r
 
 -- | This group's CTR row names (the streaming rows): AES and
@@ -205,10 +207,17 @@ desOfbName = "CKM_DES_OFB64"
 -- | The AES key-wrap rows: KW (RFC 3394) plus the two KWP names
 -- (see 'Haskoki.Operation.isAesWrapMech'). Wraps never stream
 -- multipart updates (one-shot integrity over the whole buffer)
--- and take empty parameters like ECB (KW-PKCS7 is the exception:
--- optional 8-byte IV, see 'kwPkcs7Name').
+-- and take an optional initial value as their parameter
+-- ('kwIvLen').
 wrapNames :: [MechanismName]
 wrapNames = ["CKM_AES_KEY_WRAP", "CKM_AES_KEY_WRAP_PAD", "CKM_AES_KEY_WRAP_KWP"]
+
+-- | The width of the optional initial value of a 'wrapNames' row
+-- (PKCS#11 v3.2 section 6.16.2): KW 8 bytes, KWP and its PAD alias 4.
+kwIvLen :: MechanismName -> Int
+kwIvLen name
+  | name `elem` kwpNames = 4
+  | otherwise = 8
 
 -- | The KWP rows (RFC 5649, any input length >= 1), including the
 -- PAD alias the oracle equates with KWP (see

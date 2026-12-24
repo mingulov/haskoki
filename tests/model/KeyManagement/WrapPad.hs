@@ -7,6 +7,7 @@ module KeyManagement.WrapPad
   , caseKwValueLength
   , caseKwPrivateRoundTrips
   , caseKwPrivateTrailing
+  , caseKwInitialValue
   ) where
 
 import qualified Data.ByteString as BS
@@ -24,6 +25,7 @@ import Haskoki.Object (resolveHandle)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement
 import Haskoki.Operation.State (CipherDir (..))
+import Haskoki.Recipe.Cipher (cipherParamsValid, cipherRecipeFor)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Outcome
   ( NativeOutput (..)
@@ -257,3 +259,53 @@ caseKwPrivateTrailing = withKek $ \c -> do
   assertEqual "a non-zero byte" (Left CKR_WRAPPED_KEY_INVALID) nonZero
   long <- try (BS.replicate (pad + 8) 0)
   assertEqual "eight bytes too many" (Left CKR_WRAPPED_KEY_INVALID) long
+
+-- | The optional parameter is the initial value (PKCS#11 v3.2
+-- 6.16.2): 8 bytes for KW, 4 for KWP and the PAD name.
+caseKwInitialValue :: IO ()
+caseKwInitialValue = withKek $ \c ->
+  for_ [ ("KW", aesKwMech, 8, BS.replicate 8 0xA6, 16)
+       , ("KWP", aesKwpMech, 4, "\xA6\x59\x59\xA6", 13)
+       , ("PAD", aesKwPadMech, 4, "\xA6\x59\x59\xA6", 13)
+       ] $ \(label, mech, width, standard, len) -> do
+    (m, t) <- plantSecret c (material len)
+    let plan iv = planWrapKey m (cSt c) mech iv (cKek c) t (IntentBuffer 64)
+        out iv = case plan iv of
+          KeyEffect pw fx -> do
+            res <- answerReal (cEnv c) m fx
+            case finishWork m (cSt c) pw res of
+              Immediate cm | [NativeOutput _ bs] <- pcOutputs cm -> pure bs
+              unfinished -> assertFailure (label ++ ": " ++ show unfinished) >> undefined
+          unplanned -> assertFailure (label ++ " plan: " ++ show unplanned) >> undefined
+        backendWith iv = runCipher (cEnv c) DirEncrypt mech (KeyBytes spKey) iv (material len)
+        other = BS.replicate width 0x01
+        back iv blob = case planUnwrapKey defaultRules m (cSt c) mech iv (cKek c) blob
+                              (secretT ckkGenericSecret (Just len)) of
+          KeyEffect pw fx -> do
+            res <- answerReal (cEnv c) m fx
+            pure $ case finishWork m (cSt c) pw res of
+              Immediate _ -> CKR_OK
+              Reject r -> rejCode r
+              _ -> CKR_GENERAL_ERROR
+          KeyDenied (KeyDeny code _) -> pure code
+          unexpected -> assertFailure (show unexpected) >> undefined
+    plain <- out BS.empty
+    given <- out standard
+    assertEqual (label ++ " the default value given") plain given
+    own <- out other
+    assertBool (label ++ " another value") (own /= plain)
+    GotBytes reference <- backendWith other
+    assertEqual (label ++ " as OpenSSL") reference own
+    for_ [(other, own), (standard, plain)] $ \(iv, blob) ->
+      back iv blob >>= assertEqual (label ++ " unwrap") CKR_OK
+    back BS.empty own >>= assertEqual (label ++ " other value") CKR_WRAPPED_KEY_INVALID
+    for_ [1, width - 1, width + 1, 12] $ \n -> do
+      case plan (BS.replicate n 0xA6) of
+        KeyDenied (KeyDeny code _) ->
+          assertEqual (label ++ " wrap length " ++ show n) CKR_MECHANISM_PARAM_INVALID code
+        unexpected -> assertFailure (show unexpected)
+      back (BS.replicate n 0xA6) plain
+        >>= assertEqual (label ++ " unwrap length " ++ show n) CKR_MECHANISM_PARAM_INVALID
+    Just recipe <- pure (cipherRecipeFor mech)
+    assertEqual (label ++ " C_EncryptInit takes it") [True, True, False]
+      (map (cipherParamsValid recipe) [BS.empty, other, BS.replicate (width + 1) 0])

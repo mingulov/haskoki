@@ -69,6 +69,7 @@ import Haskoki.Recipe.WrapComp
   , wrapCompDomain
   , wrapCompEcdhKeyOk
   )
+import Haskoki.Recipe.Cipher (cipherParamsValid, cipherRecipeFor)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request (OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (Rules)
@@ -403,7 +404,8 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
 
 -- | Plan one AES key-wrap wrap: the wrapping key needs the wrap
 -- mark (AES secret: 'withWrappingKey'), the target must be
--- extractable, parameters are empty (ECB shape). KW pads the
+-- extractable, the parameter is
+-- an optional initial value. KW pads the
 -- material with zeros to a multiple of 8 and needs 9 bytes or
 -- more; KWP (both names) needs non-empty material. Both answer
 -- ceil8 + 8.
@@ -415,9 +417,9 @@ planAesKwWrapKey
   -> ExternalHandle -> ExternalHandle -> OutputIntent
   -> KeyPlan
 planAesKwWrapKey model st mech params wrapH targetH intent
-  | not (BS.null params) =
+  | not (kwInitialValueOk mech params) =
       KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
-        "AES key wrap takes empty mechanism parameters")
+        "AES key wrap initial value has the wrong length")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
       Right (wrapOid, _) -> case withWrapTarget model st targetH of
@@ -430,6 +432,12 @@ planAesKwWrapKey model st mech params wrapH targetH intent
                   | mech == aesKwMech = zeroPad 8 mat
                   | otherwise = mat
             in answerWrapLength blobLen intent (FxWrap mech (Just wrapOid) params payload)
+
+-- | The parameter of a key-wrap mechanism: nothing, or an initial
+-- value of the mechanism's width (PKCS#11 v3.2 section 6.16.2).
+kwInitialValueOk :: MechanismId -> ByteString -> Bool
+kwInitialValueOk mech params =
+  maybe False (`cipherParamsValid` params) (cipherRecipeFor mech)
 
 -- | Zeros on the trailing end, up to a multiple of the block.
 zeroPad :: Int -> ByteString -> ByteString
@@ -518,7 +526,8 @@ planCbcUnwrapKey rules model st mech iv wrapH blob tmpl =
       | cwBlock row == 8 = PwUnwrapPad8 po
       | otherwise = PwUnwrap po WrapOrdinary
 
--- | Plan one AES key-wrap unwrap: parameters are empty, the blob
+-- | Plan one AES key-wrap unwrap: the parameter is an
+-- optional initial value, the blob
 -- must satisfy the row's framing (KW: multiple-of-8 >= 24; KWP
 -- under either name: multiple-of-8 >= 16), the wrapping key needs
 -- the unwrap mark (AES secret), and the template must name the
@@ -540,9 +549,9 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
         Right () -> KeyEffect pw fx
   where
     validated
-      | not (BS.null params) =
+      | not (kwInitialValueOk mech params) =
           Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
-            "AES key unwrap takes empty mechanism parameters")
+            "AES key unwrap initial value has the wrong length")
       | not (kwBlobFramed mech (BS.length blob)) =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
             "wrapped blob violates key-wrap framing")

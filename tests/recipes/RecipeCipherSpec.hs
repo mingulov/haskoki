@@ -325,7 +325,7 @@ caseCodec = do
         want
           | suffix `elem` (["AES_CTR", "CAMELLIA_CTR"] :: [Text]) = cipherCtrCodec
           | suffix `elem` (["RC2_ECB", "RC2_CBC", "RC2_CBC_PAD"] :: [Text]) = cipherRc2Codec
-          | suffix == "AES_KEY_WRAP_PKCS7" = cipherKwPkcs7Codec
+          | suffix `elem` (["AES_KEY_WRAP", "AES_KEY_WRAP_PAD", "AES_KEY_WRAP_KWP", "AES_KEY_WRAP_PKCS7"] :: [Text]) = cipherKwPkcs7Codec
           | iv == 0 = cipherPlainCodec
           | otherwise = cipherIvCodec
     case cipherRecipeFor (MechanismId (mustGeneratedId name)) of
@@ -376,10 +376,13 @@ caseParams = do
   let kw = recipeOf "CKM_AES_KEY_WRAP"
   assertBool "kw empty valid" (cipherParamsValid kw BS.empty)
   assertBool "kw 16 refused" (not (cipherParamsValid kw (BS.replicate 16 0)))
-  assertBool "kw 8 refused" (not (cipherParamsValid kw (BS.replicate 8 0)))
+  assertBool "kw 8 valid" (cipherParamsValid kw (BS.replicate 8 0))
+  assertBool "kw 4 refused" (not (cipherParamsValid kw (BS.replicate 4 0)))
   let kwp = recipeOf "CKM_AES_KEY_WRAP_KWP"
   assertBool "kwp empty valid" (cipherParamsValid kwp BS.empty)
   assertBool "kwp 16 refused" (not (cipherParamsValid kwp (BS.replicate 16 0)))
+  assertBool "kwp 4 valid" (cipherParamsValid kwp (BS.replicate 4 0))
+  assertBool "kwp 8 refused" (not (cipherParamsValid kwp (BS.replicate 8 0)))
   let kwpad = recipeOf "CKM_AES_KEY_WRAP_PAD"
   assertBool "kwpad empty valid" (cipherParamsValid kwpad BS.empty)
   assertBool "kwpad 16 refused" (not (cipherParamsValid kwpad (BS.replicate 16 0)))

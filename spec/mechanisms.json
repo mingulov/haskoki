@@ -32714,7 +32714,7 @@
         "min_key_size": 16,
         "max_key_size": 32
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): empty mechanism parameters like ECB; KEK 16/24/32 bytes; RFC 3394 key wrap serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Input must be a multiple of 8 bytes, at least 16; output expands by the 8-byte IV. Multipart never streams (one-shot integrity over the whole buffer). Real execution is the provider AES-WRAP mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp (RFC 3394 appendix vectors) against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): empty mechanism parameters like ECB; KEK 16/24/32 bytes; RFC 3394 key wrap serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Input must be a multiple of 8 bytes, at least 16; output expands by the 8-byte IV. Multipart never streams (one-shot integrity over the whole buffer). Real execution is the provider AES-WRAP mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp (RFC 3394 appendix vectors) against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec). The mechanism parameter is an optional initial value (PKCS#11 v3.2 6.16.2).",
       "numeric_id": "0x00002109",
       "routes": [
         {
@@ -32728,7 +32728,7 @@
           ],
           "operation": "encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32741,7 +32741,7 @@
           ],
           "operation": "message-encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32754,7 +32754,7 @@
           ],
           "operation": "decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32767,7 +32767,7 @@
           ],
           "operation": "message-decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32780,7 +32780,7 @@
           ],
           "operation": "wrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32793,7 +32793,7 @@
           ],
           "operation": "unwrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         }
       ],
       "source_refs": [
@@ -32869,7 +32869,7 @@
         "min_key_size": 16,
         "max_key_size": 32
       },
-      "notes": "Alias-in-behavior of CKM_AES_KEY_WRAP_KWP: the oracle calls 0x210A the KWP-PAD path and runs no distinct vectors for it, so this row takes KWP semantics (RFC 5649; empty parameters; KEK 16/24/32 bytes; input any length >= 1; output the 8-byte ceiling plus IV), serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Real execution is the provider AES-WRAP-PAD mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Alias-in-behavior of CKM_AES_KEY_WRAP_KWP: the oracle calls 0x210A the KWP-PAD path and runs no distinct vectors for it, so this row takes KWP semantics (RFC 5649; empty parameters; KEK 16/24/32 bytes; input any length >= 1; output the 8-byte ceiling plus IV), serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Real execution is the provider AES-WRAP-PAD mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec). The mechanism parameter is an optional initial value (PKCS#11 v3.2 6.16.2).",
       "numeric_id": "0x0000210a",
       "routes": [
         {
@@ -32883,7 +32883,7 @@
           ],
           "operation": "encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32896,7 +32896,7 @@
           ],
           "operation": "message-encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32909,7 +32909,7 @@
           ],
           "operation": "decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32922,7 +32922,7 @@
           ],
           "operation": "message-decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32935,7 +32935,7 @@
           ],
           "operation": "wrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -32948,7 +32948,7 @@
           ],
           "operation": "unwrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         }
       ],
       "source_refs": [
@@ -33024,7 +33024,7 @@
         "min_key_size": 16,
         "max_key_size": 32
       },
-      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): empty mechanism parameters like ECB; KEK 16/24/32 bytes; RFC 5649 key wrap with padding serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Input any length >= 1 (empty refused: the provider answers empty KWP with a vacuous success); output is the 8-byte ceiling plus the 8-byte IV. Multipart never streams (one-shot integrity over the whole buffer). Real execution is the provider AES-WRAP-PAD mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp (RFC 5649 vectors) against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec).",
+      "notes": "Block-cipher-shape recipe (core/Haskoki/Recipe/Cipher.hs): empty mechanism parameters like ECB; KEK 16/24/32 bytes; RFC 5649 key wrap with padding serving BOTH raw encrypt/decrypt and key-object wrap/unwrap. Input any length >= 1 (empty refused: the provider answers empty KWP with a vacuous success); output is the 8-byte ceiling plus the 8-byte IV. Multipart never streams (one-shot integrity over the whole buffer). Real execution is the provider AES-WRAP-PAD mode (shim hsk_ossl4_cipher_wrap), pinned by OpenSSLSpec caseAesWrapKwp (RFC 5649 vectors) against the pinned libcrypto; synthetic per-spec geometry pinned (SyntheticSpec caseCipherSpecs); object path pinned by KeyManagementSpec (A20); init enforces mechanism parameters (RecipeCipherSpec). The mechanism parameter is an optional initial value (PKCS#11 v3.2 6.16.2).",
       "numeric_id": "0x0000210b",
       "routes": [
         {
@@ -33038,7 +33038,7 @@
           ],
           "operation": "encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -33051,7 +33051,7 @@
           ],
           "operation": "message-encrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -33064,7 +33064,7 @@
           ],
           "operation": "decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -33077,7 +33077,7 @@
           ],
           "operation": "message-decrypt",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -33090,7 +33090,7 @@
           ],
           "operation": "wrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         },
         {
           "acceptance_cases": [
@@ -33103,7 +33103,7 @@
           ],
           "operation": "unwrap",
           "output_rule": "synthetic-wrap/v1",
-          "parameter_codec": "no-params/1"
+          "parameter_codec": "optional-wrap-iv/1"
         }
       ],
       "source_refs": [
