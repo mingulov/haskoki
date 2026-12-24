@@ -30,6 +30,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.8.1.0
 - **`CKA_WRAP_WITH_TRUSTED`.** Private and secret keys answer it: always false. They
   said that the attribute does not exist. A template that asks for true is refused,
   because the token does not enforce it.
+- **The ARM image is compressed again.** The one of 0.8.0.0 is a download of 464 MB.
 
 Issue #86 (several keys from one SP 800-108 derivation) was fixed in 0.8.0.0; its
 numbers are now part of the tests.
