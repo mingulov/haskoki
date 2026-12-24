@@ -201,6 +201,10 @@ static int worker(const char *so) {
       CK_TOKEN_INFO info;
       rv = api->C_GetTokenInfo(0, &info);
       out = info.flags;
+    } else if (strcmp(op, "tokenlabel") == 0) {
+      CK_TOKEN_INFO info;
+      rv = api->C_GetTokenInfo(0, &info);
+      snprintf(text, sizeof(text), "%.*s", (int)strcspn((char *)info.label, " "), (char *)info.label);
     } else if (strcmp(op, "setpin") == 0) {
       rv = api->C_SetPIN(s, (CK_BYTE *)a, strlen(a), (CK_BYTE *)b, strlen(b));
     } else if (strcmp(op, "initpin") == 0) {
@@ -208,7 +212,8 @@ static int worker(const char *so) {
     } else if (strcmp(op, "inittoken") == 0) {
       CK_BYTE label[32];
       memset(label, ' ', sizeof(label));
-      memcpy(label, "haskoki-demo", 12);
+      if (b[0] == '\0') strcpy(b, "haskoki-demo");
+      memcpy(label, b, strlen(b));
       rv = api->C_InitToken(0, (CK_BYTE *)a, strlen(a), label);
     } else if (strcmp(op, "create") == 0) {
       rv = create_key(s, a, b, strcmp(c, "session") == 0 ? CK_FALSE : CK_TRUE, &out);
@@ -490,7 +495,7 @@ static void leg_pins(void) {
 }
 
 static void leg_init_token(void) {
-  Worker a, b;
+  Worker a, b, c;
   new_store("inittoken");
   begin(&a, "A");
   begin(&b, "B");
@@ -499,6 +504,11 @@ static void leg_init_token(void) {
   CHECK(CALL(&a, "inittoken 0 " SO_PIN) == CKR_SESSION_EXISTS, "a session of B refuses C_InitToken (0x%lx)", a.rv);
   CHECK(CALL(&b, "close %lu", b.s) == CKR_OK, "B closes its session");
   CHECK(CALL(&a, "inittoken 0 " SO_PIN) == CKR_OK, "C_InitToken works then (0x%lx)", a.rv);
+  CHECK(CALL(&a, "inittoken 0 " SO_PIN " renamed") == CKR_OK, "C_InitToken with a new label (0x%lx)", a.rv);
+  CHECK(CALL(&b, "tokenlabel") == CKR_OK && strcmp(b.text, "renamed") == 0, "B sees the new label (%s)", b.text);
+  begin(&c, "C");
+  CHECK(CALL(&c, "tokenlabel") == CKR_OK && strcmp(c.text, "renamed") == 0, "a new process does too (%s)", c.text);
+  finish(&c);
   CHECK(CALL(&b, "open") == CKR_OK, "B opens a new session");
   b.s = b.n;
   CALL(&b, "find %lu *", b.s);

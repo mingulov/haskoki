@@ -10,6 +10,7 @@ module Haskoki.Ctl.Look
   ( tokenShowCommand
   , tokenResetCommand
   , pristinePath
+  , storedLabelNotes
   ) where
 
 import Control.Exception (IOException, SomeException, bracket, onException, try)
@@ -34,9 +35,10 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Init (isOption)
 import Haskoki.Der (curveNameOf)
+import Haskoki.Runtime.Catalog (desiredTokens)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), loadConfigFile)
 import Haskoki.Runtime.Control (Json (..), renderJson)
-import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..))
+import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..), labelNotes)
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
@@ -135,6 +137,21 @@ tokenShowCommand args = case filter (/= "--json") args of
       | "--json" `elem` args = BC8.unpack (renderJson (storeJson store tokens)) ++ "\n"
       | otherwise = unlines (("store: " ++ store) : concatMap tokenLines tokens)
 
+-- | For @config check@: where the tokens in the store of this
+-- configuration have other labels than it says. Nothing when there is no
+-- store yet, or none that can be read now.
+storedLabelNotes :: Config -> IO [String]
+storedLabelNotes cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
+  (StorageSQLite, Just spelled) -> resolveStoreSpelling spelled >>= \ePath -> case ePath of
+    Left _ -> pure []
+    Right store -> do
+      there <- doesFileExist store
+      r <- if there
+        then try (readTokens store) :: IO (Either SomeException (Either StoreError [(TokenRecord, [ObjectRecord])]))
+        else pure (Right (Right []))
+      pure (either (const []) (either (const []) (labelNotes (desiredTokens cfg) . map fst)) r)
+  _ -> pure []
+
 -- | One read transaction on a read-only connection.
 readTokens :: FilePath -> IO (Either StoreError [(TokenRecord, [ObjectRecord])])
 readTokens store = bracket
@@ -228,9 +245,13 @@ quoted s = "\"" ++ concatMap one s ++ "\""
       | isPrint c = [c]
       | otherwise = printf "\\u{%x}" (fromEnum c)
 
+-- | The store keeps the bytes that the client gave.
+tokenLabel :: TokenRecord -> String
+tokenLabel = T.unpack . TE.decodeUtf8With lenientDecode . BC8.pack . trLabel
+
 tokenLines :: (TokenRecord, [ObjectRecord]) -> [String]
 tokenLines (t, objects) =
-  ("slot " ++ show (unSlotId (trSlot t)) ++ ": token " ++ quoted (trLabel t)
+  ("slot " ++ show (unSlotId (trSlot t)) ++ ": token " ++ quoted (tokenLabel t)
     ++ (if null objects then ", no objects" else ""))
   : map (line . seen) objects
   where
@@ -253,7 +274,7 @@ storeJson store tokens = JObj
   , ("tokens", JArr
       [ JObj
           [ ("slot", JNum (fromIntegral (unSlotId (trSlot t))))
-          , ("label", JStr (trLabel t))
+          , ("label", JStr (tokenLabel t))
           , ("objects", JArr (map (object . seen) objects))
           ]
       | (t, objects) <- tokens ])

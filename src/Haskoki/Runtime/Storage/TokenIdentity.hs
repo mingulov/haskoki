@@ -7,13 +7,19 @@ module Haskoki.Runtime.Storage.TokenIdentity
   , tokensWithoutCredentials
   , reconcileIdentities
   , renderIdentityRefusal
+  , labelNotes
   , SlotMoveRefusal (..)
   , planSlotMoves
   , renderSlotMoveRefusal
   ) where
 
+import qualified Data.ByteString.Char8 as BC8
+import Data.Char (isPrint)
 import Data.List (sort, sortOn)
 import qualified Data.Set as Set
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
+import Data.Text.Encoding.Error (lenientDecode)
 import Haskoki.Session
   ( tokenAuthNew
   )
@@ -40,11 +46,14 @@ import Haskoki.Runtime.Storage.Records
 -- every ambiguous identity-changing reconfiguration REFUSES with
 -- an 'IdentityRefusal' carrying an actionable message
 -- ('renderIdentityRefusal'). There are no automatic migrations:
--- a reorder, an insertion that shifts slots, a
--- removal, or a label change reopens refused, with the durable
+-- a reorder of pinned ids, an insertion that shifts slots, or a
+-- removal reopens refused, with the durable
 -- bytes untouched, until the operator either restores the
 -- matching catalog or performs the explicit slot move
--- ('planSlotMoves'). PINs are not part of identity: a token's
+-- ('planSlotMoves'). The label is not part of identity either:
+-- the configured one counts when the token is created, later only
+-- @C_InitToken@ changes it, and 'labelNotes' tells where the two
+-- differ. PINs are not part of identity: a token's
 -- PINs are its durable credential row (seeded from the catalog
 -- when the token is created), so a later catalog PIN edit is
 -- accepted here and changes nothing durable. The credential
@@ -104,7 +113,10 @@ data IdentityRefusal
   = RefuseDuplicateDesired !TokenId
   | RefuseHomeAnchor !TokenId !SlotId
   | RefuseStoredUnconfigured !TokenId !SlotId !String
+  -- | Only for a token without a credential row: the catalog entry is
+  -- about to supply its PINs, so it must be the entry of this token.
   | RefuseLabelChanged !TokenId !SlotId !String !String
+  | RefuseLabelTaken !TokenId !SlotId !String !TokenId
   | RefuseSlotChanged !TokenId !SlotId !SlotId !String
   deriving (Eq, Show)
 
@@ -127,15 +139,18 @@ tokensWithoutCredentials tokens holders =
 -- | Compare the configured catalog against the stored tokens.
 -- Shape checks (home anchor, duplicate identities) run first;
 -- then each stored token, in identity order, must be
--- configured under its durable label at its durable slot;
+-- configured at its durable slot (under any label: the durable
+-- one serves);
 -- then every configured-but-unknown identity becomes a seed
--- (generation zero, fresh auth). The first mismatch wins, so
+-- (generation zero, fresh auth), unless a stored token already has
+-- its label. The first mismatch wins, so
 -- the refusal is deterministic for a given pair of inputs.
 reconcileIdentities :: [DesiredToken] -> [TokenRecord] -> Either IdentityRefusal ReconcilePlan
 reconcileIdentities desired stored = do
   mapM_ checkAnchor desired
   checkDuplicates desired
   mapM_ checkStored (sortOn (unTokenId . trId) stored)
+  mapM_ checkSeed seeds
   pure (ReconcilePlan seeds)
   where
     byId = [(dtId d, d) | d <- desired]
@@ -153,11 +168,12 @@ reconcileIdentities desired stored = do
       Nothing ->
         Left (RefuseStoredUnconfigured (trId t) (trSlot t) (trLabel t))
       Just d
-        | trLabel t /= dtLabel d ->
-            Left (RefuseLabelChanged (trId t) (trSlot t) (trLabel t) (dtLabel d))
         | trSlot t /= dtSlot d ->
             Left (RefuseSlotChanged (trId t) (trSlot t) (dtSlot d) (trLabel t))
         | otherwise -> Right ()
+    checkSeed s = case [trId t | t <- stored, trLabel t == trLabel s] of
+      holder : _ -> Left (RefuseLabelTaken (trId s) (trSlot s) (trLabel s) holder)
+      [] -> Right ()
     seeds =
       [ TokenRecord tid slot (Generation 0) label tokenAuthNew
       | d <- desired
@@ -166,6 +182,25 @@ reconcileIdentities desired stored = do
       , let label = dtLabel d
       , tid `notElem` storedIds
       ]
+
+-- | Where a stored token has another label than its catalog entry, in
+-- words for the operator who edited the entry and expects a new name.
+labelNotes :: [DesiredToken] -> [TokenRecord] -> [String]
+labelNotes desired stored =
+  [ "the token in slot " ++ show (unSlotId (trSlot t)) ++ " is named \"" ++ labelText (trLabel t)
+      ++ "\", not \"" ++ dtLabel d ++ "\" as in tokens.labels, which counts only when a token"
+      ++ " is made. C_InitToken with a new label renames it, and empties it"
+  | t <- sortOn (unSlotId . trSlot) stored
+  , d <- desired
+  , dtId d == trId t
+  , trLabel t /= dtLabel d
+  ]
+
+-- | A stored label as text: the store keeps the bytes a client gave.
+-- Control characters become question marks.
+labelText :: String -> String
+labelText = map visible . T.unpack . TE.decodeUtf8With lenientDecode . BC8.pack
+  where visible c = if isPrint c then c else '?'
 
 -- | First repeated identity in a sorted list ('[]' when unique).
 dupIds :: [TokenId] -> [TokenId]
@@ -198,11 +233,13 @@ renderIdentityRefusal r = case r of
   RefuseLabelChanged tid slot durableLabel desiredLabel ->
     "stored token " ++ show tid ++ " at " ++ show slot ++ " is labeled \""
       ++ durableLabel ++ "\" but the catalog says \"" ++ desiredLabel
-      ++ "\": the durable label is authoritative and labels never "
-      ++ "identify a token, so the catalog is not renamed silently. "
-      ++ "Restore the durable label in [tokens] and reopen. "
-      ++ "There is no relabel command; an in-band C_InitToken relabel "
-      ++ "changes the durable label, so update the catalog to match."
+      ++ "\", and the token has no PINs of its own yet: the migration "
+      ++ "would give it the PINs of an entry that may belong to another "
+      ++ "token. Restore the label in [tokens] and migrate again."
+  RefuseLabelTaken tid slot label holder ->
+    "the token catalog adds " ++ show tid ++ " at " ++ show slot ++ " as \""
+      ++ label ++ "\", but stored token " ++ show holder ++ " has that label. "
+      ++ "Give the new [tokens] entry another label and reopen."
   RefuseSlotChanged tid durableSlot desiredSlot label ->
     "stored token " ++ show tid ++ " (\"" ++ label ++ "\") sits at "
       ++ show durableSlot ++ " but the catalog seats it at " ++ show desiredSlot

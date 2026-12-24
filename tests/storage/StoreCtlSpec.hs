@@ -764,12 +764,12 @@ caseCheckHintReplays = withScratch "ctl-check" $ \dir -> do
 caseCheckIdentityRefused :: IO ()
 caseCheckIdentityRefused = withScratch "ctl-check" $ \dir -> do
   (store, _) <- copyReleasedFixture "v0.4.0.0" dir
-  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   before <- captureState store
   r <- check store cfgPath
   assertEqual "exit 1" 1 (ceCode r)
   assertBool "tag" ("store-identity-refused:" `isPrefixOf` ceErr r)
-  assertBool "names both labels" ("haskoki-ops-renamed" `isInfixOf` ceErr r && "\"haskoki-ops\"" `isInfixOf` ceErr r)
+  assertBool "names both labels" ("haskoki-renamed" `isInfixOf` ceErr r && "\"haskoki-demo\"" `isInfixOf` ceErr r)
   assertUnchanged "check" before store
 
 caseCheckLive :: IO ()
@@ -1039,7 +1039,7 @@ caseCheckConfigNoPins name body = withScratch "ctl-check" $ \dir -> do
 caseCheckNoPins :: IO ()
 caseCheckNoPins = withScratch "ctl-check" $ \dir -> do
   (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
-  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   writeFile (dir </> "broken.toml") "[tokens]\nso_pins = [\"58213946\"\nlabels = 7\n"
   writeFile (dir </> "badval.toml") "[tokens]\nso_pins = 58213946\nuser_pins = [\"12873465\"]\n"
   rs <- mapM (check store) [cfgPath, drift, dir </> "broken.toml", dir </> "badval.toml"]
@@ -1063,8 +1063,8 @@ caseCheckAsyncHome = withScratch "ctl-check" $ \dir -> do
   cfgPath <- writeStoreConfig (dir </> "c.toml") store ["haskoki-demo"] ["5678"] ["1234"]
   before <- captureState store
   plain <- check store cfgPath
-  assertEqual "no flag: exit 1" 1 (ceCode plain)
-  assertBool "no flag: identity refusal" ("store-identity-refused:" `isPrefixOf` ceErr plain)
+  assertEqual "no flag: exit 0" 0 (ceCode plain)
+  assertBool "no flag: names the label" ("is named \"haskoki-async\"" `isInfixOf` ceOut plain)
   r <- runCtl ["store", "check", "--path", store, "--config", cfgPath, "--async-home"]
   assertEqual "flag: exit 0" 0 (ceCode r)
   assertBool "flag: verdict ok" ("verdict: ok" `isInfixOf` ceOut r)
@@ -1202,7 +1202,7 @@ caseMigrateCliRefusesDrift = withScratch "ctl-migrate" $ \dir -> do
   (store, _) <- copyReleasedFixture "v0.4.0.0" dir
   let backups = dir </> "backups"
   createDirectory backups
-  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  cfgPath <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   before <- captureState store
   r <- migrateCli store cfgPath backups
   assertEqual "exit 1" 1 (ceCode r)
@@ -1629,7 +1629,7 @@ caseMigrateCliNoPins = withScratch "ctl-migrate" $ \dir -> do
   (store, cfgPath) <- copyReleasedFixture "v0.4.0.0" dir
   let backups = dir </> "backups"
   createDirectory backups
-  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-renamed", "haskoki-ops"] fixtureSo fixtureUser
   r1 <- migrateCli store drift backups
   r2 <- migrateCli store cfgPath backups
   r3 <- migrateCli store cfgPath backups
@@ -2386,7 +2386,7 @@ caseCheckColdJournalIdentityRefused = withScratch "ctl-check" $ \dir -> do
   cfg <- loadConfigOrFail cfgPath
   openReconciled store cfg >>= either (assertFailure . show) closeAcquired
   BS.writeFile journal (BS.replicate 512 0)
-  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo", "haskoki-ops-renamed"] fixtureSo fixtureUser
+  drift <- writeStoreConfig (dir </> "d.toml") store ["haskoki-demo"] (take 1 fixtureSo) (take 1 fixtureUser)
   dbBefore <- BS.readFile store
   jBefore <- BS.readFile journal
   r <- check store drift

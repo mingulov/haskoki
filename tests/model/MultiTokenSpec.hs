@@ -120,8 +120,8 @@ spec = testGroup "Multi-token"
   , testCase "user PINs route per slot" casePerSlotPins
   , testCase "SO PINs route per slot" caseSoPerSlot
   , testCase "shrunk catalog over a reused store is refused" caseCatalogShrinkRefused
-  , testCase "slot 0 serves its configured label" caseSlotZeroOwnLabel
-  , testCase "another slot-0 label over a reused store is refused" caseSlotZeroDriftRefused
+  , testCase "slot 0 serves its configured label and takes a new one" caseSlotZeroOwnLabel
+  , testCase "a store keeps its label under another configured one" caseStoredLabelServes
   , testCase "reinit with a wrong SO PIN refuses and consumes a strike" caseReinitWrongPinRefused
   , testCase "reinit with the SO PIN resets its own token" caseReinitCorrectPinResets
   , testCase "reinit with sessions open refuses" caseReinitSessionsRefuse
@@ -646,9 +646,8 @@ caseCatalogShrinkRefused = withPrivateDir $ \dir -> do
       assertBool ("shrunk-catalog reopen served stale slots: " ++ show nStale)
         False
 
--- | A one-token catalog with its own slot-0 label serves it, and
--- @C_InitToken@ keeps it: another label would need the catalog to
--- change too, or the next open would refuse the store.
+-- | A one-token catalog with its own slot-0 label serves it, until
+-- @C_InitToken@ gives the token another.
 caseSlotZeroOwnLabel :: IO ()
 caseSlotZeroOwnLabel = do
   cfg <- loadFixtureConfig
@@ -660,17 +659,15 @@ caseSlotZeroOwnLabel = do
     l0 <- readLabel inst (CULong 0)
     assertEqual "configured label" (padded "ci") l0
     rvRename <- callInitToken inst (CULong 0) "5678" "other"
-    assertEqual "rename refused" (CULong 0x07) rvRename
-    rvSame <- callInitToken inst (CULong 0) "5678" "ci"
-    assertEqual "reinit under its own label" (CULong 0) rvSame
+    assertEqual "rename" (CULong 0) rvRename
     l1 <- readLabel inst (CULong 0)
-    assertEqual "label kept" (padded "ci") l1
+    assertEqual "new label" (padded "other") l1
 
--- | A store made under one slot-0 label is not reopened under
--- another: the open refuses, and the token and its object are still
--- there for the matching config.
-caseSlotZeroDriftRefused :: IO ()
-caseSlotZeroDriftRefused = withPrivateDir $ \dir -> do
+-- | The label in the store wins over the configured one, as the PINs
+-- do: a store made under one slot-0 label opens under another
+-- configuration with its own label and its object.
+caseStoredLabelServes :: IO ()
+caseStoredLabelServes = withPrivateDir $ \dir -> do
   cfg <- loadFixtureConfig
   let oneToken label = cfg
         { cfgStorage =
@@ -682,10 +679,8 @@ caseSlotZeroDriftRefused = withPrivateDir $ \dir -> do
     s0 <- openSession inst (CULong 0)
     _ <- createObject inst s0 (persistentFrame "kept")
     haskokiStdCloseSession inst s0 >>= assertEqual "close" (CULong 0)
-  drifted <- openStdInstance (oneToken "ci")
-  assertBool "drifted label refuses the open"
-    (castStablePtrToPtr drifted == nullPtr)
-  withConfigInstance (oneToken "haskoki-demo") $ \inst -> do
+  withConfigInstance (oneToken "ci") $ \inst -> do
+    readLabel inst (CULong 0) >>= assertEqual "stored label" (padded "haskoki-demo")
     s0 <- openSession inst (CULong 0)
     hits <- findAll inst s0
     assertEqual "object survives" 1 (length hits)

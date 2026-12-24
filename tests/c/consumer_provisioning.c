@@ -20,9 +20,8 @@
  *     until the SO runs InitPIN, which unlocks and resets
  *   - reset scoping: InitToken destroys only its own token's
  *     objects, jobs, and credential; the sibling token serves on
- *   - restart persistence: changed PINs survive Finalize +
- *     Initialize; a relabel needs the catalog updated to match
- *     (the operator flow: rewrite config, restart, serve on)
+ *   - restart persistence: changed PINs and a new label survive
+ *     Finalize + Initialize, whatever the configuration says
  *   - linearization: rendezvous-start load stays clean. The
  *     same-value leg races login-vs-SetPIN(A->A): every call
  *     answers, sessions conserve, and the stale leg pins the
@@ -1048,22 +1047,12 @@ static void phase_race_replace(void) {
   CHECKC(rv == CKR_OK, "race: session closes after the race");
 }
 
-/* ---------- phase: relabel + catalog update + restart ---------- */
+/* ---------- phase: relabel + restart ---------- */
 
 static void phase_relabel(void) {
   CK_RV rv;
   CK_TOKEN_INFO info;
   CK_UTF8CHAR label[32];
-
-  /* Slot 0 keeps the demo label: the catalog anchors slot 0 to
-   * it, so an in-band slot-0 relabel would strand the next
-   * open and refuses instead. */
-  make_label32("renamed-token", label);
-  rv = g_api->C_InitToken(0, (CK_UTF8CHAR_PTR) "so-renamed", 10, label);
-  CHECKC(rv == CKR_ARGUMENTS_BAD, "relabel: slot-0 relabel refuses on the anchor");
-  rv = token_info(0, &info);
-  CHECKC(rv == CKR_OK && label_is(&info, "haskoki-demo"),
-         "relabel: refused relabel changes nothing");
 
   /* Relabel slot 1 through InitToken (sessions closed). */
   make_label32("renamed-ops", label);
@@ -1087,13 +1076,13 @@ static void phase_relabel(void) {
     CHECKC(rv == CKR_OK, "relabel: session closes");
   }
 
-  /* The operator flow: update the catalog to the durable label,
-   * restart, and serve on. */
+  /* The next open serves the new label; nobody edits the
+   * configuration, which has the old one. */
   rv = g_api->C_Finalize(NULL_PTR);
   CHECKC(rv == CKR_OK, "relabel: finalize");
-  write_config("haskoki-demo", "renamed-ops");
   rv = g_api->C_Initialize(NULL_PTR);
-  CHECKC(rv == CKR_OK, "relabel: re-initialize on updated catalog");
+  CHECKC(rv == CKR_OK, "relabel: re-initialize on the unchanged configuration");
+  if (rv != CKR_OK) return;
 
   {
     CK_SESSION_HANDLE sess = 0;
@@ -1131,7 +1120,7 @@ static void phase_pin_rewrite(void) {
 
   rv = g_api->C_Finalize(NULL_PTR);
   CHECKC(rv == CKR_OK, "pin-rewrite: finalize");
-  write_config_pins("haskoki-demo", "renamed-ops", "1111", "2222", "3333", "4444");
+  write_config_pins("haskoki-demo", "haskoki-ops", "1111", "2222", "3333", "4444");
   rv = g_api->C_Initialize(NULL_PTR);
   CHECKC(rv == CKR_OK, "pin-rewrite: re-initialize on edited PINs");
   if (rv != CKR_OK) return;
@@ -1171,6 +1160,30 @@ static void phase_pin_rewrite(void) {
   CHECKC(rv == CKR_OK, "pin-rewrite: slot-1 session closes");
 }
 
+/* Slot 0 takes a new label like any other slot, in any UTF-8. */
+static void phase_relabel_home(void) {
+  static const char name[] = "M\xc3\xbcller";
+  CK_RV rv;
+  CK_TOKEN_INFO info;
+  CK_UTF8CHAR label[32];
+
+  make_label32("renamed-ops", label);
+  rv = g_api->C_InitToken(0, (CK_UTF8CHAR_PTR) "5678", 4, label);
+  CHECKC(rv == CKR_ARGUMENTS_BAD, "relabel-home: the label of slot 1 refuses");
+  make_label32(name, label);
+  rv = g_api->C_InitToken(0, (CK_UTF8CHAR_PTR) "5678", 4, label);
+  CHECKC(rv == CKR_OK, "relabel-home: slot 0 takes a new label");
+  rv = g_api->C_Finalize(NULL_PTR);
+  CHECKC(rv == CKR_OK, "relabel-home: finalize");
+  rv = g_api->C_Initialize(NULL_PTR);
+  CHECKC(rv == CKR_OK, "relabel-home: re-initialize");
+  if (rv != CKR_OK) return;
+  rv = token_info(0, &info);
+  CHECKC(rv == CKR_OK && label_is(&info, name), "relabel-home: label survives restart");
+  rv = token_info(1, &info);
+  CHECKC(rv == CKR_OK && label_is(&info, "renamed-ops"), "relabel-home: slot 1 keeps its label");
+}
+
 static void run_scenario(void) {
   phase_reinit_guard();
   phase_init_token();
@@ -1183,6 +1196,7 @@ static void run_scenario(void) {
   phase_race_replace();
   phase_relabel();
   phase_pin_rewrite();
+  phase_relabel_home();
 }
 
 int main(int argc, char **argv) {

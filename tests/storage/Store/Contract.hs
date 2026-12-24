@@ -70,6 +70,7 @@ import Haskoki.Runtime.Storage
   , objectToRecord
   , planSlotMoves
   , reconcileCredentialsReload
+  , labelNotes
   , reconcileIdentities
   , renderIdentityRefusal
   , renderSlotMoveRefusal
@@ -204,7 +205,7 @@ contractSpec label mkOpener = testGroup label
   , testCase "removed entry refuses and preserves durable data" $
       withOpener mkOpener testIdentityRemovalRefuses
   , testCase "relabeled entry refuses, durable label authoritative" $
-      withOpener mkOpener testIdentityLabelChangeRefuses
+      withOpener mkOpener testIdentityLabelChangeKeepsStored
   , testCase "explicit slot moves reassign slots atomically" $
       withOpener mkOpener testIdentitySlotMoves
   , testCase "fresh store seeds every configured token" $
@@ -1766,7 +1767,7 @@ testIdentityReorderRefuses o = withStore o $ \s -> do
     reachBefore (credentialReach cfg loadedAfter)
 
 -- | Insertion in the middle refuses under both readings (the
--- legacy positional layout sees a label change; the pinned
+-- legacy positional layout sees a taken label; the pinned
 -- layout sees a slot shift). Neither refusal writes a byte.
 testIdentityInsertion :: Opener -> IO ()
 testIdentityInsertion o = withStore o $ \s -> do
@@ -1779,10 +1780,11 @@ testIdentityInsertion o = withStore o $ \s -> do
     ["5678", "1111", "6789", "7890"]
     ["1234", "2222", "2345", "3456"] [])
   case reconcileIdentities (desiredTokens cfgLegacyMid) stored of
-    Left (RefuseLabelChanged tid _ _ _) ->
-      assertEqual "legacy insert hits id 2" (TokenId 2) tid
+    Left (RefuseLabelTaken tid _ label _) ->
+      assertEqual "legacy insert pushes a stored label to a new token"
+        (TokenId 4, "haskoki-audit") (tid, label)
     other -> assertFailure
-      ("legacy middle insert must refuse as a label change: " ++ show other)
+      ("legacy middle insert must refuse as a taken label: " ++ show other)
   cfgPinnedMid <- parseCatalog (catalogDoc
     ["haskoki-demo", "haskoki-new", "haskoki-ops", "haskoki-audit"]
     ["5678", "1111", "6789", "7890"]
@@ -1820,27 +1822,31 @@ testIdentityRemovalRefuses o = withStore o $ \s -> do
     [objs] -> assertEqual "audit keeps its object" 1 (length objs)
     _ -> assertFailure "audit token missing after refused removal"
 
--- | A relabeled entry reopens refused: the durable label is
--- authoritative and labels never identify, so the catalog does
--- not rename the token silently.
-testIdentityLabelChangeRefuses :: Opener -> IO ()
-testIdentityLabelChangeRefuses o = withStore o $ \s -> do
+-- | An edited label is accepted and changes nothing: the durable
+-- label serves, and the notes tell the operator so. A new entry may
+-- not take the label of a stored token.
+testIdentityLabelChangeKeepsStored :: Opener -> IO ()
+testIdentityLabelChangeKeepsStored o = withStore o $ \s -> do
   _ <- seedThreeTokens s
   loaded <- expectLoaded s
+  let stored = [t | (t, _) <- loaded]
   bytesBefore <- snapshotBytes s
   cfgRenamed <- parseCatalog (catalogDoc
     ["haskoki-demo", "haskoki-ops-renamed", "haskoki-audit"]
     threeSo threeUser [])
-  case reconcileIdentities (desiredTokens cfgRenamed) [t | (t, _) <- loaded] of
-    Left refusal@(RefuseLabelChanged tid _ durable desired) -> do
-      assertEqual "renamed token" (TokenId 2) tid
-      assertEqual "durable label" "haskoki-ops" durable
-      assertEqual "desired label" "haskoki-ops-renamed" desired
-      assertBool "refusal rules out silent rename"
-        ("labels never" `isInfixOf` renderIdentityRefusal refusal)
-    Left refusal ->
-      assertFailure ("relabel refused for the wrong reason: " ++ show refusal)
-    Right plan -> assertFailure ("relabel accepted: " ++ show (planSeeds plan))
+  case reconcileIdentities (desiredTokens cfgRenamed) stored of
+    Right plan -> assertEqual "nothing to seed" [] (planSeeds plan)
+    Left refusal -> assertFailure ("edited label refused: " ++ show refusal)
+  case labelNotes (desiredTokens cfgRenamed) stored of
+    [note] -> assertBool ("names slot and both labels: " ++ note)
+      (all (`isInfixOf` note) ["slot 1", "\"haskoki-ops\"", "\"haskoki-ops-renamed\""])
+    notes -> assertFailure ("one note expected: " ++ show notes)
+  cfgTaken <- parseCatalog (catalogDoc
+    ["haskoki-demo", "haskoki-ops-renamed", "haskoki-audit", "haskoki-ops"]
+    (threeSo ++ ["8901"]) (threeUser ++ ["4567"]) [])
+  case reconcileIdentities (desiredTokens cfgTaken) stored of
+    Left (RefuseLabelTaken (TokenId 4) (SlotId 3) "haskoki-ops" (TokenId 2)) -> pure ()
+    other -> assertFailure ("a second token with a stored label: " ++ show other)
   bytesAfter <- snapshotBytes s
   assertEqual "refused relabel preserves bytes exactly" bytesBefore bytesAfter
   reloaded <- expectLoaded s
