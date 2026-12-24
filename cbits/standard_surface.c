@@ -3520,7 +3520,7 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (pMechanism->mechanism != CKM_HKDF_DERIVE &&
       pMechanism->mechanism != CKM_HKDF_DATA) {
     if (!derive_opaque_ok(pMechanism->mechanism)) {
-      return CKR_FUNCTION_NOT_SUPPORTED;
+      return CKR_MECHANISM_INVALID;
     }
     return std_derive_opaque(hSession, pMechanism, hBaseKey, pTemplate,
                              ulAttributeCount, phKey);
