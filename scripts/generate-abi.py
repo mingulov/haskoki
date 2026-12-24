@@ -442,9 +442,10 @@ def main():
             continue
         types, sig = positional(name, proto32[name])
         args = ", ".join(f"p{i}" for i in range(len(types)))
+        session = "p0" if types and types[0] == "CK_SESSION_HANDLE" else "0"
         live.append(f"static CK_DECLARE_FUNCTION(CK_RV, live_{name})\n"
                     f"{sig} {{\n"
-                    f"  CK_RV rv = live_enter(\"{name}\");\n"
+                    f"  CK_RV rv = live_enter(\"{name}\", {session});\n"
                     f"  return rv != CKR_OK ? rv : g_inner.{name}({args});\n"
                     f"}}\n")
     for title, names in (("HASKOKI_LIVE_240(T)", n240),

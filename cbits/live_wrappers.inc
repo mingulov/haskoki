@@ -5,589 +5,589 @@
  */
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetInfo)
 (CK_INFO * p0) {
-  CK_RV rv = live_enter("C_GetInfo");
+  CK_RV rv = live_enter("C_GetInfo", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetInfo(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSlotList)
 (CK_BBOOL p0, CK_SLOT_ID * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_GetSlotList");
+  CK_RV rv = live_enter("C_GetSlotList", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetSlotList(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSlotInfo)
 (CK_SLOT_ID p0, CK_SLOT_INFO * p1) {
-  CK_RV rv = live_enter("C_GetSlotInfo");
+  CK_RV rv = live_enter("C_GetSlotInfo", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetSlotInfo(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetTokenInfo)
 (CK_SLOT_ID p0, CK_TOKEN_INFO * p1) {
-  CK_RV rv = live_enter("C_GetTokenInfo");
+  CK_RV rv = live_enter("C_GetTokenInfo", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetTokenInfo(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismList)
 (CK_SLOT_ID p0, CK_MECHANISM_TYPE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_GetMechanismList");
+  CK_RV rv = live_enter("C_GetMechanismList", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetMechanismList(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismInfo)
 (CK_SLOT_ID p0, CK_MECHANISM_TYPE p1, CK_MECHANISM_INFO * p2) {
-  CK_RV rv = live_enter("C_GetMechanismInfo");
+  CK_RV rv = live_enter("C_GetMechanismInfo", 0);
   return rv != CKR_OK ? rv : g_inner.C_GetMechanismInfo(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_InitToken)
 (CK_SLOT_ID p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3) {
-  CK_RV rv = live_enter("C_InitToken");
+  CK_RV rv = live_enter("C_InitToken", 0);
   return rv != CKR_OK ? rv : g_inner.C_InitToken(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_InitPIN)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_InitPIN");
+  CK_RV rv = live_enter("C_InitPIN", p0);
   return rv != CKR_OK ? rv : g_inner.C_InitPIN(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetPIN)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_SetPIN");
+  CK_RV rv = live_enter("C_SetPIN", p0);
   return rv != CKR_OK ? rv : g_inner.C_SetPIN(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_OpenSession)
 (CK_SLOT_ID p0, CK_FLAGS p1, void * p2, CK_NOTIFY p3, CK_SESSION_HANDLE * p4) {
-  CK_RV rv = live_enter("C_OpenSession");
+  CK_RV rv = live_enter("C_OpenSession", 0);
   return rv != CKR_OK ? rv : g_inner.C_OpenSession(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CloseSession)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_CloseSession");
+  CK_RV rv = live_enter("C_CloseSession", p0);
   return rv != CKR_OK ? rv : g_inner.C_CloseSession(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CloseAllSessions)
 (CK_SLOT_ID p0) {
-  CK_RV rv = live_enter("C_CloseAllSessions");
+  CK_RV rv = live_enter("C_CloseAllSessions", 0);
   return rv != CKR_OK ? rv : g_inner.C_CloseAllSessions(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSessionInfo)
 (CK_SESSION_HANDLE p0, CK_SESSION_INFO * p1) {
-  CK_RV rv = live_enter("C_GetSessionInfo");
+  CK_RV rv = live_enter("C_GetSessionInfo", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetSessionInfo(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetOperationState)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_GetOperationState");
+  CK_RV rv = live_enter("C_GetOperationState", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetOperationState(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetOperationState)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_OBJECT_HANDLE p3, CK_OBJECT_HANDLE p4) {
-  CK_RV rv = live_enter("C_SetOperationState");
+  CK_RV rv = live_enter("C_SetOperationState", p0);
   return rv != CKR_OK ? rv : g_inner.C_SetOperationState(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Login)
 (CK_SESSION_HANDLE p0, CK_USER_TYPE p1, CK_UTF8CHAR * p2, CK_ULONG p3) {
-  CK_RV rv = live_enter("C_Login");
+  CK_RV rv = live_enter("C_Login", p0);
   return rv != CKR_OK ? rv : g_inner.C_Login(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Logout)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_Logout");
+  CK_RV rv = live_enter("C_Logout", p0);
   return rv != CKR_OK ? rv : g_inner.C_Logout(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CreateObject)
 (CK_SESSION_HANDLE p0, CK_ATTRIBUTE * p1, CK_ULONG p2, CK_OBJECT_HANDLE * p3) {
-  CK_RV rv = live_enter("C_CreateObject");
+  CK_RV rv = live_enter("C_CreateObject", p0);
   return rv != CKR_OK ? rv : g_inner.C_CreateObject(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CopyObject)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_OBJECT_HANDLE * p4) {
-  CK_RV rv = live_enter("C_CopyObject");
+  CK_RV rv = live_enter("C_CopyObject", p0);
   return rv != CKR_OK ? rv : g_inner.C_CopyObject(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DestroyObject)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1) {
-  CK_RV rv = live_enter("C_DestroyObject");
+  CK_RV rv = live_enter("C_DestroyObject", p0);
   return rv != CKR_OK ? rv : g_inner.C_DestroyObject(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetObjectSize)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_GetObjectSize");
+  CK_RV rv = live_enter("C_GetObjectSize", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetObjectSize(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetAttributeValue)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3) {
-  CK_RV rv = live_enter("C_GetAttributeValue");
+  CK_RV rv = live_enter("C_GetAttributeValue", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetAttributeValue(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetAttributeValue)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3) {
-  CK_RV rv = live_enter("C_SetAttributeValue");
+  CK_RV rv = live_enter("C_SetAttributeValue", p0);
   return rv != CKR_OK ? rv : g_inner.C_SetAttributeValue(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjectsInit)
 (CK_SESSION_HANDLE p0, CK_ATTRIBUTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_FindObjectsInit");
+  CK_RV rv = live_enter("C_FindObjectsInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_FindObjectsInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjects)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE * p1, CK_ULONG p2, CK_ULONG * p3) {
-  CK_RV rv = live_enter("C_FindObjects");
+  CK_RV rv = live_enter("C_FindObjects", p0);
   return rv != CKR_OK ? rv : g_inner.C_FindObjects(p0, p1, p2, p3);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjectsFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_FindObjectsFinal");
+  CK_RV rv = live_enter("C_FindObjectsFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_FindObjectsFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_EncryptInit");
+  CK_RV rv = live_enter("C_EncryptInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Encrypt)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_Encrypt");
+  CK_RV rv = live_enter("C_Encrypt", p0);
   return rv != CKR_OK ? rv : g_inner.C_Encrypt(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_EncryptUpdate");
+  CK_RV rv = live_enter("C_EncryptUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_EncryptFinal");
+  CK_RV rv = live_enter("C_EncryptFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptFinal(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_DecryptInit");
+  CK_RV rv = live_enter("C_DecryptInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Decrypt)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_Decrypt");
+  CK_RV rv = live_enter("C_Decrypt", p0);
   return rv != CKR_OK ? rv : g_inner.C_Decrypt(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_DecryptUpdate");
+  CK_RV rv = live_enter("C_DecryptUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_DecryptFinal");
+  CK_RV rv = live_enter("C_DecryptFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptFinal(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1) {
-  CK_RV rv = live_enter("C_DigestInit");
+  CK_RV rv = live_enter("C_DigestInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_DigestInit(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Digest)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_Digest");
+  CK_RV rv = live_enter("C_Digest", p0);
   return rv != CKR_OK ? rv : g_inner.C_Digest(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_DigestUpdate");
+  CK_RV rv = live_enter("C_DigestUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_DigestUpdate(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestKey)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1) {
-  CK_RV rv = live_enter("C_DigestKey");
+  CK_RV rv = live_enter("C_DigestKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_DigestKey(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_DigestFinal");
+  CK_RV rv = live_enter("C_DigestFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_DigestFinal(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_SignInit");
+  CK_RV rv = live_enter("C_SignInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Sign)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_Sign");
+  CK_RV rv = live_enter("C_Sign", p0);
   return rv != CKR_OK ? rv : g_inner.C_Sign(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_SignUpdate");
+  CK_RV rv = live_enter("C_SignUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignUpdate(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_SignFinal");
+  CK_RV rv = live_enter("C_SignFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignFinal(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignRecoverInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_SignRecoverInit");
+  CK_RV rv = live_enter("C_SignRecoverInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignRecoverInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignRecover)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_SignRecover");
+  CK_RV rv = live_enter("C_SignRecover", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignRecover(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_VerifyInit");
+  CK_RV rv = live_enter("C_VerifyInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Verify)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_Verify");
+  CK_RV rv = live_enter("C_Verify", p0);
   return rv != CKR_OK ? rv : g_inner.C_Verify(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_VerifyUpdate");
+  CK_RV rv = live_enter("C_VerifyUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyUpdate(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_VerifyFinal");
+  CK_RV rv = live_enter("C_VerifyFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyFinal(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyRecoverInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_VerifyRecoverInit");
+  CK_RV rv = live_enter("C_VerifyRecoverInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyRecoverInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyRecover)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_VerifyRecover");
+  CK_RV rv = live_enter("C_VerifyRecover", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyRecover(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestEncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_DigestEncryptUpdate");
+  CK_RV rv = live_enter("C_DigestEncryptUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_DigestEncryptUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptDigestUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_DecryptDigestUpdate");
+  CK_RV rv = live_enter("C_DecryptDigestUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptDigestUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignEncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_SignEncryptUpdate");
+  CK_RV rv = live_enter("C_SignEncryptUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignEncryptUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptVerifyUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
-  CK_RV rv = live_enter("C_DecryptVerifyUpdate");
+  CK_RV rv = live_enter("C_DecryptVerifyUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptVerifyUpdate(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_OBJECT_HANDLE * p4) {
-  CK_RV rv = live_enter("C_GenerateKey");
+  CK_RV rv = live_enter("C_GenerateKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_GenerateKey(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateKeyPair)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_ATTRIBUTE * p4, CK_ULONG p5, CK_OBJECT_HANDLE * p6, CK_OBJECT_HANDLE * p7) {
-  CK_RV rv = live_enter("C_GenerateKeyPair");
+  CK_RV rv = live_enter("C_GenerateKeyPair", p0);
   return rv != CKR_OK ? rv : g_inner.C_GenerateKeyPair(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_WrapKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_OBJECT_HANDLE p3, CK_BYTE * p4, CK_ULONG * p5) {
-  CK_RV rv = live_enter("C_WrapKey");
+  CK_RV rv = live_enter("C_WrapKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_WrapKey(p0, p1, p2, p3, p4, p5);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_UnwrapKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4, CK_ATTRIBUTE * p5, CK_ULONG p6, CK_OBJECT_HANDLE * p7) {
-  CK_RV rv = live_enter("C_UnwrapKey");
+  CK_RV rv = live_enter("C_UnwrapKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_UnwrapKey(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DeriveKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_OBJECT_HANDLE * p5) {
-  CK_RV rv = live_enter("C_DeriveKey");
+  CK_RV rv = live_enter("C_DeriveKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_DeriveKey(p0, p1, p2, p3, p4, p5);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SeedRandom)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_SeedRandom");
+  CK_RV rv = live_enter("C_SeedRandom", p0);
   return rv != CKR_OK ? rv : g_inner.C_SeedRandom(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateRandom)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_GenerateRandom");
+  CK_RV rv = live_enter("C_GenerateRandom", p0);
   return rv != CKR_OK ? rv : g_inner.C_GenerateRandom(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetFunctionStatus)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_GetFunctionStatus");
+  CK_RV rv = live_enter("C_GetFunctionStatus", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetFunctionStatus(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CancelFunction)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_CancelFunction");
+  CK_RV rv = live_enter("C_CancelFunction", p0);
   return rv != CKR_OK ? rv : g_inner.C_CancelFunction(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_LoginUser)
 (CK_SESSION_HANDLE p0, CK_USER_TYPE p1, CK_UTF8CHAR * p2, CK_ULONG p3, CK_UTF8CHAR * p4, CK_ULONG p5) {
-  CK_RV rv = live_enter("C_LoginUser");
+  CK_RV rv = live_enter("C_LoginUser", p0);
   return rv != CKR_OK ? rv : g_inner.C_LoginUser(p0, p1, p2, p3, p4, p5);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SessionCancel)
 (CK_SESSION_HANDLE p0, CK_FLAGS p1) {
-  CK_RV rv = live_enter("C_SessionCancel");
+  CK_RV rv = live_enter("C_SessionCancel", p0);
   return rv != CKR_OK ? rv : g_inner.C_SessionCancel(p0, p1);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageEncryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_MessageEncryptInit");
+  CK_RV rv = live_enter("C_MessageEncryptInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageEncryptInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG * p8) {
-  CK_RV rv = live_enter("C_EncryptMessage");
+  CK_RV rv = live_enter("C_EncryptMessage", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_EncryptMessageBegin");
+  CK_RV rv = live_enter("C_EncryptMessageBegin", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptMessageBegin(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_FLAGS p7) {
-  CK_RV rv = live_enter("C_EncryptMessageNext");
+  CK_RV rv = live_enter("C_EncryptMessageNext", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageEncryptFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_MessageEncryptFinal");
+  CK_RV rv = live_enter("C_MessageEncryptFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageEncryptFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageDecryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_MessageDecryptInit");
+  CK_RV rv = live_enter("C_MessageDecryptInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageDecryptInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG * p8) {
-  CK_RV rv = live_enter("C_DecryptMessage");
+  CK_RV rv = live_enter("C_DecryptMessage", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_DecryptMessageBegin");
+  CK_RV rv = live_enter("C_DecryptMessageBegin", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptMessageBegin(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_FLAGS p7) {
-  CK_RV rv = live_enter("C_DecryptMessageNext");
+  CK_RV rv = live_enter("C_DecryptMessageNext", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageDecryptFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_MessageDecryptFinal");
+  CK_RV rv = live_enter("C_MessageDecryptFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageDecryptFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageSignInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_MessageSignInit");
+  CK_RV rv = live_enter("C_MessageSignInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageSignInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6) {
-  CK_RV rv = live_enter("C_SignMessage");
+  CK_RV rv = live_enter("C_SignMessage", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignMessage(p0, p1, p2, p3, p4, p5, p6);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_SignMessageBegin");
+  CK_RV rv = live_enter("C_SignMessageBegin", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignMessageBegin(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6) {
-  CK_RV rv = live_enter("C_SignMessageNext");
+  CK_RV rv = live_enter("C_SignMessageNext", p0);
   return rv != CKR_OK ? rv : g_inner.C_SignMessageNext(p0, p1, p2, p3, p4, p5, p6);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageSignFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_MessageSignFinal");
+  CK_RV rv = live_enter("C_MessageSignFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageSignFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageVerifyInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
-  CK_RV rv = live_enter("C_MessageVerifyInit");
+  CK_RV rv = live_enter("C_MessageVerifyInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageVerifyInit(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6) {
-  CK_RV rv = live_enter("C_VerifyMessage");
+  CK_RV rv = live_enter("C_VerifyMessage", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyMessage(p0, p1, p2, p3, p4, p5, p6);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_VerifyMessageBegin");
+  CK_RV rv = live_enter("C_VerifyMessageBegin", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyMessageBegin(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6) {
-  CK_RV rv = live_enter("C_VerifyMessageNext");
+  CK_RV rv = live_enter("C_VerifyMessageNext", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifyMessageNext(p0, p1, p2, p3, p4, p5, p6);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageVerifyFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_MessageVerifyFinal");
+  CK_RV rv = live_enter("C_MessageVerifyFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_MessageVerifyFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncapsulateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_OBJECT_HANDLE * p7) {
-  CK_RV rv = live_enter("C_EncapsulateKey");
+  CK_RV rv = live_enter("C_EncapsulateKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_EncapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecapsulateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_OBJECT_HANDLE * p7) {
-  CK_RV rv = live_enter("C_DecapsulateKey");
+  CK_RV rv = live_enter("C_DecapsulateKey", p0);
   return rv != CKR_OK ? rv : g_inner.C_DecapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_VerifySignatureInit");
+  CK_RV rv = live_enter("C_VerifySignatureInit", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifySignatureInit(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignature)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_VerifySignature");
+  CK_RV rv = live_enter("C_VerifySignature", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifySignature(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
-  CK_RV rv = live_enter("C_VerifySignatureUpdate");
+  CK_RV rv = live_enter("C_VerifySignatureUpdate", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifySignatureUpdate(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureFinal)
 (CK_SESSION_HANDLE p0) {
-  CK_RV rv = live_enter("C_VerifySignatureFinal");
+  CK_RV rv = live_enter("C_VerifySignatureFinal", p0);
   return rv != CKR_OK ? rv : g_inner.C_VerifySignatureFinal(p0);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSessionValidationFlags)
 (CK_SESSION_HANDLE p0, CK_SESSION_VALIDATION_FLAGS_TYPE p1, CK_FLAGS * p2) {
-  CK_RV rv = live_enter("C_GetSessionValidationFlags");
+  CK_RV rv = live_enter("C_GetSessionValidationFlags", p0);
   return rv != CKR_OK ? rv : g_inner.C_GetSessionValidationFlags(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncComplete)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ASYNC_DATA * p2) {
-  CK_RV rv = live_enter("C_AsyncComplete");
+  CK_RV rv = live_enter("C_AsyncComplete", p0);
   return rv != CKR_OK ? rv : g_inner.C_AsyncComplete(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncGetID)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG * p2) {
-  CK_RV rv = live_enter("C_AsyncGetID");
+  CK_RV rv = live_enter("C_AsyncGetID", p0);
   return rv != CKR_OK ? rv : g_inner.C_AsyncGetID(p0, p1, p2);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncJoin)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
-  CK_RV rv = live_enter("C_AsyncJoin");
+  CK_RV rv = live_enter("C_AsyncJoin", p0);
   return rv != CKR_OK ? rv : g_inner.C_AsyncJoin(p0, p1, p2, p3, p4);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_WrapKeyAuthenticated)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_OBJECT_HANDLE p3, CK_BYTE * p4, CK_ULONG p5, CK_BYTE * p6, CK_ULONG * p7) {
-  CK_RV rv = live_enter("C_WrapKeyAuthenticated");
+  CK_RV rv = live_enter("C_WrapKeyAuthenticated", p0);
   return rv != CKR_OK ? rv : g_inner.C_WrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7);
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_UnwrapKeyAuthenticated)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4, CK_ATTRIBUTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG p8, CK_OBJECT_HANDLE * p9) {
-  CK_RV rv = live_enter("C_UnwrapKeyAuthenticated");
+  CK_RV rv = live_enter("C_UnwrapKeyAuthenticated", p0);
   return rv != CKR_OK ? rv : g_inner.C_UnwrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9);
 }
 

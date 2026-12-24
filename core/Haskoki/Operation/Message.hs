@@ -39,6 +39,7 @@ module Haskoki.Operation.Message
   , retryMsgNextFor
   , retryMsgOneShotFor
   , finalizeMessage
+  , endOpenMessage
   ) where
 
 import qualified Data.ByteString as BS
@@ -210,6 +211,14 @@ storeMessage ops ms = insertOp (mkActiveMessage ms) ops
 -- final frees the slot.
 abortMessage :: MsgState -> MsgState
 abortMessage ms = ms { msInner = MsgIdle }
+
+-- | End the open message of one family, with any output staged for it.
+-- The outer context survives; without one nothing changes.
+endOpenMessage :: MsgFamily -> SessionOps -> SessionOps
+endOpenMessage fam ops = case withMessageSlot ops fam of
+  Left _ -> ops
+  Right ms -> storeMessage ops
+    (abortMessage ms { msCommon = resetToBuffered (msCommon ms) })
 
 -- | Conclude a fully delivered message: idle the inner state and
 -- count the delivery. Short-buffer staging does not conclude.

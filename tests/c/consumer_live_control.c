@@ -180,7 +180,8 @@ static void failures(void) {
   CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_OK, "fail: call 1 is served");
   CHECK(sign_init(h, key) == CKR_OK, "fail: next operation starts");
   CHECK(sign(h) == CKR_DEVICE_ERROR, "fail: call 2 fails with the named code");
-  CHECK(sign(h) == CKR_OK, "fail: the operation is still active, call 3 is served");
+  CHECK(sign(h) == CKR_OPERATION_NOT_INITIALIZED, "fail: the error ended the operation");
+  CHECK(sign_init(h, key) == CKR_OK && sign(h) == CKR_OK, "fail: a new one is served");
   CHECK(g_api->C_GetSlotList(CK_FALSE, NULL_PTR, &n) == CKR_GENERAL_ERROR &&
             g_api240->C_GetSlotList(CK_FALSE, NULL_PTR, &n) == CKR_GENERAL_ERROR,
         "fail: * hits every call, through every function list");
@@ -214,6 +215,298 @@ static void failures(void) {
   CHECK(g_api->C_GetInfo(&info) == CKR_OK && slots(CK_FALSE) == 1,
         "fail: no file, no failures");
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "fail: close");
+}
+
+/* ---------- an injected error ends the operation ---------- */
+
+/* i_* start an operation, b_* a message in one, c_* work on it. */
+static CK_SESSION_HANDLE g_h;
+static CK_OBJECT_HANDLE g_aes, g_mac, g_pub, g_priv;
+static CK_BYTE g_data[16] = "abcdefghijklmno";
+static CK_BYTE g_sealed[16], g_sig[256], g_tag[32], g_gcm[32];
+/* gcm-params/1: tag bytes, nonce length, nonce. */
+static CK_BYTE g_nonce[28] = {0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 12, 7};
+static CK_BYTE g_out[512];
+static CK_ULONG g_n;
+#define OUT g_out, (g_n = sizeof(g_out), &g_n)
+#define DATA g_data, sizeof(g_data)
+#define NONCE g_nonce, sizeof(g_nonce)
+
+static CK_MECHANISM g_hmac = {CKM_SHA256_HMAC, NULL_PTR, 0};
+static CK_MECHANISM g_ecb = {CKM_AES_ECB, NULL_PTR, 0};
+static CK_MECHANISM g_sha = {CKM_SHA256, NULL_PTR, 0};
+static CK_MECHANISM g_rsa = {CKM_RSA_PKCS, NULL_PTR, 0};
+static CK_GCM_PARAMS g_gcm_params = {g_nonce + 16, 12, 96, NULL_PTR, 0, 128};
+static CK_MECHANISM g_gcm_mech = {CKM_AES_GCM, &g_gcm_params, sizeof(g_gcm_params)};
+
+static CK_RV i_sign(void) { return g_api->C_SignInit(g_h, &g_hmac, g_mac); }
+static CK_RV i_verify(void) { return g_api->C_VerifyInit(g_h, &g_hmac, g_mac); }
+static CK_RV i_verify_signature(void) {
+  return g_api->C_VerifySignatureInit(g_h, &g_hmac, g_mac, g_tag, sizeof(g_tag));
+}
+static CK_RV i_digest(void) { return g_api->C_DigestInit(g_h, &g_sha); }
+static CK_RV i_encrypt(void) { return g_api->C_EncryptInit(g_h, &g_ecb, g_aes); }
+static CK_RV i_decrypt(void) { return g_api->C_DecryptInit(g_h, &g_ecb, g_aes); }
+static CK_RV i_sign_recover(void) { return g_api->C_SignRecoverInit(g_h, &g_rsa, g_priv); }
+static CK_RV i_verify_recover(void) { return g_api->C_VerifyRecoverInit(g_h, &g_rsa, g_pub); }
+static CK_RV i_search(void) { return g_api->C_FindObjectsInit(g_h, NULL_PTR, 0); }
+static CK_RV i_m_encrypt(void) { return g_api->C_MessageEncryptInit(g_h, &g_gcm_mech, g_aes); }
+static CK_RV i_m_decrypt(void) { return g_api->C_MessageDecryptInit(g_h, &g_gcm_mech, g_aes); }
+static CK_RV i_m_sign(void) { return g_api->C_MessageSignInit(g_h, &g_hmac, g_mac); }
+static CK_RV i_m_verify(void) { return g_api->C_MessageVerifyInit(g_h, &g_hmac, g_mac); }
+
+static CK_RV c_sign(void) { return g_api->C_Sign(g_h, DATA, OUT); }
+static CK_RV c_sign_length(void) { return g_api->C_Sign(g_h, DATA, NULL_PTR, &g_n); }
+static CK_RV c_sign_update(void) { return g_api->C_SignUpdate(g_h, DATA); }
+static CK_RV c_sign_final(void) { return g_api->C_SignFinal(g_h, OUT); }
+static CK_RV c_verify(void) { return g_api->C_Verify(g_h, DATA, g_tag, sizeof(g_tag)); }
+static CK_RV c_verify_update(void) { return g_api->C_VerifyUpdate(g_h, DATA); }
+static CK_RV c_verify_final(void) {
+  CK_RV rv = c_verify_update();
+  return rv != CKR_OK ? rv : g_api->C_VerifyFinal(g_h, g_tag, sizeof(g_tag));
+}
+static CK_RV c_verify_signature(void) { return g_api->C_VerifySignature(g_h, DATA); }
+static CK_RV c_verify_signature_update(void) {
+  return g_api->C_VerifySignatureUpdate(g_h, DATA);
+}
+static CK_RV c_verify_signature_final(void) {
+  CK_RV rv = c_verify_signature_update();
+  return rv != CKR_OK ? rv : g_api->C_VerifySignatureFinal(g_h);
+}
+static CK_RV c_digest(void) { return g_api->C_Digest(g_h, DATA, OUT); }
+static CK_RV c_digest_update(void) { return g_api->C_DigestUpdate(g_h, DATA); }
+static CK_RV c_digest_key(void) { return g_api->C_DigestKey(g_h, g_mac); }
+static CK_RV c_digest_final(void) { return g_api->C_DigestFinal(g_h, OUT); }
+static CK_RV c_encrypt(void) { return g_api->C_Encrypt(g_h, DATA, OUT); }
+static CK_RV c_encrypt_update(void) { return g_api->C_EncryptUpdate(g_h, DATA, OUT); }
+static CK_RV c_encrypt_final(void) { return g_api->C_EncryptFinal(g_h, OUT); }
+static CK_RV c_decrypt(void) { return g_api->C_Decrypt(g_h, g_sealed, 16, OUT); }
+static CK_RV c_decrypt_update(void) { return g_api->C_DecryptUpdate(g_h, g_sealed, 16, OUT); }
+static CK_RV c_decrypt_final(void) { return g_api->C_DecryptFinal(g_h, OUT); }
+static CK_RV c_sign_recover(void) { return g_api->C_SignRecover(g_h, DATA, OUT); }
+static CK_RV c_verify_recover(void) {
+  return g_api->C_VerifyRecover(g_h, g_sig, sizeof(g_sig), OUT);
+}
+static CK_RV c_find_final(void) { return g_api->C_FindObjectsFinal(g_h); }
+static CK_RV c_m_encrypt_final(void) { return g_api->C_MessageEncryptFinal(g_h); }
+static CK_RV c_m_decrypt_final(void) { return g_api->C_MessageDecryptFinal(g_h); }
+static CK_RV c_m_sign_final(void) { return g_api->C_MessageSignFinal(g_h); }
+static CK_RV c_m_verify_final(void) { return g_api->C_MessageVerifyFinal(g_h); }
+
+/* The message calls: the process stays, the message ends. */
+static CK_RV b_encrypt(void) { return g_api->C_EncryptMessageBegin(g_h, NONCE, NULL_PTR, 0); }
+static CK_RV b_decrypt(void) { return g_api->C_DecryptMessageBegin(g_h, NONCE, NULL_PTR, 0); }
+static CK_RV b_sign(void) { return g_api->C_SignMessageBegin(g_h, NULL_PTR, 0); }
+static CK_RV b_verify(void) { return g_api->C_VerifyMessageBegin(g_h, NULL_PTR, 0); }
+static CK_RV c_encrypt_next(void) {
+  return g_api->C_EncryptMessageNext(g_h, NONCE, DATA, OUT, CKF_END_OF_MESSAGE);
+}
+static CK_RV c_decrypt_next(void) {
+  return g_api->C_DecryptMessageNext(g_h, NONCE, g_gcm, sizeof(g_gcm), OUT, CKF_END_OF_MESSAGE);
+}
+static CK_RV c_sign_next(void) { return g_api->C_SignMessageNext(g_h, NULL_PTR, 0, DATA, OUT); }
+static CK_RV c_verify_next(void) {
+  return g_api->C_VerifyMessageNext(g_h, NULL_PTR, 0, DATA, g_tag, sizeof(g_tag));
+}
+static CK_RV c_encrypt_message(void) {
+  return g_api->C_EncryptMessage(g_h, NONCE, NULL_PTR, 0, DATA, OUT);
+}
+static CK_RV c_decrypt_message(void) {
+  return g_api->C_DecryptMessage(g_h, NONCE, NULL_PTR, 0, g_gcm, sizeof(g_gcm), OUT);
+}
+static CK_RV c_sign_message(void) { return g_api->C_SignMessage(g_h, NULL_PTR, 0, DATA, OUT); }
+static CK_RV c_verify_message(void) {
+  return g_api->C_VerifyMessage(g_h, NULL_PTR, 0, DATA, g_tag, sizeof(g_tag));
+}
+
+struct step {
+  const char *name;
+  CK_RV (*start)(void);
+  CK_RV (*call)(void);
+};
+
+static void one_error(const char *name) {
+  char text[96];
+  snprintf(text, sizeof(text), "fail = [\"%s:1:CKR_DEVICE_ERROR\"]\n", name);
+  live(text);
+}
+
+/* Start, fail once, then the same again without an error. The
+ * cancel clears what an update leaves active. */
+static void ended_by(const struct step *s, int count) {
+  CK_RV start, failed, again, served;
+  int i;
+  for (i = 0; i < count; i++) {
+    start = s[i].start();
+    one_error(s[i].name);
+    failed = s[i].call();
+    again = s[i].start();
+    served = s[i].call();
+    CHECK(start == CKR_OK && failed == CKR_DEVICE_ERROR && again == CKR_OK && served == CKR_OK,
+          "ended: %s (0x%lx 0x%lx 0x%lx 0x%lx)", s[i].name, start, failed, again, served);
+    live("");
+    g_api->C_SessionCancel(g_h, ~0UL);
+  }
+}
+
+/* A message call ends its message. The process goes on: neither a new
+ * Init nor a Final is needed for the next message. */
+static void message_errors(void) {
+  static const struct step messages[][2] = {
+      {{"C_EncryptMessageNext", b_encrypt, c_encrypt_next},
+       {"C_EncryptMessage", i_m_encrypt, c_encrypt_message}},
+      {{"C_DecryptMessageNext", b_decrypt, c_decrypt_next},
+       {"C_DecryptMessage", i_m_decrypt, c_decrypt_message}},
+      {{"C_SignMessageNext", b_sign, c_sign_next}, {"C_SignMessage", i_m_sign, c_sign_message}},
+      {{"C_VerifyMessageNext", b_verify, c_verify_next},
+       {"C_VerifyMessage", i_m_verify, c_verify_message}},
+  };
+  CK_ULONG i;
+  CHECK(i_m_encrypt() == CKR_OK && c_encrypt_message() == CKR_OK && g_n == sizeof(g_gcm) &&
+            c_m_encrypt_final() == CKR_OK,
+        "ended: a message");
+  memcpy(g_gcm, g_out, sizeof(g_gcm));
+  for (i = 0; i < 4; i++) {
+    const struct step *next = &messages[i][0], *once = &messages[i][1];
+    CK_RV init = once->start(), begin = next->start(), failed, again, served, single;
+    one_error(next->name);
+    failed = next->call();
+    again = next->start();
+    served = next->call();
+    CHECK(init == CKR_OK && begin == CKR_OK && failed == CKR_DEVICE_ERROR && again == CKR_OK &&
+              served == CKR_OK,
+          "ended: %s (0x%lx 0x%lx 0x%lx 0x%lx 0x%lx)", next->name, init, begin, failed, again,
+          served);
+    one_error(once->name);
+    failed = once->call();
+    single = once->call();
+    CHECK(failed == CKR_DEVICE_ERROR && single == CKR_OK,
+          "ended: %s, the process goes on (0x%lx 0x%lx)", once->name, failed, single);
+    live("");
+    g_api->C_SessionCancel(g_h, ~0UL);
+  }
+}
+
+static void end_of_operation(void) {
+  static const struct step ends[] = {
+      {"C_Sign", i_sign, c_sign},
+      {"C_Sign", i_sign, c_sign_length},
+      {"C_SignUpdate", i_sign, c_sign_update},
+      {"C_SignFinal", i_sign, c_sign_final},
+      {"C_Verify", i_verify, c_verify},
+      {"C_VerifyUpdate", i_verify, c_verify_update},
+      {"C_VerifyFinal", i_verify, c_verify_final},
+      {"C_VerifySignature", i_verify_signature, c_verify_signature},
+      {"C_VerifySignatureUpdate", i_verify_signature, c_verify_signature_update},
+      {"C_VerifySignatureFinal", i_verify_signature, c_verify_signature_final},
+      {"C_Digest", i_digest, c_digest},
+      {"C_DigestUpdate", i_digest, c_digest_update},
+      {"C_DigestKey", i_digest, c_digest_key},
+      {"C_DigestFinal", i_digest, c_digest_final},
+      {"C_Encrypt", i_encrypt, c_encrypt},
+      {"C_EncryptUpdate", i_encrypt, c_encrypt_update},
+      {"C_EncryptFinal", i_encrypt, c_encrypt_final},
+      {"C_Decrypt", i_decrypt, c_decrypt},
+      {"C_DecryptUpdate", i_decrypt, c_decrypt_update},
+      {"C_DecryptFinal", i_decrypt, c_decrypt_final},
+      {"C_SignRecover", i_sign_recover, c_sign_recover},
+      {"C_VerifyRecover", i_verify_recover, c_verify_recover},
+      {"C_FindObjectsFinal", i_search, c_find_final},
+      {"C_MessageEncryptFinal", i_m_encrypt, c_m_encrypt_final},
+      {"C_MessageDecryptFinal", i_m_decrypt, c_m_decrypt_final},
+      {"C_MessageSignFinal", i_m_sign, c_m_sign_final},
+      {"C_MessageVerifyFinal", i_m_verify, c_m_verify_final},
+  };
+  CK_OBJECT_CLASS klass = CKO_SECRET_KEY;
+  CK_KEY_TYPE aes = CKK_AES, generic = CKK_GENERIC_SECRET;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_BYTE value[32];
+  CK_ULONG bits = 2048;
+  CK_ATTRIBUTE key[] = {{CKA_CLASS, &klass, sizeof(klass)},
+                        {CKA_KEY_TYPE, &aes, sizeof(aes)},
+                        {CKA_PRIVATE, &no, sizeof(no)},
+                        {CKA_VALUE, value, sizeof(value)},
+                        {CKA_ENCRYPT, &yes, sizeof(yes)},
+                        {CKA_DECRYPT, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE pub[] = {{CKA_MODULUS_BITS, &bits, sizeof(bits)},
+                        {CKA_VERIFY_RECOVER, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE priv[] = {{CKA_PRIVATE, &no, sizeof(no)},
+                         {CKA_SIGN_RECOVER, &yes, sizeof(yes)}};
+  CK_MECHANISM pair = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_OBJECT_HANDLE found = 0;
+  memset(value, 0x6b, sizeof(value));
+  CHECK(open_session(CKF_RW_SESSION, &g_h) == CKR_OK &&
+            g_api->C_CreateObject(g_h, key, 6, &g_aes) == CKR_OK,
+        "ended: AES key");
+  key[1].pValue = &generic;
+  key[4].type = CKA_SIGN;
+  key[5].type = CKA_VERIFY;
+  CHECK(g_api->C_CreateObject(g_h, key, 6, &g_mac) == CKR_OK &&
+            g_api->C_GenerateKeyPair(g_h, &pair, pub, 2, priv, 2, &g_pub, &g_priv) == CKR_OK,
+        "ended: HMAC and RSA keys");
+  CHECK(i_sign() == CKR_OK && c_sign() == CKR_OK && g_n == sizeof(g_tag), "ended: a tag");
+  memcpy(g_tag, g_out, sizeof(g_tag));
+  CHECK(i_encrypt() == CKR_OK && c_encrypt() == CKR_OK && g_n == 16, "ended: a ciphertext");
+  memcpy(g_sealed, g_out, 16);
+  CHECK(i_sign_recover() == CKR_OK && c_sign_recover() == CKR_OK && g_n == sizeof(g_sig),
+        "ended: a signature");
+  memcpy(g_sig, g_out, sizeof(g_sig));
+
+  ended_by(ends, sizeof(ends) / sizeof(ends[0]));
+
+  /* pkcs11-proxy-ng has its own message parameters and message state. */
+  if (!g_proxied) message_errors();
+
+  /* A combined call ends the cipher. The other operation got no data and
+   * stays: its next part is still the first one. */
+  CHECK(i_digest() == CKR_OK && i_encrypt() == CKR_OK, "ended: digest and encrypt");
+  one_error("C_DigestEncryptUpdate");
+  CHECK(g_api->C_DigestEncryptUpdate(g_h, DATA, OUT) == CKR_DEVICE_ERROR && i_encrypt() == CKR_OK &&
+            g_api->C_DigestEncryptUpdate(g_h, DATA, OUT) == CKR_OK &&
+            c_encrypt_final() == CKR_OK && c_digest_final() == CKR_OK,
+        "ended: C_DigestEncryptUpdate");
+  CHECK(i_digest() == CKR_OK && i_decrypt() == CKR_OK, "ended: decrypt and digest");
+  one_error("C_DecryptDigestUpdate");
+  CHECK(g_api->C_DecryptDigestUpdate(g_h, g_sealed, 16, OUT) == CKR_DEVICE_ERROR &&
+            i_decrypt() == CKR_OK &&
+            g_api->C_DecryptDigestUpdate(g_h, g_sealed, 16, OUT) == CKR_OK &&
+            c_decrypt_final() == CKR_OK && c_digest_final() == CKR_OK,
+        "ended: C_DecryptDigestUpdate");
+  CHECK(i_sign() == CKR_OK && i_encrypt() == CKR_OK, "ended: sign and encrypt");
+  one_error("C_SignEncryptUpdate");
+  CHECK(g_api->C_SignEncryptUpdate(g_h, DATA, OUT) == CKR_DEVICE_ERROR && i_encrypt() == CKR_OK &&
+            g_api->C_SignEncryptUpdate(g_h, DATA, OUT) == CKR_OK &&
+            c_encrypt_final() == CKR_OK && c_sign_final() == CKR_OK &&
+            memcmp(g_out, g_tag, sizeof(g_tag)) == 0,
+        "ended: C_SignEncryptUpdate, and the signature is right");
+  CHECK(i_verify() == CKR_OK && i_decrypt() == CKR_OK, "ended: decrypt and verify");
+  one_error("C_DecryptVerifyUpdate");
+  CHECK(g_api->C_DecryptVerifyUpdate(g_h, g_sealed, 16, OUT) == CKR_DEVICE_ERROR &&
+            i_decrypt() == CKR_OK &&
+            g_api->C_DecryptVerifyUpdate(g_h, g_sealed, 16, OUT) == CKR_OK &&
+            c_decrypt_final() == CKR_OK &&
+            g_api->C_VerifyFinal(g_h, g_tag, sizeof(g_tag)) == CKR_OK,
+        "ended: C_DecryptVerifyUpdate");
+
+  /* What does not end an operation. */
+  live("fail = [\"C_Sign:1:CKR_BUFFER_TOO_SMALL\"]\n");
+  CHECK(i_sign() == CKR_OK && c_sign() == CKR_BUFFER_TOO_SMALL && c_sign() == CKR_OK,
+        "kept: CKR_BUFFER_TOO_SMALL");
+  one_error("C_FindObjects");
+  CHECK(i_search() == CKR_OK &&
+            g_api->C_FindObjects(g_h, &found, 1, &g_n) == CKR_DEVICE_ERROR &&
+            g_api->C_FindObjects(g_h, &found, 1, &g_n) == CKR_OK && g_n == 1 &&
+            c_find_final() == CKR_OK,
+        "kept: the search, after C_FindObjects");
+  one_error("C_SignInit");
+  CHECK(i_digest() == CKR_OK && i_sign() == CKR_DEVICE_ERROR && c_digest() == CKR_OK &&
+            i_sign() == CKR_OK,
+        "kept: other operations");
+  one_error("C_Digest");
+  CHECK(c_digest() == CKR_DEVICE_ERROR && c_sign() == CKR_OK,
+        "kept: an operation of another kind");
+  live("");
+  CHECK(g_api->C_CloseSession(g_h) == CKR_OK, "ended: close");
 }
 
 static void *delayed_call(void *arg) {
@@ -569,6 +862,7 @@ int main(int argc, char **argv) {
   }
   no_file();
   failures();
+  end_of_operation();
   delay();
   write_protection();
   limits();
