@@ -311,14 +311,13 @@ realSignPlan = do
   let ost = ObjectState
         { osId = oid
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
         , osOwner = Nothing
         , osSlot = SlotId 0
         }
       mK = m1
         { mObjects = Map.insert oid ost (mObjects m1)
-        , mHandles = Map.insert h (HandleBinding oid (Generation 1)) (mHandles m1)
+        , mHandles = Map.insert h (HandleBinding oid) (mHandles m1)
         }
   m2 <- case planDecoded defaultRules mK
       (DRInit sid InitSign (Just h) (MechanismId 0x251) [OpSign] False BS.empty) of

@@ -136,7 +136,7 @@ caseForeignDestroyDropsHandle = do
   let slot = SlotId 0
       tid = TokenId 1
       model = (addToken emptyModel slot)
-        { mHandles = Map.singleton (ExternalHandle 7) (HandleBinding (ObjectId 1) (Generation 1))
+        { mHandles = Map.singleton (ExternalHandle 7) (HandleBinding (ObjectId 1))
         , mNextHandle = 8
         }
       news = StoreNews [(TokenRecord tid slot (Generation 1) "t" tokenAuthNew, [])] [] []

@@ -269,7 +269,6 @@ modelWithKey =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrPrivate, ValBool False)
@@ -280,7 +279,7 @@ modelWithKey =
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
     , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9) (Generation 1))
+        (HandleBinding (ObjectId 9))
     }
 
 -- | Every classic operation (the 'slotOf' set): the fixture key

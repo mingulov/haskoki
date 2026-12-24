@@ -14,7 +14,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Model (Model (..), ObjectState (..))
 import Haskoki.Types
-  (ExternalHandle (..), Generation (..), ObjectId (..), Revision (..), SlotId (..))
+  (ExternalHandle (..), ObjectId (..), Revision (..), SlotId (..))
 
 -- | The profile objects of the token in a slot, with their handles.
 -- The conditions are those of PKCS#11 Profiles v3.2 section 5. Not
@@ -33,7 +33,6 @@ profileObjects model slot@(SlotId n)
       , ObjectState
           { osId = ObjectId (firstProfile + 16 * n + fromIntegral p)
           , osRevision = Revision 1
-          , osGeneration = Generation 1
           , osAttrs = Map.fromList
               [ (AttrClass, ValULong (mustClassId "CKO_PROFILE"))
               , (AttrProfileId, ValULong (p :: Word64))

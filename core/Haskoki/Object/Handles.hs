@@ -40,16 +40,11 @@ decodeHandle bs = case decodeValue AttrClass bs of
         Just (ExternalHandle (fromIntegral w))
   _ -> Nothing
 
--- | Guarded resolution: the binding must exist, the object must
--- exist, and the binding generation must still match the object's.
+-- | Guarded resolution: the binding must exist, and its object too.
 -- The built-in profile objects have fixed handles without a binding.
 -- Anything else is 'Nothing' (the caller maps it to
 -- @CKR_OBJECT_HANDLE_INVALID@).
 resolveHandle :: Model -> ExternalHandle -> Maybe ObjectState
 resolveHandle m h = case Map.lookup h (mHandles m) of
   Nothing -> profileOfHandle m h
-  Just b -> case Map.lookup (hbObject b) (mObjects m) of
-    Nothing -> Nothing
-    Just ost
-      | hbGeneration b == osGeneration ost -> Just ost
-      | otherwise -> Nothing
+  Just b -> Map.lookup (hbObject b) (mObjects m)

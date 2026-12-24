@@ -37,7 +37,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (isInfixOf, isPrefixOf)
-import Data.Maybe (mapMaybe)
+import Data.Maybe (isJust, mapMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
@@ -58,7 +58,6 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
-  , ObjectState (..)
   , SessionState
   , addToken
   , emptyModel
@@ -596,9 +595,7 @@ mNextObject' = mNextObject
 resolves :: Model -> ExternalHandle -> Bool
 resolves m h = case Map.lookup h (mHandles m) of
   Nothing -> False
-  Just b -> case lookupObject m (hbObject b) of
-    Nothing -> False
-    Just ost -> hbGeneration b == osGeneration ost
+  Just b -> isJust (lookupObject m (hbObject b))
 
 -- | The three-token fixture catalog (demo/ops/audit).
 threeLabels :: [String]

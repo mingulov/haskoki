@@ -35,8 +35,7 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.Snapshot (KeyIdentity (..), checksum, keyIdentityOf)
 import Haskoki.Types
-  ( Generation (..)
-  , ObjectId (..)
+  ( ObjectId (..)
   , Revision (..)
   , SlotId (..)
   )
@@ -135,7 +134,6 @@ caseKeyIdentityHighBytes =
   let ost = ObjectState
         { osId = ObjectId 9
         , osRevision = Revision 1
-        , osGeneration = Generation 1
         , osAttrs = Map.fromList
             [ (AttrClass, ValULong 4)
             , (AttrKeyType, ValULong 0x1F)

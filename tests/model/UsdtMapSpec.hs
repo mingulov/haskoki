@@ -27,7 +27,7 @@ import Haskoki.Registry.Types (MechanismId (..))
 import Haskoki.Request (FunctionId (..))
 import Haskoki.ReturnCode.Generated (ReturnCode (..), returnCodeToRV)
 import Haskoki.Runtime.Usdt
-import Haskoki.Types (Generation (..), ObjectId (..), Revision (..),
+import Haskoki.Types (ObjectId (..), Revision (..),
   SlotId (..))
 
 spec :: TestTree
@@ -173,7 +173,6 @@ mkObj :: [(AttributeType, AttributeValue)] -> ObjectState
 mkObj attrs = ObjectState
   { osId = ObjectId 1
   , osRevision = Revision 1
-  , osGeneration = Generation 1
   , osAttrs = Map.fromList attrs
   , osOwner = Nothing
   , osSlot = SlotId 0

@@ -177,7 +177,6 @@ modelWithAesKey =
         ObjectState
           { osId = ObjectId 9
           , osRevision = Revision 1
-          , osGeneration = Generation 1
           , osAttrs =
               Map.fromList
                 [ (AttrClass, ValULong 4)
@@ -193,7 +192,7 @@ modelWithAesKey =
   in emptyModel
         { mObjects = Map.singleton (ObjectId 9) ost
         , mHandles =
-            Map.singleton keyHandle (HandleBinding (ObjectId 9) (Generation 1))
+            Map.singleton keyHandle (HandleBinding (ObjectId 9))
         }
 
 cipherEnv :: OpEnv
@@ -225,7 +224,6 @@ modelWithTwoKeys =
         ObjectState
           { osId = oid
           , osRevision = Revision 1
-          , osGeneration = Generation 1
           , osAttrs =
               Map.fromList
                 [ (AttrClass, ValULong 4)
@@ -244,8 +242,8 @@ modelWithTwoKeys =
         { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
         , mHandles =
             Map.fromList
-              [ (keyHandle, HandleBinding (ObjectId 9) (Generation 1))
-              , (otherHandle, HandleBinding (ObjectId 10) (Generation 1))
+              [ (keyHandle, HandleBinding (ObjectId 9))
+              , (otherHandle, HandleBinding (ObjectId 10))
               ]
         }
 

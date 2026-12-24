@@ -11,8 +11,8 @@ module Gen
   ( lcgNext
   , lcgBytes
   , genSeq
-  , genOpFull14
-  , genSeqFull14
+  , genOpAll
+  , genSeqAll
   , genDeltaSeq
   , shrinkDeltaSeq
   , ctorName
@@ -160,7 +160,7 @@ chunking seed j bs =
     takeDrop a b = BS.take (b - a) (BS.drop a bs)
 
 -- ---------------------------------------------------------------------------
--- Full 14-constructor delta corpus + seed discipline
+-- Full 13-constructor delta corpus + seed discipline
 -- ---------------------------------------------------------------------------
 
 -- | Every DeltaOp constructor by short name. Deliberately
@@ -178,7 +178,6 @@ ctorName op = case op of
   DeltaSetAttributes _ _ -> "SetAttributes"
   DeltaBindHandle _ _ -> "BindHandle"
   DeltaUnbindHandle _ -> "UnbindHandle"
-  DeltaBumpHandle _ -> "BumpHandle"
   DeltaOpenSession {} -> "OpenSession"
   DeltaSetSessionLogin _ _ -> "SetSessionLogin"
   DeltaSetTokenAuth _ _ -> "SetTokenAuth"
@@ -193,16 +192,16 @@ constructorHits ops =
 -- by hit obligations, never by reading this line).
 hitSummary :: Map String Int -> String
 hitSummary hits =
-  show (Map.size hits) ++ "/14 constructors, "
+  show (Map.size hits) ++ "/13 constructors, "
     ++ show (sum (Map.elems hits)) ++ " ops"
 
 -- | One full delta op drawn from the generator state over small id
--- spaces (covers all 14 constructors). Id ranges match the frozen
+-- spaces (covers all 13 constructors). Id ranges match the frozen
 -- 12-constructor corpus (sessions 1..3, objects/handles 1..5,
 -- slots 0..1), so the seeded bases park outside them unchanged;
 -- the attribute arm always carries a nonempty overlay.
-genOpFull14 :: Word64 -> (DeltaOp, Word64)
-genOpFull14 s0 =
+genOpAll :: Word64 -> (DeltaOp, Word64)
+genOpAll s0 =
   let s1 = lcgNext s0
       s2 = lcgNext s1
       s3 = lcgNext s2
@@ -245,7 +244,7 @@ genOpFull14 s0 =
     4 -> (DeltaDestroyObject oid, s3)
     5 -> (DeltaCreateObjectFull oid attrs owner slotV, s3)
     6 -> (DeltaBindHandle hdl oid, s3)
-    7 -> (DeltaBumpHandle hdl, s3)
+    7 -> (DeltaUnbindHandle hdl, s3)
     8 -> (DeltaOpenSession sid slotV readOnly, s3)
     9 -> (DeltaSetSessionLogin sid loginV, s3)
     10 -> (DeltaSetTokenAuth slotV authV, s3)
@@ -254,17 +253,17 @@ genOpFull14 s0 =
     _ -> (DeltaSetAttributes oid over13, s3)
 
 -- | A deterministic full op sequence of the requested length.
-genSeqFull14 :: Word64 -> Int -> [DeltaOp]
-genSeqFull14 seed n = go seed n []
+genSeqAll :: Word64 -> Int -> [DeltaOp]
+genSeqAll seed n = go seed n []
   where
     go :: Word64 -> Int -> [DeltaOp] -> [DeltaOp]
     go _ 0 acc = reverse acc
-    go s k acc = let (op, s') = genOpFull14 s in go s' (k - 1) (op : acc)
+    go s k acc = let (op, s') = genOpAll s in go s' (k - 1) (op : acc)
 
 -- | QuickCheck sequences over the full corpus (seed + length drawn,
 -- ops deterministic given them).
 genDeltaSeq :: Gen [DeltaOp]
-genDeltaSeq = genSeqFull14 <$> choose (0, 999999) <*> choose (0, 12)
+genDeltaSeq = genSeqAll <$> choose (0, 999999) <*> choose (0, 12)
 
 -- | Dependency-preserving shrinker for delta sequences:
 -- order-preserving single removals only, so every shrink replays

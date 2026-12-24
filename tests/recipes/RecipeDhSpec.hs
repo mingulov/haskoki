@@ -73,7 +73,6 @@ import Haskoki.Registry.Types (ParameterCodec (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , ReturnCode (..)
   , Revision (..)
@@ -209,13 +208,12 @@ baseHandle = ExternalHandle 403
 mkBaseModel :: Word64 -> BS.ByteString -> Bool -> Model
 mkBaseModel keyType mat canDerive = emptyModel
   { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid (Generation 1))]
+  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
   }
   where
     ost = ObjectState
       { osId = baseOid
       , osRevision = Revision 1
-      , osGeneration = Generation 1
       , osAttrs = Map.fromList
           [ (AttrClass, ValULong ckoPrivateKey)
           , (AttrKeyType, ValULong keyType)
