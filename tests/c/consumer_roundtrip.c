@@ -1519,7 +1519,7 @@ int main(int argc, char **argv) {
       key2 = 0;
       vlen = 15;
       rv = f->C_GenerateKey(ksess, &kgm, tmpl, 6, &key2);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "AES-15 refused");
+      CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID, "AES-15 refused");
       CHECKC(key2 == 0, "refused keygen writes no handle");
       rv = f->C_GenerateKey(ksess, &kgm, tmpl, 2, &key2);
       CHECKC(rv == CKR_TEMPLATE_INCOMPLETE, "missing VALUE_LEN incomplete");
@@ -2634,8 +2634,8 @@ int main(int argc, char **argv) {
              "DSA g with an unfilled fixed-width tail refused");
       rv = dsa_pair_from_domain(f, ssess, kDsaP, 128, kDsaQ, 20, kDsaG127, 0,
                                 &fpub, &fpriv);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT && fpub == 0 && fpriv == 0,
-             "DSA empty generator is INCONSISTENT");
+      CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID && fpub == 0 && fpriv == 0,
+             "DSA empty generator is an invalid value");
       rv = dsa_pair_from_domain(f, ssess, kDsaP, 128, kDsaP, 20, kDsaG127, 127,
                                 &fpub, &fpriv);
       CHECKC(rv != CKR_OK && fpub == 0 && fpriv == 0,
@@ -3451,7 +3451,7 @@ int main(int argc, char **argv) {
       dvlen = 32;
       dkey2 = 0;
       rv = f->C_GenerateKey(ssess, &dkgm, dktmpl, 6, &dkey2);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "DES3-32 refused");
+      CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID, "DES3-32 refused");
       dnm.mechanism = CKM_DES3_MAC;
       dnm.pParameter = NULL_PTR;
       dnm.ulParameterLen = 0;
@@ -4219,7 +4219,7 @@ int main(int argc, char **argv) {
       cvlen = 16;
       c20gkey = 0;
       rv = f->C_GenerateKey(esess, &c20kg, cgtmpl, 6, &c20gkey);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT,
+      CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID,
              "CHACHA20 keygen off-width refused");
       cvlen = 32;
       rv = f->C_GenerateKey(esess, &c20kg, cgtmplNoLen, 5, &c20gkey);
@@ -5691,7 +5691,7 @@ int main(int argc, char **argv) {
         };
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_GenerateKey(wsess, &gpbkd2, zeroTmpl, 5, &bad);
-        CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "zero length refused");
+        CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID, "zero length refused");
       }
       {
         CK_ATTRIBUTE bigTmpl[] = {
@@ -5703,7 +5703,7 @@ int main(int argc, char **argv) {
         };
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_GenerateKey(wsess, &gpbkd2, bigTmpl, 5, &bad);
-        CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "over-ceiling refused");
+        CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID, "over-ceiling refused");
       }
     /* PBE keygen: CK_PBE_PARAMS carries password/salt/iters;
      * the 8-byte IV lands in pInitVector and the key matches

@@ -384,7 +384,7 @@ casePbkd2Keygen = withSynth $ \answer -> do
     Nothing -> assertFailure "AES target lacks material"
   case planGenerateKey defaultRules mAes st mech frame (aesTmpl 20) of
     KeyDenied deny -> assertEqual "aes-20 code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("AES-20 must refuse: " ++ show other)
   case planGenerateKey defaultRules mAes st mech frame (typedTmpl ckkDes3 24) of
     KeyEffect _ _ -> pure ()
@@ -414,7 +414,7 @@ casePbkd2Keygen = withSynth $ \answer -> do
     refuseLen m st mech frame n =
       case planGenerateKey defaultRules m st mech frame (premasterTmpl n) of
         KeyDenied deny -> assertEqual ("length code " ++ show n)
-          CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+          CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
         other -> assertFailure
           ("length " ++ show n ++ " must refuse: " ++ show other)
     refuseParams m st mech params =
@@ -1468,10 +1468,10 @@ caseRsaExponentPlanner = do
     (argsOf (withExp rsaPubTmpl (BS.pack [1, 0, 1]))
       (withExp rsaPrivTmpl (BS.pack [3])))
   -- Even exponents refuse.
-  assertEqual "even exponent" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "even exponent" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withExp rsaPubTmpl (BS.pack [4])) rsaPrivTmpl)
   -- Overlong exponents refuse.
-  assertEqual "overlong exponent" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "overlong exponent" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withExp rsaPubTmpl (BS.replicate 9 1)) rsaPrivTmpl)
 
 caseRsaStampMismatch :: IO ()
@@ -1532,8 +1532,8 @@ caseX942ParamSizesPlanner = do
   -- Missing prime bits are incomplete.
   assertEqual "missing prime bits" (Left CKR_TEMPLATE_INCOMPLETE)
     (argsOf [(AttrToken, ValBool False)])
-  -- Unserved sizes and pairs are inconsistent.
-  assertEqual "unserved L" (Left CKR_TEMPLATE_INCONSISTENT)
+  -- Unserved sizes are invalid values.
+  assertEqual "unserved L" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (x942ParamsTmpl 512 160))
   assertEqual "unserved pair" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf (x942ParamsTmpl 2048 160))
@@ -1568,8 +1568,8 @@ caseDhPkcsParamSizesPlanner = do
   -- Missing prime bits are incomplete.
   assertEqual "missing prime bits" (Left CKR_TEMPLATE_INCOMPLETE)
     (argsOf [(AttrToken, ValBool False)])
-  -- Unserved sizes and pairs are inconsistent.
-  assertEqual "unserved L" (Left CKR_TEMPLATE_INCONSISTENT)
+  -- Unserved sizes are invalid values.
+  assertEqual "unserved L" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (dhPkcsParamsTmpl 512 160))
   assertEqual "unserved pair" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf (dhPkcsParamsTmpl 2048 160))
@@ -1612,8 +1612,8 @@ caseDsaParamSizesPlanner = do
   -- Missing prime bits are incomplete (oracle-pinned).
   assertEqual "missing prime bits" (Left CKR_TEMPLATE_INCOMPLETE)
     (argsOf [(AttrToken, ValBool False)])
-  -- Unserved sizes and pairs are inconsistent.
-  assertEqual "unserved L" (Left CKR_TEMPLATE_INCONSISTENT)
+  -- Unserved sizes are invalid values.
+  assertEqual "unserved L" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (dsaParamsTmpl 512))
   assertEqual "unserved pair" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf (withN (dsaParamsTmpl 2048) 160))
@@ -1648,19 +1648,19 @@ caseDsaDomainPlanner = do
     (argsOf [(AttrToken, ValBool False)] dsaPrivTmpl)
   -- The field-size probe shape (PRIME_BITS=(1<<32)+1024, no p/q/g)
   -- refuses inconsistent, never incomplete.
-  assertEqual "oversized prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "oversized prime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf [(AttrPrimeBits, ValULong 4294968320), (AttrToken, ValBool False)]
       [(AttrToken, ValBool False)])
-  assertEqual "unserved prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "unserved prime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT dsaPubTmpl AttrPrimeBits (ValULong 512)) dsaPrivTmpl)
-  assertEqual "unserved subprime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "unserved subprime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT dsaPubTmpl AttrSubprimeBits (ValULong 128)) dsaPrivTmpl)
   -- Disagreement, empty, oversized and malformed parts refuse.
   assertEqual "domain disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf dsaPubTmpl (withT dsaPrivTmpl AttrPrime (ValBytes "other")))
-  assertEqual "empty prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "empty prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValBytes BS.empty)) dsaPrivTmpl)
-  assertEqual "oversized prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "oversized prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValBytes (BS.replicate 513 1))) dsaPrivTmpl)
   assertEqual "malformed prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValULong 7)) dsaPrivTmpl)
@@ -1822,13 +1822,13 @@ caseDhDomainPlanner = do
   assertEqual "x942 missing subprime" (Left CKR_TEMPLATE_INCOMPLETE)
     (argsOf x9_42DhKeyPairGenMech (dropT AttrSubprime dhX942PubTmpl) dhX942PrivTmpl)
   -- The field-size probe shape refuses inconsistent, never incomplete.
-  assertEqual "oversized prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "oversized prime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       [(AttrPrimeBits, ValULong 4294968320), (AttrToken, ValBool False)]
       [(AttrToken, ValBool False)])
-  assertEqual "unserved prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "unserved prime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech (withT dhPubTmpl AttrPrimeBits (ValULong 512)) dhPrivTmpl)
-  assertEqual "unserved subprime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "unserved subprime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf x9_42DhKeyPairGenMech
       (withT dhX942PubTmpl AttrSubprimeBits (ValULong 128)) dhX942PrivTmpl)
   -- PKCS#3 has no subprime: carrying one is inconsistent.
@@ -1843,10 +1843,10 @@ caseDhDomainPlanner = do
   -- Disagreement, empty, oversized and malformed parts refuse.
   assertEqual "domain disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf dhKeyPairGenMech dhPubTmpl (withT dhPrivTmpl AttrPrime (ValBytes "other")))
-  assertEqual "empty prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "empty prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValBytes BS.empty)) dhPrivTmpl)
-  assertEqual "oversized prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "oversized prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValBytes (BS.replicate 513 1))) dhPrivTmpl)
   assertEqual "malformed prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
@@ -1860,28 +1860,28 @@ caseDhDomainPlanner = do
   -- Structural floor (NIST SP 800-56A rev. 3 section 5.5.1;
   -- the security suite probes prime=1, tiny prime and
   -- generator=0): primes under 512 significant bits and
-  -- generators outside 2..p-1 refuse inconsistent, never
+  -- generators outside 2..p-1 are invalid values, never
   -- incomplete, and never plan.
-  assertEqual "prime one" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "prime one" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValBytes "\x01")) dhPrivTmpl)
-  assertEqual "tiny prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "tiny prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValBytes "\x0f")) dhPrivTmpl)
-  assertEqual "zero generator" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "zero generator" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrBase dhPubTmpl) AttrBase (ValBytes "\x00")) dhPrivTmpl)
-  assertEqual "generator one" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "generator one" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrBase dhPubTmpl) AttrBase (ValBytes "\x01")) dhPrivTmpl)
-  assertEqual "generator at prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "generator at prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrBase dhPubTmpl) AttrBase (ValBytes dhP)) dhPrivTmpl)
-  assertEqual "short prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "short prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime
         (ValBytes (BS.pack (0x80 : replicate 62 1)))) dhPrivTmpl)
-  assertEqual "zero-padded tiny prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "zero-padded tiny prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime
         (ValBytes (BS.replicate 63 0 <> "\x0f"))) dhPrivTmpl)
@@ -1890,11 +1890,11 @@ caseDhDomainPlanner = do
         (ValBytes (BS.pack (0x80 : replicate 63 1)))) dhPrivTmpl of
     Right (Just (GenDhKeypair _)) -> pure ()
     other -> assertFailure ("512-bit floor prime must plan: " ++ show other)
-  assertEqual "x942 generator above prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "x942 generator above prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf x9_42DhKeyPairGenMech
       (withT (dropT AttrBase dhX942PubTmpl) AttrBase (ValBytes (dhP <> "\x01")))
       dhX942PrivTmpl)
-  assertEqual "x942 subprime one" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "x942 subprime one" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf x9_42DhKeyPairGenMech
       (withT (dropT AttrSubprime dhX942PubTmpl) AttrSubprime (ValBytes "\x01"))
       dhX942PrivTmpl)

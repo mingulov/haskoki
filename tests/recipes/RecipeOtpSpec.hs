@@ -307,11 +307,11 @@ denyCode plan = case plan of
 
 caseKeygenRefuse :: IO ()
 caseKeygenRefuse = do
-  assertEqual "8 bytes refused" CKR_TEMPLATE_INCONSISTENT =<< denyCode
+  assertEqual "8 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
     (planGenerateKey defaultRules emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 8))
-  assertEqual "15 bytes refused" CKR_TEMPLATE_INCONSISTENT =<< denyCode
+  assertEqual "15 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
     (planGenerateKey defaultRules emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 15))
-  assertEqual "65 bytes refused" CKR_TEMPLATE_INCONSISTENT =<< denyCode
+  assertEqual "65 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
     (planGenerateKey defaultRules emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 65))
   assertEqual "missing length incomplete" CKR_TEMPLATE_INCOMPLETE =<< denyCode
     (planGenerateKey defaultRules emptyModel testSession hotpKeyGenMech BS.empty

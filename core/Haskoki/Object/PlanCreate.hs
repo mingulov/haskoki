@@ -40,7 +40,7 @@ import Haskoki.Der
    mlkemPrivateDer, mlkemPublicDer, mlkemWidthsOfOid,
    pkcs8KeyOctets, pqcExpandedKey, pqcSeedDer,
    rsaPrivateDer, rsaPublicDer,
-   namesCurve, unwrapEcPoint, unwrapEdwardsPoint)
+   namesCurve, otherEcPointForm, unwrapEcPoint, unwrapEdwardsPoint)
 import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Model
   ( Model (..)
@@ -384,7 +384,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     need t = case Map.lookup t attrs of
       Just (ValBytes bs)
         | not (BS.null bs) -> Right bs
-        | otherwise -> Left (CKR_TEMPLATE_INCONSISTENT,
+        | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
             "empty component: " ++ show t)
       Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
         "wrong shape for component: " ++ show t)
@@ -424,7 +424,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, _, orderBytes) <- orReject
         (curveRejection params "EC")
         (resolveCurve params)
-      scalar' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      scalar' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EC scalar length does not match the curve")
         (checkScalar orderBytes scalar)
       pure (Map.insert AttrValue
@@ -435,8 +435,9 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, coordLen, _) <- orReject
         (curveRejection params "EC")
         (resolveCurve params)
-      raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
-          "EC_POINT is not a wrapped uncompressed point")
+      raw <- orReject (if otherEcPointForm coordLen point
+          then (CKR_TEMPLATE_INCONSISTENT, "only uncompressed EC points are served")
+          else (CKR_ATTRIBUTE_VALUE_INVALID, "EC_POINT is not a wrapped point of the curve"))
         (unwrapEcPoint coordLen point)
       forbidValue
       pure (Map.insert AttrValue
@@ -482,7 +483,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, seedW, _) <- orReject
         (curveRejection params "Edwards")
         (resolveEdwards params)
-      seed' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      seed' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EdDSA seed length does not match the curve")
         (checkExact seedW seed)
       pure (Map.insert AttrValue
@@ -493,7 +494,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, seedW, _) <- orReject
         (curveRejection params "Edwards")
         (resolveEdwards params)
-      raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      raw <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EC_POINT is not a raw or wrapped Edwards point")
         (unwrapEdwardsPoint seedW point)
       forbidValue
@@ -513,7 +514,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, w) <- orReject
         (curveRejection params "Montgomery")
         (resolveMontgomery params)
-      scalar' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      scalar' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "XDH scalar length does not match the curve")
         (checkExact w scalar)
       pure (Map.insert AttrValue
@@ -524,7 +525,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, w) <- orReject
         (curveRejection params "Montgomery")
         (resolveMontgomery params)
-      raw <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      raw <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EC_POINT is not a raw or wrapped Montgomery point")
         (unwrapMontgomeryPoint w point)
       forbidValue
@@ -538,7 +539,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, _, privW, _) <- needMldsaSet
       _ <- checkSeed mldsaSeedLen
       value <- need AttrValue
-      expanded <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      expanded <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "ML-DSA private value length does not match the parameter set")
         (checkExact privW value)
       pure (Map.insert AttrValue
@@ -546,7 +547,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     mldsaPublic = do
       (oid, pubW, _, _) <- needMldsaSet
       raw <- need AttrValue
-      raw' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      raw' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "ML-DSA public value length does not match the parameter set")
         (checkExact pubW raw)
       pure (Map.insert AttrValue
@@ -567,10 +568,10 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       (oid, _, privW, _) <- needSlhdsaSet
       raw <- case Map.lookup AttrValue attrs of
         Just (ValBytes bs)
-          | not (BS.null bs) -> orReject (CKR_TEMPLATE_INCONSISTENT,
+          | not (BS.null bs) -> orReject (CKR_ATTRIBUTE_VALUE_INVALID,
               "SLH-DSA private value length does not match the parameter set")
               (checkExact privW bs)
-          | otherwise -> Left (CKR_TEMPLATE_INCONSISTENT,
+          | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
               "empty component: AttrValue")
         Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
           "wrong shape for component: AttrValue")
@@ -584,7 +585,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     slhdsaPublic = do
       (oid, pubW, _, _) <- needSlhdsaSet
       raw <- need AttrValue
-      raw' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      raw' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "SLH-DSA public value length does not match the parameter set")
         (checkExact pubW raw)
       pure (Map.insert AttrValue
@@ -606,10 +607,10 @@ importMaterial attrs = case (classOf, keyTypeOf) of
       seed <- checkSeed mlkemSeedLen
       dk <- case Map.lookup AttrValue attrs of
         Just (ValBytes bs)
-          | not (BS.null bs) -> orReject (CKR_TEMPLATE_INCONSISTENT,
+          | not (BS.null bs) -> orReject (CKR_ATTRIBUTE_VALUE_INVALID,
               "ML-KEM private value length does not match the parameter set")
               (checkExact dkW bs)
-          | otherwise -> Left (CKR_TEMPLATE_INCONSISTENT,
+          | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
               "empty component: AttrValue")
         Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
           "wrong shape for component: AttrValue")
@@ -625,7 +626,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     mlkemPublic = do
       (oid, ekW, _, _, alg) <- needMlkemSet
       ek <- need AttrValue
-      ek' <- orReject (CKR_TEMPLATE_INCONSISTENT,
+      ek' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "ML-KEM public value length does not match the parameter set")
         (checkExact ekW ek)
       -- FIPS 203 section 7.2 modulus check at import time: a

@@ -86,7 +86,7 @@ caseDes3Keygen = withSynth $ \answer -> do
     Nothing -> assertFailure "generated key lacks material"
   case planGenerateKey defaultRules m2 st des3KeyGenMech BS.empty (des3Tmpl 32) of
     KeyDenied deny -> assertEqual "bad length code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("32-byte DES3 must refuse: " ++ show other)
   (m3, h3) <- genDes3Key answer m2 st
     [a | a@(t, _) <- des3Tmpl 24, t /= AttrValueLen]
@@ -127,11 +127,11 @@ caseBlake2b512Keygen = withSynth $ \answer -> do
     Nothing -> assertFailure "generated key lacks material"
   case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 0) of
     KeyDenied deny -> assertEqual "empty length code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("0-byte BLAKE2B-512 must refuse: " ++ show other)
   case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 1025) of
     KeyDenied deny -> assertEqual "over-frame length code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("256-byte BLAKE2B-512 must refuse: " ++ show other)
   case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty
       [a | a@(t, _) <- blake2b512Tmpl 64, t /= AttrValueLen] of
@@ -174,11 +174,11 @@ caseChacha20Keygen = withSynth $ \answer -> do
   case keyBytesOf ost of
     Just mat -> assertEqual "ChaCha20 material" 32 (BS.length mat)
     Nothing -> assertFailure "generated key lacks material"
-  -- Off-width refuses inconsistent; a missing length refuses
+  -- Off-width refuses the value; a missing length refuses
   -- incomplete (exact-32, the HOTP explicit-length precedent).
   case planGenerateKey defaultRules m1 st chacha20KeyGenMech BS.empty (chacha20Tmpl 16) of
     KeyDenied deny -> assertEqual "bad length code"
-      CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("16-byte ChaCha20 must refuse: " ++ show other)
   case planGenerateKey defaultRules m1 st chacha20KeyGenMech BS.empty
       [a | a@(t, _) <- chacha20Tmpl 32, t /= AttrValueLen] of

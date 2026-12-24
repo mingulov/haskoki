@@ -89,21 +89,21 @@ spec = testGroup "key import"
   , testCase "EdDSA private import assembles PKCS#8" caseEddsaPrivate
   , testCase "EdDSA public import assembles SPKI" caseEddsaPublic
   , testCase "partial EdDSA import is incomplete" casePartialEddsa
-  , testCase "bad EdDSA value refuses inconsistent" caseBadEddsaValue
+  , testCase "bad EdDSA value refuses invalid" caseBadEddsaValue
   , testCase "Edwards OID table agrees with the FFI" caseEdwardsTableAgreement
   , testCase "XDH private import assembles PKCS#8" caseXdhPrivate
   , testCase "XDH public import assembles SPKI" caseXdhPublic
   , testCase "partial XDH import is incomplete" casePartialXdh
-  , testCase "bad XDH value refuses inconsistent" caseBadXdhValue
+  , testCase "bad XDH value refuses invalid" caseBadXdhValue
   , testCase "XDH assembly matches openssl goldens" caseMontgomeryDerGoldens
   , testCase "XDH DER readers parse openssl goldens" caseMontgomeryDerReaders
   , testCase "Montgomery OID table agrees with the FFI" caseMontgomeryTableAgreement
   , testCase "Edwards and Montgomery curveName parameters" caseCurveNameParams
   , testCase "partial RSA import is incomplete" casePartialRsa
   , testCase "partial DSA import is incomplete" casePartialDsa
-  , testCase "empty DSA component refuses inconsistent" caseBadDsaValue
+  , testCase "empty DSA component refuses invalid" caseBadDsaValue
   , testCase "foreign curve refuses CURVE_NOT_SUPPORTED" caseForeignCurve
-  , testCase "malformed point refuses inconsistent" caseBadPoint
+  , testCase "malformed point refuses invalid" caseBadPoint
   , testCase "explicit value with components contradicts" caseValueConflict
   , testCase "private components seal with the payload" caseSealedComponents
   , testCase "curve OID table agrees with the FFI" caseCurveTableAgreement
@@ -115,14 +115,14 @@ spec = testGroup "key import"
   , testCase "ML-DSA private import assembles flat PKCS#8" caseMldsaPrivate
   , testCase "ML-DSA public import assembles SPKI" caseMldsaPublic
   , testCase "partial ML-DSA import is incomplete" casePartialMldsa
-  , testCase "bad ML-DSA value refuses inconsistent" caseBadMldsaValue
+  , testCase "bad ML-DSA value refuses invalid" caseBadMldsaValue
   , testCase "imported ML-DSA key signs through the real backend" caseMldsaExecutes
   , testCase "ML-KEM assembly matches openssl-emitted SPKIs" caseMlkemDerGoldens
   , testCase "ML-KEM DER readers parse openssl halves" caseMlkemDerReaders
   , testCase "ML-KEM private import stores raw dk, seed+dk assembles" caseMlkemPrivate
   , testCase "ML-KEM public import assembles SPKI" caseMlkemPublic
   , testCase "partial ML-KEM import is incomplete" casePartialMlkem
-  , testCase "bad ML-KEM value refuses inconsistent" caseBadMlkemValue
+  , testCase "bad ML-KEM value refuses invalid" caseBadMlkemValue
   , testCase "non-canonical ML-KEM ek refuses value-invalid" caseMlkemModulus
   , testCase "imported ML-KEM keys encapsulate through the real backend" caseMlkemExecutes
   , testCase "ML-DSA seed seals with the payload" caseMldsaSeedSeals
@@ -692,10 +692,10 @@ caseEcScalarOrderWidths = do
       oid409k1 = "06052b81040024"
   _ <- doCreate m0 st (tmpl oid160r1 (BS.singleton 1 <> BS.replicate 19 0 <> BS.singleton 1))
   _ <- doCreate m0 st (tmpl oid160r1 (BS.replicate 20 0x11))
-  expectReject CKR_TEMPLATE_INCONSISTENT
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID
     (planCreateObject m0 st (tmpl oid160r1 (BS.replicate 22 0x11)))
   _ <- doCreate m0 st (tmpl oid409k1 (BS.replicate 51 0x11))
-  expectReject CKR_TEMPLATE_INCONSISTENT
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID
     (planCreateObject m0 st (tmpl oid409k1 (BS.replicate 52 0x11)))
 
 -- | The scalar bound measures the integer, not the byte string
@@ -728,11 +728,11 @@ caseEcScalarValueBound = do
   minDer <- storedValue minAttrs
   assertEqual "padded and minimal store identically" minDer padDer
   -- All-zero scalar (d=0): refuses (no positive integer value).
-  expectReject CKR_TEMPLATE_INCONSISTENT
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID
     (planCreateObject m0 st (tmpl oid160r1 (BS.replicate 20 0)))
   -- d=n refuses (1 <= d < n enforced); d=n-1 and the 2^160
   -- boundary load.
-  expectReject CKR_TEMPLATE_INCONSISTENT
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID
     (planCreateObject m0 st (tmpl oid160r1 order160r1))
   let sub1 = hex "0100000000000000000001f4c8f927aed3ca752256"
       pow160 = BS.singleton 1 <> BS.replicate 20 0
@@ -1579,12 +1579,12 @@ caseBadEddsaValue = do
   st <- getSession m0
   let setT tmpl t v = (t, v) : filter ((/= t) . fst) tmpl
       p256 = hex "06082a8648ce3d030107"
-  -- Off-width seed/point refuse inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- Off-width seed/point refuse invalid.
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT eddsaPrivTmpl AttrValue (ValBytes (BS.take 31 ed19Seed))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT eddsaPrivTmpl AttrValue (ValBytes (ed19Seed <> BS.singleton 0))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT eddsaPubTmpl AttrEcPoint (ValBytes (BS.take 31 ed19Point))))
   -- A foreign curve refuses CURVE_NOT_SUPPORTED (the EC precedent).
   expectReject CKR_CURVE_NOT_SUPPORTED (planCreateObject m0 st
@@ -1684,7 +1684,7 @@ caseBadDsaValue = do
   mapM_ (\(label, (t, v), tmpl) -> do
     let tmpl' = (t, v) : filter ((/= t) . fst) tmpl
     case planCreateObject m0 st tmpl' of
-      Reject rej -> assertEqual ("bad DSA " ++ label) CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      Reject rej -> assertEqual ("bad DSA " ++ label) CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
       Immediate _ -> assertFailure ("bad DSA accepted: " ++ label)
       Execute _ _ -> assertFailure ("bad DSA executed: " ++ label)
     ) bads
@@ -1724,14 +1724,20 @@ caseBadPoint = do
       bads =
         [ ("unwrapped", raw)
         , ("trailing garbage", ecPointWrapped <> "zz")
-        , ("compressed", BS.pack [0x04, 0x22] <> BS.pack [0x02] <> BS.replicate 32 0x11)
+        , ("short body", BS.pack [0x04, 0x22] <> BS.pack [0x02] <> BS.replicate 32 0x11)
+        , ("infinity", BS.pack [0x04, 0x01, 0x00])
         , ("empty", BS.empty)
         ]
+  -- A whole point in the compressed form is a form that we do not
+  -- serve, not a wrong value.
+  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+    ((AttrEcPoint, ValBytes (BS.pack [0x04, 0x21, 0x02] <> BS.replicate 32 0x11))
+      : filter ((/= AttrEcPoint) . fst) ecPubTmpl))
   mapM_ (\(label, point) -> do
     let tmpl = (AttrEcPoint, ValBytes point)
           : filter ((/= AttrEcPoint) . fst) ecPubTmpl
     case planCreateObject m0 st tmpl of
-      Reject rej -> assertEqual ("bad point " ++ label) CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      Reject rej -> assertEqual ("bad point " ++ label) CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
       Immediate _ -> assertFailure ("bad point accepted: " ++ label)
       Execute _ _ -> assertFailure ("bad point executed: " ++ label)
     ) bads
@@ -2162,12 +2168,12 @@ caseBadMldsaValue = do
   let setT tmpl t v = (t, v) : filter ((/= t) . fst) tmpl
       priv = mldsaPrivTmpl oid expanded
       pub = mldsaPubTmpl oid raw
-  -- Off-width values refuse inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- Off-width values refuse invalid.
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT priv AttrValue (ValBytes (BS.take 2559 expanded))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT priv AttrValue (ValBytes (expanded <> BS.singleton 0))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT pub AttrValue (ValBytes (BS.take 1311 raw))))
   -- An unknown set is not supported.
   expectReject CKR_PARAMETER_SET_NOT_SUPPORTED (planCreateObject m0 st
@@ -2370,12 +2376,12 @@ caseBadMlkemValue = do
   let setT tmpl t v = (t, v) : filter ((/= t) . fst) tmpl
       priv = mlkemPrivTmpl oid dk
       pub = mlkemPubTmpl oid ek
-  -- Off-width values refuse inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- Off-width values refuse invalid.
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT priv AttrValue (ValBytes (BS.take 2399 dk))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT priv AttrValue (ValBytes (dk <> BS.singleton 0))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT pub AttrValue (ValBytes (BS.take 1183 ek))))
   -- An unknown set is not supported.
   expectReject CKR_PARAMETER_SET_NOT_SUPPORTED (planCreateObject m0 st
@@ -2617,12 +2623,12 @@ caseBadXdhValue = do
   st <- getSession m0
   let setT tmpl t v = (t, v) : filter ((/= t) . fst) tmpl
       p256 = hex "06082a8648ce3d030107"
-  -- Off-width scalar/point refuse inconsistent.
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  -- Off-width scalar/point refuse invalid.
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT xdhPrivTmpl AttrValue (ValBytes (BS.take 31 x19Scalar))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT xdhPrivTmpl AttrValue (ValBytes (x19Scalar <> BS.singleton 0))))
-  expectReject CKR_TEMPLATE_INCONSISTENT (planCreateObject m0 st
+  expectReject CKR_ATTRIBUTE_VALUE_INVALID (planCreateObject m0 st
     (setT xdhPubTmpl AttrEcPoint (ValBytes (BS.take 31 x19Point))))
   -- A foreign curve refuses CURVE_NOT_SUPPORTED (the EC precedent).
   expectReject CKR_CURVE_NOT_SUPPORTED (planCreateObject m0 st
