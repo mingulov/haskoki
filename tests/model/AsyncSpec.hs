@@ -11,6 +11,8 @@ module AsyncSpec (spec) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Control.Concurrent.STM (atomically, writeTVar)
+import Control.Exception (ErrorCall (..), try)
 import Control.Concurrent (ThreadId, forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
 import GHC.Conc (BlockReason (..), ThreadStatus (..), threadStatus)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, modifyIORef', writeIORef)
@@ -133,6 +135,8 @@ import Haskoki.Runtime.Async
   , startJob
   , tableStats
   )
+import Haskoki.Runtime.Async.Close (enterTableUse, exitTableUse)
+import Haskoki.Runtime.Async.Table (TableClose (..), atGate)
 import Haskoki.Runtime.Lifecycle
   ( Env
   , defaultInitArgs
@@ -192,6 +196,7 @@ spec = testGroup "Attached async"
   , testCase "committed eviction reclaims without a later table read" (counted "m7-attached-async" "committed-eviction-reclaims-without-a-later-table-read" caseCommitReclaimsWithoutRead)
   , testCase "eviction race under count trigger observes winner-or-unknown" (counted "m7-attached-async" "eviction-race-under-count-trigger-observes-winner-or-unknown" caseEvictionRaceCount)
   , testCase "eviction race under byte trigger observes winner-or-unknown" (counted "m7-attached-async" "eviction-race-under-byte-trigger-observes-winner-or-unknown" caseEvictionRaceBytes)
+  , testCase "an update leaves no old value behind" caseUpdatesEvaluated
   , testCase "disable is idempotent; count tracks the enabled set" (counted "m7-attached-async" "disable-is-idempotent-count-tracks-the-enabled-set" caseDisableIdempotent)
   , testCase "lease snapshots: queued arbitration keeps epochs and writes exact" (counted "m7-attached-async" "lease-snapshots-queued-arbitration-keeps-epochs-and-writes-exact" caseLeaseSnapshotQueue)
   , testCase "incoherent call submit refused without consuming an id" (counted "m7-attached-async" "incoherent-call-submit-refused-without-consuming-an-id" caseCallMismatchRefused)
@@ -2611,6 +2616,25 @@ caseEvictionRaceBytes = do
 -- ---------------------------------------------------------------------------
 -- Session retirement accounting (disable + census)
 -- ---------------------------------------------------------------------------
+
+-- | A table that lives as long as the process evaluates what it writes.
+-- A delayed update keeps everything before it: one more for every session
+-- and every call until somebody looks.
+caseUpdatesEvaluated :: IO ()
+caseUpdatesEvaluated = do
+  table <- newAsyncTable 8
+  let evaluated what act = do
+        r <- try act
+        case r of
+          Left (ErrorCall _) -> pure ()
+          Right _ -> assertFailure (what ++ " put its update off")
+      unread :: a
+      unread = error "evaluated"
+  evaluated "enable" (enableAsyncSession table unread)
+  evaluated "disable" (disableAsyncSession table unread)
+  atomically (writeTVar (atGate table) (unread, TableOpen))
+  evaluated "enter" (() <$ enterTableUse table)
+  evaluated "exit" (exitTableUse table)
 
 -- | Disable is idempotent and the census tracks the enabled set:
 -- withdrawing a never-enabled session is a quiet no-op, a

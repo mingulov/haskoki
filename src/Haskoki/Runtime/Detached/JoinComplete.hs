@@ -240,9 +240,9 @@ retireMatching dc mTid = do
     case mTid of
       Just tid | tid `Set.notMember` served -> do
         refused <- readTVar (dcRefused dc)
-        writeTVar (dcRefused dc) (Set.insert tid refused)
+        writeTVar (dcRefused dc) $! Set.insert tid refused
       _ -> pure ()
-    writeTVar (dcMarked dc) (Set.difference marked unmark)
+    writeTVar (dcMarked dc) $! Set.difference marked unmark
     if Set.null unmark
       then pure []
       else do

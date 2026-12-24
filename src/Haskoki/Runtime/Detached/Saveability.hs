@@ -51,7 +51,7 @@ markJobOpaque dc table jid reason = atomically $ do
   writeClaims dc tc
     { tcOpaque = Map.insert (tid, jid) reason (tcOpaque tc) }
   marked <- readTVar (dcMarked dc)
-  writeTVar (dcMarked dc) (Set.insert tid marked)
+  writeTVar (dcMarked dc) $! Set.insert tid marked
 
 -- | Read (without consuming) a job's opaque mark, if any.
 readOpaque :: DetachCtx -> AsyncTable -> JobId -> IO (Maybe String)

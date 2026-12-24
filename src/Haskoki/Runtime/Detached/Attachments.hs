@@ -130,7 +130,7 @@ tryClaim dc pid tid sid uniq = atomically $ do
       let claim = AttClaim tid sid uniq prior
       writeClaims dc tc { tcAttach = Map.insert pid claim (tcAttach tc) }
       served <- readTVar (dcServed dc)
-      writeTVar (dcServed dc) (Set.insert tid served)
+      writeTVar (dcServed dc) $! Set.insert tid served
       pure (Just prior)
 
 -- | Roll back only our own claim attempt, restoring exactly

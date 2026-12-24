@@ -726,7 +726,7 @@ tracerFilePath = trPath
 noteTraceDropped :: Tracer -> IO ()
 noteTraceDropped tr = atomically $ do
   d <- readTVar (trDropped tr)
-  writeTVar (trDropped tr) (d + 1)
+  writeTVar (trDropped tr) $! d + 1
 
 -- | 'try' that rethrows asynchronous exceptions immediately
 -- (close paths must unwind); only the concrete 'AsyncException'
@@ -751,13 +751,13 @@ emitTrace :: Tracer -> TraceEvent -> Word32 -> IO Word32
 emitTrace tr ev ckr = do
   atomically $ do
     n <- readTVar (trSeq tr)
-    writeTVar (trSeq tr) (n + 1)
+    writeTVar (trSeq tr) $! n + 1
     q <- readTVar (trQueue tr)
     if Seq.length q < trBound tr
       then writeTVar (trQueue tr) (q Seq.|> renderJSONL (trIds tr) n ev)
       else do
         d <- readTVar (trDropped tr)
-        writeTVar (trDropped tr) (d + 1)
+        writeTVar (trDropped tr) $! d + 1
   pure ckr
 
 -- | Drain outcome.
@@ -779,7 +779,7 @@ drainTracer tr = do
     go [] w f = do
       atomically $ do
         n <- readTVar (trFailed tr)
-        writeTVar (trFailed tr) (n + f)
+        writeTVar (trFailed tr) $! n + f
       pure (DrainReport w f)
     go (l : ls) w f = do
       eR <- trySync (trSink tr l)

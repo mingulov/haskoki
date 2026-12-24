@@ -37,7 +37,9 @@ enterTableUse table = atomically $ do
   (n, phase) <- readTVar (atGate table)
   case phase of
     TableOpen -> do
-      writeTVar (atGate table) (n + 1, phase)
+      -- Evaluated, or every call of the process leaves one addition.
+      let !uses = n + 1
+      writeTVar (atGate table) (uses, phase)
       pure True
     _ -> pure False
 
@@ -46,7 +48,8 @@ enterTableUse table = atomically $ do
 exitTableUse :: AsyncTable -> IO ()
 exitTableUse table = atomically $ do
   (n, phase) <- readTVar (atGate table)
-  writeTVar (atGate table) (n - 1, phase)
+  let !uses = n - 1
+  writeTVar (atGate table) (uses, phase)
 
 -- | Claim a table for close: the first claim on an open table wins
 -- ('True') and moves the gate to closing with teardown pending, so
