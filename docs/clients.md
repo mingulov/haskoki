@@ -58,6 +58,19 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
   and refuses the label of another token (`CKR_ARGUMENTS_BAD`). A new label stays:
   `tokens.labels` in the configuration counts only when a token is made.
 
+## Java
+
+SunPKCS11 needs two lines in its configuration, because of the defaults above. The
+first is for Diffie-Hellman, the second for wrapping secret keys that Java created:
+
+```
+attributes(generate,CKO_PRIVATE_KEY,CKK_DH) = { CKA_DERIVE = true }
+attributes(*,CKO_SECRET_KEY,*) = { CKA_EXTRACTABLE = true }
+```
+
+`AES/KW/NoPadding` and `AES/KWP/NoPadding` work. `AES/KW/PKCS5Padding` does not: it uses
+the deprecated `CKM_AES_KEY_WRAP_PAD`, which is the same as `CKM_AES_KEY_WRAP_KWP` here.
+
 ## Expectations of the suites
 
 Not limits of Haskoki: a test for the manufacturer name "SoftHSM", tests that want
