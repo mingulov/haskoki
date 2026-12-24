@@ -68,6 +68,7 @@ haskoki-ctl token show --dir /tmp/token      # or --config FILE, or HASKOKI_CONF
 ```
 store: /tmp/token/token.sqlite
 slot 0: token "ci"
+  user PIN ok, 3 tries left; SO PIN ok, 3 tries left
   private key  RSA 2048        label "seed-rsa"  id 01  private  decrypt,sign,sign-recover,unwrap
   public key   RSA 2048        label "seed-rsa"  id 01  public   encrypt,verify,verify-recover,wrap
   certificate  X.509           label "seed-rsa"  id 01  public
@@ -76,7 +77,9 @@ slot 0: token "ci"
 It lists every stored object of every token, the private ones too, without a
 PIN: the store is not encrypted. It prints no key values. `--json` gives the
 same as JSON. It reads the store file, so it works while your client runs.
-Session objects live only in the client's process and are not listed.
+Session objects live only in the client's process and are not listed. After too
+many wrong PINs it says `locked`: `haskoki-ctl store unlock --dir /tmp/token`
+unlocks both PINs and keeps the objects.
 
 ## Start again from the new token
 

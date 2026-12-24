@@ -62,12 +62,13 @@ caseCapabilities = do
   r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
   let out = lines (ceOut r)
-      active = reportLine "active-catalog:" out
-      gaps = reportLine "gap-set:" out
-  assertEqual "the report" (["interfaces: 3.2 3.1 3.0 (C_GetInterface), 2.40 (C_GetFunctionList)"
-      , "storage: memory", "template-bounds: entries=64 bytes=4194304"], ["limit.slots: 16"
-      , "limit.sessions: 1024", "limit.objects: 100000", "tokens.count: 0", "tokens.labels: "])
-    (take 3 out, drop 5 out)
+      active = reportLine "mechanisms:" out
+      gaps = reportLine "not_implemented:" out
+  assertEqual "the report"
+    [ "interfaces: 2.40 3.0 3.1 3.2", "storage.kind: memory", "limits.sessions: 1024", "limits.objects: 100000"
+    , "limits.template_attributes: 64", "limits.attribute_bytes: 4194304", "tokens: haskoki-demo" ]
+    (take 7 out)
+  assertEqual "and two lists" 9 (length out)
   -- The catalogs derive from the registry: every tested behavior is
   -- served, and both together are the 464-mechanism baseline.
   assertEqual "active count" 338 (length active)
@@ -80,7 +81,7 @@ caseCapabilities = do
   assertBool "no bare HMAC phantom" ("CKM_HMAC" `notElem` active ++ gaps)
   where
     reportLine prefix out =
-      case [drop (length prefix) ln | ln <- out, prefix `isInfixOf` ln] of
+      case [drop (length prefix) ln | ln <- out, prefix `isPrefixOf` ln] of
         (l : _) -> words l
         [] -> []
 
@@ -93,10 +94,10 @@ caseSha256Served = do
   r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
   let active = case [words (drop (length prefix) ln)
-                    | ln <- lines (ceOut r), prefix `isInfixOf` ln] of
+                    | ln <- lines (ceOut r), prefix `isPrefixOf` ln] of
         (l : _) -> l
         [] -> []
-      prefix = "active-catalog:"
+      prefix = "mechanisms:"
   assertBool "CKM_SHA256 served" ("CKM_SHA256" `elem` active)
 
 -- | --version prints the complete cabal version stdout, byte-exact:
@@ -147,9 +148,10 @@ caseCapabilitiesJson = do
   assertEqual "json exits 0" 0 (ceCode r1)
   r2 <- runCtl ["capabilities", "--config", fixture "demo.toml", "--json"]
   assertEqual "reruns are byte-identical" (ceOut r1) (ceOut r2)
-  mapM_ (\k -> assertBool ("key present: " ++ k) (("\"" ++ k ++ "\":") `isInfixOf` ceOut r1))
-    [ "interfaces", "storage", "template-bounds", "active-catalog", "gap-set", "limit.slots", "tokens.count"
-    ]
+  assertBool "the fields" (("{\"interfaces\":[\"2.40\",\"3.0\",\"3.1\",\"3.2\"],\"storage\":{\"kind\":\"memory\",\"path\":null},"
+    ++ "\"limits\":{\"sessions\":1024,\"objects\":100000,\"template_attributes\":64,\"attribute_bytes\":4194304},"
+    ++ "\"tokens\":[\"haskoki-demo\"],\"mechanisms\":[\"CKM_") `isPrefixOf` ceOut r1)
+  assertBool "and what is missing" (",\"not_implemented\":[\"CKM_" `isInfixOf` ceOut r1)
   assertBool "catalog serves CKM_SHA256" ("\"CKM_SHA256\"" `isInfixOf` ceOut r1)
 
 -- | Labels and paths may hold any character: the output stays ASCII.

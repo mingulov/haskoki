@@ -32,7 +32,7 @@ import Haskoki.Runtime.Config (Config (..), TokensCfg (..), defaultConfig)
 import Haskoki.Runtime.Storage (JobBody (..), ObjectRecord (..), StoredDoc (..))
 import Haskoki.Runtime.Trace
   ( TraceEvent (..)
-  , TraceIds (..)
+  , TraceStamp (..)
   , TraceSecret (..)
   , renderJSONL
   )
@@ -333,6 +333,6 @@ caseSnapReady = do
 
 caseRendererStillRedacts :: IO ()
 caseRendererStillRedacts =
-  let ids = TraceIds "trace/1" "haskoki" "provider" "demo-maximal" "run-0"
-      rendered = show (renderJSONL ids 0 seededEvent)
+  let stamp = TraceStamp "2026-12-24T10:20:30.123Z" 1
+      rendered = show (renderJSONL stamp 0 seededEvent)
   in assertAbsent "renderer" pinCanary rendered

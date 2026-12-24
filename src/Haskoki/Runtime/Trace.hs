@@ -1,6 +1,6 @@
 {- | JSONL trace contract.
 
-Every event carries schema\/build\/source\/profile\/run IDs, sequence,
+Every event carries schema, time, process number, sequence,
 function, interface, mechanism, logical IDs, lengths, CKR,
 disposition, reason and mode. PINs, key material and message bodies
 are redacted by default (lengths survive; secrets never render).
@@ -11,7 +11,7 @@ code unconditionally); a test mode treats drops as a harness failure
 ('runHarnessChecked').
 -}
 module Haskoki.Runtime.Trace
-  ( TraceIds (..)
+  ( TraceStamp (..)
   , TraceSecret (..)
   , TraceEvent (..)
   , renderJSONL
@@ -77,6 +77,7 @@ import System.Posix.Process (getProcessID)
 import System.Posix.Types (Fd)
 import Data.Sequence (Seq)
 import qualified Data.Sequence as Seq
+import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 import Data.Word (Word32, Word64, Word8)
 
 import Haskoki.Operation.Effect (CryptoCause (..), CryptoError (..), functionCName)
@@ -90,14 +91,17 @@ import Haskoki.Types (JobId (..), ReturnCode (..), redactShown)
 -- Events
 -- ---------------------------------------------------------------------------
 
--- | The section 7 identity prefix shared by every line of a run.
-data TraceIds = TraceIds
-  { tiSchema :: !String
-  , tiBuild :: !String
-  , tiSource :: !String
-  , tiProfile :: !String
-  , tiRun :: !String
-  } deriving (Eq, Show)
+-- | When and where a line was written: several processes may share a file.
+data TraceStamp = TraceStamp
+  { tsTime :: String  -- ^ UTC, ISO 8601 with milliseconds.
+  , tsPid :: Int
+  }
+
+stampNow :: IO TraceStamp
+stampNow = do
+  now <- getCurrentTime
+  pid <- getProcessID
+  pure (TraceStamp (formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S%3QZ" now) (fromIntegral pid))
 
 -- | Secret payload classes. The renderer emits only the class +
 -- length, never the bytes.
@@ -202,16 +206,14 @@ initRefusal tag why = TraceEvent
 
 -- | Render one JSONL line (no trailing newline; the sink frames).
 -- Secrets render as @{"redacted":true,"kind":...,"length":N}@.
-renderJSONL :: TraceIds -> Word64 -> TraceEvent -> ByteString
-renderJSONL ids seqNo ev = BC8.pack line
+renderJSONL :: TraceStamp -> Word64 -> TraceEvent -> ByteString
+renderJSONL stamp seqNo ev = BC8.pack line
   where
     line = "{" ++ joined ++ "}"
     joined = concatWith ","
-      [ strField "schema" (tiSchema ids)
-      , strField "build" (tiBuild ids)
-      , strField "source" (tiSource ids)
-      , strField "profile" (tiProfile ids)
-      , strField "run" (tiRun ids)
+      [ strField "schema" "trace/2"
+      , strField "time" (tsTime stamp)
+      , numField "pid" (tsPid stamp)
       , numField "seq" (fromIntegral seqNo :: Integer)
       , strField "function" (teFunction ev)
       , strField "interface" (teInterface ev)
@@ -231,6 +233,7 @@ renderJSONL ids seqNo ev = BC8.pack line
     concatWith _ [x] = x
     concatWith sep (x : xs) = x ++ sep ++ concatWith sep xs
     strField k v = "\"" ++ k ++ "\":\"" ++ escapeJson v ++ "\""
+    numField :: Show n => String -> n -> String
     numField k n = "\"" ++ k ++ "\":" ++ show n
     secretField Nothing = "\"secret\":null"
     secretField (Just s) =
@@ -258,19 +261,16 @@ data Tracer = Tracer
   , trQueue :: !(TVar (Seq ByteString))
   , trDropped :: !(TVar Int)
   , trSeq :: !(TVar Word64)
-  , trIds :: !TraceIds
   , trFailed :: !(TVar Int)
   , trPath :: !(Maybe FilePath)
   }
 
--- | A fresh tracer: bound, sink, drops-as-failure mode. Identity
--- prefix defaults to the built-in schema (overridable per render).
+-- | A fresh tracer: bound, sink, drops-as-failure mode.
 newTracer :: Int -> (ByteString -> IO (Either String ())) -> Bool -> IO Tracer
 newTracer bound sink strict = Tracer bound sink strict
   <$> newTVarIO Seq.empty
   <*> newTVarIO 0
   <*> newTVarIO 0
-  <*> pure (TraceIds "trace/1" "haskoki" "provider" "demo-maximal" "run-0")
   <*> newTVarIO 0
   <*> pure Nothing
 
@@ -785,12 +785,13 @@ trySync act = do
 -- (queue or sink) never changes an already computed PKCS#11 result.
 emitTrace :: Tracer -> TraceEvent -> Word32 -> IO Word32
 emitTrace tr ev ckr = do
+  stamp <- stampNow
   atomically $ do
     n <- readTVar (trSeq tr)
     writeTVar (trSeq tr) $! n + 1
     q <- readTVar (trQueue tr)
     if Seq.length q < trBound tr
-      then writeTVar (trQueue tr) (q Seq.|> renderJSONL (trIds tr) n ev)
+      then writeTVar (trQueue tr) (q Seq.|> renderJSONL stamp n ev)
       else do
         d <- readTVar (trDropped tr)
         writeTVar (trDropped tr) $! d + 1

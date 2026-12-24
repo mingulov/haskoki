@@ -123,9 +123,9 @@ caseNoLiveEnv = do
 
 caseLimitsReported :: IO ()
 caseLimitsReported = do
-  let report body = reportLimits <$> parseConfig (unlines ("schema_version = 1" : body))
-  assertEqual "defaults" (Right [("slots", 16), ("sessions", 1024), ("objects", 100000)]) (report [])
-  assertEqual "configured" (Right [("slots", 2), ("sessions", 3), ("objects", 4)])
+  let report body = (\cfg -> let l = cfgLimits cfg in (limSlots l, limSessions l, limObjects l)) <$> parseConfig (unlines body)
+  assertEqual "defaults" (Right (16, 1024, 100000)) (report [])
+  assertEqual "configured" (Right (2, 3, 4))
     (report ["[limits]", "slots = 2", "sessions = 3", "objects = 4"])
 
 caseNoSilentShare :: IO ()
@@ -334,7 +334,7 @@ caseTokensAbsent = do
     Right cfg -> assertEqual "absent catalog empty" [] (tcEntries (cfgTokens cfg))
   r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
-  assertBool "absent catalog reports count 0" ("tokens.count: 0" `isInfixOf` ceOut r)
+  assertBool "the home token" ("tokens: haskoki-demo\n" `isInfixOf` ceOut r)
 
 -- | Config check accepts the multi-token fixture and
 -- capabilities reports the declared catalog (count + labels; PINs
@@ -346,9 +346,8 @@ caseTokensReported = do
   r <- runCtl ["capabilities", "--config", fixture "multi-token.toml"]
   assertEqual "exit 0" 0 (ceCode r)
   let out = ceOut r
-  assertBool "tokens count reported" ("tokens.count: 3" `isInfixOf` out)
   assertBool "tokens labels reported"
-    ("tokens.labels: haskoki-demo,haskoki-ops,haskoki-audit" `isInfixOf` out)
+    ("tokens: haskoki-demo haskoki-ops haskoki-audit\n" `isInfixOf` out)
   assertBool "user PINs never reported" (not ("2345" `isInfixOf` out))
   assertBool "SO PINs never reported" (not ("6789" `isInfixOf` out))
 
