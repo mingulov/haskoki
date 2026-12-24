@@ -136,7 +136,7 @@ static X509 *self_signed(EVP_PKEY *key, const char *cn) {
     goto out;
   if (X509_set_version(x, X509_VERSION_3) != 1 ||
       X509_gmtime_adj(X509_getm_notBefore(x), -3600) == NULL ||
-      X509_gmtime_adj(X509_getm_notAfter(x), 365L * 24 * 3600) == NULL ||
+      X509_time_adj_ex(X509_getm_notAfter(x), 3652, 0, NULL) == NULL ||
       X509_set_pubkey(x, key) != 1)
     goto out;
   X509_NAME *name = X509_NAME_new();
