@@ -40,8 +40,8 @@ import Haskoki.FFI.Standard (StdStoreError (..))
 import Haskoki.Runtime.Storage
   (CommitResult (..), CredentialRecord (..), IdentityRefusal (..), StoreDelta (..), StoreError (..), TokenRecord (..), Store (..), emptyDelta, renderIdentityRefusal)
 import Haskoki.Types (SlotId (..), TokenId (..))
-import Haskoki.Runtime.Catalog (asyncHomeConfig, asyncHomeEntry, homeCatalogEntry, identityCatalog)
-import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), defaultConfig, loadConfigFile)
+import Haskoki.Runtime.Catalog (asyncHomeEntry, homeCatalogEntry, identityCatalog)
+import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), TokensCfg (..), defaultConfig, loadConfigFile)
 
 import Haskoki.Runtime.Storage.Preflight
   ( MigrateError (..), MigrateHooks (..), MigrateOutcome (..), MigrationOp (..), MigrationReceipt (..)
@@ -2228,3 +2228,8 @@ caseCheckNeverOwns = withScratch "ro" $ \dir -> do
       assertEqual "migrate cannot write here" 1 (ceCode m)
       assertBool "nobody is said to use it" (not ("in use" `isInfixOf` ceErr m))
   roTexts store "SELECT value FROM store_meta WHERE key = 'schema_version'" >>= assertEqual "unmigrated" ["2"]
+
+-- | The catalog of a store that the async open made, which no
+-- configuration file can name.
+asyncHomeConfig :: Config -> Config
+asyncHomeConfig cfg = cfg { cfgTokens = (cfgTokens cfg) { tcEntries = [asyncHomeEntry] }, cfgTokenIds = Nothing }

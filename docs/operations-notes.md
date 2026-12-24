@@ -600,8 +600,7 @@ writes its own config for the copy (see `caseConfigSelects` in
 `tests/storage/StoreCtlSpec.hs`). Spelling checks run before the select:
 a `--path` (or, for migrate, a `--backup-dir`) the opener cannot place
 is refused as `store-spelling` (or `migrate-unsafe-backup-dir` with the
-spelling reason) even when the config would mismatch too; `store inspect`
-and `store reset` report the same refusal as `store-invalid`.
+spelling reason) even when the config would mismatch too.
 
 ### What check and migrate report
 
@@ -682,44 +681,23 @@ always warns instead of refusing
 `store check` of a rollback-journal store never writes: it opens
 the database read-only and refuses with `store-live` while any process
 has the store open, or when the database cannot be probed
-(`caseCheckLive`, `caseSnapshotReadOnlyDir`). `store inspect` works
-beside running programs: it reports whether the store is in use, plus
-table counts over a `SELECT`-only connection (`caseInspect` in
-`tests/storage/StoreCtlSpec.hs`) — read-only at the SQL layer, though
-opening can still replay a hot journal, and closing the last
-connection can still checkpoint a WAL.
+(`caseCheckLive`, `caseSnapshotReadOnlyDir`).
+`config check` and `token show` work beside running programs.
 
-`store check`, `migrate`, `unlock` and `reset` need the store for
+`store check`, `migrate`, `unlock` and `token reset` need the store for
 themselves. While one of them runs, `C_Initialize` fails with
 `CKR_GENERAL_ERROR`. There is nothing to clean up after a killed
 process. A `<store>.lock` file is a leftover of haskoki 0.7 or earlier;
 0.8 ignores it.
 
-`store reset --confirm-demo-reset` removes an offline store. The
-removal runs under the exclusive lock, so a racing opener is refused
-until the file is gone, after which it starts a fresh store.
-The next open through
-the reset path recreates a fresh store. Through a store symlink it
-removes the link's target instead and leaves the link itself in
-place, so the link dangles and the next start refuses rather than
-recreating (`resetStore` in `src/Haskoki/Ctl.hs`,
-`caseResetSymlinkOffline` in `tests/storage/StoreCtlSpec.hs`). The
-success report keeps its `reset: <target> removed (offline)` stdout
-line and says so on stderr as `reset-dangling-link: <link> now
-dangles; the next start refuses until the target is recreated or the
-link removed` (`caseResetSymlinkWarnsDangling`); a plain reset
-reports nothing on stderr (`caseResetOfflineQuietStderr`). To start
-over after a reset through a link, either remove the link and serve
-the real path, or recreate the target by opening the real path
-once; until then the serving open fails closed on the dangling
-link, creating nothing there provided the trace file is configured
-away from both the link and its target (`caseOpenDanglingLink`).
+To start over, remove the store file: the next open makes a new one. A
+token of `token new` goes back to its first state with `token reset`.
 
 `store unlock` clears an offline store's PIN retry counters and
 lock flags without wiping anything: every token row's auth half
 goes settled while objects, jobs, and credentials stay
 byte-identical, so locked-out roles serve again on their
-existing PINs. Like reset it refuses a live store and runs
+existing PINs. Like migrate it refuses a live store and runs
 under the exclusive lock; the write itself is one
 idempotent transaction, so a failed run simply reruns. The
 report names the path and the outcome only
@@ -1086,16 +1064,8 @@ name that label on slot 0 (the default catalog does not) refuses
 such a store and the C surface reports only `CKR_GENERAL_ERROR`: a v0.4
 store refuses as migration-required (the schema), a schema-3 store with
 matching rows refuses on the label (`casePlanAsyncV04` and
-`casePlanAsyncSeededV3` in `tests/storage/PreflightSpec.hs`). Plan and
-migrate it by adding `--async-home` to the check and migrate commands
-above, which replaces the loaded config's catalog with the async home
-entry (`asyncHomeConfig` and `asyncHomeEntry` in
-`src/Haskoki/Runtime/Catalog.hs`; see `caseCheckAsyncHome` in
-`tests/storage/StoreCtlSpec.hs` and `caseMigrateAsyncV04` in
-`tests/storage/PreflightSpec.hs`). `--async-home` is a standalone switch
-only; it is never taken as the value of another flag
-(`caseCheckAsyncHomeValue`, `caseMigrateCliAsyncHomeValue` in
-`tests/storage/StoreCtlSpec.hs`).
+`casePlanAsyncSeededV3` in `tests/storage/PreflightSpec.hs`). Only the C
+tests of this repository make such stores, and no command migrates them.
 
 ### Catalog drift and quarantine
 

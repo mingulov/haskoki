@@ -10,18 +10,10 @@ Every command works offline:
 * @config init@ writes a starter TOML (defaults, loads back);
 * @capabilities@ reports the served interfaces and mechanisms and
   what a config sets (@--json@ renders the same fields as one object);
-* @doctor@ maps a symptom to cause+fix (unknown stays unknown);
-* @store inspect@ reads a SQLite store offline (SELECT-only under
-  @query_only@ - SQLite may still replay or checkpoint; never takes
-  the ownership lock);
 * @store check@ plans an open of a store read-only and reports what
-  it would need (no database bytes written - WAL sidecars excepted;
-  @--async-home@ plans a store the async open created);
+  it would need (no database bytes written - WAL sidecars excepted);
 * @store migrate@ upgrades a store from an earlier release, after a
-  verified backup (@--async-home@ migrates a store the async open
-  created);
-* @store reset@ REFUSES a live (lock-held) store and resets an
-  offline one only with @--confirm-demo-reset@;
+  verified backup;
 * @live@ edits the control file of a configuration.
 
 No command reaches into another process. @live@ only writes the file; a
@@ -30,25 +22,18 @@ says so.
 -}
 module Haskoki.Ctl
   ( CtlExit (..)
-  , ResetHooks (..)
   , ctlHelp
-  , noResetHooks
-  , resetStoreWith
   , runCtl
   , runCtlWith
   ) where
 
-import Control.Exception (SomeException, try)
 import Data.Bifunctor (bimap)
 import qualified Data.ByteString.Char8 as BC8
 import Data.List (sort)
 import qualified Data.Text as T
-import qualified Database.SQLite3 as S
-import System.IO.Error (tryIOError)
-import System.Posix.Files (fileExist, removeLink)
+import System.Posix.Files (fileExist)
 
 import Haskoki.Attribute (maxAttributeBytes)
-import Haskoki.Ctl.Doctor (doctorCommand)
 import Haskoki.Ctl.Init (initCommand, isOption)
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Ctl.Live (liveCommand)
@@ -58,7 +43,7 @@ import Haskoki.Ctl.Token (tokenNewCommand)
 import Haskoki.Object (maxTemplateEntries)
 import Haskoki.Runtime.Config
 import Haskoki.Runtime.Storage (StoreError (..))
-import Haskoki.Runtime.Storage.SQLite (OwnerState (..), ownedDbMatches, probeOwner, resolveStoreSpelling, resolveStoreSpellingTracked, unlockOwned, withOwnedStoreFile)
+import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, unlockOwned, withOwnedStoreFile)
 import Haskoki.Registry (MechanismId (..), behaviorIds, curatedRegistry)
 import Haskoki.Registry.Generated (generatedInventory)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
@@ -87,22 +72,17 @@ ctlHelp = unlines
   , "  haskoki-ctl token show [--dir DIR | --config FILE] [--json]"
   , "  haskoki-ctl token reset --dir DIR"
   , "  haskoki-ctl capabilities --config FILE [--json]"
-  , "  haskoki-ctl doctor SYMPTOM"
-  , "  haskoki-ctl store inspect --path FILE"
-  , "  haskoki-ctl store reset --path FILE --confirm-demo-reset"
   , "  haskoki-ctl store unlock --path FILE"
-  , "  haskoki-ctl store check --path FILE --config FILE [--async-home]"
-  , "  haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]"
+  , "  haskoki-ctl store check --path FILE --config FILE"
+  , "  haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR"
   , "  haskoki-ctl live --config FILE show | set [--slot N] KEY VALUE | clear"
   , ""
   , "token show reads the store file, also while a client uses it, and"
   , "prints no key value; token reset needs every client stopped."
   , "store commands are offline: check writes no database bytes (WAL sidecars"
-  , "excepted); inspect may replay or checkpoint under query_only; reset,"
-  , "unlock and migrate need the store owner stopped, and migrate writes a verified"
-  , "backup first and a receipt last. --async-home makes check and"
-  , "migrate use the async home catalog (a store created through"
-  , "the async open). live edits the file named by control.file, which a"
+  , "excepted); unlock and migrate need every client stopped, and migrate"
+  , "writes a verified backup first and a receipt last."
+  , "live edits the file named by control.file, which a"
   , "module loaded with that configuration checks on every call (keys:"
   , "write_protected, token_present, fail, delay_ms, drop_sessions,"
   , "pin_change_required, protected_auth, max_sessions, max_objects,"
@@ -151,15 +131,6 @@ runCtlWith _ ("capabilities" : rest) = do
         Left err -> pure (CtlExit 1 "" ("config-invalid: " ++ renderConfigError path err ++ "\n"))
         Right cfg -> pure (CtlExit 0
           (if "--json" `elem` rest then capabilitiesJson cfg else capabilitiesReport cfg) "")
-runCtlWith _ ("doctor" : rest) = pure (toCtlExit (doctorCommand rest))
-runCtlWith _ ("store" : "inspect" : rest) = do
-  case flag "--path" rest of
-    Nothing -> pure (CtlExit 2 "" "store inspect needs --path FILE\n")
-    Just path -> inspectStore path
-runCtlWith _ ("store" : "reset" : rest) = do
-  case flag "--path" rest of
-    Nothing -> pure (CtlExit 2 "" "store reset needs --path FILE\n")
-    Just path -> resetStore path ("--confirm-demo-reset" `elem` rest)
 runCtlWith _ ("store" : "unlock" : rest) = do
   case flag "--path" rest of
     Nothing -> pure (CtlExit 2 "" "store unlock needs --path FILE\n")
@@ -229,17 +200,6 @@ capabilitiesJson cfg = BC8.unpack (renderJson (JObj (capabilities cfg))) ++ "\n"
 -- Offline store commands
 -- ---------------------------------------------------------------------------
 
--- | Inspect: report whether the store is in use + table counts over a
--- SELECT-only connection. Read-only at
--- the SQL layer, though opening can still replay a hot journal,
--- and closing the last connection can still checkpoint a WAL.
--- The spelling normalizes once up front (bare @file:@ URIs
--- decode; anything divergent refuses), then the path is resolved
--- once, so for POSIX spellings under a UTF-8 filesystem encoding
--- the lock read and the counts both name the real file.
--- Spellings that do not round-trip through UTF-8 are out of
--- scope (POSIX uses the original bytes while SQLite opens the
--- replacement spelling).
 -- | Run a store subcommand on the normalized spelling: refusal
 -- short-circuits with @store-invalid:@ before anything touches
 -- the filesystem.
@@ -250,149 +210,15 @@ withStoreSpellingCtl path0 act = do
     Left r -> pure (CtlExit 1 "" ("store-invalid: " ++ renderSpellingRefusal r path0 ++ "\n"))
     Right path -> act path
 
--- | Like 'withStoreSpellingCtl', also reporting the final-link
--- flag (same contract as the tracked resolver).
-withStoreSpellingTrackedCtl :: FilePath -> ((FilePath, Bool) -> IO CtlExit) -> IO CtlExit
-withStoreSpellingTrackedCtl path0 act = do
-  ePath <- resolveStoreSpellingTracked path0
-  case ePath of
-    Left r -> pure (CtlExit 1 "" ("store-invalid: " ++ renderSpellingRefusal r path0 ++ "\n"))
-    Right resolved -> act resolved
-
-inspectStore :: FilePath -> IO CtlExit
-inspectStore path0 = withStoreSpellingCtl path0 $ \path -> do
-  exists <- fileExist path
-  if not exists
-    then pure (CtlExit 1 "" ("store-missing: " ++ path ++ "\n"))
-    else do
-      owner <- probeOwner path
-      eCounts <- try (readCounts path) :: IO (Either SomeException (Either String (Int, Int, Int)))
-      case eCounts of
-        Left ex -> pure (CtlExit 1 "" ("store-unreadable: " ++ show ex ++ "\n"))
-        Right (Left err) -> pure (CtlExit 1 "" ("store-unreadable: " ++ err ++ "\n"))
-        Right (Right (nt, no, nj)) -> pure (CtlExit 0 (unlines
-          [ "store: " ++ path
-          , "lock: " ++ lockWord owner
-          , "tokens: " ++ show nt
-          , "objects: " ++ show no
-          , "detached_jobs: " ++ show nj
-          ]) "")
-  where
-    lockWord OwnerAbsent = "offline"
-    lockWord (OwnerLive why) = "in use (" ++ why ++ ")"
-
--- | SELECT-only counts (the connection is @query_only@; the schema
--- check doubles as the not-a-store detector).
-readCounts :: FilePath -> IO (Either String (Int, Int, Int))
-readCounts path = do
-  eDb <- try (S.open (T.pack path)) :: IO (Either SomeException S.Database)
-  case eDb of
-    Left ex -> pure (Left (show ex))
-    Right db -> do
-      outcome <- try (do
-        S.exec db (T.pack "PRAGMA query_only = ON")
-        eNt <- countRows db "tokens"
-        eNo <- countRows db "objects"
-        eNj <- countRows db "detached_jobs"
-        pure ((,,) <$> eNt <*> eNo <*> eNj)
-        ) :: IO (Either SomeException (Either String (Int, Int, Int)))
-      _ <- try (S.close db) :: IO (Either SomeException ())
-      case outcome of
-        Left ex -> pure (Left (show ex))
-        Right val -> pure val
-  where
-    countRows :: S.Database -> String -> IO (Either String Int)
-    countRows db table = do
-      eRows <- try (do
-        stmt <- S.prepare db (T.pack ("SELECT COUNT(*) FROM " ++ table))
-        r <- S.step stmt
-        cols <- case r of
-          S.Row -> S.columns stmt
-          S.Done -> pure []
-        S.finalize stmt
-        pure cols) :: IO (Either SomeException [S.SQLData])
-      case eRows of
-        Left ex -> pure (Left ("count failed in " ++ table ++ ": " ++ show ex))
-        Right [S.SQLInteger n] -> pure (Right (fromIntegral n))
-        Right other -> pure (Left ("unexpected count row in " ++ table ++ ": " ++ show other))
-
--- | Offline reset: refuse live stores; reset offline ones only with
--- the confirm flag (removes the db). The path is resolved
--- once up front, so the liveness check and the removal both name
--- the real file; the operator's symlink itself is left in place.
--- Through the operator's own path the next open recreates a fresh
--- store, but through a store symlink the link now dangles and the
--- next start refuses until the target is recreated or the link
--- removed. The success report keeps its stdout line and says so on
--- stderr; a plain reset stays silent there.
--- | Test seams of 'resetStoreWith'. 'noResetHooks' is production.
-data ResetHooks = ResetHooks
-  { rhBeforeRemove :: IO ()
-    -- ^ after ownership is taken, before the database removal
-  }
-
-noResetHooks :: ResetHooks
-noResetHooks = ResetHooks { rhBeforeRemove = pure () }
-
-resetStore :: FilePath -> Bool -> IO CtlExit
-resetStore = resetStoreWith noResetHooks
-
-resetStoreWith :: ResetHooks -> FilePath -> Bool -> IO CtlExit
-resetStoreWith hooks path0 confirmed =
-  withStoreSpellingTrackedCtl path0 $ \(path, sawFinalLink) -> do
-    exists <- fileExist path
-    if not exists
-      then pure (CtlExit 1 "" ("store-missing: " ++ path ++ "\n"))
-      else if not confirmed
-        then pure (CtlExit 1 "" "reset-refused: pass --confirm-demo-reset to reset an offline demo store\n")
-        else do
-          -- The removal runs under the exclusive lock, so a racing
-          -- opener is refused until the file is gone, after which it
-          -- starts a fresh store.
-          eReset <- withOwnedStoreFile path $ \o -> do
-            rhBeforeRemove hooks
-            same <- ownedDbMatches o
-            if not same
-              then pure (CtlExit 1 "" ("reset-failed: store database replaced during reset: " ++ path ++ "\n"))
-              else do
-                eDb <- tryIOError (removeLink path)
-                case eDb of
-                  Left e -> pure (CtlExit 1 "" ("reset-failed: cannot remove " ++ path ++ ": " ++ show e ++ "\n"))
-                  Right () -> do
-                    stillThere <- fileExist path
-                    -- Only a link at the store's own final component
-                    -- dangles after its target is removed; a symlinked
-                    -- ancestor directory is intact, and the next open
-                    -- through it recreates the store.
-                    if stillThere
-                      then pure (CtlExit 1 "" ("reset-failed: cannot remove " ++ path ++ "\n"))
-                      else do
-                        -- Haskoki before 0.8 left one beside the store.
-                        _ <- tryIOError (removeLink (path ++ ".lock"))
-                        let danglingNote
-                              | sawFinalLink = "reset-dangling-link: " ++ path0 ++ " now dangles;"
-                                  ++ " the next start refuses until the target is recreated or the link removed\n"
-                              | otherwise = ""
-                        pure (CtlExit 0 ("reset: " ++ path ++ " removed (offline)\n") danglingNote)
-          pure $ case eReset of
-            Left (StoreSecondWriter msg) ->
-              CtlExit 1 "" ("reset-refused: store is live (" ++ msg ++ ")\n")
-            Left (StoreIO msg) ->
-              CtlExit 1 "" ("reset-refused: cannot confirm the store is offline (" ++ msg ++ ")\n")
-            Left err ->
-              CtlExit 1 "" ("reset-refused: cannot confirm the store is offline (" ++ show err ++ ")\n")
-            Right exit -> exit
-
 -- | Offline unlock: refuse live stores; on an offline store
 -- clear every token row's PIN retry counters and lock flags
 -- while keeping objects, jobs, and credentials byte-identical
 -- (the lockout repair when no live owner can serve
--- InitPIN/reinit). The ownership discipline mirrors reset
--- (refuse live, exclusive guard, same-file recheck); the
+-- InitPIN/reinit). It works
+-- under the exclusive lock, on the file that it checked; the
 -- write itself is one idempotent transaction, so a failed run
 -- simply reruns. The report names the path and the outcome
--- only (the reset/check disclosure shape: no owners, no
--- items, no counts).
+-- only.
 unlockStore :: FilePath -> IO CtlExit
 unlockStore path0 = withStoreSpellingCtl path0 $ \path -> do
   exists <- fileExist path

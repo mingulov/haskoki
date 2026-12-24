@@ -8,7 +8,6 @@ module Haskoki.Ctl.Store
   , storeMigrateCommand
   , storeMigrateCommandWith
   , storeProblem
-  , strictFlagsSwitch
   , renderUnexpectedFailure
   , renderCheckUnexpectedFailure
   ) where
@@ -25,7 +24,7 @@ import System.FilePath (takeDirectory)
 import System.IO (hFlush, stdout)
 import System.Posix.Files (fileAccess, fileExist)
 
-import Haskoki.Runtime.Catalog (asyncHomeConfig, demoCredentialIds, desiredTokens, renderDemoPinWarning)
+import Haskoki.Runtime.Catalog (demoCredentialIds, desiredTokens, renderDemoPinWarning)
 import Haskoki.Runtime.Config (Config (..), Limits (..), StorageCfg (..), StorageKind (..), loadConfigFile, renderConfigError)
 import Haskoki.Runtime.Storage (DesiredToken (..), StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
@@ -34,31 +33,22 @@ import Haskoki.Runtime.Storage.SQLite
   , resolveStoreSpellingTracked, sqliteSchemaVersion )
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 
--- | Exactly the named flags, each once, each with a value, plus at
--- most one standalone switch. The switch is only recognised where a
--- flag is expected: in a value position it is a usage error, never
--- silently the switch and never the value.
-strictFlagsSwitch :: [String] -> String -> [String] -> Either String (Bool, Map String String)
-strictFlagsSwitch names switch = go Map.empty False
+-- | Exactly the named flags, each once, each with a value.
+strictFlags :: [String] -> [String] -> Either String (Map String String)
+strictFlags names = go Map.empty
   where
-    go acc sw [] = case [n | n <- names, n `Map.notMember` acc] of
-      [] -> Right (sw, acc)
+    go acc [] = case [n | n <- names, n `Map.notMember` acc] of
+      [] -> Right acc
       missing -> Left ("missing " ++ unwords missing)
-    go acc sw (k : rest)
-      | k == switch =
-          if sw then Left ("repeated " ++ switch) else go acc True rest
+    go acc (k : rest)
       | k `notElem` names = Left ("unknown argument " ++ show k)
       | k `Map.member` acc = Left ("repeated " ++ k)
       | otherwise = case rest of
-          (v : rest') | not (null v) && v /= switch -> go (Map.insert k v acc) sw rest'
+          (v : rest') | not (null v) -> go (Map.insert k v acc) rest'
           _ -> Left (k ++ " needs a value")
 
 checkUsage :: String
-checkUsage = unlines
-  [ "usage: haskoki-ctl store check --path FILE --config FILE [--async-home]"
-  , "  --async-home plans a store created through the async open"
-  , "  (home token labelled haskoki-async) instead of the config's catalog"
-  ]
+checkUsage = "usage: haskoki-ctl store check --path FILE --config FILE\n"
 
 line :: (String, String) -> String
 line (tag, detail) = tag ++ ": " ++ detail ++ "\n"
@@ -87,13 +77,13 @@ shQuote s = "'" ++ concatMap esc s ++ "'"
 -- inside the substitution would re-expose trailing newlines
 -- to the strip. NUL bytes need no handling: both hinted
 -- paths arrive through argv, which cannot carry them.
-hintCommand :: FilePath -> FilePath -> Bool -> String
-hintCommand raw cfgPath asyncHome =
+hintCommand :: FilePath -> FilePath -> String
+hintCommand raw cfgPath =
   let (preP, p) = shArg "__haskoki_path" raw
       (preC, c) = shArg "__haskoki_config" cfgPath
       pre = intercalate "; " (filter (not . null) [preP, preC])
       cmd = "haskoki-ctl store migrate --path " ++ p ++ " --config " ++ c
-            ++ " --backup-dir DIR" ++ (if asyncHome then " --async-home" else "")
+            ++ " --backup-dir DIR"
   in if null pre then cmd else pre ++ "; " ++ cmd
 
 -- | Shell-quote one hint argument: plain single quotes, or a
@@ -139,15 +129,14 @@ onMigrateInterrupt _ e = throwIO e
 
 storeCheckCommand :: [String] -> IO (Int, String, String)
 storeCheckCommand args0 =
-  (case strictFlagsSwitch ["--path", "--config"] "--async-home" args0 of
+  (case strictFlags ["--path", "--config"] args0 of
     Left why -> pure (2, "", "store check: " ++ why ++ "\n" ++ checkUsage)
-    Right (asyncHome, fl) -> case (Map.lookup "--path" fl, Map.lookup "--config" fl) of
+    Right fl -> case (Map.lookup "--path" fl, Map.lookup "--config" fl) of
       (Just path, Just cfgPath) -> do
         eCfg <- loadConfigFile cfgPath
         case eCfg of
           Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
-          Right cfg0 -> do
-            let cfg = if asyncHome then asyncHomeConfig cfg0 else cfg0
+          Right cfg -> do
             -- The spelling check precedes the config select: a
             -- --path the opener would refuse reports the precise
             -- spelling refusal, never a config-mismatch masking
@@ -167,7 +156,7 @@ storeCheckCommand args0 =
                   -- replays the operator's spelling, so the
                   -- printed command selects exactly as this
                   -- one did.
-                  Right () -> checkSelected eff path cfgPath asyncHome cfg
+                  Right () -> checkSelected eff path cfgPath cfg
       _ -> pure (2, "", checkUsage)) `catch` onCheckInterrupt
 
 -- | The @refuse_example_pins@ gate over a plan: a plan that
@@ -222,8 +211,8 @@ storeProblem cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
           VerdictMigrationRequired -> Left ("store-migration-required", "run haskoki-ctl store migrate")
           VerdictIdentityRefused r -> Left ("store-identity-refused", renderIdentityRefusal r)
 
-checkSelected :: FilePath -> FilePath -> FilePath -> Bool -> Config -> IO (Int, String, String)
-checkSelected resolved raw cfgPath asyncHome cfg = do
+checkSelected :: FilePath -> FilePath -> FilePath -> Config -> IO (Int, String, String)
+checkSelected resolved raw cfgPath cfg = do
   r <- trySync (checkStoreOpen resolved cfg) :: IO (Either SomeException (Either StoreError StoreOpenPlan))
   case r of
     Left ex -> pure (1, "", line (renderCheckUnexpectedFailure ex))
@@ -236,7 +225,7 @@ checkSelected resolved raw cfgPath asyncHome cfg = do
       Nothing -> case planVerdict plan of
         VerdictOpenable -> (0, renderPlan plan, "")
         VerdictMigrationRequired -> (1, renderPlan plan, line ("store-migration-required",
-          "stop the store owner, then run " ++ hintCommand raw cfgPath asyncHome))
+          "stop the store owner, then run " ++ hintCommand raw cfgPath))
         VerdictIdentityRefused ir ->
           (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
   where
@@ -266,11 +255,7 @@ checkSelected resolved raw cfgPath asyncHome cfg = do
         _ -> (1, "", line (renderStoreRefusal cold))
 
 migrateUsage :: String
-migrateUsage = unlines
-  [ "usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR [--async-home]"
-  , "  --async-home migrates a store created through the async open"
-  , "  (home token labelled haskoki-async) instead of the config's catalog"
-  ]
+migrateUsage = "usage: haskoki-ctl store migrate --path FILE --config FILE --backup-dir DIR\n"
 
 storeMigrateCommand :: [String] -> IO (Int, String, String)
 storeMigrateCommand = storeMigrateCommandWith noMigrateHooks
@@ -280,15 +265,14 @@ storeMigrateCommand = storeMigrateCommandWith noMigrateHooks
 -- the clearing report).
 storeMigrateCommandWith :: MigrateHooks -> [String] -> IO (Int, String, String)
 storeMigrateCommandWith hooks0 args0 =
-  (case strictFlagsSwitch ["--path", "--config", "--backup-dir"] "--async-home" args0 of
+  (case strictFlags ["--path", "--config", "--backup-dir"] args0 of
     Left why -> pure (2, "", "store migrate: " ++ why ++ "\n" ++ migrateUsage)
-    Right (asyncHome, fl) -> case (Map.lookup "--path" fl, Map.lookup "--config" fl, Map.lookup "--backup-dir" fl) of
+    Right fl -> case (Map.lookup "--path" fl, Map.lookup "--config" fl, Map.lookup "--backup-dir" fl) of
       (Just path, Just cfgPath, Just dir) -> do
         eCfg <- loadConfigFile cfgPath
         case eCfg of
           Left err -> pure (1, "", line ("config-invalid", renderConfigError cfgPath err))
-          Right cfg0 -> do
-            let cfg = if asyncHome then asyncHomeConfig cfg0 else cfg0
+          Right cfg -> do
             eSpelling <- resolveStoreSpelling path
             case eSpelling of
               Left r -> pure (1, "", line ("store-spelling", renderSpellingRefusal r path))
