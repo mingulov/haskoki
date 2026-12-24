@@ -1,8 +1,8 @@
 # Live control
 
 Change a loaded token from outside while a client uses it: make calls fail
-or wait, close the client's sessions, pull the token, write-protect it. Use
-it to test how your client recovers. The client needs no change; only a
+or wait, close the client's sessions, pull the token, write-protect it, let
+it answer wrongly. Use it to test how your client recovers. The client needs no change; only a
 small file changes.
 
 Name the file in the configuration. It need not exist yet:
@@ -25,9 +25,65 @@ Without `control.file` nothing is looked at.
 | `pin_change_required = true` | The user PIN has to be changed. |
 | `protected_auth = true` | The token has its own PIN pad. |
 | `write_protected = true` | `CKF_WRITE_PROTECTED`; read/write sessions and every change to token objects, PINs or the token fail with `CKR_TOKEN_WRITE_PROTECTED`. Session objects, login and cryptography work. Also a setting of the configuration file, for a token that is always protected. |
+| `attributes = ["CKA_ID:length:300"]` | `C_GetAttributeValue` reports something else, see [wrong answers](#wrong-answers). |
+| `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`. |
+| `long_output = ["C_Sign:8"]` | A successful `C_Sign` reports 8 bytes more than it wrote. |
 
 The settings hold for all configured tokens. A setting that is left out, or a
 file that is removed, goes back to normal.
+
+## One token of several
+
+A table `[slot.N]` takes the same settings for the token in slot N. What it
+names replaces the setting above the tables for that slot; the rest still
+comes from above. Here slot 0 is broken and slot 1 is normal:
+
+```toml
+delay_ms = ["C_Sign:100"]           # both tokens
+
+[slot.0]
+attributes = ["CKA_LABEL:missing"]
+fail = ["C_Sign:3:CKR_DEVICE_ERROR"]
+
+[slot.1]
+delay_ms = []                       # no delay here
+```
+
+- `max_sessions` and `max_objects` count for the whole module and are refused
+  in a table.
+- `C_Initialize`, `C_GetInfo`, `C_GetSlotList` and `C_WaitForSlotEvent` name no
+  slot: they follow the settings above the tables only, and a table cannot
+  name them. The same holds for a call with an invalid session handle.
+- A `fail` rule in a table counts the calls to its slot, one above the tables
+  counts the calls to all slots.
+- A table for a slot that the configuration does not have is a mistake.
+
+## Wrong answers
+
+Some tokens answer wrongly, and a client or a test tool should notice.
+
+| Entry of `attributes` | `C_GetAttributeValue` |
+|---|---|
+| `CKA_LABEL:missing` | as if the object had no label: length `CK_UNAVAILABLE_INFORMATION` and `CKR_ATTRIBUTE_TYPE_INVALID`; the other attributes are answered |
+| `CKA_LABEL:stop` | the same, but the attributes after it in the template are not touched, as Starcos and CardOS cards do |
+| `CKA_LABEL:length:300` | 300 bytes, for the length query too: the real value repeated or cut, or `x` if it is empty; 0 gives an empty value, the most is 65536 |
+| `CKA_LABEL:value:4142` | these bytes, also for an attribute that the object does not have or does not reveal |
+
+Only the answer changes. Search, use and storage work with the real value. An
+attribute that is missing or sensitive stays so with `length`. The attributes
+that are templates themselves take only `missing` and `stop`.
+
+A hidden mechanism still works when a client uses it: only the list is wrong,
+and a test can see whether the client trusts the list.
+
+`long_output` adds the bytes after a call that succeeds and gives data, also
+when the sum is more than the buffer of the caller. Nothing is written behind
+the data. It takes 1 to 1000000 bytes and the functions with one output buffer
+of bytes and its length, such as `C_Sign`, `C_Encrypt`, `C_Digest`, `C_WrapKey`
+and `C_GetOperationState`.
+
+Attributes and mechanisms can be written as names or as numbers like `0x3`. If
+two rules name the same thing, the first one counts.
 
 ## Limits and PIN states
 
@@ -63,7 +119,8 @@ curl https://localhost:8443/                # normal service again
 haskoki-ctl live --config $HASKOKI_CONFIG clear
 ```
 
-`set KEY VALUE` changes one setting (separate list entries with commas), `show`
+`set KEY VALUE` changes one setting (separate list entries with commas; an empty
+value removes it), `set --slot 1 KEY VALUE` changes it for one token, `show`
 prints the file, `clear` removes it. If you write the file yourself, write a
 new one and rename it over the old one.
 
