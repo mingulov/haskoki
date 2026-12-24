@@ -281,6 +281,7 @@ pendingWorkBytes (PwDecaps secret) = pendingObjectBytes secret
 pendingWorkBytes (PwBlobOut region _) = retainedStringBytes region
 pendingWorkBytes (PwUnwrap key _) = pendingObjectBytes key
 pendingWorkBytes (PwUnwrapRaw key) = pendingObjectBytes key
+pendingWorkBytes (PwUnwrapKw key) = pendingObjectBytes key
 pendingWorkBytes (PwUnwrapPad8 key) = pendingObjectBytes key
 pendingWorkBytes (PwUnwrapTail key _ _) = pendingObjectBytes key
 pendingWorkBytes (PwDerive keys _) = sum (map pendingObjectBytes keys)

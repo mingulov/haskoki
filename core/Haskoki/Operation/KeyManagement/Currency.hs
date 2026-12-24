@@ -37,6 +37,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
+import Haskoki.Der.Primitives (tlv)
 import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
@@ -88,6 +89,7 @@ workFunction work = case work of
   PwUnwrap _ WrapOrdinary -> F_UnwrapKey
   PwUnwrap _ WrapAuthenticated -> F_UnwrapKeyAuthenticated
   PwUnwrapRaw {} -> F_UnwrapKey
+  PwUnwrapKw {} -> F_UnwrapKey
   PwUnwrapPad8 {} -> F_UnwrapKey
   PwUnwrapTail {} -> F_UnwrapKey
   PwDerive {} -> F_DeriveKey
@@ -145,6 +147,7 @@ pendingObjects pw = case pw of
   PwBlobOut _ _ -> []
   PwUnwrap k _ -> [k]
   PwUnwrapRaw k -> [k]
+  PwUnwrapKw k -> [k]
   PwUnwrapPad8 k -> [k]
   PwUnwrapTail k _ _ -> [k]
   PwDerive pos _ -> pos
@@ -220,6 +223,7 @@ keyPairCompatible (PwBlobOut _ WrapAuthenticated) (FxAuthWrap {}) = True
 keyPairCompatible (PwUnwrap _ WrapOrdinary) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrap _ WrapAuthenticated) (FxAuthUnwrap {}) = True
 keyPairCompatible (PwUnwrapRaw _) (FxUnwrap {}) = True
+keyPairCompatible (PwUnwrapKw _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapPad8 _) (FxUnwrap {}) = True
 keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True
 keyPairCompatible (PwEncaps {}) (FxKemEncaps {}) = True
@@ -311,6 +315,22 @@ finishWork model st pw res
   -- is consumed by the backend): no PKCS#7 framing to strip.
   (PwUnwrapRaw po, GotBytes bs) ->
     publishUnwrap bs po
+  -- AES-KW answers the zero-padded key (PKCS#11 v3.2 section
+  -- 6.16.3).
+  (PwUnwrapKw po, GotBytes bs)
+    | Map.lookup AttrClass (poAttrs po) == Just (ValULong ckoPrivateKey) ->
+        publishUnwrap (dropKwPadding bs) po
+    | otherwise -> case cutKwSecret (poAttrs po) bs of
+        Just mat -> publishUnwrap mat po
+        Nothing -> Reject Rejection
+          { rejCode = CKR_WRAPPED_KEY_LEN_RANGE
+          , rejOutputs = []
+          , rejDelta = StateDelta []
+          , rejReleases = []
+          , rejReasons = ["the template length does not fit "
+              ++ show (BS.length bs) ++ " unwrapped bytes"]
+          , rejCause = Nothing
+          }
   -- KW-PKCS7 answers the padded image: strip the 8-quantum
   -- framing (a corrupt pad is WRAPPED_KEY_INVALID, like the
   -- CBC path, and publishes nothing).
@@ -501,6 +521,33 @@ finishWork model st pw res
         valueLenOk = case Map.lookup AttrValueLen (poAttrs po) of
           Just (ValULong n) -> n == fromIntegral (BS.length mat)
           _ -> True
+
+-- | A private key encoding without the zero padding AES-KW added: at
+-- most 7 zero bytes after the outer SEQUENCE. Anything else stays
+-- and fails the import.
+dropKwPadding :: ByteString -> ByteString
+dropKwPadding bs = case tlv bs of
+  Just (0x30, _, rest)
+    | BS.length rest <= 7, BS.all (== 0) rest ->
+        BS.take (BS.length bs - BS.length rest) bs
+  _ -> bs
+
+-- | A secret key cut to the length that the template gives:
+-- @CKA_VALUE_LEN@, else the fixed length of the key type, else all
+-- @n@ bytes. The padding is at most 7 bytes, so a length below
+-- @n-7@ or above @n@ is refused.
+cutKwSecret :: Map.Map AttributeType AttributeValue -> ByteString -> Maybe ByteString
+cutKwSecret attrs bs
+  | want >= max 1 (n - 7), want <= n = Just (BS.take (fromInteger want) bs)
+  | otherwise = Nothing
+  where
+    n = toInteger (BS.length bs)
+    want = case Map.lookup AttrValueLen attrs of
+      Just (ValULong m) -> toInteger m
+      _ -> case Map.lookup AttrKeyType attrs of
+        Just (ValULong k)
+          | Just (DomainLengths [d]) <- secretKeyDomain k -> toInteger d
+        _ -> n
 
 -- | Store driver-supplied key material on a pending object.
 storeMaterial :: ByteString -> PendingObject -> PendingObject

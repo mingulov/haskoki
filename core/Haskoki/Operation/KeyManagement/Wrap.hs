@@ -362,9 +362,10 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
 
 -- | Plan one AES key-wrap wrap: the wrapping key needs the wrap
 -- mark (AES secret: 'withWrappingKey'), the target must be
--- extractable, parameters are empty (ECB shape). KW needs
--- multiple-of-8 material >= 16 bytes and answers len + 8; KWP
--- (both names) needs non-empty material and answers ceil8 + 8.
+-- extractable, parameters are empty (ECB shape). KW pads the
+-- material with zeros to a multiple of 8 and needs 9 bytes or
+-- more; KWP (both names) needs non-empty material. Both answer
+-- ceil8 + 8.
 -- Length queries and short buffers answer the expanded length and
 -- plan no crypto; a sufficient buffer plans one wrap effect over
 -- the raw material.
@@ -384,7 +385,11 @@ planAesKwWrapKey model st mech params wrapH targetH intent
           Nothing -> KeyDenied (KeyDeny CKR_DATA_LEN_RANGE
             "wrap payload escapes the key-wrap length rules")
           Just blobLen ->
-            answerWrapLength blobLen intent (FxWrap mech (Just wrapOid) params mat)
+            let payload
+                  | mech == aesKwMech =
+                      mat <> BS.replicate (blobLen - 8 - BS.length mat) 0
+                  | otherwise = mat
+            in answerWrapLength blobLen intent (FxWrap mech (Just wrapOid) params payload)
 
 -- | Answer a wrap length query: size-null reports the blob length,
 -- a short buffer reports it with 'CKR_BUFFER_TOO_SMALL', otherwise
@@ -414,16 +419,19 @@ answerWrapLength blobLen intent fx =
       | otherwise -> KeyEffect (PwBlobOut "wrapped" WrapOrdinary) fx
 
 -- | Wrapped-blob length for a payload length, or 'Nothing' when
--- the payload violates the row's floor (KW: multiple-of-8 >= 16;
--- KWP under either name: >= 1). Non-wrap mechanisms answer
+-- the payload violates the row's floor (KW: >= 9; KWP under
+-- either name: >= 1). KW takes two 8-byte blocks or more (NIST
+-- SP 800-38F section 5.3.1), and the unwrap side cuts at most 7
+-- padding bytes (PKCS#11 v3.2 section 6.16.3), so 1 to 8 bytes
+-- have no KW form. Non-wrap mechanisms answer
 -- 'Nothing' (the dispatch guards first; total anyway).
 kwBlobLen :: MechanismId -> Int -> Maybe Int
 kwBlobLen mech n
-  | mech == aesKwMech
-  , n >= 16 && n `mod` 8 == 0 = Just (n + 8)
-  | mech == aesKwPadMech || mech == aesKwpMech
-  , n >= 1 = Just (n + (8 - n `mod` 8) `mod` 8 + 8)
+  | mech == aesKwMech, n >= 9 = Just padded
+  | mech == aesKwPadMech || mech == aesKwpMech, n >= 1 = Just padded
   | otherwise = Nothing
+  where
+    padded = n + (8 - n `mod` 8) `mod` 8 + 8
 
 -- | Plan one AES-CBC unwrap: the wrapping key needs the unwrap
 -- mark, the blob must be block-aligned, and the template must
@@ -466,8 +474,9 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
 -- under either name: multiple-of-8 >= 16), the wrapping key needs
 -- the unwrap mark (AES secret), and the template must name the
 -- new key's class and key type explicitly (the blob carries no
--- header). Admission gates last (parse-first). The pending work
--- is raw (the backend answers exact plaintext, consumed framing).
+-- header). Admission gates last (parse-first). KWP's pending work
+-- is raw (the backend answers exact plaintext, consumed framing);
+-- KW's cuts the zero padding.
 planAesKwUnwrapKey
   :: Rules -> Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
@@ -496,7 +505,8 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
+              ( (if mech == aesKwMech then PwUnwrapKw else PwUnwrapRaw)
+                  (pendingFromAttrs st (stampUnwrapped attrs))
               , FxUnwrap mech (Just wrapOid) params blob
               )
 
