@@ -341,7 +341,7 @@ rsaBitsOf pubA privA = case Map.lookup AttrModulusBits pubA of
               "keypair templates disagree on the modulus size")
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "private modulus bits are malformed")
-    | otherwise -> Left (KeyDeny CKR_KEY_SIZE_RANGE
+    | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
         ("modulus size out of range: " ++ show bits))
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public modulus bits are malformed")
