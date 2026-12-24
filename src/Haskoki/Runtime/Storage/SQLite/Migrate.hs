@@ -18,7 +18,6 @@ module Haskoki.Runtime.Storage.SQLite.Migrate
 import Control.Exception (bracket, mask, onException, try)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
-import Database.SQLite3.Direct (getAutoCommit)
 import System.IO.Error (isDoesNotExistError, tryIOError)
 import System.Posix.Files (isRegularFile, removeLink)
 import System.Posix.IO (OpenMode (..), closeFd, openFd)
@@ -273,7 +272,7 @@ migrateOwned owned mig hooks = mask $ \restore -> do
     advance db = do
       e <- execParams db "UPDATE store_meta SET value = ? WHERE key = 'schema_version' AND value = ?"
         [S.SQLText (T.pack (show sqliteSchemaVersion)), S.SQLText (T.pack (show (smFrom mig)))]
-      n <- S.changes db
+      n <- changes db
       pure (e >> if n == 1 then Right () else Left (StoreRevisionConflict "schema marker not advanced"))
 
 -- | Clear every token row's PIN retry counters and lock flags in

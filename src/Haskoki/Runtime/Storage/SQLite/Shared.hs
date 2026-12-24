@@ -33,7 +33,6 @@ import Data.IORef (readIORef, writeIORef)
 import Data.Maybe (isJust)
 import Data.Word (Word8)
 import qualified Database.SQLite3 as S
-import Database.SQLite3.Direct (getAutoCommit)
 import Foreign.C.Error (throwErrnoIfMinus1_)
 import Foreign.C.Types (CInt (..), CSize (..))
 import Foreign.Marshal.Alloc (allocaBytes)

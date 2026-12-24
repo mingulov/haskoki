@@ -23,6 +23,9 @@ module Haskoki.Runtime.Storage.SQLite.Statements
   , queryRows
   , trySQLite
   , tryStoreIO
+  , closeDb
+  , changes
+  , getAutoCommit
   , closeQuiet
   , rollbackQuiet
   , encodeBlob8
@@ -40,6 +43,8 @@ import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
+import qualified Database.SQLite3.Direct as Direct
+import GHC.Exts (noinline)
 import System.IO.Error (tryIOError)
 
 import Haskoki.Bytes (takeU64be, u64be)
@@ -237,10 +242,24 @@ tryStoreIO act = do
   e <- tryIOError act
   pure (either (Left . StoreIO . show) Right e)
 
+-- | Three small functions of direct-sqlite that GHC would copy into our
+-- modules. libhaskoki.so then looks for the C functions under their own
+-- names, and in a program that links SQLite itself it finds those of that
+-- library, which crash on a handle of ours. scripts/make-release.sh checks
+-- that no such name is left.
+closeDb :: S.Database -> IO ()
+closeDb = noinline S.close
+
+changes :: S.Database -> IO Int
+changes = noinline S.changes
+
+getAutoCommit :: S.Database -> IO Bool
+getAutoCommit = noinline Direct.getAutoCommit
+
 -- | Close a handle best-effort (failure paths; errors ignored).
 closeQuiet :: S.Database -> IO ()
 closeQuiet db = do
-  _ <- trySQLite (S.close db)
+  _ <- trySQLite (closeDb db)
   pure ()
 
 -- | Roll back best-effort (exception-path cleanup before the

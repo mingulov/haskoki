@@ -96,7 +96,7 @@ closeConn release conn = mask_ $
         eClosed <-
           if injected
             then pure (Left (StoreIO "sqlite store close failed (injected FaultClose)"))
-            else trySQLite (S.close (sqDb conn))
+            else trySQLite (closeDb (sqDb conn))
         case eClosed of
           Left err -> do
             _ <- takeMVar (sqClosed conn)

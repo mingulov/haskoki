@@ -14,7 +14,6 @@ import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
-import Database.SQLite3.Direct (getAutoCommit)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , CredentialRecord (..)
