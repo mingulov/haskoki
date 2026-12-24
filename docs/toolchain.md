@@ -200,7 +200,7 @@ checks, or of the release process itself do not.
 
 Changing OpenSSL, compiler, or frozen dependencies requires rebuilding and
 qualifying the artifacts under a new release identity. Release files include
-toolchain records and component notices; see the [dependency inventory](dependency-inventory.md).
+toolchain records and component notices (`licenses/NOTICES.md` in the bundle).
 
 If Cabal reports a missing C library `crypto`, check the OpenSSL prefix. If
 the release builder finds multiple `libhaskoki*.so` files, use a clean tree

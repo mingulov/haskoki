@@ -1,7 +1,7 @@
 # pkcs11-check, the same version as spec/pkcs11-check/PIN.
 # Compiled: pip-compile --generate-hashes docker/checker-requirements.in
 # Transitive pins frozen to the last shipped image set
-# (docs/dependency-inventory.md) so the lock changes enforcement only,
+# so the lock changes enforcement only,
 # not bytes: hypothesis/iniconfig/typer held below current PyPI tip.
 pkcs11-check==0.3.5
 hypothesis==6.168.4
