@@ -91,7 +91,11 @@ else
   echo "STATIC: readelf unavailable; skipping NODELETE check"
 fi
 
-# 6. Dependency closure (recorded, not gated beyond printability).
+# 6. The function tables are data in the file: a scanner that does not run
+#    the module (p11scope) finds them there.
+python3 scripts/check-static-tables.py "$SO" || fail "function tables are not in the file"
+
+# 7. Dependency closure (recorded, not gated beyond printability).
 if command -v ldd >/dev/null 2>&1; then
   echo "STATIC: ldd $SO:"
   ldd "$SO" || fail "ldd failed on $SO"

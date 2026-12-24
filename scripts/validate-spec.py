@@ -238,18 +238,17 @@ def main():
             if field not in i:
                 err("ISSUES-VALID", f"issue {i.get('id')}: missing field '{field}'")
 
-    # ---- GENERATED-HEADER: generated C header + fill macros ----
+    # ---- GENERATED-HEADER: generated C header + table entries ----
     GEN_INC = PKG / "cbits" / "abi_stubs.inc"
     if GEN_INC.is_file():
         inc = GEN_INC.read_text(encoding="utf-8")
-        m = re.search(r"#define HASKOKI_FILL_300_NEW.*?\} while \(0\)",
-                      inc, re.DOTALL)
-        if not m or m.group(0).count("(T)->C_") != 24:
-            err("GENERATED-HEADER", "HASKOKI_FILL_300_NEW does not wire 24 entries")
-        m = re.search(r"#define HASKOKI_FILL_320_NEW.*?\} while \(0\)",
-                      inc, re.DOTALL)
-        if not m or m.group(0).count("(T)->C_") != 12:
-            err("GENERATED-HEADER", "HASKOKI_FILL_320_NEW does not wire 12 entries")
+        for macro, want in (("HASKOKI_SERVED_300_NEW", 24),
+                            ("HASKOKI_SERVED_320_NEW", 12)):
+            m = re.search(rf"#define {macro} .*?(?=\n\n|\n?\Z)", inc, re.DOTALL)
+            got = m.group(0).count(".C_") if m else -1
+            if got != want:
+                err("GENERATED-HEADER",
+                    f"{macro} lists {got} entries, expected {want}")
     else:
         err("GENERATED-HEADER", "missing cbits/abi_stubs.inc (run generate-abi.py)")
     if GEN_H.is_file():

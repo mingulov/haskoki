@@ -35,27 +35,14 @@ int haskoki_version_supported(unsigned major, unsigned minor);
  * NUL appears within max bytes (never over-reads). */
 int haskoki_str_eq_bounded(const char *s, const char *want, size_t max);
 
-/* ---------- 2. Provider-internal legacy<->versioned wiring ---------- */
+/* ---------- 2. Provider-internal wiring ---------- */
 
-/* Opaque provider function pointer: the mirror TU publishes legacy implementations
- * through this type and exports.c re-homes them into the versioned tables.
- * Conversions to/from concrete CK_C_* pointer types round-trip exactly;
- * nothing is ever CALLED through this type. Using void(*)(void) keeps this
- * header free of Cryptoki types so both the mirror TU and the pinned
- * header TU can share it. */
-typedef void (*haskoki_fn_t)(void);
-
-/* Number of legacy (2.40) function pointers, in generated order. */
-size_t haskoki_legacy_fn_count(void);
-/* Copy up to n legacy function pointers (generated 2.40 order) into out.
- * Returns the total available (HASKOKI_ABI_COUNT_240), or 0 on failure. */
-size_t haskoki_legacy_fns(haskoki_fn_t *out, size_t n);
 /* True when a provider interval is live in this process image (includes the
  * fork-child guard). Implemented by cbits/function_tables.c. */
 int haskoki_live_interval(void);
 
 /* The 2.40 list C_GetFunctionList serves (a CK_FUNCTION_LIST, opaque
- * here), or NULL when the tables cannot be built. */
+ * here). */
 void *haskoki_served_list_240(void);
 
 /* Live control (cbits/exports.c). Start: called by C_Initialize with the
