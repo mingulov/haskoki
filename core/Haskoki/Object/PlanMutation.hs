@@ -89,16 +89,17 @@ deriveCopyAttrs srcAttrs over
 -- guard above the ratchets is the exception: it compares against
 -- the stored map, so on a non-modifiable object writing a defaulted
 -- value the read reports (an absent label read back as @""@) still
--- refuses read-only. Non-key classes own no key flags and read
+-- refuses, as a prohibited action. Non-key classes own no key flags and read
 -- FALSE, so their enforcement is unchanged by construction. Copy
 -- and set call this one function, so the two paths cannot drift on
--- any attribute.
+-- any attribute; only the code for a non-modifiable object differs
+-- ('copyCode').
 setAttributePolicy
   :: Map AttributeType AttributeValue
   -> AttributeType -> AttributeValue -> Maybe (ReturnCode, String)
 setAttributePolicy cur t v
   | not (flagOr modifiableDefault AttrModifiable cur)
-  , Map.lookup t cur /= Just v = Just (CKR_ATTRIBUTE_READ_ONLY,
+  , Map.lookup t cur /= Just v = Just (CKR_ACTION_PROHIBITED,
       "object is not modifiable (CKA_MODIFIABLE=false)")
   | t `elem` [AttrLabel, AttrApplication, AttrId] = Nothing
   | t `elem` [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
@@ -126,6 +127,13 @@ setAttributePolicy cur t v
         | c == n -> Nothing
         | n == allowTrue -> Nothing
       _ -> Just (CKR_ATTRIBUTE_READ_ONLY, msg)
+
+-- | A copy of a non-modifiable object is allowed; what its template
+-- may not change is read-only. The prohibited action is
+-- @C_SetAttributeValue@ on the object itself.
+copyCode :: ReturnCode -> ReturnCode
+copyCode CKR_ACTION_PROHIBITED = CKR_ATTRIBUTE_READ_ONLY
+copyCode code = code
 
 -- | Copy-template check order. Seal (sensitive/extractable) precedes
 -- certificate immutability, so a mixed template reports the seal;
@@ -198,7 +206,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right overRaw -> case wrongShape (Map.toList overRaw) of
-          Just t -> templateReject CKR_TEMPLATE_INCONSISTENT
+          Just t -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
             ("wrong shape for attribute: " ++ show t)
           Nothing
             | Map.lookup AttrTrusted overRaw == Just (ValBool True)
@@ -278,7 +286,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                           "copy cannot override certificate field: " ++ show t)
                     | t `elem` historyAttrs = case setAttributePolicy srcAttrs t v of
                         Just (code, sharedMsg) ->
-                          Just (code, copyMessage t v sharedMsg)
+                          Just (copyCode code, copyMessage t v sharedMsg)
                         -- Unreachable: the shared policy refuses
                         -- history attributes unconditionally.
                         Nothing -> go rest
@@ -295,7 +303,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                     | otherwise = case setAttributePolicy srcAttrs t v of
                         Nothing -> go rest
                         Just (code, sharedMsg) ->
-                          Just (code, copyMessage t v sharedMsg)
+                          Just (copyCode code, copyMessage t v sharedMsg)
                   exemptRefusal t v
                     | t == AttrModifiable = modifiableCopyRefusal v
                     | t == AttrPrivate = privateRefusal v
@@ -350,7 +358,8 @@ planCopyObject model st h tmpl = case resolveHandle model h of
 -- (token, class, key type, value, value
 -- length, mechanism policy, certificate and key-component
 -- attributes) is unmodifiable and refuses
--- 'CKR_ATTRIBUTE_READ_ONLY'. The change is atomic: one combined
+-- 'CKR_ATTRIBUTE_READ_ONLY'; an object with @CKA_MODIFIABLE@ false
+-- refuses 'CKR_ACTION_PROHIBITED'. The change is atomic: one combined
 -- delta applies all entries or none. TRUSTED=true writes need the
 -- SO login (refused before mutability as 'CKR_ATTRIBUTE_READ_ONLY');
 -- TRUSTED=false writes pass for any session.
@@ -373,7 +382,7 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
         Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
           ("contradictory attribute: " ++ show t)
         Right over -> case wrongShape (Map.toList over) of
-          Just t -> templateReject CKR_TEMPLATE_INCONSISTENT
+          Just t -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
             ("wrong shape for attribute: " ++ show t)
           Nothing
             | Map.lookup AttrTrusted over == Just (ValBool True)

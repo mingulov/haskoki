@@ -838,11 +838,11 @@ caseHkdfDataPlans = do
       assertEqual "missing length code" CKR_TEMPLATE_INCOMPLETE code
     other -> assertFailure ("missing length must deny, got: " ++ show other)
   -- A history attribute in a data-output template refuses
-  -- inconsistent, like every other creation entry.
+  -- read-only, like every other creation entry.
   case planDerive defaultRules m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [dat ++ [(AttrLocal, ValBool True)]]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "history data code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "history data code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history data must deny, got: " ++ show other)
 
 caseRealHkdfDataVector :: IO ()
@@ -2094,7 +2094,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   assertEqual "refused history derive allocates nothing" histBefore (Map.size (mObjects mAfterHist))
   case histPlan of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "history derive code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "history derive code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history derive must deny, got: " ++ show other)
   -- Unaffected family: HKDF carries no section 6.43 inheritance rule, so
   -- a readable template over a protected base still plans with the
@@ -2130,7 +2130,7 @@ caseKeyTemplatesRefuseHistory = do
   assertEqual "refused history generate allocates nothing" before (Map.size (mObjects mAfterGen))
   case genPlan of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "history generate code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "history generate code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history generate must deny, got: " ++ show other)
 
 -- | The SSL3 master template: the oracle's shape (48-byte
@@ -2792,11 +2792,11 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
   let forged = (AttrAlwaysSensitive, ValBool True) : minimalGeneric
   case planKemEncaps m5 st mlKemMech pubH KemMl768 forged intent of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "encaps history code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "encaps history code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("encaps history must deny, got: " ++ show other)
   case planKemDecaps m5 st mlKemMech privH KemMl768 ct forged of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "decaps history code" CKR_TEMPLATE_INCONSISTENT code
+      assertEqual "decaps history code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("decaps history must deny, got: " ++ show other)
 
 caseKemKeygenParamSet :: IO ()

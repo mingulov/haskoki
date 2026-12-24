@@ -115,14 +115,16 @@ checkKeyTemplate wantClass wantKey tmpl
       Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         "asymmetric key type on a secret template")
   | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
         ("history attribute not allowed in key template: " ++ show t))
   | otherwise =
   case validateTemplate (ensureTemplateClass wantClass tmpl) of
   Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
     ("wrong shape for attribute: " ++ show t))
+  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+    ("undefined value for attribute: " ++ show t))
   Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "template is missing the class")
   Right attrs -> case Map.lookup AttrClass attrs of
@@ -154,14 +156,16 @@ checkKeyTemplateAny
   -> Either KeyDeny (Map AttributeType AttributeValue)
 checkKeyTemplateAny wantClass defaultKey tmpl
   | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
         ("history attribute not allowed in key template: " ++ show t))
   | otherwise =
   case validateTemplate (ensureTemplateClass wantClass tmpl) of
   Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
     ("wrong shape for attribute: " ++ show t))
+  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+    ("undefined value for attribute: " ++ show t))
   Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "template is missing the class")
   Right attrs -> case Map.lookup AttrClass attrs of
@@ -349,14 +353,16 @@ checkDataTemplate
   -> Either KeyDeny (Map AttributeType AttributeValue)
 checkDataTemplate wantData tmpl
   | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
         ("history attribute not allowed in data template: " ++ show t))
   | otherwise =
   case validateTemplate (ensureTemplateClass wantData tmpl) of
   Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
     ("wrong shape for attribute: " ++ show t))
+  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+    ("undefined value for attribute: " ++ show t))
   Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "template is missing the class")
   Right attrs -> case Map.lookup AttrClass attrs of

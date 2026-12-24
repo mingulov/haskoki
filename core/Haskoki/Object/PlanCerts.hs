@@ -106,7 +106,7 @@ checkCertificateTemplate attrs = case Map.lookup AttrClass attrs of
 -- template: present START_DATE/END_DATE values must be empty (no
 -- date, the default) or exactly 8 ASCII-digit bytes (the YYYYMMDD layout; month/day semantics are
 -- NOT validated and no validity period is enforced). Violations are
--- 'TemplateWrongType' (inconsistent); absence is fine. The create
+-- 'TemplateWrongType'; absence is fine. The create
 -- path runs this before 'checkCertificateTemplate' so malformedness
 -- precedes incompleteness.
 checkCertificateDates

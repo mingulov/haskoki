@@ -174,7 +174,7 @@ caseCertNonX509Generic = mapM_ check [1, 2]
 
 -- | At the typed seam a contradictory duplicate plus a missing
 -- SUBJECT refuses INCONSISTENT, and a wrong-shape VALUE plus a
--- missing SUBJECT refuses INCONSISTENT: malformedness outranks
+-- missing SUBJECT refuses VALUE_INVALID: malformedness outranks
 -- incompleteness.
 caseCertPrecedenceTyped :: IO ()
 caseCertPrecedenceTyped = do
@@ -194,7 +194,7 @@ caseCertPrecedenceTyped = do
         ]
   case planCreateObject emptyModel testSession wrongShape of
     Reject rej -> assertEqual "wrong shape outranks omission"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "wrong shape committed"
     Execute _ _ -> assertFailure "wrong shape reserved execution"
 
@@ -490,7 +490,7 @@ caseDateRoundtrip = do
   assertEqual "end-date set refused" CKR_ATTRIBUTE_READ_ONLY codeE
 
 -- | Present dates must be exactly 8 ASCII-digit bytes; violations
--- refuse INCONSISTENT at create, before the presence gate (a missing
+-- refuse VALUE_INVALID at create, before the presence gate (a missing
 -- SUBJECT plus a malformed date reports the date). Month/day
 -- semantics are not validated.
 caseDateFormat :: IO ()
@@ -505,12 +505,12 @@ caseDateFormat = do
         ]
       check (label, entry) = do
         (code, _) <- runReject m0 (createReq sid (certAttrs ++ [entry]))
-        assertEqual label CKR_TEMPLATE_INCONSISTENT code
+        assertEqual label CKR_ATTRIBUTE_VALUE_INVALID code
   mapM_ check bad
   (codeP, _) <- runReject m0
     (createReq sid [clsCert, typX509, valDer, (AttrStartDate, ValBytes "short")])
   assertEqual "malformed date precedes missing subject"
-    CKR_TEMPLATE_INCONSISTENT codeP
+    CKR_ATTRIBUTE_VALUE_INVALID codeP
   (pcM, _) <- runCommit m0
     (createReq sid (certAttrs ++ [(AttrStartDate, ValBytes "20241331")]))
   assertEqual "month 13 accepted" CKR_OK (pcCode pcM)
@@ -674,7 +674,7 @@ caseCopyPrecedence = do
       [(AttrSensitive, ValBool False), (AttrLabel, ValULong 9)] of
     Reject rej -> do
       assertEqual "shape-before-seal code"
-        CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+        CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
       assertEqual "shape before seal"
         ["wrong shape for attribute: AttrLabel"] (rejReasons rej)
     Immediate _ -> assertFailure "wrong-shape copy committed"
@@ -685,7 +685,7 @@ caseCopyPrecedence = do
   case planCopyObject m3 st3 hC [(AttrValue, ValBytes "x"), (AttrLabel, ValULong 9)] of
     Reject rej -> do
       assertEqual "shape-before-immutable code"
-        CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+        CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
       assertEqual "shape before immutable"
         ["wrong shape for attribute: AttrLabel"] (rejReasons rej)
     Immediate _ -> assertFailure "wrong-shape copy committed"
@@ -733,8 +733,8 @@ caseTrustedAtomicity = do
   assertEqual "no partial state" before (counts m4)
 
 -- | Malformedness precedes the TRUSTED setter gate: contradictory
--- TRUSTED duplicates (either order) and a wrong-shape sibling
--- refuse INCONSISTENT, never READ_ONLY.
+-- TRUSTED duplicates (either order) refuse INCONSISTENT and a
+-- wrong-shape sibling VALUE_INVALID, never READ_ONLY.
 caseSetterPrecedence :: IO ()
 caseSetterPrecedence = do
   (sid, m0) <- openSession seeded
@@ -750,25 +750,25 @@ caseSetterPrecedence = do
   st <- sessionOf m2 sid "setter-precedence session lost"
   case planSetAttributes m2 st h [trustedTrue, (AttrLabel, ValULong 3)] of
     Reject rej -> assertEqual "wrong-shape sibling"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "wrong-shape set committed"
     Execute _ _ -> assertFailure "wrong-shape set reserved execution"
 
 -- | The new attributes carry their shapes: wrong-shape
--- TRUSTED/CATEGORY refuse INCONSISTENT at the typed seam, and
+-- TRUSTED/CATEGORY refuse VALUE_INVALID at the typed seam, and
 -- overlong date bytes refuse ARGUMENTS_BAD at the codec seam.
 caseNewAttrShapes :: IO ()
 caseNewAttrShapes = do
   case planCreateObject emptyModel testSession
       [clsCert, (AttrTrusted, ValULong 1)] of
     Reject rej -> assertEqual "trusted wrong shape"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "wrong-shape trusted committed"
     Execute _ _ -> assertFailure "wrong-shape trusted reserved execution"
   case planCreateObject emptyModel testSession
       [clsCert, (AttrCertificateCategory, ValBool True)] of
     Reject rej -> assertEqual "category wrong shape"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "wrong-shape category committed"
     Execute _ _ -> assertFailure "wrong-shape category reserved execution"
   (sid, m0) <- openSession seeded

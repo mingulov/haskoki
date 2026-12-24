@@ -377,7 +377,7 @@ static int phase_init_denied(void) {
 }
 
 static int phase_digestkey_denied(void) {
-  /* DigestKey with a non-secret key refuses KEY_TYPE_INCONSISTENT
+  /* DigestKey with a non-secret key refuses KEY_INDIGESTIBLE
    * (policy) on a live-but-unstaged digest slot: reject, no end. */
   CK_RV rv;
   CK_MECHANISM mech;
@@ -388,7 +388,7 @@ static int phase_digestkey_denied(void) {
   rv = T->C_DigestInit(g_sess, &mech);
   CHECKRV(rv, CKR_OK, "denied digest-init");
   rv = T->C_DigestKey(g_sess, g_pub);
-  CHECKRV(rv, CKR_KEY_TYPE_INCONSISTENT, "non-secret refused");
+  CHECKRV(rv, CKR_KEY_INDIGESTIBLE, "non-secret refused");
   return 0;
 }
 
@@ -1452,7 +1452,7 @@ static int phase_digestkey_staged_denied(void) {
   rv = T->C_Digest(g_sess, (CK_BYTE_PTR)"abc", 3, small, &smallLen);
   CHECKRV(rv, CKR_BUFFER_TOO_SMALL, "staged short stages");
   rv = T->C_DigestKey(g_sess, g_pub);
-  CHECKRV(rv, CKR_KEY_TYPE_INCONSISTENT, "staged non-secret refused");
+  CHECKRV(rv, CKR_KEY_INDIGESTIBLE, "staged non-secret refused");
   return 0;
 }
 

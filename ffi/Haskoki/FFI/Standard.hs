@@ -1725,8 +1725,7 @@ maxTemplateAttrs = fromIntegral maxTemplateEntries
 -- an unknown attribute-type id, a value that misses its owning
 -- type's shape, or an attribute that only the token assigns. Callers map truncation to @CKR_ARGUMENTS_BAD@,
 -- unknown types to @CKR_ATTRIBUTE_TYPE_INVALID@, and bad values to
--- @CKR_TEMPLATE_INCONSISTENT@ (a wrongly shaped value contradicts
--- its type).
+-- @CKR_ATTRIBUTE_VALUE_INVALID@.
 data FrameError
   = FrameTruncated
   | FrameTooManyAttrs
@@ -2881,10 +2880,6 @@ ckrGeneralError = stdRvOf CKR_GENERAL_ERROR
 ckrOk :: CULong
 ckrOk = stdRvOf CKR_OK
 
--- | @CKR_TEMPLATE_INCONSISTENT@ (0xD1).
-ckrTemplateInconsistent :: CULong
-ckrTemplateInconsistent = stdRvOf CKR_TEMPLATE_INCONSISTENT
-
 -- | @CKR_ATTRIBUTE_TYPE_INVALID@ (0x12).
 ckrAttrTypeInvalid :: CULong
 ckrAttrTypeInvalid = stdRvOf CKR_ATTRIBUTE_TYPE_INVALID
@@ -3679,13 +3674,13 @@ nativeFromCanonical t bs
 -- | Map a template-frame fault onto its documented @CK_RV@:
 -- truncation and count bounds are caller-memory faults
 -- (@ARGUMENTS_BAD@), unknown type ids are
--- @ATTRIBUTE_TYPE_INVALID@, and wrongly shaped values contradict
--- their type (@TEMPLATE_INCONSISTENT@).
+-- @ATTRIBUTE_TYPE_INVALID@, and wrongly shaped values are
+-- @ATTRIBUTE_VALUE_INVALID@.
 frameErrorRV :: FrameError -> CULong
 frameErrorRV FrameTruncated = ckrArgsBad
 frameErrorRV FrameTooManyAttrs = ckrArgsBad
 frameErrorRV (FrameUnknownType _) = ckrAttrTypeInvalid
-frameErrorRV (FrameBadValue _) = ckrTemplateInconsistent
+frameErrorRV (FrameBadValue _) = stdRvOf CKR_ATTRIBUTE_VALUE_INVALID
 frameErrorRV (FrameReadOnly _) = stdRvOf CKR_ATTRIBUTE_READ_ONLY
 
 -- | Decode one 8-byte big-endian word (engine handle/length
@@ -5618,7 +5613,7 @@ foreign export ccall "haskoki_std_digest_key" haskokiStdDigestKey
 -- update path by construction). Unknown or invisible handles
 -- refuse KEY_HANDLE_INVALID (PKCS#11 v3.1 section 5.1.6; the 5.12.4
 -- return list carries it, not OBJECT_HANDLE_INVALID), non-secret keys
--- KEY_TYPE_INCONSISTENT; key-resolution refusals terminate the
+-- KEY_INDIGESTIBLE; key-resolution refusals terminate the
 -- active digest like every other error. Digesting never exposes
 -- the value, so sensitivity/extractability do not gate it.
 haskokiStdDigestKey
@@ -5651,7 +5646,7 @@ haskokiStdDigestKey ctx h (CULong keyH) =
               refuse (stdRvOf CKR_KEY_HANDLE_INVALID)
           | Map.lookup AttrClass (osAttrs ost)
               /= Just (ValULong ckoSecretKey) ->
-              refuse (stdRvOf CKR_KEY_TYPE_INCONSISTENT)
+              refuse (stdRvOf CKR_KEY_INDIGESTIBLE)
           | otherwise -> case keyBytesOf ost of
               Nothing -> refuse ckrGeneralError
               Just mat -> do

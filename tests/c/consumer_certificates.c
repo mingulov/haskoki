@@ -204,7 +204,7 @@ static void leg_create(void) {
   for (unsigned i = 0; i < N(bad); ++i) {
     CK_ATTRIBUTE tmpl[] = {full[0], full[1], full[2], full[3], full[4],
       {bad[i].type, (CK_VOID_PTR)bad[i].bytes, (CK_ULONG)strlen(bad[i].bytes)}};
-    STEP(create_rv(h, tmpl, N(tmpl), CKR_TEMPLATE_INCONSISTENT, bad[i].name));
+    STEP(create_rv(h, tmpl, N(tmpl), CKR_ATTRIBUTE_VALUE_INVALID, bad[i].name));
   }
   RV(a.CloseSession(h), CKR_OK, "create-close");
   STEP(finalize());

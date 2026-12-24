@@ -11,19 +11,21 @@ module Haskoki.Object.TemplateValidation
 
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isNothing)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   , shapeMatches
   )
-import Haskoki.Attribute.Generated (mustClassId)
+import Haskoki.Attribute.Generated (classNameById, keyTypeNameById, mustClassId)
 
 -- | Why a template was rejected: two entries for one type with
--- different values, a value with the wrong shape for its type, or
--- a missing required class.
+-- different values, a value with the wrong shape for its type, a
+-- class or key type that nothing defines, or a missing class.
 data TemplateError
   = TemplateContradiction !AttributeType
   | TemplateWrongType !AttributeType
+  | TemplateBadValue !AttributeType
   | TemplateIncomplete
   deriving (Eq, Show)
 
@@ -68,7 +70,12 @@ validateTemplate entries = case checkDuplicates entries of
   Right m -> case wrongShape (Map.toList m) of
     Just t -> Left (TemplateWrongType t)
     Nothing
+      | unknown classNameById AttrClass -> Left (TemplateBadValue AttrClass)
+      | unknown keyTypeName AttrKeyType -> Left (TemplateBadValue AttrKeyType)
       | not (Map.member AttrClass m) -> Left TemplateIncomplete
+      | Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_SECRET_KEY"))
+      , t : _ <- filter (`Map.member` m) keyPairMaterial ->
+          Left (TemplateContradiction t)
       -- Wrapping does not require a trusted key, so a template
       -- cannot ask for it.
       | Map.lookup AttrWrapWithTrusted m == Just (ValBool True) ->
@@ -79,8 +86,26 @@ validateTemplate entries = case checkDuplicates entries of
           Left (TemplateContradiction AttrAlwaysAuthenticate)
       | marked m -> Right (dropUnkept (Map.insert AttrPrivate (ValBool True) m))
       | otherwise -> Right (dropUnkept m)
+      where
+        unknown nameOf t = case Map.lookup t m of
+          Just (ValULong v) -> isNothing (nameOf v)
+          _ -> False
   where
+    -- Numbers from CKK_VENDOR_DEFINED up belong to vendors.
+    keyTypeName k = if k >= 0x80000000 then Just "vendor" else keyTypeNameById k
     marked m = Map.lookup AttrAlwaysAuthenticate m == Just (ValBool True)
+
+-- | Key material that only public and private keys have. It
+-- contradicts a secret key (PKCS#11 v3.2 section 4.1.1, item 5).
+-- Not CKA_PARAMETER_SET: it is no key material, and pkcs11-check gives it
+-- to an AES key that a token should take.
+keyPairMaterial :: [AttributeType]
+keyPairMaterial =
+  [ AttrModulus, AttrModulusBits, AttrPublicExponent, AttrPrivateExponent
+  , AttrPrime1, AttrPrime2, AttrExponent1, AttrExponent2, AttrCoefficient
+  , AttrPrime, AttrSubprime, AttrBase
+  , AttrEcParams, AttrEcPoint, AttrSeed
+  ]
 
 -- | Without @CKA_WRAP_WITH_TRUSTED=false@: no object keeps it, so the
 -- class default answers and stores stay readable by releases that do

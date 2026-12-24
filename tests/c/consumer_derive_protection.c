@@ -439,7 +439,7 @@ int main(int argc, char **argv) {
         CHECK(rv == CKR_OK, "omitted extract destroyed");
       }
     }
-    /* History attributes in a derive template refuse inconsistent:
+    /* History attributes in a derive template refuse read-only:
      * caller templates may not forge them. */
     {
       CK_BBOOL hist = CK_TRUE;
@@ -452,8 +452,8 @@ int main(int argc, char **argv) {
       };
       h = 0;
       rv = f->C_DeriveKey(sess, &m, pbase, dt, 5, &h);
-      CHECK(rv == CKR_TEMPLATE_INCONSISTENT && h == 0,
-            "history-attr template refused inconsistent (rv=0x%lx)",
+      CHECK(rv == CKR_ATTRIBUTE_READ_ONLY && h == 0,
+            "history-attr template refused read-only (rv=0x%lx)",
             (unsigned long)rv);
     }
   }

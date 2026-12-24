@@ -16,7 +16,7 @@ import Data.ByteString (ByteString)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -24,8 +24,6 @@ import Haskoki.Attribute
   , historyAttrs
   , stampKeyDefaults
   )
-import Haskoki.Attribute.Generated
-  ( classNameById)
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der.Primitives (derSeq, derSmallInt, seqTop, whole)
 import Haskoki.Der (RsaCrt (..), curveNameOf, derOctet, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
@@ -99,28 +97,25 @@ planCreateObject
 planCreateObject model st tmpl = case validateTemplate tmpl of
   Left (TemplateContradiction t) -> templateReject CKR_TEMPLATE_INCONSISTENT
     ("contradictory attribute: " ++ show t)
-  Left (TemplateWrongType t) -> templateReject CKR_TEMPLATE_INCONSISTENT
+  Left (TemplateWrongType t) -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
     ("wrong shape for attribute: " ++ show t)
+  Left (TemplateBadValue t) -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
+    ("undefined value for attribute: " ++ show t)
   Left TemplateIncomplete -> templateReject CKR_TEMPLATE_INCOMPLETE
     "template is missing the class"
   Right attrs
     | Just t <- find (`elem` historyAttrs) (Map.keys attrs) ->
-        templateReject CKR_TEMPLATE_INCONSISTENT
+        templateReject CKR_ATTRIBUTE_READ_ONLY
           ("history attribute not allowed in creation template: " ++ show t)
     | otherwise -> case checkCertificateDates attrs of
-    Left e -> templateReject CKR_TEMPLATE_INCONSISTENT
+    Left e -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
       ("certificate date: " ++ show e)
     Right () -> case checkCertificateTemplate attrs of
       Left TemplateIncomplete -> templateReject CKR_TEMPLATE_INCOMPLETE
         "x509 certificate template requires certificate type, value and subject"
       Left e -> templateReject CKR_TEMPLATE_INCONSISTENT
         ("certificate template: " ++ show e)
-      Right ()
-        | Just (ValULong c) <- Map.lookup AttrClass attrs
-        , isNothing (classNameById c) ->
-            templateReject CKR_TEMPLATE_INCONSISTENT
-              ("unknown object class: " ++ show c)
-        | otherwise -> case importMaterial attrs of
+      Right () -> case importMaterial attrs of
             Left (code, msg) -> templateReject code msg
             Right stored0
               | Left deny <- admitPrivate (ssLogin st) (mergedIsPrivate stored) ->

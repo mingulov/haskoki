@@ -343,7 +343,7 @@ admitCode :: AdmitDeny -> ReturnCode
 admitCode d = case d of
   AdmitTokenAbsent -> CKR_TOKEN_NOT_PRESENT
   AdmitSessionsFull -> CKR_SESSION_COUNT
-  AdmitReadOnlyWhileSO -> CKR_SESSION_READ_ONLY_EXISTS
+  AdmitReadOnlyWhileSO -> CKR_SESSION_READ_WRITE_SO_EXISTS
   AdmitObjectsFull -> CKR_DEVICE_MEMORY
   AdmitTokensFull -> CKR_HOST_MEMORY
   AdmitReadOnly -> CKR_SESSION_READ_ONLY

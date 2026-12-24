@@ -112,6 +112,7 @@ detailFor code why = case code of
   CKR_KEY_UNEXTRACTABLE -> DenyKeyBinding why
   CKR_KEY_NOT_WRAPPABLE -> DenyKeyBinding why
   CKR_KEY_TYPE_INCONSISTENT -> DenyKeyBinding why
+  CKR_KEY_INDIGESTIBLE -> DenyKeyBinding why
   CKR_WRAPPING_KEY_TYPE_INCONSISTENT -> DenyKeyBinding why
   CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT -> DenyKeyBinding why
   CKR_CURVE_NOT_SUPPORTED -> DenyKeyBinding why
@@ -127,6 +128,7 @@ detailFor code why = case code of
   CKR_SESSION_HANDLE_INVALID -> DenyOpState why
   CKR_SESSION_COUNT -> DenyOpState why
   CKR_SESSION_READ_ONLY_EXISTS -> DenyOpState why
+  CKR_SESSION_READ_WRITE_SO_EXISTS -> DenyOpState why
   CKR_SESSION_READ_ONLY -> DenyOpState why
   CKR_TOKEN_WRITE_PROTECTED -> DenyOpState why
   CKR_TOKEN_NOT_PRESENT -> DenyOpState why

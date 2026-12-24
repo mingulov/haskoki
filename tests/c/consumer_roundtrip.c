@@ -1366,6 +1366,12 @@ int main(int argc, char **argv) {
     rv = f->C_GetSessionInfo(sess, &sinfo);
     CHECKC(rv == CKR_OK && sinfo.state == CKS_RW_SO_FUNCTIONS,
            "SO session state");
+    {
+      CK_SESSION_HANDLE rosess = 0;
+      rv = f->C_OpenSession(here, CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR,
+                            &rosess);
+      CHECKC(rv == CKR_SESSION_READ_WRITE_SO_EXISTS, "RO session refused while the SO is logged in");
+    }
     rv = f->C_Logout(sess);
     CHECKC(rv == CKR_OK, "SO logout ok");
     {
@@ -6155,7 +6161,7 @@ int main(int argc, char **argv) {
         { CKA_TOKEN, &wide, sizeof(wide) },
       };
       rv = f->C_CreateObject(sess, btmpl, 2, &bad);
-      CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "misshapen value rejected");
+      CHECKC(rv == CKR_ATTRIBUTE_VALUE_INVALID, "misshapen value rejected");
     }
     {
       CK_SESSION_HANDLE rosess = 0;
