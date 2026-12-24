@@ -13,7 +13,7 @@ numbers are the suites' own counts.
 | crypto11 (Go) | 2.0.4 | 622 | 1 | 1 | [PIN lock](#defaults) |
 | libp11 (engine and provider) | 0.4.21 | 48 | 4 | 1 | [fork](#fork) |
 | `pkcs11-tool --test` (OpenSC) | 0.27.0~rc1 | no errors | | | |
-| NSS (`selfserv` with `tstclnt`; needs a later Haskoki than 0.8.0.0) | 3.120 | 4 | 1 | 0 | [NSS](#nss) |
+| NSS (`selfserv` with `tstclnt`; needs a later Haskoki than 0.8.0.0) | 3.120 | 6 | 1 | 0 | [NSS](#nss) |
 
 Java and GnuTLS: [client portfolio](client-portfolio.md) and
 [supported hosts](../SUPPORTED-HOSTS.md).
@@ -33,11 +33,19 @@ its whole output in the final call.
 ## NSS
 
 One TLS connection for each suite, with the server's RSA key and certificate in the
-token. These work: `TLS_RSA_WITH_AES_128_GCM_SHA256` and
-`TLS_RSA_WITH_AES_256_GCM_SHA384` (the token also derives and uses the traffic keys),
-`TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` and TLS 1.3 (the token only signs).
-`TLS_RSA_WITH_AES_128_CBC_SHA` fails: NSS gives `CKM_SHA_1_HMAC` a parameter, and the
-standard has none for it.
+token.
+
+- These work, and the token also derives and uses the traffic keys:
+  `TLS_RSA_WITH_AES_128_GCM_SHA256`, `TLS_RSA_WITH_AES_256_GCM_SHA384`,
+  `TLS_RSA_WITH_AES_128_CBC_SHA` and `TLS_RSA_WITH_3DES_EDE_CBC_SHA` with TLS 1.2.
+- These work, and the token only signs: `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` and
+  TLS 1.3.
+- TLS 1.1 with RSA key exchange fails: NSS gives `CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE`
+  the hash `CKM_TLS_PRF`, which the standard does not have there.
+
+For the CBC suites NSS gives `CKM_SHA_1_HMAC` the MAC length as a parameter. The
+standard has no parameter here. The plain `CKM_*_HMAC` mechanisms accept exactly
+their full MAC length and then work as without a parameter.
 
 `C_MessageEncryptInit` and `C_MessageDecryptInit` for AES-GCM, AES-CCM and
 ChaCha20-Poly1305 without parameters answer `CKR_MECHANISM_INVALID`, because NSS then
