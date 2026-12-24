@@ -34,6 +34,29 @@ RUN curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-${
  && rm -rf /tmp/ossl-build/* \
  && "/opt/openssl-${OPENSSL_VERSION}/bin/openssl" version
 
+# Static SQLite; cabal.project points direct-sqlite at it. Its names are hidden:
+# a program that links SQLite itself cannot take the module's calls, and the
+# module cannot take the program's.
+FROM ${BASE} AS sqlite-build
+ARG SQLITE_VERSION=3.55.0
+ARG SQLITE_YEAR=2026
+# The SHA3-256 that https://sqlite.org/download.html gives.
+ARG SQLITE_SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+RUN dnf -y -q install gcc unzip openssl && dnf clean all
+WORKDIR /tmp/sqlite-build
+RUN n=$(echo "$SQLITE_VERSION" | awk -F. '{printf "%d%02d%02d00", $1, $2, $3}') \
+ && url="https://sqlite.org/${SQLITE_YEAR}/sqlite-amalgamation-$n.zip" \
+ && curl -fsSLO "$url" \
+ && sum=$(openssl dgst -sha3-256 -r "sqlite-amalgamation-$n.zip" | cut -d' ' -f1) \
+ && { [ "$sum" = "$SQLITE_SHA3_256" ] || { echo "SQLite sha3-256 is $sum"; exit 1; }; } \
+ && unzip -q "sqlite-amalgamation-$n.zip" && cd "sqlite-amalgamation-$n" \
+ && gcc -O2 -fPIC -pthread -fvisibility=hidden -DSQLITE_USE_URI=1 -DHAVE_USLEEP=1 -c sqlite3.c \
+ && mkdir -p /opt/sqlite/include /opt/sqlite/lib \
+ && ar rcs /opt/sqlite/lib/libsqlite3.a sqlite3.o \
+ && cp sqlite3.h sqlite3ext.h /opt/sqlite/include/ \
+ && printf 'url %s\nsha3-256 %s\n' "$url" "$SQLITE_SHA3_256" > /opt/sqlite/source \
+ && rm -rf /tmp/sqlite-build/*
+
 # The official compiler and cabal binaries; sums from the SHA256SUMS files
 # next to the downloads. There is no rocky8 build of them for aarch64; the
 # deb11 one needs glibc 2.31 and so runs here too.
@@ -80,6 +103,7 @@ RUN dnf -y -q install gcc make gmp-devel systemtap-sdt-devel git python3 gdb \
  && dnf clean all
 RUN groupadd -o -g "$GID" "$USERNAME" && useradd -m -o -u "$UID" -g "$GID" "$USERNAME"
 COPY --from=openssl-build /opt/openssl-4.1.0 /opt/openssl-4.1.0
+COPY --from=sqlite-build /opt/sqlite /opt/sqlite
 COPY --from=ghc /opt/ghc-9.10.3 /opt/ghc-9.10.3
 ENV PATH=/opt/ghc-9.10.3/bin:$PATH OPENSSL4_PREFIX=/opt/openssl-4.1.0
 USER $USERNAME

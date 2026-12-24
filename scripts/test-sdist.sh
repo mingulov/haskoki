@@ -8,7 +8,8 @@ ver=$(awk '/^version:/{print $2; exit}' haskoki.cabal)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 tar xzf "dist-newstyle/sdist/haskoki-$ver.tar.gz" -C "$work"
 cd "$work/haskoki-$ver"
-printf 'packages: .\nallow-newer: all\n' > cabal.project
+# The checkout's settings for direct-sqlite, so that the image's SQLite is used.
+{ echo 'packages: .'; echo 'allow-newer: all'; sed -n '/^package direct-sqlite/,$p' "$OLDPWD/cabal.project"; } > cabal.project
 cabal build all --enable-tests
 cabal test all --enable-tests
 echo "SDIST: ok"
