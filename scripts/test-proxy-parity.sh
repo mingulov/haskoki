@@ -68,10 +68,9 @@
 #     sha256sum target/release/pkcs11-proxy-ng \
 #       target/release/libpkcs11_proxy_ng_shim.so
 #   The two hashes MUST match the pair above (recorded 2026-11-24
-#   from a pristine v0.3.1 build; byte-identity is re-verified by
-#   the demo image proxy stage, which rebuilds from the same commit
-#   SHA + locked recipe and asserts commit, Cargo.lock, and this
-#   pair via PROXY_CANON_* - fail closed on ANY mismatch, FINAL-35).
+#   from a pristine v0.3.1 build). The demo image builds its own pair
+#   from the same commit and Cargo.lock with a newer Rust, so its bytes
+#   differ.
 #
 # Historical /tmp builds (a past review concern): EIGHT
 # divergent pairs were found under /tmp (five hash-distinct).
