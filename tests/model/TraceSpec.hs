@@ -310,7 +310,7 @@ withTokenDecoy act =
 -- into the store).
 caseGuardTwinSymlink :: IO ()
 caseGuardTwinSymlink = withTokenDecoy $ \token decoy -> do
-  tr <- newFileTracer (TraceCfg True token True 64)
+  tr <- newFileTracer (TraceCfg True token 64)
   let twinResolve p
         | p == "file:" ++ token = pure decoy
         | otherwise = pure p
@@ -321,7 +321,7 @@ caseGuardTwinSymlink = withTokenDecoy $ \token decoy -> do
 -- target drops.
 caseGuardUriAlias :: IO ()
 caseGuardUriAlias = withTokenDecoy $ \token _decoy -> do
-  tr <- newFileTracer (TraceCfg True token True 64)
+  tr <- newFileTracer (TraceCfg True token 64)
   skip <- tracerSkipsStoreWith (pure True) pure tr ("file:" ++ token)
   assertEqual "URI alias drops" True skip
 
@@ -329,14 +329,14 @@ caseGuardUriAlias = withTokenDecoy $ \token _decoy -> do
 -- mute everything).
 caseGuardDistinct :: IO ()
 caseGuardDistinct = withTokenDecoy $ \token decoy -> do
-  tr <- newFileTracer (TraceCfg True decoy True 64)
+  tr <- newFileTracer (TraceCfg True decoy 64)
   skip <- tracerSkipsStoreWith (pure True) pure tr token
   assertEqual "distinct trace proceeds" False skip
 
 -- | An undecodable URI drops: the guard cannot place the store.
 caseGuardUndecodable :: IO ()
 caseGuardUndecodable = withTokenDecoy $ \token _decoy -> do
-  tr <- newFileTracer (TraceCfg True token True 64)
+  tr <- newFileTracer (TraceCfg True token 64)
   skip <- tracerSkipsStoreWith (pure True) pure tr "file:%zz"
   assertEqual "undecodable URI drops" True skip
 
@@ -344,7 +344,7 @@ caseGuardUndecodable = withTokenDecoy $ \token _decoy -> do
 -- file the row proceeds.
 caseGuardUriDistinct :: IO ()
 caseGuardUriDistinct = withTokenDecoy $ \token decoy -> do
-  tr <- newFileTracer (TraceCfg True decoy True 64)
+  tr <- newFileTracer (TraceCfg True decoy 64)
   skip <- tracerSkipsStoreWith (pure True) pure tr ("file:" ++ token)
   assertEqual "URI with distinct trace proceeds" False skip
 
@@ -355,7 +355,7 @@ caseGuardUriDistinct = withTokenDecoy $ \token decoy -> do
 -- spelling would drop here (false conservative).
 caseGuardTwinTraceProceeds :: IO ()
 caseGuardTwinTraceProceeds = withTokenDecoy $ \token decoy -> do
-  tr <- newFileTracer (TraceCfg True decoy True 64)
+  tr <- newFileTracer (TraceCfg True decoy 64)
   let twinResolve p
         | p == "file:" ++ token = pure decoy
         | otherwise = pure p
@@ -367,7 +367,7 @@ caseGuardTwinTraceProceeds = withTokenDecoy $ \token decoy -> do
 -- URI guards the stripped target.
 caseGuardResolvedUriAuthority :: IO ()
 caseGuardResolvedUriAuthority = withTokenDecoy $ \token _decoy -> do
-  tr <- newFileTracer (TraceCfg True token True 64)
+  tr <- newFileTracer (TraceCfg True token 64)
   let hopResolve p
         | p == "mystore" = pure ("file://localhost" ++ token)
         | otherwise = pure p

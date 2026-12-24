@@ -196,7 +196,7 @@ caseOpenSeedFailsAtomically = withOpenFile $ \path -> do
   cfg <- parseCatalog positionalDoc
   inj <- scriptedFaults [FaultBeforeCommit]
   env <- newEnv (rulesFromConfig cfg)
-  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) }
   eAcq <- openStdStoreWith (\p -> openSQLiteStoreWith p defaultLimits inj) env cfgServe
   case eAcq of
     Left StdStoreCommit -> pure ()
@@ -233,7 +233,7 @@ caseOpenSeedCredentialFailureLeavesNoToken = withOpenFile $ \path -> do
         , " BEFORE INSERT ON main.credentials"
         , " BEGIN SELECT RAISE(ABORT, 'haskoki-test: injected credential insert failure'); END" ]))
       hooks = noSQLiteTestHooks { sthBeforeBegin = failCredentialInsert }
-  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+  let cfgServe = cfg { cfgStorage = StorageCfg StorageSQLite (Just path) }
   eAcq <- openStdStoreWith (\p -> openSQLiteStoreWithHooks p defaultLimits noFaults hooks) env cfgServe
   case eAcq of
     Left StdStoreCommit -> pure ()

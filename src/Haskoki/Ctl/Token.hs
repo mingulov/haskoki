@@ -299,14 +299,10 @@ configText :: Plan -> String
 configText p = unlines
   [ "# A test token made by `haskoki-ctl token new`. Never put real keys in it."
   , "schema_version = 1"
-  , "profile = \"real-crypto\""
   , ""
   , "[storage]"
   , "kind = \"sqlite\""
   , "path = " ++ quoted (pDir p </> "token.sqlite")
-  , ""
-  , "[engine]"
-  , "kind = \"openssl\""
   , ""
   , "[tokens]"
   , "labels = " ++ list (pLabels p)

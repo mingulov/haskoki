@@ -12,38 +12,29 @@ parser covering exactly the subset the three example fixtures use
 string arrays, @#@ comments). No new dependencies.
 -}
 module Haskoki.Runtime.Config
-  ( Profile (..)
-  , StorageKind (..)
-  , EngineKind (..)
+  ( StorageKind (..)
   , StorageCfg (..)
-  , EngineCfg (..)
-  , AsyncCfg (..)
   , TraceCfg (..)
   , ControlCfg (..)
-  , FixturesCfg (..)
   , Limits (..)
-  , SimCfg (..)
   , TokensCfg (..)
   , Config (..)
   , ConfigError (..)
-  , KeyClass (..)
   , TomlKey
-  , configKeyCatalog
+  , settings
+  , removedSettings
+  , supportedInterfaces
   , defaultConfig
   , TomlVal (..)
   , parseToml
   , parseTomlWith
   , slotsRemovable
   , parseConfig
-  , parseConfigWithProvenance
+  , parseConfigNoting
   , loadConfigFile
-  , loadConfigFileWithProvenance
+  , loadConfigFileNoting
   , reportLimits
-  , reportSim
   , reportTokens
-  , simCkrVerbs
-  , simCkrFunctions
-  , isCkrCodeName
   , ConfigCell
   , newConfigCell
   , cellResolve
@@ -54,7 +45,7 @@ module Haskoki.Runtime.Config
 
 import Control.Exception (try, IOException)
 import qualified Data.ByteString as BS
-import Data.Char (isAscii, isAsciiUpper, isDigit, isSpace)
+import Data.Char (isAscii, isDigit, isSpace)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, nub)
 import qualified Data.Map.Strict as Map
@@ -78,28 +69,10 @@ import Haskoki.Types (TokenId (..), redactShown)
 -- Types
 -- ---------------------------------------------------------------------------
 
--- | Startup profile. 'ProfileDemoMaximal' is a target label, never a
--- completeness claim; gaps stay reported (see 'Haskoki.Ctl').
--- 'ProfileRestricted' is the one selectable value: it refuses
--- demo-PIN seeds and freezes, while every other value selects
--- no behavior (full profile enforcement is a later milestone).
-data Profile
-  = ProfileDemoMaximal
-  | ProfileRealCrypto
-  | ProfileScenario
-  | ProfileRestricted
-  deriving (Eq, Show)
-
 -- | Storage backend selector.
 data StorageKind
   = StorageMemory
   | StorageSQLite
-  deriving (Eq, Show)
-
--- | Crypto engine selector.
-data EngineKind
-  = EngineSynthetic
-  | EngineOpenSSL
   deriving (Eq, Show)
 
 -- | @[storage]@ section. SQLite mode requires an explicit path: the
@@ -107,125 +80,31 @@ data EngineKind
 data StorageCfg = StorageCfg
   { scKind :: !StorageKind
   , scPath :: !(Maybe FilePath)
-  , scBusyTimeoutMs :: !Int
-  , scExclusiveOwnership :: !Bool
-  } deriving (Eq, Show)
-
--- | @[engine]@ section.
-data EngineCfg = EngineCfg
-  { ecKind :: !EngineKind
-  , ecAllowSyntheticFallback :: !Bool
-  , ecPrivateLibraryContext :: !Bool
-  } deriving (Eq, Show)
-
--- | @[scenario.async]@ section (scenario-runner knobs; native async
--- never reads them). Legacy @[async]@ headers migrate here on load.
-data AsyncCfg = AsyncCfg
-  { acExecutor :: !String
-  , acEnabled :: !Bool
-  , acPendingPolls :: !Int
-  , acPersistDetached :: !Bool
   } deriving (Eq, Show)
 
 -- | @[trace]@ section.
 data TraceCfg = TraceCfg
   { tcEnabled :: !Bool
   , tcPath :: !FilePath
-  , tcRedactSecrets :: !Bool
   , tcQueueLimit :: !Int
   } deriving (Eq, Show)
 
--- | @[control]@ section. The response budget is the fixed section 5.1
--- protocol value (65536); any other configured value is invalid.
--- 'ccTestEnabled' gates scenario\/mutation commands.
+-- | @[control]@ section.
 data ControlCfg = ControlCfg
-  { ccEnabled :: !Bool
-  , ccMaxRequestBytes :: !Int
-  , ccResponseBudgetBytes :: !Int
-  , ccTestEnabled :: !Bool
+  { ccTestEnabled :: !Bool
+    -- ^ The setting of 0.8 and earlier that marked every slot
+    -- removable. Still read, never written.
   , ccFile :: !(Maybe FilePath)
     -- ^ The live control file ("Haskoki.Runtime.Live").
   } deriving (Eq, Show)
 
--- | @[fixtures]@ section.
-data FixturesCfg = FixturesCfg
-  { fcSet :: !String
-  , fcApply :: !String
-  } deriving (Eq, Show)
-
--- | @[limits]@ section (section 3 project defaults, all configurable).
--- Slots\/sessions\/objects drive instance admission ('rulesFromConfig').
--- @buffer_bytes@ and @attribute_entries@ are RESERVED: they
--- parse, validate, and report, but drive no enforcement - template
--- bounds are the pinned constants (64 entries, 4194304 bytes),
--- disclosed in the capabilities @template-bounds@ line.
+-- | @[limits]@ section: instance admission ('rulesFromConfig').
+-- The template bounds are constants (64 entries, 4194304 bytes).
 data Limits = Limits
   { limSlots :: !Int
   , limSessions :: !Int
   , limObjects :: !Int
-  , limBufferBytes :: !Int
-  , limTranscriptBytes :: !Int
-  , limAggregatePayloadBytes :: !Int
-  , limAttributeEntries :: !Int
-  , limAttributeDepth :: !Int
-  , limJobs :: !Int
-  , limEvents :: !Int
   } deriving (Eq, Show)
-
--- | @[sim]@ section: operator-facing HSM simulation knobs.
--- Delay schedules pair a name (a CKM mechanism name, a
--- job-function tag @sign@\/@digest@\/@genkey@\/@genkeypair@, or @*@
--- for all jobs) with logical-tick delays; the token script lists
--- @("insert"\/"remove", slot)@ steps in file order; the fault window
--- is a bounded labeled tick range. All simulation: no real-time
--- guarantees, delays are logical ticks only.
-data SimCfg = SimCfg
-  { scEnabled :: !Bool
-  , scDelaySchedule :: ![(String, Int)]
-  , scTokenScript :: ![(String, Int)]
-  , scFaultWindowStart :: !Int
-  , scFaultWindowTicks :: !Int
-  , scCkrOverrides :: ![(String, String)]
-  } deriving (Eq, Show)
-
--- | Runner verbs whose @StepReturn@ codes a sim CKR override may
--- rewrite, with the traced C function each override entry names.
--- The single table behind the config entries, the @ckr.override@
--- verb validation, and the runner's traced-call names: an override
--- on @C_Sign@ covers both verbs that trace it (@sign@ and
--- @async.complete@). Sim test controls (@token.insert@,
--- @async.delay@, @fault.window@, @ckr.override@) trace no C
--- function and are never overridable.
-simCkrVerbs :: [(String, String)]
-simCkrVerbs =
-  [ ("initialize", "C_Initialize")
-  , ("fixture.load", "C_InitToken")
-  , ("session.open", "C_OpenSession")
-  , ("session.login", "C_Login")
-  , ("sign.init", "C_SignInit")
-  , ("sign", "C_Sign")
-  , ("async.complete", "C_Sign")
-  , ("token.remove", "C_WaitForSlotEvent")
-  , ("slot-event.wait", "C_WaitForSlotEvent")
-  , ("finalize", "C_Finalize")
-  ]
-
--- | The C functions an override entry may name (each once).
-simCkrFunctions :: [String]
-simCkrFunctions = nub (map snd simCkrVerbs)
-
--- | Whether a string is shaped like a CKR code name: the same
--- @CKR_[A-Z0-9_]+@ rule @scripts/generate-return-codes.py@
--- enforces on the served spec names. Shape only: the override
--- replays the string at the result boundary, so a well-formed but
--- unserved name stays the operator's visible choice, asserted by
--- the scenario's own expectation.
-isCkrCodeName :: String -> Bool
-isCkrCodeName ('C' : 'K' : 'R' : '_' : rest) =
-  not (null rest) && all codeChar rest
-  where
-    codeChar c = c == '_' || isDigit c || isAsciiUpper c
-isCkrCodeName _ = False
 
 -- | @[tokens]@ section: the declarative multi-token
 -- catalog. Parallel string arrays (@labels@, @so_pins@,
@@ -258,17 +137,10 @@ instance Show TokensCfg where
 -- | The fully resolved, immutable configuration.
 data Config = Config
   { cfgSchemaVersion :: !Int
-  , cfgProfile :: !Profile
-  , cfgInterfaces :: ![String]
-  , cfgSeed :: !Int
   , cfgStorage :: !StorageCfg
-  , cfgEngine :: !EngineCfg
-  , cfgAsync :: !AsyncCfg
   , cfgTrace :: !TraceCfg
   , cfgControl :: !ControlCfg
-  , cfgFixtures :: !FixturesCfg
   , cfgLimits :: !Limits
-  , cfgSim :: !SimCfg
   , cfgTokens :: !TokensCfg
   , cfgTokenIds :: !(Maybe [TokenId])
     -- ^ Pinned stable identities for the @[tokens]@ catalog,
@@ -285,6 +157,8 @@ data Config = Config
     -- ^ Login with a NULL PIN, as on a token with its own PIN pad.
   , cfgPinTries :: !Int
     -- ^ Wrong PINs before a lock; 0 never locks.
+  , cfgRefuseExamplePins :: !Bool
+    -- ^ A store that has, or would get, the example PINs does not open.
   } deriving (Eq)
 
 -- | 'Show' renders every section; the token catalog renders
@@ -293,23 +167,17 @@ data Config = Config
 -- secrets).
 instance Show Config where
   show c = "Config {cfgSchemaVersion = " ++ show (cfgSchemaVersion c)
-    ++ ", cfgProfile = " ++ show (cfgProfile c)
-    ++ ", cfgInterfaces = " ++ show (cfgInterfaces c)
-    ++ ", cfgSeed = " ++ show (cfgSeed c)
     ++ ", cfgStorage = " ++ show (cfgStorage c)
-    ++ ", cfgEngine = " ++ show (cfgEngine c)
-    ++ ", cfgAsync = " ++ show (cfgAsync c)
     ++ ", cfgTrace = " ++ show (cfgTrace c)
     ++ ", cfgControl = " ++ show (cfgControl c)
-    ++ ", cfgFixtures = " ++ show (cfgFixtures c)
     ++ ", cfgLimits = " ++ show (cfgLimits c)
-    ++ ", cfgSim = " ++ show (cfgSim c)
     ++ ", cfgTokens = " ++ show (cfgTokens c)
     ++ ", cfgTokenIds = " ++ show (cfgTokenIds c)
     ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c)
     ++ ", cfgPinChangeRequired = " ++ show (cfgPinChangeRequired c)
     ++ ", cfgProtectedAuth = " ++ show (cfgProtectedAuth c)
-    ++ ", cfgPinTries = " ++ show (cfgPinTries c) ++ "}"
+    ++ ", cfgPinTries = " ++ show (cfgPinTries c)
+    ++ ", cfgRefuseExamplePins = " ++ show (cfgRefuseExamplePins c) ++ "}"
 
 -- | Why configuration failed.
 data ConfigError
@@ -331,44 +199,34 @@ data ConfigError
 configSchemaVersion :: Int
 configSchemaVersion = 1
 
--- | Interface versions this binary serves and accepts. Single source
--- shared by the default config and the validation gate (and read
--- textually by the compatibility-matrix generator - keep the list
--- literal on one line).
+-- | Interface versions this binary serves (read textually by the
+-- compatibility-matrix generator - keep the list literal on one line).
 supportedInterfaces :: [String]
 supportedInterfaces = ["2.40", "3.0", "3.1", "3.2"]
 
--- | Defaults: demo-maximal over memory + synthetic, section 3 limits, control
--- enabled but NOT test-enabled (mutations stay gated until a config
--- opts in).
+-- | What a file with @schema_version = 1@ alone gives.
 defaultConfig :: Config
 defaultConfig = Config
   { cfgSchemaVersion = configSchemaVersion
-  , cfgProfile = ProfileDemoMaximal
-  , cfgInterfaces = supportedInterfaces
-  , cfgSeed = 1234
-  , cfgStorage = StorageCfg StorageMemory Nothing 5000 True
-  , cfgEngine = EngineCfg EngineSynthetic False True
-  , cfgAsync = AsyncCfg "logical" True 2 False
-  , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl" True 4096
-  , cfgControl = ControlCfg True 1048576 65536 False Nothing
-  , cfgFixtures = FixturesCfg "minimal-demo" "new-store-only"
-  , cfgLimits = Limits 16 1024 100000 67108864 67108864 268435456 4096 8 1024 1024
-  , cfgSim = SimCfg False [] [] 0 0 []
+  , cfgStorage = StorageCfg StorageMemory Nothing
+  , cfgTrace = TraceCfg False "./haskoki-{pid}.jsonl" 4096
+  , cfgControl = ControlCfg False Nothing
+  , cfgLimits = Limits 16 1024 100000
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
   , cfgPinChangeRequired = False
   , cfgProtectedAuth = False
   , cfgPinTries = 3
+  , cfgRefuseExamplePins = False
   }
 
 -- ---------------------------------------------------------------------------
 -- Minimal TOML reader
 -- ---------------------------------------------------------------------------
 
--- | Whether tokens can leave their slots in this instance: through a
--- control request or through the live control file.
+-- | Whether the slots are marked removable: with a live control file
+-- tokens can leave them.
 slotsRemovable :: Config -> Bool
 slotsRemovable cfg = ccTestEnabled ctl || isJust (ccFile ctl)
   where ctl = cfgControl cfg
@@ -384,81 +242,84 @@ data TomlVal
 -- | Dotted key: @("storage", "path")@; top-level keys use @""@.
 type TomlKey = (String, String)
 
--- | Behavior class of a key, as the documented table states it:
--- @E@ enforced, @R@ refused (non-default values), @E/R@ enforced with a
--- refused value, @D@ reserved (config-not-policy, disclosed).
-data KeyClass = Enforced | Refused | EnforcedRefused | Reserved
-  deriving (Eq, Show)
-
--- | Every key the provider understands with its documented class.
--- Anything else is rejected. @docs/config-honesty.md@ is compared to
--- this catalog mechanically by @ConfigHonestySpec@.
-configKeyCatalog :: [(TomlKey, KeyClass)]
-configKeyCatalog =
-  [ (("", "schema_version"), Enforced)
-  , (("", "profile"), Reserved)
-  , (("", "interfaces"), Reserved)
-  , (("", "seed"), Refused)
-  , (("", "write_protected"), Enforced)
-  , (("", "pin_change_required"), Enforced)
-  , (("", "protected_auth"), Enforced)
-  , (("", "pin_tries"), Enforced)
-  , (("storage", "kind"), Enforced)
-  , (("storage", "path"), EnforcedRefused)
-  , (("storage", "busy_timeout_ms"), Refused)
-  , (("storage", "exclusive_provider_ownership"), Refused)
-  , (("storage", "allow_env_seams"), Reserved)
-  , (("engine", "kind"), Reserved)
-  , (("engine", "allow_synthetic_fallback"), Refused)
-  , (("engine", "private_library_context"), Refused)
-  , (("async", "executor"), Enforced)
-  , (("async", "enabled"), Enforced)
-  , (("async", "pending_polls"), Enforced)
-  , (("async", "persist_detached"), Reserved)
-  -- Canonical scenario-async spelling (legacy [async] migrates here).
-  , (("scenario.async", "executor"), Enforced)
-  , (("scenario.async", "enabled"), Enforced)
-  , (("scenario.async", "pending_polls"), Enforced)
-  , (("scenario.async", "persist_detached"), Reserved)
-  , (("trace", "enabled"), Enforced)
-  , (("trace", "path"), Enforced)
-  , (("trace", "redact_secrets"), Refused)
-  , (("trace", "queue_limit"), Enforced)
-  , (("control", "enabled"), Refused)
-  , (("control", "max_request_bytes"), Enforced)
-  , (("control", "response_budget_bytes"), Enforced)
-  , (("control", "test_enabled"), Enforced)
-  , (("control", "file"), Enforced)
-  , (("fixtures", "set"), Refused)
-  , (("fixtures", "apply"), Refused)
-  , (("limits", "slots"), Enforced)
-  , (("limits", "sessions"), Enforced)
-  , (("limits", "objects"), Enforced)
-  , (("limits", "buffer_bytes"), Reserved)
-  , (("limits", "transcript_bytes"), Reserved)
-  , (("limits", "aggregate_payload_bytes"), Reserved)
-  , (("limits", "attribute_entries"), Reserved)
-  , (("limits", "attribute_depth"), Reserved)
-  , (("limits", "jobs"), Enforced)
-  , (("limits", "events"), Enforced)
-  , (("sim", "enabled"), Enforced)
-  , (("sim", "delay_schedule"), Enforced)
-  , (("sim", "token_script"), Enforced)
-  , (("sim", "fault_window_start"), Enforced)
-  , (("sim", "fault_window_ticks"), Enforced)
-  , (("sim", "ckr_overrides"), Enforced)
-  , (("tokens", "labels"), Enforced)
-  , (("tokens", "so_pins"), Enforced)
-  , (("tokens", "user_pins"), Enforced)
-  , (("tokens", "token_ids"), Enforced)
+-- | Every setting. @docs/configuration.md@ has one table row for each.
+settings :: [TomlKey]
+settings =
+  [ ("", "schema_version")
+  , ("", "write_protected")
+  , ("", "pin_change_required")
+  , ("", "protected_auth")
+  , ("", "pin_tries")
+  , ("", "refuse_example_pins")
+  , ("storage", "kind")
+  , ("storage", "path")
+  , ("tokens", "labels")
+  , ("tokens", "so_pins")
+  , ("tokens", "user_pins")
+  , ("tokens", "token_ids")
+  , ("limits", "slots")
+  , ("limits", "sessions")
+  , ("limits", "objects")
+  , ("control", "file")
+  , ("trace", "enabled")
+  , ("trace", "path")
+  , ("trace", "queue_limit")
   ]
 
--- | Every key the provider understands. Anything else is rejected.
-knownKeys :: [TomlKey]
-knownKeys = map fst configKeyCatalog
+-- | Which values of a removed setting still load.
+data Accepts = Anything | OneOf [TomlVal] | MembersOf [String]
 
-knownSections :: [String]
-knownSections = ["storage", "engine", "async", "scenario.async", "trace", "control", "fixtures", "limits", "sim", "tokens"]
+accepts :: Accepts -> TomlVal -> Bool
+accepts Anything _ = True
+accepts (OneOf ok) v = v `elem` ok
+accepts (MembersOf ok) (TArr vs) = all (`elem` ok) vs
+accepts (MembersOf _) _ = False
+
+-- | Settings of 0.8 and earlier. A file that has them still loads and
+-- they do nothing, except @profile = "restricted"@ and
+-- @control.test_enabled = true@ ('oldSpelling'). A value that asked
+-- for something Haskoki does not have stays an error.
+removed :: [(TomlKey, Accepts)]
+removed =
+  [ (("", "profile"), OneOf (map TStr ["demo-maximal", "real-crypto", "scenario", "restricted"]))
+  , (("", "interfaces"), MembersOf supportedInterfaces)
+  , (("", "seed"), OneOf [TInt 1234])
+  , (("storage", "busy_timeout_ms"), OneOf [TInt 5000])
+  , (("storage", "exclusive_provider_ownership"), OneOf [TBool True])
+  , (("storage", "allow_env_seams"), Anything)
+  , (("engine", "kind"), OneOf (map TStr ["synthetic", "openssl"]))
+  , (("engine", "allow_synthetic_fallback"), OneOf [TBool False])
+  , (("engine", "private_library_context"), OneOf [TBool True])
+  , (("trace", "redact_secrets"), OneOf [TBool True])
+  , (("control", "enabled"), Anything)
+  , (("control", "test_enabled"), OneOf [TBool False, TBool True])
+  , (("control", "max_request_bytes"), Anything)
+  , (("control", "response_budget_bytes"), Anything)
+  , (("async", "executor"), OneOf [TStr "logical"])
+  , (("scenario.async", "executor"), OneOf [TStr "logical"])
+  , (("fixtures", "set"), OneOf [TStr "minimal-demo"])
+  , (("fixtures", "apply"), OneOf [TStr "new-store-only"])
+  ] ++
+  [ ((section, key), Anything)
+  | (section, keys) <-
+      [ ("async", async), ("scenario.async", async)
+      , ("limits", [ "buffer_bytes", "transcript_bytes", "aggregate_payload_bytes"
+                   , "attribute_entries", "attribute_depth", "jobs", "events" ])
+      , ("sim", [ "enabled", "delay_schedule", "token_script", "fault_window_start"
+                , "fault_window_ticks", "ckr_overrides" ])
+      ]
+  , key <- keys
+  ]
+  where async = ["enabled", "pending_polls", "persist_detached"]
+
+removedSettings :: [TomlKey]
+removedSettings = map fst removed
+
+-- | The two old spellings that still do something, with the new one.
+oldSpelling :: TomlKey -> TomlVal -> Maybe String
+oldSpelling ("", "profile") (TStr "restricted") = Just "refuse_example_pins = true"
+oldSpelling ("control", "test_enabled") (TBool True) = Just "control.file"
+oldSpelling _ _ = Nothing
 
 -- | Strip a @#@ comment (outside string literals) and trim.
 stripComment :: String -> String
@@ -475,9 +336,17 @@ stripComment = go False
 trim :: String -> String
 trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
+-- | A value as the file has it.
+tomlText :: TomlVal -> String
+tomlText v = case v of
+  TInt n -> show n
+  TBool b -> if b then "true" else "false"
+  TStr s -> show s
+  TArr ss -> show ss
+
 -- | Parse the file into dotted-key assignments (bare; validation later).
 parseToml :: String -> Either ConfigError (Map TomlKey TomlVal)
-parseToml = parseTomlWith (`elem` knownSections)
+parseToml = parseTomlWith (`elem` map fst (settings ++ removedSettings))
 
 -- | 'parseToml' for a file with sections of its own.
 parseTomlWith :: (String -> Bool) -> String -> Either ConfigError (Map TomlKey TomlVal)
@@ -563,55 +432,39 @@ parseArr s = do
 
 -- | Parse and validate a TOML document.
 parseConfig :: String -> Either ConfigError Config
-parseConfig body = fmap fst (parseConfigWithProvenance body)
+parseConfig = fmap fst . parseConfigNoting
 
--- | Parse and validate, reporting whether legacy @[async]@ keys were
--- migrated. The flag is provenance, not behavior: a migrated config
--- behaves identically to its canonical spelling.
-parseConfigWithProvenance :: String -> Either ConfigError (Config, Bool)
-parseConfigWithProvenance body = do
+-- | The same, with one line for each removed setting in the file.
+parseConfigNoting :: String -> Either ConfigError (Config, [String])
+parseConfigNoting body = do
   kvs <- parseToml body
-  mapM_ rejectUnknown (Map.keys kvs)
-  (migrated, legacySeen) <- migrateLegacyAsync kvs
-  cfg <- build migrated
-  pure (cfg, legacySeen)
+  notes <- concat <$> mapM note (Map.toList kvs)
+  cfg <- build kvs
+  pure (cfg, notes)
   where
-    rejectUnknown k
-      | k `elem` knownKeys = Right ()
-      | otherwise = Left (CfgUnknownKey (dotted k))
+    note (k, v)
+      | k `elem` settings = Right []
+      | otherwise = case lookup k removed of
+          Nothing -> Left (CfgUnknownKey (dotted k))
+          Just ok | not (accepts ok v) -> Left (CfgInvalid
+            (dotted k ++ " = " ++ tomlText v ++ " is not supported; the setting is no longer used"))
+          Just _ -> Right [case oldSpelling k v of
+            Just new -> "old name: " ++ dotted k ++ " = " ++ tomlText v ++ ", now " ++ new
+            Nothing -> "no longer used: " ++ dotted k]
     dotted (sec, key)
       | null sec = key
       | otherwise = sec ++ "." ++ key
-
--- | Migrate legacy @[async]@ keys to @[scenario.async]@: files using
--- only the legacy header behave identically to the canonical spelling;
--- files with keys under BOTH headers refuse (ambiguous source for the
--- same knobs must fail closed, never pick a winner). A legacy header
--- with no keys is vacuous (contributes nothing, migrates nothing).
--- Returns the rewritten assignments and whether legacy keys migrated.
-migrateLegacyAsync :: Map TomlKey TomlVal -> Either ConfigError (Map TomlKey TomlVal, Bool)
-migrateLegacyAsync kvs
-  | hasLegacy && hasCanon = Left (CfgInvalid "async settings appear under both [async] and [scenario.async]: consolidate into [scenario.async]")
-  | not hasLegacy = Right (kvs, False)
-  | otherwise = Right (Map.mapKeys rewrite kvs, True)
-  where
-    hasLegacy = any (\(sec, _) -> sec == "async") (Map.keys kvs)
-    hasCanon = any (\(sec, _) -> sec == "scenario.async") (Map.keys kvs)
-    rewrite (sec, k) | sec == "async" = ("scenario.async", k)
-    rewrite key = key
 
 -- | Load, parse and validate a TOML file. The file is read
 -- strictly as bytes and decoded explicitly as UTF-8, so the result
 -- never depends on the process locale; undecodable bytes answer
 -- 'CfgInvalid', never an exception.
 loadConfigFile :: FilePath -> IO (Either ConfigError Config)
-loadConfigFile path = fmap (fmap fst) (loadConfigFileWithProvenance path)
+loadConfigFile path = fmap (fmap fst) (loadConfigFileNoting path)
 
--- | 'loadConfigFile' reporting whether legacy @[async]@ keys migrated.
--- Single read, single parse: the flag comes from the same parse that
--- produced the config, never from re-scanning the file text.
-loadConfigFileWithProvenance :: FilePath -> IO (Either ConfigError (Config, Bool))
-loadConfigFileWithProvenance path = do
+-- | 'loadConfigFile' with the notes of 'parseConfigNoting'.
+loadConfigFileNoting :: FilePath -> IO (Either ConfigError (Config, [String]))
+loadConfigFileNoting path = do
   eBytes <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
   case eBytes of
     Left _ -> pure (Left (CfgMissingFile path))
@@ -619,7 +472,7 @@ loadConfigFileWithProvenance path = do
       -- Fixed text, never the decode exception: `show` of it
       -- echoes one raw byte, which may belong to a PIN.
       Left _ -> pure (Left (CfgInvalid "config file is not valid UTF-8"))
-      Right text -> pure (parseConfigWithProvenance (T.unpack text))
+      Right text -> pure (parseConfigNoting (T.unpack text))
 
 getInt :: Map TomlKey TomlVal -> TomlKey -> Integer -> Either ConfigError Int
 getInt kvs k def = case Map.lookup k kvs of
@@ -657,30 +510,10 @@ build :: Map TomlKey TomlVal -> Either ConfigError Config
 build kvs = do
   let d = defaultConfig
       dl = cfgLimits d
-      ds = cfgStorage d
-      da = cfgAsync d
       dt = cfgTrace d
-      df = cfgFixtures d
   schema <- getInt kvs ("", "schema_version") (toInteger configSchemaVersion)
   if schema /= configSchemaVersion
     then Left (CfgInvalid ("unsupported schema_version: " ++ show schema))
-    else pure ()
-  profileName <- getStr kvs ("", "profile") "demo-maximal"
-  profile <- case profileName of
-    "demo-maximal" -> Right ProfileDemoMaximal
-    "real-crypto" -> Right ProfileRealCrypto
-    "scenario" -> Right ProfileScenario
-    "restricted" -> Right ProfileRestricted
-    other -> Left (CfgInvalid ("unknown profile: " ++ other))
-  ifaces <- getStrArr kvs ("", "interfaces") (cfgInterfaces d)
-  if null ifaces || any (`notElem` supportedInterfaces) ifaces
-    then Left (CfgInvalid ("interfaces must be a non-empty subset of 2.40/3.0/3.1/3.2: " ++ show ifaces))
-    else pure ()
-  seed <- getInt kvs ("", "seed") (fromIntegral (cfgSeed d))
-  -- Config honesty: nothing reads cfgSeed (no determinism seeding
-  -- consumes it), so only the documented default is accepted.
-  if seed /= 1234
-    then Left (CfgInvalid "seed is reserved (no determinism seeding reads it yet): the only accepted value is 1234")
     else pure ()
   writeProtected <- getBool kvs ("", "write_protected") False
   pinChange <- getBool kvs ("", "pin_change_required") False
@@ -689,6 +522,7 @@ build kvs = do
   if pinTries < 0 || pinTries > 1000000
     then Left (CfgInvalid "pin_tries must be 0 (never lock) to 1000000")
     else pure ()
+  refuseExample <- getBool kvs ("", "refuse_example_pins") False
   storageKindName <- getStr kvs ("storage", "kind") "memory"
   storageKind <- case storageKindName of
     "memory" -> Right StorageMemory
@@ -703,112 +537,20 @@ build kvs = do
     (StorageMemory, Just _) ->
       Left (CfgInvalid "storage.path is only meaningful with storage.kind=sqlite (memory ignores it; refusing rather than silently ignoring)")
     _ -> pure ()
-  busyMs <- getInt kvs ("storage", "busy_timeout_ms") (fromIntegral (scBusyTimeoutMs ds))
-  -- Config honesty: SQLite opens with the pinned 5000ms busy timeout
-  -- (never reads this knob), so only the default is accepted.
-  if busyMs /= 5000
-    then Left (CfgInvalid "storage.busy_timeout_ms is not honored (SQLite opens with the pinned 5000ms busy timeout): the only accepted value is 5000")
-    else pure ()
-  excl <- getBool kvs ("storage", "exclusive_provider_ownership") True
-  -- Haskoki processes share a store with each other, never with
-  -- another program that writes to the file, so @false@ refuses.
-  if not excl
-    then Left (CfgInvalid "storage.exclusive_provider_ownership=false is not supported (haskoki processes share a store, other programs must not write to it): must be true")
-    else pure ()
-  -- Configs of earlier versions set it; there is nothing left to allow.
-  _ <- getBool kvs ("storage", "allow_env_seams") False
-  -- Unlike the knobs above, @true@ is honored, not refused: it opts
-  -- the store open into consulting HASKOKI_PROC_ROOT (owner-liveness
-  -- root) and HASKOKI_OPEN_PAUSE* (fresh-init pause handshake).
-  -- Absent (the default) both seams are inert.
-  engineKindName <- getStr kvs ("engine", "kind") "synthetic"
-  engineKind <- case engineKindName of
-    "synthetic" -> Right EngineSynthetic
-    "openssl" -> Right EngineOpenSSL
-    other -> Left (CfgInvalid ("unknown engine.kind: " ++ other))
-  allowFallback <- getBool kvs ("engine", "allow_synthetic_fallback") False
-  -- Config honesty: no synthetic fallback exists on any path, so
-  -- @true@ (promised fallback) refuses.
-  if allowFallback
-    then Left (CfgInvalid "engine.allow_synthetic_fallback=true is not supported (no synthetic fallback exists on any path): must be false")
-    else pure ()
-  privCtx <- getBool kvs ("engine", "private_library_context") True
-  -- Config honesty: native OpenSSL4 paths always open a private
-  -- OSSL_LIB_CTX, so @false@ (promised sharing) refuses; the
-  -- default is True to match.
-  if not privCtx
-    then Left (CfgInvalid "engine.private_library_context=false is not supported (native OpenSSL4 paths always open a private OSSL_LIB_CTX): must be true")
-    else pure ()
-  executor <- getStr kvs ("scenario.async", "executor") (acExecutor da)
-  if executor /= "logical"
-    then Left (CfgInvalid ("scenario.async.executor must be \"logical\": " ++ executor))
-    else pure ()
-  asyncOn <- getBool kvs ("scenario.async", "enabled") True
-  pendingPolls <- getInt kvs ("scenario.async", "pending_polls") 2
-  persistDet <- getBool kvs ("scenario.async", "persist_detached") False
   traceOn <- getBool kvs ("trace", "enabled") False
   tracePath <- getStr kvs ("trace", "path") (tcPath dt)
-  redact <- getBool kvs ("trace", "redact_secrets") True
-  -- Config honesty: secrets are always redacted (renderer + Show),
-  -- so @false@ (promised visibility) refuses.
-  if not redact
-    then Left (CfgInvalid "trace.redact_secrets=false is not supported (secrets are always redacted): must be true")
-    else pure ()
   traceQ <- getInt kvs ("trace", "queue_limit") 4096
-  ctlOn <- getBool kvs ("control", "enabled") True
-  -- Config honesty: the control plane is always on (nothing reads
-  -- this knob), so @false@ refuses.
-  if not ctlOn
-    then Left (CfgInvalid "control.enabled=false is not supported (the control plane is always on): must be true")
-    else pure ()
-  maxReq <- getInt kvs ("control", "max_request_bytes") 1048576
-  respBudget <- getInt kvs ("control", "response_budget_bytes") 65536
-  if respBudget /= 65536
-    then Left (CfgInvalid "control.response_budget_bytes is fixed at 65536 by the section 5.1 protocol")
-    else pure ()
   testOn <- getBool kvs ("control", "test_enabled") False
   ctlFile <- getMaybeStr kvs ("control", "file")
   if ctlFile == Just ""
     then Left (CfgInvalid "control.file must not be empty (leave it out for no live control)")
     else pure ()
-  fixSet <- getStr kvs ("fixtures", "set") (fcSet df)
-  -- Config honesty: nothing reads the fixture selectors, so only the
-  -- documented placeholders are accepted.
-  if fixSet /= "minimal-demo"
-    then Left (CfgInvalid "fixtures.set is reserved (no fixture application reads it yet): the only accepted value is \"minimal-demo\"")
-    else pure ()
-  fixApply <- getStr kvs ("fixtures", "apply") (fcApply df)
-  if fixApply /= "new-store-only"
-    then Left (CfgInvalid "fixtures.apply is reserved (no fixture application reads it yet): the only accepted value is \"new-store-only\"")
-    else pure ()
   limSlots' <- getInt kvs ("limits", "slots") (fromIntegral (limSlots dl))
   limSessions' <- getInt kvs ("limits", "sessions") (fromIntegral (limSessions dl))
   limObjects' <- getInt kvs ("limits", "objects") (fromIntegral (limObjects dl))
-  limBuffer' <- getInt kvs ("limits", "buffer_bytes") (fromIntegral (limBufferBytes dl))
-  limTranscript' <- getInt kvs ("limits", "transcript_bytes") (fromIntegral (limTranscriptBytes dl))
-  limAgg' <- getInt kvs ("limits", "aggregate_payload_bytes") (fromIntegral (limAggregatePayloadBytes dl))
-  limAttrEntries' <- getInt kvs ("limits", "attribute_entries") (fromIntegral (limAttributeEntries dl))
-  limAttrDepth' <- getInt kvs ("limits", "attribute_depth") (fromIntegral (limAttributeDepth dl))
-  limJobs' <- getInt kvs ("limits", "jobs") (fromIntegral (limJobs dl))
-  limEvents' <- getInt kvs ("limits", "events") (fromIntegral (limEvents dl))
-  let lims = Limits limSlots' limSessions' limObjects' limBuffer' limTranscript'
-        limAgg' limAttrEntries' limAttrDepth' limJobs' limEvents'
-  if any (< 1) [limSlots', limSessions', limObjects', limBuffer', limTranscript'
-               , limAgg', limAttrEntries', limAttrDepth', limJobs', limEvents']
+  if any (< 1) [limSlots', limSessions', limObjects']
     then Left (CfgInvalid "all [limits] values must be >= 1")
     else pure ()
-  simOn <- getBool kvs ("sim", "enabled") False
-  delayRaw <- getStrArr kvs ("sim", "delay_schedule") []
-  delaySched <- mapM parseDelayEntry delayRaw
-  scriptRaw <- getStrArr kvs ("sim", "token_script") []
-  tokenScript <- mapM parseScriptEntry scriptRaw
-  fwStart <- getInt kvs ("sim", "fault_window_start") 0
-  fwTicks <- getInt kvs ("sim", "fault_window_ticks") 0
-  if fwStart < 0 || fwStart > 1000000 || fwTicks < 0 || fwTicks > 1000000
-    then Left (CfgInvalid "sim.fault_window_start/ticks must lie in 0..1000000")
-    else pure ()
-  ckrRaw <- getStrArr kvs ("sim", "ckr_overrides") []
-  ckrOverrides <- mapM parseCkrOverrideEntry ckrRaw
   tokLabels <- getStrArr kvs ("tokens", "labels") []
   tokSo <- getStrArr kvs ("tokens", "so_pins") []
   tokUser <- getStrArr kvs ("tokens", "user_pins") []
@@ -817,73 +559,19 @@ build kvs = do
   tokIds <- parseTokenIds kvs tokLabels tokIdsRaw
   pure Config
     { cfgSchemaVersion = schema
-    , cfgProfile = profile
-    , cfgInterfaces = ifaces
-    , cfgSeed = seed
-    , cfgStorage = StorageCfg storageKind storagePath busyMs excl
-    , cfgEngine = EngineCfg engineKind allowFallback privCtx
-    , cfgAsync = AsyncCfg executor asyncOn pendingPolls persistDet
-    , cfgTrace = TraceCfg traceOn tracePath redact traceQ
-    , cfgControl = ControlCfg ctlOn maxReq respBudget testOn ctlFile
-    , cfgFixtures = FixturesCfg fixSet fixApply
-    , cfgLimits = lims
-    , cfgSim = SimCfg simOn delaySched tokenScript fwStart fwTicks ckrOverrides
+    , cfgStorage = StorageCfg storageKind storagePath
+    , cfgTrace = TraceCfg traceOn tracePath traceQ
+    , cfgControl = ControlCfg testOn ctlFile
+    , cfgLimits = Limits limSlots' limSessions' limObjects'
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
     , cfgWriteProtected = writeProtected
     , cfgPinChangeRequired = pinChange
     , cfgProtectedAuth = protectedAuth
     , cfgPinTries = fromIntegral pinTries
+    , cfgRefuseExamplePins =
+        refuseExample || Map.lookup ("", "profile") kvs == Just (TStr "restricted")
     }
-
--- | Parse one @NAME:TICKS@ delay-schedule entry: a non-empty
--- whitespace-free name plus non-negative ticks bounded at 1000000
--- (the scheduler-advance ceiling).
-parseDelayEntry :: String -> Either ConfigError (String, Int)
-parseDelayEntry entry = case break (== ':') entry of
-  (name, ':' : ticks)
-    | not (null name)
-    , all scheduleChar name
-    , not (null ticks)
-    , all isDigit ticks
-    , length ticks <= 7 ->
-        let n = read ticks
-        in if n >= 0 && n <= 1000000
-          then Right (name, n)
-          else Left (CfgInvalid ("sim.delay_schedule ticks out of range 0..1000000: " ++ entry))
-  _ -> Left (CfgInvalid ("bad sim.delay_schedule entry (want NAME:TICKS): " ++ entry))
-  where
-    scheduleChar c = not (isSpace c) && c /= ':'
-
--- | Parse one @insert N@ \/ @remove N@ token-script entry (slot
--- 0..2^32-1, the control slot range).
-parseScriptEntry :: String -> Either ConfigError (String, Int)
-parseScriptEntry entry = case words entry of
-  [op, n] | op == "insert" || op == "remove" -> checkSlot op n
-  _ -> Left (CfgInvalid ("bad sim.token_script entry (want 'insert N' / 'remove N'): " ++ entry))
-  where
-    checkSlot op n
-      | not (null n), all isDigit n, length n <= 10 =
-          let v = read n :: Integer
-          in if v >= 0 && v <= 0xFFFFFFFF
-            then Right (op, fromInteger v)
-            else bad
-      | otherwise = bad
-    bad = Left (CfgInvalid ("sim.token_script slot out of range: " ++ entry))
-
--- | Parse one @FUNCTION:CODE@ CKR-override entry: the function must
--- be one of 'simCkrFunctions', the code must be shaped like a CKR
--- name ('isCkrCodeName'). A repeat entry for one function does not
--- refuse here; the seed map keeps the last file entry (the
--- delay-schedule precedence).
-parseCkrOverrideEntry :: String -> Either ConfigError (String, String)
-parseCkrOverrideEntry entry = case break (== ':') entry of
-  (fn, ':' : code)
-    | fn `elem` simCkrFunctions, isCkrCodeName code -> Right (fn, code)
-    | otherwise -> bad
-  _ -> bad
-  where
-    bad = Left (CfgInvalid ("bad sim.ckr_overrides entry (want FUNCTION:CODE): " ++ entry))
 
 -- | Validate the @[tokens]@ parallel arrays into @(label, soPin,
 -- userPin)@ triples (slot = index). An absent section (none of the
@@ -1023,41 +711,17 @@ parseTokenIds kvs labels raw
 -- Reporting
 -- ---------------------------------------------------------------------------
 
--- | Report every section 3 limit plus the control/trace bounds as
--- @(name, value)@ pairs. Names are the contract the CLI prints.
+-- | The @[limits]@ values under the names the CLI prints.
 reportLimits :: Config -> [(String, Int)]
 reportLimits cfg =
   [ ("slots", limSlots lims)
   , ("sessions", limSessions lims)
   , ("objects", limObjects lims)
-  , ("buffer", limBufferBytes lims)
-  , ("transcript", limTranscriptBytes lims)
-  , ("aggregate", limAggregatePayloadBytes lims)
-  , ("template_entries", limAttributeEntries lims)
-  , ("template_depth", limAttributeDepth lims)
-  , ("jobs", limJobs lims)
-  , ("events", limEvents lims)
-  , ("control", ccResponseBudgetBytes (cfgControl cfg))
-  , ("control_max_request", ccMaxRequestBytes (cfgControl cfg))
-  , ("trace", tcQueueLimit (cfgTrace cfg))
   ]
   where lims = cfgLimits cfg
 
--- | Report the effective @[sim]@ knobs as @(name, value)@ pairs
--- (reportLimits-style; the CLI prints them under @sim.*@).
-reportSim :: Config -> [(String, String)]
-reportSim cfg =
-  [ ("enabled", show (scEnabled sim))
-  , ("delay_schedule", intercalate "," [name ++ ":" ++ show t | (name, t) <- scDelaySchedule sim])
-  , ("token_script", intercalate "," [op ++ " " ++ show s | (op, s) <- scTokenScript sim])
-  , ("fault_window_start", show (scFaultWindowStart sim))
-  , ("fault_window_ticks", show (scFaultWindowTicks sim))
-  , ("ckr_overrides", intercalate "," [fn ++ ":" ++ code | (fn, code) <- scCkrOverrides sim])
-  ]
-  where sim = cfgSim cfg
-
 -- | Report the declared @[tokens]@ catalog as @(name, value)@
--- pairs (reportSim-style; the CLI prints them under @tokens.*@).
+-- pairs (the CLI prints them under @tokens.*@).
 -- Count + labels only: catalog PINs are NEVER reported (they are
 -- example-grade fixture secrets). An absent section reports count
 -- 0 (the open serves the home token; see the walkthrough).

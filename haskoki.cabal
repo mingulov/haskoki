@@ -55,6 +55,7 @@ extra-source-files:
   scripts/make-store-fixtures.sh
   scripts/ci-backend.toml
   tests/ops/fixtures/*.toml
+  tests/ops/fixtures/old/*.toml
   tests/ops/fixtures/*.md
   docs/config-honesty.md
   cabal.project.freeze

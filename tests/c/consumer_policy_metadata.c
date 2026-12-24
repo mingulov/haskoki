@@ -332,13 +332,8 @@ static void check_backend(CK_FUNCTION_LIST_PTR fl, const char *name) {
 
 static const char kLimit2Config[] =
     "schema_version = 1\n"
-    "profile = \"real-crypto\"\n"
     "[storage]\n"
     "kind = \"memory\"\n"
-    "[engine]\n"
-    "kind = \"openssl\"\n"
-    "allow_synthetic_fallback = false\n"
-    "private_library_context = true\n"
     "[trace]\n"
     "enabled = false\n"
     "[limits]\n"
@@ -484,13 +479,8 @@ static int child_limit2(const char *sop, const char *mode) {
 
 static const char kMultitoken2Config[] =
     "schema_version = 1\n"
-    "profile = \"real-crypto\"\n"
     "[storage]\n"
     "kind = \"memory\"\n"
-    "[engine]\n"
-    "kind = \"openssl\"\n"
-    "allow_synthetic_fallback = false\n"
-    "private_library_context = true\n"
     "[trace]\n"
     "enabled = false\n"
     "[limits]\n"
@@ -582,13 +572,8 @@ static int child_multitoken(const char *sop) {
 
 static const char kPinConfig[] =
     "schema_version = 1\n"
-    "profile = \"real-crypto\"\n"
     "[storage]\n"
     "kind = \"memory\"\n"
-    "[engine]\n"
-    "kind = \"openssl\"\n"
-    "allow_synthetic_fallback = false\n"
-    "private_library_context = true\n"
     "[trace]\n"
     "enabled = false\n"
     "[tokens]\n"
@@ -684,13 +669,8 @@ static const char *toml_pin_refuse(const char *user_pin) {
   static char body[2048];
   int w = snprintf(body, sizeof(body),
                    "schema_version = 1\n"
-                   "profile = \"real-crypto\"\n"
                    "[storage]\n"
                    "kind = \"memory\"\n"
-                   "[engine]\n"
-                   "kind = \"openssl\"\n"
-                   "allow_synthetic_fallback = false\n"
-                   "private_library_context = true\n"
                    "[trace]\n"
                    "enabled = false\n"
                    "[tokens]\n"

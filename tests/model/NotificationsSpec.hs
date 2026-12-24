@@ -27,7 +27,6 @@ import GHC.Conc (threadStatus, ThreadStatus (..), BlockReason (..))
 import Test.Tasty (TestTree, testGroup, after, DependencyType (AllFinish))
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
-import qualified Data.ByteString.Char8 as BS
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.FFI.Standard
 import Haskoki.FFI.Instance
@@ -80,7 +79,7 @@ opened :: IO (Either SlotConfigError SlotEvents) -> IO SlotEvents
 opened action = action >>= either (fail . show) pure
 
 fresh :: IO SlotEvents
-fresh = opened (newSlotEvents 2 catalog)
+fresh = opened (newSlotEvents catalog)
 
 publish :: SlotEvents -> SlotId -> Bool -> IO (Either PresenceError PresenceChange)
 publish hub slot present = atomically (publishPresenceSTM hub slot present)
@@ -124,7 +123,7 @@ caseServingWaitCompetition = forM_ [0, 2] $ \pollers -> forM_ [1, 2] $ \flags ->
             atomically (writeTQueue retrySeen ())
           WaitDecisionCommitted result -> atomically (modifyTVar' decisions (++ [(tid, result)]))
           _ -> pure ()
-  bracket (opened (newSlotEventsWith hook 0 2 catalog)) closeSlotEvents $ \hub -> do
+  bracket (opened (newSlotEventsWith hook 0 catalog)) closeSlotEvents $ \hub -> do
     let spawn mode = do
           done <- newEmptyMVar
           tid <- forkFinally (do
@@ -173,7 +172,7 @@ caseServingWaitCompetition = forM_ [0, 2] $ \pollers -> forM_ [1, 2] $ \flags ->
 -- idempotent increments, fixed-slot mutation, and a lost pre-retry transition.
 caseServingInitialCore :: Assertion
 caseServingInitialCore = do
-  hub <- opened (newSlotEvents 2 [SlotDefinition slotB False, SlotDefinition slotA True])
+  hub <- opened (newSlotEvents [SlotDefinition slotB False, SlotDefinition slotA True])
   let initial = [SlotSnapshot slotA True True 0, SlotSnapshot slotB False True 0]
   snapshots "initially present, epoch zero, ascending" hub initial
   waitSlot hub DontBlock >>= assertEqual "initial flags clear" SlotNoEvent
@@ -194,7 +193,7 @@ caseServingInitialCore = do
         case point of
           WaitBeforeRetry -> readIORef beforeRetry >>= id
           _ -> pure ()
-  hooked <- opened (newSlotEventsWith hooks 0 2 catalog)
+  hooked <- opened (newSlotEventsWith hooks 0 catalog)
   writeIORef beforeRetry $ do
     publish hooked slotA False >>= assertEqual "hook publication" (Right (PresenceChanged 1))
   timeout 30000000 (waitSlot hooked Block) >>= assertEqual "recheck sees hook publication" (Just (SlotReady slotA))
@@ -241,15 +240,12 @@ caseServingBound = do
           Left actual -> assertEqual label expected actual
           Right _ -> assertFailure (label ++ ": unexpectedly opened")
   refused "duplicate IDs" DuplicateSlot
-    (newSlotEvents 2 [SlotDefinition slotA True, SlotDefinition slotA False])
-  refused "zero bound" InvalidEventBound (newSlotEvents 0 [])
-  refused "negative bound" InvalidEventBound (newSlotEvents (-1) catalog)
-  refused "bound below catalog size" TooManyPendingSlots (newSlotEvents 1 catalog)
-  empty <- opened (newSlotEvents 1 [])
+    (newSlotEvents [SlotDefinition slotA True, SlotDefinition slotA False])
+  empty <- opened (newSlotEvents [])
   snapshots "empty catalog" empty []
   waitSlot empty DontBlock >>= assertEqual "empty catalog poll" SlotNoEvent
   let slots = map SlotId [1..16]
-  full <- opened (newSlotEvents 16 [SlotDefinition slot True | slot <- reverse slots])
+  full <- opened (newSlotEvents [SlotDefinition slot True | slot <- reverse slots])
   forM_ slots $ \slot ->
     publish full slot False >>= assertEqual "all 16 admitted" (Right (PresenceChanged 1))
   snapshots "all 16 retained" full [SlotSnapshot slot True False 1 | slot <- slots]
@@ -257,7 +253,7 @@ caseServingBound = do
   waitSlot full DontBlock >>= assertEqual "exactly 16 flags" SlotNoEvent
 
   let penultimate = maxBound - 1 :: Word64
-  exhausted <- opened (newSlotEventsWith (const (pure ())) penultimate 2 catalog)
+  exhausted <- opened (newSlotEventsWith (const (pure ())) penultimate catalog)
   publish exhausted slotA False >>= assertEqual "last epoch transition" (Right (PresenceChanged maxBound))
   publish exhausted slotA True >>= assertEqual "no wrap while pending" (Left PresenceEpochExhausted)
   publish exhausted slotA False >>= assertEqual "live max epoch idempotence" (Right (PresenceUnchanged maxBound))
@@ -296,7 +292,7 @@ caseServingClosedFirst = do
         WaitBeforeRetry -> readIORef beforeRetry >>= id
         CloseCommitted -> modifyIORef' closedSnapshot (++ [point])
         _ -> pure ()
-  hub <- opened (newSlotEventsWith hooks 0 2 catalog)
+  hub <- opened (newSlotEventsWith hooks 0 catalog)
   writeIORef beforeRetry (closeSlotEvents hub)
   timeout 30000000 (waitSlot hub Block) >>= assertEqual "recheck sees hook close" (Just SlotWaitClosed)
   readIORef closedSnapshot >>= assertEqual "close observer runs after commit" [CloseCommitted]
@@ -434,7 +430,7 @@ casePresencePublication = do
   forM_ ["unknown", "fixed", "exhausted", "closed"] $ \kind -> do
     e <- presenceEnv
     h <- opened (newSlotEventsWith (const (pure ()))
-      (if kind == "exhausted" then maxBound else 0) 2
+      (if kind == "exhausted" then maxBound else 0)
       [SlotDefinition slotA (kind /= "fixed"), SlotDefinition slotB True])
     if kind == "closed" then closeSlotEvents h else pure ()
     snap <- Life.snapshotPresence e h

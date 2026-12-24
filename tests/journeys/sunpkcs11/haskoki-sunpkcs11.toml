@@ -7,15 +7,9 @@
 # No path substitution is needed (memory store). The runner records
 # these exact bytes with the evidence record.
 schema_version = 1
-profile = "demo-maximal"
 
 [storage]
 kind = "memory"
-
-[engine]
-kind = "openssl"
-allow_synthetic_fallback = false
-private_library_context = true
 
 [trace]
 enabled = false

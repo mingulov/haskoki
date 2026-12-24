@@ -55,7 +55,7 @@ static void rv(const char *entry, const char *leg, CK_RV got, CK_RV want) {
 
 static void configure(void) {
   char path[]="/tmp/haskoki-cfb64-config-XXXXXX";
-  const char body[]="schema_version = 1\nprofile = \"real-crypto\"\n[storage]\nkind = \"memory\"\n[engine]\nkind = \"openssl\"\nallow_synthetic_fallback = false\nprivate_library_context = true\n[trace]\nenabled = false\n";
+  const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
   int fd=mkstemp(path);
   if (fd<0 || write(fd,body,sizeof(body)-1)!=(ssize_t)(sizeof(body)-1)) exit(2);
   close(fd);

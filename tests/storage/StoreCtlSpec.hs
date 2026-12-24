@@ -456,15 +456,12 @@ caseUnlockNoPins = withScratch "ctl-unlock" $ \dir -> do
       mapM_ (\r -> assertNoPins "unlock output" (ceOut r ++ ceErr r))
         [rOff, rMissing, rUsage, rLive]
 
--- | Write a config file naming a store, a profile, and a token
--- catalog (the 'writeStoreConfig' shape with a profile line).
-writeProfileStoreConfig :: FilePath -> FilePath -> String -> [String] -> [String] -> [String] -> IO FilePath
-writeProfileStoreConfig cfgPath store profile labels sos users = do
+-- | 'writeStoreConfig' with one more top-level line.
+writeStoreConfigWith :: FilePath -> FilePath -> String -> [String] -> [String] -> [String] -> IO FilePath
+writeStoreConfigWith cfgPath store line labels sos users = do
   writeFile cfgPath $ unlines
-    [ "schema_version = 1", "profile = " ++ show profile
+    [ "schema_version = 1", line
     , "[storage]", "kind = \"sqlite\"", "path = " ++ show store
-    , "[engine]", "kind = \"openssl\"", "allow_synthetic_fallback = false"
-    , "private_library_context = true"
     , "[trace]", "enabled = false"
     , "[tokens]", "labels = " ++ show labels, "so_pins = " ++ show sos
     , "user_pins = " ++ show users
@@ -477,8 +474,8 @@ writeProfileStoreConfig cfgPath store profile labels sos users = do
 caseSeedDemoPinsWarns :: IO ()
 caseSeedDemoPinsWarns = withScratch "ctl-seed-warn" $ \dir -> do
   let store = dir </> "seed.sqlite"; capture = dir </> "stderr.log"
-  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
-    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgPath <- writeStoreConfig (dir </> "c.toml") store
+    ["haskoki-demo"] ["5678"] ["1234"]
   cfg <- loadConfigOrFail cfgPath
   withStderrToFile capture $
     openReconciled store cfg >>= either (assertFailure . show) closeAcquired
@@ -487,8 +484,8 @@ caseSeedDemoPinsWarns = withScratch "ctl-seed-warn" $ \dir -> do
   assertNoPins "seed warning" warned
   assertNoDemoPinBytes dir warned
   let store2 = dir </> "seed2.sqlite"; capture2 = dir </> "stderr2.log"
-  cfgPath2 <- writeProfileStoreConfig (dir </> "c2.toml") store2
-    "real-crypto" ["haskoki-demo"] ["58213946"] ["12873465"]
+  cfgPath2 <- writeStoreConfig (dir </> "c2.toml") store2
+    ["haskoki-demo"] ["58213946"] ["12873465"]
   cfg2 <- loadConfigOrFail cfgPath2
   withStderrToFile capture2 $
     openReconciled store2 cfg2 >>= either (assertFailure . show) closeAcquired
@@ -502,8 +499,8 @@ caseMigrateDemoPinsWarns = withScratch "ctl-migrate-warn" $ \dir -> do
   let store = dir </> "legacy.sqlite"; backups = dir </> "backups"
   createDirectory backups
   makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
-  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
-    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgPath <- writeStoreConfig (dir </> "c.toml") store
+    ["haskoki-demo"] ["5678"] ["1234"]
   r <- runCtl ["store", "migrate", "--path", store, "--config", cfgPath, "--backup-dir", backups]
   assertEqual ("migrate exits 0; stderr: " ++ ceErr r) 0 (ceCode r)
   assertBool "freeze warns" ("demo-pins:" `isInfixOf` ceOut r)
@@ -521,8 +518,8 @@ caseMigratePinDigitsInRunTokens = withScratch "ctl-migrate-1234" $ \dir -> do
       clock = noMigrateHooks { mhClock = pure 1797567873 }
   createDirectory backups
   makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
-  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
-    "real-crypto" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgPath <- writeStoreConfig (dir </> "c.toml") store
+    ["haskoki-demo"] ["5678"] ["1234"]
   (code, out, err) <- storeMigrateCommandWith clock
     ["--path", store, "--config", cfgPath, "--backup-dir", backups]
   assertEqual ("migrate exits 0; stderr: " ++ err) 0 code
@@ -568,15 +565,15 @@ assertNoDemoPinBytes dir text = do
   assertBool "no SO PIN bytes" (not (carriesPinBytes cut "5678" text))
   assertBool "no user PIN bytes" (not (carriesPinBytes cut "1234" text))
 
--- | Under the restricted profile, seeding a persistent store
+-- | With @refuse_example_pins@, seeding a persistent store
 -- with the example PINs refuses instead of warning: the open
 -- fails, no token or credential rows land, and a catalog with
 -- private PINs still opens.
 caseRestrictedSeedRefuses :: IO ()
 caseRestrictedSeedRefuses = withScratch "ctl-restricted" $ \dir -> do
   let store = dir </> "seed.sqlite"
-  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
-    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgPath <- writeStoreConfigWith (dir </> "c.toml") store
+    "refuse_example_pins = true" ["haskoki-demo"] ["5678"] ["1234"]
   cfg <- loadConfigOrFail cfgPath
   r <- openReconciled store cfg
   case r of
@@ -587,13 +584,14 @@ caseRestrictedSeedRefuses = withScratch "ctl-restricted" $ \dir -> do
   roTexts store "SELECT token_id FROM credentials ORDER BY token_id"
     >>= assertEqual "no credential rows land" []
   let store2 = dir </> "seed2.sqlite"
-  cfgPath2 <- writeProfileStoreConfig (dir </> "c2.toml") store2
-    "restricted" ["haskoki-demo"] ["58213946"] ["12873465"]
+  cfgPath2 <- writeStoreConfigWith (dir </> "c2.toml") store2
+    "refuse_example_pins = true" ["haskoki-demo"] ["58213946"] ["12873465"]
   cfg2 <- loadConfigOrFail cfgPath2
   openReconciled store2 cfg2 >>= either (assertFailure . show) closeAcquired
 
--- | Under the restricted profile, a store that would freeze
--- example PINs refuses in both tools: migrate exits 1 with
+-- | With @refuse_example_pins@, a store that would freeze
+-- example PINs refuses in both tools (the last config has the
+-- spelling of 0.8): migrate exits 1 with
 -- the demo refusal and writes nothing, and check reports the
 -- same refusal with the plan on stdout.
 caseRestrictedFreezeRefuses :: IO ()
@@ -601,8 +599,8 @@ caseRestrictedFreezeRefuses = withScratch "ctl-restricted" $ \dir -> do
   let store = dir </> "legacy.sqlite"; backups = dir </> "backups"
   createDirectory backups
   makeSchemaStore 2 store [fixtureToken 1 0 "haskoki-demo"] []
-  cfgPath <- writeProfileStoreConfig (dir </> "c.toml") store
-    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgPath <- writeStoreConfigWith (dir </> "c.toml") store
+    "refuse_example_pins = true" ["haskoki-demo"] ["5678"] ["1234"]
   before <- captureState store
   m <- runCtl ["store", "migrate", "--path", store, "--config", cfgPath, "--backup-dir", backups]
   assertEqual "migrate exits 1" 1 (ceCode m)
@@ -614,8 +612,8 @@ caseRestrictedFreezeRefuses = withScratch "ctl-restricted" $ \dir -> do
   assertBool "check prints the plan" ("actions: freeze-credentials 0000000000000001" `isInfixOf` ceOut c)
   let coldStore = dir </> "cold.sqlite"; journal = coldStore ++ "-journal"
   makeSchemaStore 2 coldStore [fixtureToken 1 0 "haskoki-demo"] []
-  cfgCold <- writeProfileStoreConfig (dir </> "cc.toml") coldStore
-    "restricted" ["haskoki-demo"] ["5678"] ["1234"]
+  cfgCold <- writeStoreConfigWith (dir </> "cc.toml") coldStore
+    "refuse_example_pins = true" ["haskoki-demo"] ["5678"] ["1234"]
   BS.writeFile journal (BS.replicate 512 0)
   cc <- runCtl ["store", "check", "--path", coldStore, "--config", cfgCold]
   assertEqual "cold check exits 1" 1 (ceCode cc)
@@ -623,8 +621,8 @@ caseRestrictedFreezeRefuses = withScratch "ctl-restricted" $ \dir -> do
   let driftStore = dir </> "drift.sqlite"
   makeSchemaStore 2 driftStore
     [fixtureToken 1 0 "haskoki-demo", fixtureToken 2 1 "haskoki-ops"] []
-  driftCfg <- writeProfileStoreConfig (dir </> "dd.toml") driftStore
-    "restricted" ["haskoki-demo", "haskoki-ops-renamed"] ["5678", "5678"] ["1234", "1234"]
+  driftCfg <- writeStoreConfigWith (dir </> "dd.toml") driftStore
+    "profile = \"restricted\"" ["haskoki-demo", "haskoki-ops-renamed"] ["5678", "5678"] ["1234", "1234"]
   dc <- runCtl ["store", "check", "--path", driftStore, "--config", driftCfg]
   assertEqual "drift check exits 1" 1 (ceCode dc)
   assertBool "identity keeps precedence" ("store-identity-refused:" `isPrefixOf` ceErr dc)

@@ -123,7 +123,6 @@ static void write_config_pins(const char *slot0_label, const char *slot1_label,
   if (!f) die("config open");
   if (fprintf(f,
               "schema_version = 1\n"
-              "profile = \"real-crypto\"\n"
               "[tokens]\n"
               "labels = [\"%s\", \"%s\"]\n"
               "so_pins = [\"%s\", \"%s\"]\n"
@@ -131,10 +130,6 @@ static void write_config_pins(const char *slot0_label, const char *slot1_label,
               "[storage]\n"
               "kind = \"sqlite\"\n"
               "path = \"%s\"\n"
-              "[engine]\n"
-              "kind = \"openssl\"\n"
-              "allow_synthetic_fallback = false\n"
-              "private_library_context = true\n"
               "[trace]\n"
               "enabled = false\n",
               slot0_label, slot1_label, so0, so1, user0, user1, g_db) < 0) {

@@ -127,7 +127,6 @@ import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.Config
   ( Config (..)
   , slotsRemovable
-  , Limits (..)
   , StorageCfg (..)
   , StorageKind (..)
   , defaultConfig
@@ -1466,7 +1465,7 @@ certConfig path = defaultConfig
 certSlots :: Config -> IO SlotEvents
 certSlots cfg = do
   let catalog = effectiveCatalog cfg
-  eSlots <- newSlotEvents (limEvents (cfgLimits cfg))
+  eSlots <- newSlotEvents
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
   case eSlots of
     Left err -> assertFailure ("slot events: " ++ show err) >> fail "unreachable"

@@ -184,7 +184,7 @@ buildInstance cfg = mask_ $ do
       limits = cfgLimits cfg
   when (Map.size catalog > limSlots limits) $
     ioError (userError "serving catalog exceeds limits.slots")
-  slots <- newSlotEvents (limEvents limits)
+  slots <- newSlotEvents
     [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
   tr <- newFileTracer (cfgTrace cfg) `onException` closeSlotEvents slots

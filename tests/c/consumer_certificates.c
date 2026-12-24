@@ -871,7 +871,7 @@ static void configure(int two_tokens) {
     /* Within one owned child only: re-init reuses this config. */
   } else {
     FILE *f = fdopen(fd, "w"); if (!f) setup_error("config-stream");
-    int wrote = fprintf(f, "schema_version = 1\nprofile = \"real-crypto\"\n"
+    int wrote = fprintf(f, "schema_version = 1\n"
       "[tokens]\nlabels = [%s]\n"
       "so_pins = [%s]\nuser_pins = [%s]\n"
       "[storage]\nkind = \"%s\"\n",
@@ -880,8 +880,7 @@ static void configure(int two_tokens) {
       two_tokens ? "\"1234\", \"1234\"" : "\"1234\"", storage);
     if (!strcmp(storage, "sqlite") && fprintf(f, "path = \"%s/tokens.db\"\n", directory) < 0)
       setup_error("sqlite-config");
-    int rest = fprintf(f, "[engine]\nkind = \"openssl\"\nallow_synthetic_fallback = false\n"
-      "private_library_context = true\n[trace]\nenabled = false\n");
+    int rest = fprintf(f, "[trace]\nenabled = false\n");
     if (fclose(f) || wrote < 0 || rest < 0) setup_error("config-write");
   }
   if (setenv("HASKOKI_CONFIG", fixture_config, 1)) setup_error("config-environment");

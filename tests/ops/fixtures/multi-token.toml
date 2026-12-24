@@ -6,13 +6,9 @@
 # every other entry carries distinct per-token PINs so per-slot auth
 # routing is observable. Never production secrets.
 schema_version = 1
-profile = "demo-maximal"
 
 [storage]
 kind = "memory"
-
-[engine]
-kind = "synthetic"
 
 [tokens]
 labels = ["haskoki-demo", "haskoki-ops", "haskoki-audit"]

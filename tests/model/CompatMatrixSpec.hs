@@ -20,7 +20,7 @@ import System.FilePath (takeDirectory, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Runtime.Config (cfgInterfaces, cfgSchemaVersion, defaultConfig, parseConfig, ConfigError (..))
+import Haskoki.Runtime.Config (cfgSchemaVersion, defaultConfig, parseConfig, supportedInterfaces, ConfigError (..))
 import Haskoki.Runtime.Storage.SQLite (sqliteSchemaVersion)
 
 spec :: TestTree
@@ -118,7 +118,7 @@ caseVersionsMatch = do
   mapM_ (\(needle, what) ->
     assertBool ("doc " ++ what ++ " matches the tree: " ++ needle)
       (needle `isInfixOf` doc)) want
-  let ifaces = cfgInterfaces defaultConfig
+  let ifaces = supportedInterfaces
   case versionBullet "Interfaces:" doc of
     Nothing -> assertFailure "doc lacks an Interfaces bullet"
     Just l -> mapM_ (\i ->
@@ -140,7 +140,7 @@ caseMatrixTotal = do
   doc <- readDoc
   binary <- cabalVersion
   let rows = (tableRows doc)
-  let ifaces = cfgInterfaces defaultConfig
+  let ifaces = supportedInterfaces
       want =
         [ [binary, s, c, i]
         | s <- ["memory", "1", "2", "3", "other"]
@@ -153,7 +153,7 @@ caseMatrixTotal = do
 caseMemoryParses :: IO ()
 caseMemoryParses = do
   root <- packageRoot
-  body <- readFile (root </> "tests/ops/fixtures/maximal-demo.toml")
+  body <- readFile (root </> "tests/ops/fixtures/demo.toml")
   case parseConfig body of
     Left err -> assertFailure ("memory fixture must parse: " ++ show err)
     Right _ -> pure ()

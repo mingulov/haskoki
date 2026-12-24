@@ -162,13 +162,8 @@ static int untouched(const CK_BYTE *b, size_t n) {
 
 static void write_config(void) {
   static const char body[] = "schema_version = 1\n"
-                             "profile = \"real-crypto\"\n"
                              "[storage]\n"
                              "kind = \"memory\"\n"
-                             "[engine]\n"
-                             "kind = \"openssl\"\n"
-                             "allow_synthetic_fallback = false\n"
-                             "private_library_context = true\n"
                              "[trace]\n"
                              "enabled = false\n";
   char tmpl[] = "/tmp/haskoki-ctxauth-XXXXXX";

@@ -7,7 +7,8 @@ configurable and reported.
 module ConfigSpec (spec) where
 
 import Control.Exception (IOException, bracket, try)
-import Data.List (intercalate, isInfixOf)
+import Data.Bifunctor (first)
+import Data.List (intercalate, isInfixOf, sort)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
@@ -36,11 +37,6 @@ spec = testGroup "Config"
   , testCase "trace opt-in keeps the default path" caseTraceOptInPath
   , testCase "trace override does not enable tracing" caseTraceOverrideOff
   , testCase "template bounds are pinned constants" caseTemplatePins
-  , testCase "template-bound keys are disclosed ignored" caseTemplateDisclosure
-  , testCase "sim section parses with knobs" caseSimParse
-  , testCase "bad sim key is rejected by name" caseSimBadKey
-  , testCase "capabilities reports sim knobs" caseSimReported
-  , testCase "config check rejects a bad sim key (guard)" caseSimCheckReject
   , testCase "tokens catalog parses" caseTokensParse
   , testCase "ragged token arrays rejected" caseTokensRagged
   , testCase "duplicate token labels rejected" caseTokensDuplicate
@@ -52,6 +48,10 @@ spec = testGroup "Config"
   , testCase "capabilities reports token catalog" caseTokensReported
   , testCase "config check accepts multi-token fixture" caseTokensCheckGood
   , testCase "config check rejects ragged catalog (guard)" caseTokensCheckBad
+  , testCase "configuration files of 0.7 and 0.8 load" caseOldFiles
+  , testCase "a removed setting changes nothing" caseRemovedNoEffect
+  , testCase "a removed setting that asked for something missing is refused" caseRemovedRefused
+  , testCase "the two old spellings keep their effect" caseOldSpellings
   , testCase "nbsp-padded storage path parses (runbook gate)" caseNbspPath
   , testCase "em-space padding parses (runbook gate)" caseEmSpacePath
   , testCase "em-space section switch is honored (runbook gate)" caseEmSpaceSection
@@ -59,11 +59,6 @@ spec = testGroup "Config"
   , testCase "non-folded spaces parse in comments/values (runbook gate)" caseNonFoldedAccepted
   , testCase "duplicate storage path is last-wins (runbook gate)" caseDupPathLastWins
   , testCase "nbsp section switch is honored (runbook gate)" caseNbspSection
-  , testCase "canonical [scenario.async] parses" caseScenarioAsyncParses
-  , testCase "legacy [async] migrates to canonical spelling" caseLegacyAsyncMigrates
-  , testCase "async under both headers refuses" caseBothAsyncRefuse
-  , testCase "legacy migration reports provenance" caseLegacyProvenance
-  , testCase "legacy fixture file migrates on load" caseLegacyFixtureFile
   ]
 
 fixture :: FilePath -> FilePath
@@ -71,28 +66,16 @@ fixture name = "tests/ops/fixtures/" ++ name
 
 caseExamplesParse :: IO ()
 caseExamplesParse = do
-  eMax <- loadConfigFile (fixture "maximal-demo.toml")
-  ePer <- loadConfigFile (fixture "persistent-demo.toml")
-  eReal <- loadConfigFile (fixture "real-crypto.toml")
-  case (eMax, ePer, eReal) of
-    (Right cm, Right cp, Right cr) -> do
-      assertEqual "maximal profile" ProfileDemoMaximal (cfgProfile cm)
-      assertEqual "persistent storage" StorageSQLite (scKind (cfgStorage cp))
-      assertEqual "real engine" EngineOpenSSL (ecKind (cfgEngine cr))
-      assertEqual "interfaces" ["2.40", "3.0", "3.1", "3.2"] (cfgInterfaces cm)
-      assertEqual "seed" 1234 (cfgSeed cm)
-      assertEqual "slots default" 16 (limSlots (cfgLimits cm))
-      assertEqual "events default" 1024 (limEvents (cfgLimits cm))
-      assertEqual "trace queue" 4096 (tcQueueLimit (cfgTrace cm))
-      assertEqual "control budget" 65536 (ccResponseBudgetBytes (cfgControl cm))
-    _ -> assertFailure ("example fixtures must parse: " ++ show (eMax, ePer, eReal))
+  loadConfigFile (fixture "demo.toml") >>= assertEqual "demo is the default" (Right defaultConfig)
+  eCfg <- loadConfigFile (fixture "multi-token.toml")
+  assertEqual "three tokens" (Right 3) (length . tcEntries . cfgTokens <$> eCfg)
 
 caseUnknownKey :: IO ()
 caseUnknownKey = do
-  let bad = "schema_version = 1\nprofile = \"demo-maximal\"\nseedd = 5\n"
+  let bad = "schema_version = 1\npin_trys = 5\n"
   case parseConfig bad of
     Left (CfgUnknownKey k) ->
-      assertBool ("misspelling named: " ++ k) ("seedd" == k)
+      assertBool ("misspelling named: " ++ k) ("pin_trys" == k)
     other -> assertFailure ("misspelling must be rejected, got: " ++ show other)
 
 caseUnknownSection :: IO ()
@@ -109,19 +92,12 @@ caseUnknownSection = do
 caseResolveOnce :: IO ()
 caseResolveOnce = do
   cell <- newConfigCell
-  r1 <- cellResolve cell (loadConfigFile (fixture "maximal-demo.toml"))
-  r2 <- cellResolve cell (loadConfigFile (fixture "real-crypto.toml"))
-  case r1 of
-    Left err -> assertFailure ("first resolve must succeed: " ++ show err)
-    Right c1 -> do
-      assertEqual "first config stands" ProfileDemoMaximal (cfgProfile c1)
-      case r2 of
-        Left CfgAlreadyResolved -> pure ()
-        other -> assertFailure ("second resolve must fail, got: " ++ show other)
-      cached <- cellConfig cell
-      case cached of
-        Just c0 -> assertEqual "cached config immutable" ProfileDemoMaximal (cfgProfile c0)
-        Nothing -> assertFailure "resolved config must be retrievable"
+  r1 <- cellResolve cell (loadConfigFile (fixture "multi-token.toml"))
+  r2 <- cellResolve cell (loadConfigFile (fixture "demo.toml"))
+  assertEqual "second resolve fails" (Left CfgAlreadyResolved) r2
+  cached <- cellConfig cell
+  assertEqual "first config stands" r1 (maybe (Left CfgAlreadyResolved) Right cached)
+  assertEqual "three tokens" (Right 3) (length . tcEntries . cfgTokens <$> r1)
 
 caseNoLiveEnv :: IO ()
 caseNoLiveEnv = do
@@ -133,30 +109,20 @@ caseNoLiveEnv = do
             setEnv "HASKOKI_CONFIG" "/nonexistent/garbage.toml"
             eCfg <- resolveFrom Nothing Nothing
             case eCfg of
-              Right c -> assertEqual "defaults without env read" ProfileDemoMaximal (cfgProfile c)
+              Right c -> assertEqual "defaults without env read" defaultConfig c
               Left err -> assertFailure ("path-based resolve must not read env: " ++ show err))
 
 caseLimitsReported :: IO ()
 caseLimitsReported = do
-  eCfg <- loadConfigFile (fixture "maximal-demo.toml")
-  case eCfg of
-    Left err -> assertFailure (show err)
-    Right cfg -> do
-      let rep = reportLimits cfg
-          names = map fst rep
-      mapM_ (\k -> assertBool ("reported: " ++ k) (k `elem` names))
-        ["slots", "sessions", "objects", "transcript", "aggregate"
-        , "template_entries", "template_depth", "jobs", "events"
-        , "control", "trace"]
-      assertEqual "slots value" (Just 16) (lookup "slots" rep)
-      assertEqual "control budget value" (Just 65536) (lookup "control" rep)
-      assertEqual "trace queue value" (Just 4096) (lookup "trace" rep)
+  let report body = reportLimits <$> parseConfig (unlines ("schema_version = 1" : body))
+  assertEqual "defaults" (Right [("slots", 16), ("sessions", 1024), ("objects", 100000)]) (report [])
+  assertEqual "configured" (Right [("slots", 2), ("sessions", 3), ("objects", 4)])
+    (report ["[limits]", "slots = 2", "sessions = 3", "objects = 4"])
 
 caseNoSilentShare :: IO ()
 caseNoSilentShare = do
   let bad = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         ]
@@ -166,22 +132,21 @@ caseNoSilentShare = do
 
 caseTraceOverride :: IO ()
 caseTraceOverride = do
-  eCfg <- resolveFrom (Just (fixture "maximal-demo.toml")) (Just "/tmp/ovr.jsonl")
+  eCfg <- resolveFrom (Just (fixture "demo.toml")) (Just "/tmp/ovr.jsonl")
   case eCfg of
     Left err -> assertFailure (show err)
     Right cfg -> do
       assertEqual "trace path overridden" "/tmp/ovr.jsonl" (tcPath (cfgTrace cfg))
-      assertEqual "nothing else moves" ProfileDemoMaximal (cfgProfile cfg)
-      assertEqual "seed intact" 1234 (cfgSeed cfg)
+      assertEqual "nothing else moves" (cfgTrace defaultConfig)
+        (cfgTrace cfg) { tcPath = tcPath (cfgTrace defaultConfig) }
 
 -- | Tracing is off by default: the no-config resolution must not
--- arm the file sink. Path, redaction and queue keep their values.
+-- arm the file sink. Path and queue keep their values.
 caseTraceDefaultOff :: IO ()
 caseTraceDefaultOff = do
   let tr = cfgTrace defaultConfig
   assertEqual "default tracing off" False (tcEnabled tr)
   assertEqual "default path kept" "./haskoki-{pid}.jsonl" (tcPath tr)
-  assertEqual "redaction kept" True (tcRedactSecrets tr)
   assertEqual "queue kept" 4096 (tcQueueLimit tr)
 
 -- | A config file without a @[trace]@ section resolves to
@@ -225,86 +190,6 @@ caseTemplatePins = do
   -- not a second literal.
   assertEqual "ffi aliases core" maxTemplateAttrs
     (fromIntegral maxTemplateEntries)
-
--- | @limits.attribute_entries@/@buffer_bytes@ do NOT drive
--- template enforcement (reserved keys); the capabilities report
--- discloses that loudly instead of ignoring them silently. The
--- small-limits fixture proves the ignored-ness is genuine: 8/1024
--- configured, 64/4194304 still enforced.
-caseTemplateDisclosure :: IO ()
-caseTemplateDisclosure = do
-  eCfg <- loadConfigFile (fixture "small-limits.toml")
-  case eCfg of
-    Left err -> assertFailure ("small-limits must parse: " ++ show err)
-    Right cfg -> do
-      assertEqual "fixture entries" 8 (limAttributeEntries (cfgLimits cfg))
-      assertEqual "fixture buffer" 1024 (limBufferBytes (cfgLimits cfg))
-  r <- runCtl ["capabilities", "--config", fixture "small-limits.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  assertBool "disclosure line present" (templateBoundsLine `isInfixOf` ceOut r)
-  where
-    templateBoundsLine = "template-bounds: entries=64 bytes=4194304 (pinned; limits.attribute_entries/buffer_bytes reserved, no enforcement effect)"
-
--- | The full [sim] fixture parses with the expected knob values
--- (values ALSO pin end to end through 'caseSimReported').
-caseSimParse :: IO ()
-caseSimParse = do
-  eCfg <- loadConfigFile (fixture "sim-demo.toml")
-  case eCfg of
-    Left err -> assertFailure ("sim fixture must parse: " ++ show err)
-    Right cfg -> do
-      let sim = cfgSim cfg
-      assertEqual "sim enabled" True (scEnabled sim)
-      assertEqual "delay schedule"
-        [("CKM_RSA_PKCS", 3), ("sign", 1), ("*", 1)] (scDelaySchedule sim)
-      assertEqual "token script"
-        [("insert", 1), ("remove", 1)] (scTokenScript sim)
-      assertEqual "fault window start" 2 (scFaultWindowStart sim)
-      assertEqual "fault window ticks" 4 (scFaultWindowTicks sim)
-
--- | An unknown sim KEY is rejected naming the dotted key.
-caseSimBadKey :: IO ()
-caseSimBadKey = do
-  let bad = unlines
-        [ "schema_version = 1"
-        , "[sim]"
-        , "bogus_key = 1"
-        ]
-  case parseConfig bad of
-    Left (CfgUnknownKey k) -> assertEqual "bad sim key named" "sim.bogus_key" k
-    other -> assertFailure ("bad sim key must be rejected by name, got: " ++ show other)
-
--- | Config check accepts the sim demo and capabilities
--- reports every sim knob (value-pinned text).
-caseSimReported :: IO ()
-caseSimReported = do
-  rCheck <- runCtl ["config", "check", "--config", fixture "sim-demo.toml"]
-  assertEqual "config check accepts sim demo" 0 (ceCode rCheck)
-  r <- runCtl ["capabilities", "--config", fixture "sim-demo.toml"]
-  assertEqual "exit 0" 0 (ceCode r)
-  let out = ceOut r
-  assertBool "sim enabled reported" ("sim.enabled: True" `isInfixOf` out)
-  assertBool "delay schedule reported"
-    ("sim.delay_schedule: CKM_RSA_PKCS:3,sign:1,*:1" `isInfixOf` out)
-  assertBool "token script reported"
-    ("sim.token_script: insert 1,remove 1" `isInfixOf` out)
-  assertBool "fault window start reported"
-    ("sim.fault_window_start: 2" `isInfixOf` out)
-  assertBool "fault window length reported"
-    ("sim.fault_window_ticks: 4" `isInfixOf` out)
-
--- | GUARD: a bad sim key is rejected through the CLI end to end,
--- naming the unknown key.
-caseSimCheckReject :: IO ()
-caseSimCheckReject = withPrivateDir $ \tmp ->
-  bracket (writeBadSim tmp "haskoki-bad-sim.toml") removeFile $ \path -> do
-    r <- runCtl ["config", "check", "--config", path]
-    assertBool "config check rejects a bad sim key" (ceCode r /= 0)
-  where
-    writeBadSim dir name = do
-      let path = dir </> name
-      writeFile path (unlines ["schema_version = 1", "[sim]", "bogus_key = 1"])
-      pure path
 
 -- | A fresh private directory under the temp root, removed on exit.
 withPrivateDir :: (FilePath -> IO a) -> IO a
@@ -434,11 +319,11 @@ caseTokensBadKey = do
 caseTokensAbsent :: IO ()
 caseTokensAbsent = do
   assertEqual "default catalog empty" [] (tcEntries (cfgTokens defaultConfig))
-  eCfg <- loadConfigFile (fixture "maximal-demo.toml")
+  eCfg <- loadConfigFile (fixture "demo.toml")
   case eCfg of
-    Left err -> assertFailure ("maximal fixture must parse: " ++ show err)
+    Left err -> assertFailure ("demo fixture must parse: " ++ show err)
     Right cfg -> assertEqual "absent catalog empty" [] (tcEntries (cfgTokens cfg))
-  r <- runCtl ["capabilities", "--config", fixture "maximal-demo.toml"]
+  r <- runCtl ["capabilities", "--config", fixture "demo.toml"]
   assertEqual "exit 0" 0 (ceCode r)
   assertBool "absent catalog reports count 0" ("tokens.count: 0" `isInfixOf` ceOut r)
 
@@ -484,6 +369,87 @@ caseTokensCheckBad = withPrivateDir $ \tmp ->
         ])
       pure path
 
+-- | The example files of 0.8, and what its @token new@ wrote: they
+-- load with the settings that are left, and @config check@ names the
+-- others.
+caseOldFiles :: IO ()
+caseOldFiles = do
+  load "maximal-demo.toml" >>= assertEqual "maximal" (Right traced)
+  load "real-crypto.toml" >>= assertEqual "real crypto" (Right traced)
+  load "persistent-demo.toml" >>= assertEqual "persistent"
+    (Right traced { cfgStorage = StorageCfg StorageSQLite (Just "./demo-token.sqlite") })
+  load "legacy-async.toml" >>= assertEqual "async" (Right defaultConfig)
+  load "sim-demo.toml" >>= assertEqual "sim"
+    (Right defaultConfig { cfgControl = (cfgControl defaultConfig) { ccTestEnabled = True } })
+  load "token-new.toml" >>= assertEqual "token new" (Right defaultConfig
+    { cfgStorage = StorageCfg StorageSQLite (Just "./token.sqlite")
+    , cfgTokens = TokensCfg [("haskoki-demo", "5678", "1234")] })
+  r <- runCtl ["config", "check", "--config", fixture "old/token-new.toml"]
+  assertEqual "config check"
+    (CtlExit 0 "config-ok\nno longer used: profile\nno longer used: engine.kind\n" "") r
+  where
+    load name = loadConfigFile (fixture ("old/" ++ name))
+    traced = defaultConfig { cfgTrace = TraceCfg True "./hsp11-{pid}.jsonl" 4096 }
+
+oldLine :: String -> String -> String -> String
+oldLine section key value = unlines
+  (["schema_version = 1"] ++ ["[" ++ section ++ "]" | not (null section)] ++ [key ++ " = " ++ value])
+
+-- | Every value that 0.8 took.
+caseRemovedNoEffect :: IO ()
+caseRemovedNoEffect = do
+  mapM_ check values
+  assertEqual "all removed settings" (sort removedSettings) (sort [(s, k) | (s, k, _) <- values])
+  where
+    check (section, key, vs) = mapM_ (\v -> assertEqual (section ++ "." ++ key ++ " = " ++ v)
+      (Right (defaultConfig, ["no longer used: " ++ (if null section then "" else section ++ ".") ++ key]))
+      (parseConfigNoting (oldLine section key v))) vs
+    bool = ["true", "false"]
+    values =
+      [ ("", "profile", map show ["demo-maximal", "real-crypto", "scenario"])
+      , ("", "interfaces", ["[\"3.2\", \"2.40\"]", "[\"3.0\"]"]), ("", "seed", ["1234"])
+      , ("storage", "busy_timeout_ms", ["5000"]), ("storage", "exclusive_provider_ownership", ["true"])
+      , ("storage", "allow_env_seams", bool), ("engine", "kind", map show ["synthetic", "openssl"])
+      , ("engine", "allow_synthetic_fallback", ["false"]), ("engine", "private_library_context", ["true"])
+      , ("trace", "redact_secrets", ["true"]), ("control", "enabled", bool)
+      , ("control", "test_enabled", ["false"]), ("control", "max_request_bytes", ["0", "9"])
+      , ("control", "response_budget_bytes", ["65536"])
+      , ("fixtures", "set", [show "minimal-demo"]), ("fixtures", "apply", [show "new-store-only"])
+      , ("sim", "enabled", bool), ("sim", "delay_schedule", ["[\"sign:1\"]"]), ("sim", "token_script", ["[\"insert 1\"]"])
+      , ("sim", "fault_window_start", ["2"]), ("sim", "fault_window_ticks", ["4"])
+      , ("sim", "ckr_overrides", ["[\"C_Sign:CKR_DEVICE_ERROR\"]"])
+      ] ++
+      [ ("limits", k, ["1"]) | k <- ["buffer_bytes", "transcript_bytes", "aggregate_payload_bytes"
+                                    , "attribute_entries", "attribute_depth", "jobs", "events"] ] ++
+      concat [ [ (s, "executor", [show "logical"]), (s, "enabled", bool), (s, "pending_polls", ["0", "5"])
+               , (s, "persist_detached", bool) ] | s <- ["async", "scenario.async"] ]
+
+caseRemovedRefused :: IO ()
+caseRemovedRefused = mapM_ check
+  [ ("", "profile", show "prod"), ("", "interfaces", "[\"9.9\"]"), ("", "seed", "42")
+  , ("storage", "busy_timeout_ms", "100"), ("storage", "exclusive_provider_ownership", "false")
+  , ("engine", "kind", show "boringssl"), ("engine", "allow_synthetic_fallback", "true")
+  , ("engine", "private_library_context", "false"), ("trace", "redact_secrets", "false")
+  , ("fixtures", "set", show "full-demo"), ("fixtures", "apply", show "always")
+  , ("async", "executor", show "threads"), ("scenario.async", "executor", show "threads")
+  ]
+  where
+    check (section, key, v) =
+      let name = (if null section then "" else section ++ ".") ++ key
+      in assertEqual name
+           (Left (CfgInvalid (name ++ " = " ++ v ++ " is not supported; the setting is no longer used")))
+           (parseConfig (oldLine section key v))
+
+caseOldSpellings :: IO ()
+caseOldSpellings = do
+  let restricted = oldLine "" "profile" (show "restricted")
+      tested = oldLine "control" "test_enabled" "true"
+  assertEqual "restricted" (Right (defaultConfig { cfgRefuseExamplePins = True }
+      , ["old name: profile = \"restricted\", now refuse_example_pins = true"])) (parseConfigNoting restricted)
+  assertEqual "the new name" (parseConfig restricted) (parseConfig (oldLine "" "refuse_example_pins" "true"))
+  assertEqual "test_enabled" (Right (True, ["old name: control.test_enabled = true, now control.file"]))
+    (first slotsRemovable <$> parseConfigNoting tested)
+
 -- | The rehearsal runbook's config-path extraction must agree with
 -- the CLI on padding the CLI folds but POSIX awk does not: a later
 -- NBSP-indented assignment wins ('isSpace' folds U+00A0).
@@ -491,7 +457,6 @@ caseNbspPath :: IO ()
 caseNbspPath = do
   let doc = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"/abs/A\""
@@ -510,7 +475,6 @@ caseEmSpacePath :: IO ()
 caseEmSpacePath = do
   let doc = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"/abs/A\""
@@ -528,7 +492,6 @@ caseEmSpaceSection :: IO ()
 caseEmSpaceSection = do
   let doc = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"./file:x\""
@@ -551,7 +514,6 @@ caseNonFoldedRejected :: IO ()
 caseNonFoldedRejected = do
   let docWith pre = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , pre ++ "path = \"/x\""
@@ -561,7 +523,6 @@ caseNonFoldedRejected = do
         Right _ -> assertFailure ("non-folded padding must fail the parse: " ++ show (map fromEnum z))
       docWithSect z = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"/x\""
@@ -572,7 +533,7 @@ caseNonFoldedRejected = do
         Left _ -> pure ()
         Right _ -> assertFailure ("non-folded section indent must fail the parse: " ++ show (map fromEnum z))
       docWithLine line =
-        unlines [ "schema_version = 1", "profile = \"demo-maximal\"", "[storage]"
+        unlines [ "schema_version = 1", "[storage]"
                 , "kind = \"sqlite\"", line ]
       rejectsLine what mk z = case parseConfig (docWithLine (mk z)) of
         Left _ -> pure ()
@@ -591,7 +552,6 @@ caseNonFoldedAccepted :: IO ()
 caseNonFoldedAccepted = do
   let docWith z = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "# comment " ++ z ++ " padding"
         , "[storage]"
         , "kind = \"sqlite\""
@@ -610,7 +570,6 @@ caseDupPathLastWins :: IO ()
 caseDupPathLastWins = do
   let doc = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"/abs/A\""
@@ -627,7 +586,6 @@ caseNbspSection :: IO ()
 caseNbspSection = do
   let doc = unlines
         [ "schema_version = 1"
-        , "profile = \"demo-maximal\""
         , "[storage]"
         , "kind = \"sqlite\""
         , "path = \"/abs/A\""
@@ -641,92 +599,3 @@ caseNbspSection = do
         (Just "/abs/A") (scPath (cfgStorage cfg))
       assertEqual "trace path takes the trace value"
         "/trace/R" (tcPath (cfgTrace cfg))
-
--- | The canonical scenario-async spelling parses with values: after
--- the rename "async" means one thing (the scenario runner's knobs;
--- native async never reads them).
-caseScenarioAsyncParses :: IO ()
-caseScenarioAsyncParses = do
-  let doc = unlines
-        [ "schema_version = 1"
-        , "[scenario.async]"
-        , "executor = \"logical\""
-        , "enabled = false"
-        , "pending_polls = 5"
-        ]
-  case parseConfig doc of
-    Left err -> assertFailure (show err)
-    Right cfg -> do
-      assertEqual "executor" "logical" (acExecutor (cfgAsync cfg))
-      assertEqual "enabled" False (acEnabled (cfgAsync cfg))
-      assertEqual "pending polls" 5 (acPendingPolls (cfgAsync cfg))
-
--- | A legacy @[async]@ file behaves identically to its canonical
--- spelling: keys migrate on load, values preserved.
-caseLegacyAsyncMigrates :: IO ()
-caseLegacyAsyncMigrates = do
-  let legacy = unlines
-        [ "schema_version = 1"
-        , "[async]"
-        , "executor = \"logical\""
-        , "enabled = false"
-        , "pending_polls = 5"
-        ]
-      canon = unlines
-        [ "schema_version = 1"
-        , "[scenario.async]"
-        , "executor = \"logical\""
-        , "enabled = false"
-        , "pending_polls = 5"
-        ]
-  case (parseConfig legacy, parseConfig canon) of
-    (Right l, Right c) ->
-      assertEqual "migrated equals canonical" (cfgAsync c) (cfgAsync l)
-    other -> assertFailure ("both spellings must parse: " ++ show other)
-
--- | Keys under BOTH headers refuse (fail closed): an ambiguous
--- source for the same knobs must never pick a winner silently.
-caseBothAsyncRefuse :: IO ()
-caseBothAsyncRefuse = do
-  let doc = unlines
-        [ "schema_version = 1"
-        , "[async]"
-        , "enabled = false"
-        , "[scenario.async]"
-        , "enabled = true"
-        ]
-  case parseConfig doc of
-    Left (CfgInvalid msg) -> assertEqual "exact refusal"
-      "async settings appear under both [async] and [scenario.async]: consolidate into [scenario.async]"
-      msg
-    other -> assertFailure ("both headers must refuse, got: " ++ show other)
-
--- | The provenance flag reports whether legacy keys migrated: True
--- for legacy-only files, False for canonical ones. Provenance, not
--- behavior - a migrated config behaves identically to its
--- canonical spelling (pinned by caseLegacyAsyncMigrates).
-caseLegacyProvenance :: IO ()
-caseLegacyProvenance = do
-  let legacy = unlines ["schema_version = 1", "[async]", "enabled = false"]
-      canon = unlines ["schema_version = 1", "[scenario.async]", "enabled = false"]
-  case parseConfigWithProvenance legacy of
-    Left err -> assertFailure (show err)
-    Right (_, migrated) -> assertBool "legacy reports migrated" migrated
-  case parseConfigWithProvenance canon of
-    Left err -> assertFailure (show err)
-    Right (_, migrated) -> assertBool "canonical reports clean" (not migrated)
-
--- | The legacy fixture file loads through the file API with values
--- migrated and provenance set: the pre-rename spelling keeps
--- working end to end.
-caseLegacyFixtureFile :: IO ()
-caseLegacyFixtureFile = do
-  eCfg <- loadConfigFileWithProvenance (fixture "legacy-async.toml")
-  case eCfg of
-    Left err -> assertFailure (show err)
-    Right (cfg, migrated) -> do
-      assertBool "file load reports migrated" migrated
-      assertEqual "executor" "logical" (acExecutor (cfgAsync cfg))
-      assertEqual "enabled" False (acEnabled (cfgAsync cfg))
-      assertEqual "pending polls" 5 (acPendingPolls (cfgAsync cfg))
-      assertEqual "persist detached" True (acPersistDetached (cfgAsync cfg))

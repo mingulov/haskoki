@@ -61,7 +61,7 @@ import System.Posix.Types (Fd)
 import System.Posix.Unistd (fileSynchronise)
 
 import Haskoki.Runtime.Catalog (catalogCredential, demoCredentialIds, desiredTokens, isDemoCredential, tokenSerial)
-import Haskoki.Runtime.Config (Config (..), Profile (..), StorageCfg (..), StorageKind (..))
+import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..), DesiredToken (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..)
   , labelNotes, reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
@@ -548,7 +548,7 @@ migrateResolved hooks path cfg backupDir = do
       VerdictMigrationRequired ->
         pure (traverse freezeOne (rowless plan)) >>? \freeze -> do
           let demoFreeze = [crToken c | c <- freeze, isDemoCredential c]
-          if cfgProfile cfg == ProfileRestricted && not (null demoFreeze)
+          if cfgRefuseExamplePins cfg && not (null demoFreeze)
             then pure (Left (MigrateDemoPinsRefused demoFreeze))
             else do
               mhAfterPlan hooks

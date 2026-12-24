@@ -580,15 +580,14 @@ caseCryptoEnvGarbage envLock =
     assertBool "garbage config is NULL" (isNull sp)
 
 -- | A dishonest-but-parseable config (here
--- control.enabled=false) refuses at every
+-- trace.redact_secrets=false) refuses at every
 -- native startup path with NULL - the honesty error fails the
 -- resolve, and every open maps resolve failure to NULL.
 dishonestToml :: String
 dishonestToml = unlines
   [ "schema_version = 1"
-  , "profile = \"demo-maximal\""
-  , "[control]"
-  , "enabled = false"
+  , "[trace]"
+  , "redact_secrets = false"
   ]
 
 withDishonestEnv :: MVar () -> String -> (FilePath -> IO a) -> IO a

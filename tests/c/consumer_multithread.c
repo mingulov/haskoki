@@ -928,11 +928,8 @@ static void reinit_config(char *path, size_t cap, int tokens) {
     exit(2);
   }
   fprintf(fp,
-          "schema_version = 1\nprofile = \"real-crypto\"\n"
+          "schema_version = 1\n"
           "[storage]\nkind = \"memory\"\n"
-          "[engine]\nkind = \"openssl\"\n"
-          "allow_synthetic_fallback = false\n"
-          "private_library_context = true\n"
           "[trace]\nenabled = false\n"
           "%s",
           tokens == 1 ? ""

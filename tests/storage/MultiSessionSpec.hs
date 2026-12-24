@@ -1022,7 +1022,7 @@ withAuthInstanceOn
 withAuthInstanceOn sa path = withAuthInstanceOnCfg sa sqliteCfg
   where
     sqliteCfg = defaultConfig
-      { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+      { cfgStorage = StorageCfg StorageSQLite (Just path) }
 
 -- | 'withAuthInstanceOn' over an explicit config (multi-token
 -- catalogs).
@@ -1428,7 +1428,7 @@ threeTokenConfig path labels soPins userPins ids = case parseConfig (unlines (
   , "user_pins = " ++ show userPins
   ] ++ ["token_ids = " ++ show ids | not (null ids)])) of
     Left err -> assertFailure ("three-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) })
 
 -- | Read one slot's 16-byte serial through the export into a
 -- buffer pre-filled with @Z@, returning the code and the bytes.
@@ -1451,7 +1451,7 @@ pinnedTwoTokenConfig path ids = case parseConfig (unlines
   , "token_ids = " ++ show ids
   ]) of
     Left err -> assertFailure ("pinned two-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) })
 
 -- | Call InitPIN on a session with a Haskell-string PIN.
 callInitPin :: StablePtr StdInstance -> CULong -> String -> IO CULong
@@ -1715,7 +1715,7 @@ twoTokenConfigPins path soPins userPins = case parseConfig (unlines
   , "user_pins = " ++ show userPins
   ]) of
     Left err -> assertFailure ("two-token config must parse: " ++ show err)
-    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True })
+    Right cfg -> pure (cfg { cfgStorage = StorageCfg StorageSQLite (Just path) })
 
 -- | A stored token whose credential row is gone never falls back
 -- to the configured PINs: the next open refuses the whole store
@@ -2051,7 +2051,7 @@ rvUserPinNotInitialized = CULong 0x102
 -- file (slot 0 demo, slot 1 ops).
 journeyConfig :: FilePath -> Config
 journeyConfig path = defaultConfig
-  { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True
+  { cfgStorage = StorageCfg StorageSQLite (Just path)
   , cfgTokens = (cfgTokens defaultConfig)
       { tcEntries = [("haskoki-demo", "5678", "1234"), ("haskoki-ops", "6789", "2345")] }
   }

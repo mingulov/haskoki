@@ -1110,10 +1110,6 @@ stdAsyncConfig envLock tag sqlite = withEnvLock envLock $ do
   when sqlite $ mapM_ (\suffix -> removePathForcibly (dir ++ "/" ++ tag ++ ".db" ++ suffix)) ["", "-journal"]
   writeFile path $ unlines $
     [ "schema_version = 1"
-    , "profile = \"demo-maximal\""
-    , "[scenario.async]"
-    , "enabled = false"
-    , "pending_polls = 19"
     , "[tokens]"
     , "labels = [\"haskoki-demo\", \"other-token\"]"
     , "so_pins = [\"5678\", \"6789\"]"

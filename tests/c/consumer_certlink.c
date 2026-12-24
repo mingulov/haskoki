@@ -313,13 +313,8 @@ static void make_dir(void) {
 
 static void write_mem_config(void) {
   static const char body[] = "schema_version = 1\n"
-                             "profile = \"real-crypto\"\n"
                              "[storage]\n"
                              "kind = \"memory\"\n"
-                             "[engine]\n"
-                             "kind = \"openssl\"\n"
-                             "allow_synthetic_fallback = false\n"
-                             "private_library_context = true\n"
                              "[trace]\n"
                              "enabled = false\n";
   char tmpl[] = "/tmp/haskoki-certlink-mem-XXXXXX";
@@ -340,11 +335,8 @@ static void write_sql_config(void) {
   f = fopen(g_cfg_sql, "w");
   if (!f) setup_error("config-stream");
   if (fprintf(f,
-              "schema_version = 1\nprofile = \"real-crypto\"\n"
+              "schema_version = 1\n"
               "[storage]\nkind = \"sqlite\"\npath = \"%s\"\n"
-              "[engine]\nkind = \"openssl\"\n"
-              "allow_synthetic_fallback = false\n"
-              "private_library_context = true\n"
               "[trace]\nenabled = false\n",
               g_db) < 0)
     setup_error("config-write");

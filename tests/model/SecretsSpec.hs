@@ -310,7 +310,7 @@ caseConfig = do
       s = show cfg
   assertAbsent "config" pinCanary s
   assertMarker "config" s
-  assertBool "config profile hidden" ("ProfileDemoMaximal" `isInfixOf` s)
+  assertBool "the rest is shown" ("StorageMemory" `isInfixOf` s)
 
 caseJobPending :: IO ()
 caseJobPending = do

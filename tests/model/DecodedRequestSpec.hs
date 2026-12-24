@@ -1429,7 +1429,7 @@ openManualInstance slots = do
   views <- newIORef Map.empty
   bindings <- newIORef Map.empty
   notify <- newIORef Map.empty
-  hub <- newSlotEvents (max 1 (length slots)) [SlotDefinition slot False | slot <- slots]
+  hub <- newSlotEvents [SlotDefinition slot False | slot <- slots]
     >>= either (fail . show) pure
   serving <- newIORef Map.empty
   dirty <- newIORef []

@@ -224,7 +224,7 @@ rawTexts db sql =
 openReconciled :: FilePath -> Config -> IO (Either StdStoreError (Maybe StdStore))
 openReconciled path cfg = do
   env <- newEnv (rulesFromConfig cfg)
-  openStdStore env cfg { cfgStorage = StorageCfg StorageSQLite (Just path) 5000 True }
+  openStdStore env cfg { cfgStorage = StorageCfg StorageSQLite (Just path) }
 
 -- | Close an acquired store handle, if any.
 closeAcquired :: Maybe StdStore -> IO ()
@@ -494,10 +494,8 @@ makeSchemaStore v path toks creds = do
 writeStoreConfig :: FilePath -> FilePath -> [String] -> [String] -> [String] -> IO FilePath
 writeStoreConfig cfgPath store labels sos users = do
   writeFile cfgPath $ unlines
-    [ "schema_version = 1", "profile = \"real-crypto\""
+    [ "schema_version = 1"
     , "[storage]", "kind = \"sqlite\"", "path = " ++ show store
-    , "[engine]", "kind = \"openssl\"", "allow_synthetic_fallback = false"
-    , "private_library_context = true"
     , "[trace]", "enabled = false"
     , "[tokens]", "labels = " ++ show labels, "so_pins = " ++ show sos
     , "user_pins = " ++ show users
