@@ -18,7 +18,8 @@ come; the ones here are not renamed, removed or given another meaning.
   ([configuration](configuration.md)).
 - **Commands and options** of `haskoki-ctl` (`haskoki-ctl help`,
   `COMMAND --help`).
-- **Exit codes** of `haskoki-ctl`: 0 done, 1 refused, 2 wrong arguments.
+- **Exit codes** of `haskoki-ctl`: 0 done, 1 refused, 2 wrong arguments,
+  130 interrupted (`store check`, `store migrate`).
 - **The token directory** of `token new`: `haskoki.toml`, `token.sqlite`,
   `env.sh`, `token.env`, `haskoki.module`, `openssl.cnf`; the default label and
   PINs, and the labels and IDs of the keys of `--seed-keys`.
