@@ -49155,16 +49155,16 @@ CKM_EDDSA|sign|empty|present|GotBytes len=64 fnv=267b4df412b4b726
 CKM_EDDSA|sign|empty|present-der|GotBytes len=64 fnv=8384624e0668c1da
 CKM_EDDSA|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
-CKM_EDDSA|sign|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
+CKM_EDDSA|sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
+CKM_EDDSA|sign|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
 CKM_EDDSA|verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_EDDSA|verify|empty|present|GotValid False
 CKM_EDDSA|verify|empty|present-der|GotValid False
 CKM_EDDSA|verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|verify|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
-CKM_EDDSA|verify|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
+CKM_EDDSA|verify|malformed|present|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
+CKM_EDDSA|verify|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
 CKM_EDDSA|sign-recover|empty|nokey|CryptoUnsupported<=fx>
 CKM_EDDSA|sign-recover|empty|missing|CryptoUnsupported<=fx>
 CKM_EDDSA|sign-recover|empty|present|CryptoUnsupported<=fx>
@@ -49203,16 +49203,16 @@ CKM_EDDSA|msg-sign|empty|present|GotBytes len=64 fnv=267b4df412b4b726
 CKM_EDDSA|msg-sign|empty|present-der|GotBytes len=64 fnv=8384624e0668c1da
 CKM_EDDSA|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|msg-sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
-CKM_EDDSA|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
+CKM_EDDSA|msg-sign|malformed|present|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
+CKM_EDDSA|msg-sign|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
 CKM_EDDSA|msg-verify|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|msg-verify|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
 CKM_EDDSA|msg-verify|empty|present|GotValid False
 CKM_EDDSA|msg-verify|empty|present-der|GotValid False
 CKM_EDDSA|msg-verify|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_EDDSA|msg-verify|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_EDDSA|msg-verify|malformed|present|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
-CKM_EDDSA|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: params must be pure (phFlag clear, empty context) or empty"
+CKM_EDDSA|msg-verify|malformed|present|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
+CKM_EDDSA|msg-verify|malformed|present-der|GotCryptoError CryptoFailed "EdDSA: malformed parameters or a context over 255 bytes"
 CKM_EDDSA|wrap|empty|nokey|CryptoUnsupported<=fx>
 CKM_EDDSA|wrap|empty|missing|CryptoUnsupported<=fx>
 CKM_EDDSA|wrap|empty|present|CryptoUnsupported<=fx>

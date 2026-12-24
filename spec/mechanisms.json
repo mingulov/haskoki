@@ -27615,13 +27615,14 @@
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
           "CKF_EC_F_P",
-          "CKF_EC_OID"
+          "CKF_EC_OID",
+          "CKF_EC_CURVENAME"
         ],
         "key_size_unit": "bits",
         "min_key_size": 255,
         "max_key_size": 448
       },
-      "notes": "EdDSA recipe (core/Haskoki/Recipe/Eddsa.hs): pure EdDSA only (phFlag clear, empty context; prehash/context refuse at the recipe); eddsa-params/1 carries the flag plus the length-prefixed context (empty defaults pure: NULL params and the pure CK_EDDSA_PARAMS struct both serve). Served curves Ed25519/Ed448 (seed widths 32/57, sig widths 64/114); keys carry the curve OID (DER SPKI/PKCS#8 storage, raw point stamped for reads). Real execution pinned (OpenSSLSpec caseEddsa against the pinned libcrypto: Wycheproof TEST 1 + roundtrips both curves); synthetic per-curve constructions pinned (SyntheticSpec caseEddsa); init enforces pure params (RecipeEddsaSpec).",
+      "notes": "EdDSA recipe (core/Haskoki/Recipe/Eddsa.hs): keys named by curveName take the RFC 8032 schemes Ed25519, Ed25519ctx, Ed25519ph, Ed448 and Ed448ph (v3.2 Table 73), keys named by OID pure mode only; eddsa-params/1 carries the prehash flag plus the length-prefixed context (at most 255 bytes). Served curves Ed25519/Ed448 (seed widths 32/57, sig widths 64/114); key material is DER SPKI/PKCS#8, the raw point is stamped for reads. Real execution pinned (OpenSSLSpec caseEddsa against the pinned libcrypto: Wycheproof TEST 1 + roundtrips both curves; caseEddsaRfc8032: RFC 8032 sections 7.2 to 7.5); synthetic per-curve constructions pinned (SyntheticSpec caseEddsa); init checks the parameters against the form of the key (RecipeEddsaSpec, tests/c/consumer_eddsa.c).",
       "numeric_id": "0x00001057",
       "routes": [
         {

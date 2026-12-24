@@ -264,12 +264,16 @@ wire and engine curve names inside, in both directions
 | `06 03 2B 65 6E` | `X25519` |
 | `06 03 2B 65 6F` | `X448` |
 
+The curveName form (a PrintableString: `edwards25519`, `edwards448`,
+`curve25519`, `curve448`) is not translated. It is stored and read back
+as given, and marks an Edwards key as an RFC 8032 key.
+
 The table shows the prime/Montgomery subset; the full mapping
 is the core `curveTable` plus `edwardsTable` plus
 `montgomeryTable` (`Haskoki.Der`). The OID bytes are an
 external standard (SEC2 prime curves in RFC 5480 §2.1.1 DER
 encoding, Montgomery curves in RFC 8410), Haskoki tests its own translation table against those encodings.
-Unknown inputs pass through both functions unchanged for the
+Other inputs pass through both functions unchanged for the
 engine to refuse (served curves execute; anything else the
 engine refuses). Pin: `EC params map both ways`
 (`caseEcParams`: all three curves each direction plus unknown

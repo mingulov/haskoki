@@ -738,7 +738,7 @@ spec = testGroup "native mechanism params"
         Nothing -> fail "eddsa recipe missing"
         Just r -> assertEqual "recipe accepts" True (eddsaParamsValid r out)
       assertEqual "native size" (lenOff + w + sizeOf (undefined :: Ptr Word8)) eddsaNativeSize
-  , testCase "eddsa context struct translates, recipe refuses" $ do
+  , testCase "eddsa context struct translates, recipe accepts" $ do
       let mid = MechanismId (mustGeneratedId "CKM_EDDSA")
           ctx = "CTX" :: ByteString
           w = sizeOf (undefined :: CULong)
@@ -754,8 +754,8 @@ spec = testGroup "native mechanism params"
       assertEqual "canonical eddsa image" (encodeEddsaParams False ctx) out
       case eddsaRecipeFor mid of
         Nothing -> fail "eddsa recipe missing"
-        Just r -> assertEqual "recipe refuses" False (eddsaParamsValid r out)
-  , testCase "eddsa prehash struct translates, recipe refuses" $ do
+        Just r -> assertEqual "recipe accepts" True (eddsaParamsValid r out)
+  , testCase "eddsa prehash struct translates, recipe accepts" $ do
       let mid = MechanismId (mustGeneratedId "CKM_EDDSA")
           w = sizeOf (undefined :: CULong)
           wa = alignment (undefined :: CULong)
@@ -770,7 +770,7 @@ spec = testGroup "native mechanism params"
         (encodeEddsaParams True BS.empty) out
       case eddsaRecipeFor mid of
         Nothing -> fail "eddsa recipe missing"
-        Just r -> assertEqual "recipe refuses" False (eddsaParamsValid r out)
+        Just r -> assertEqual "recipe accepts" True (eddsaParamsValid r out)
   , testCase "eddsa null context with length passes through" $ do
       let mid = MechanismId (mustGeneratedId "CKM_EDDSA")
           w = sizeOf (undefined :: CULong)

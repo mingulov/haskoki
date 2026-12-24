@@ -97,15 +97,14 @@ KDF (pinned, not a gap).
 
 ## EdDSA
 
-One header mechanism with the pure-EdDSA parameter shape; only pure
-(flag clear, empty context, or empty params) validates. Served curves
-are Ed25519/Ed448.
+One header mechanism. A key named by curveName takes the RFC 8032
+schemes (Ed25519, Ed25519ctx, Ed25519ph, Ed448, Ed448ph) by parameter; a
+key named by OID is always in pure mode. Served curves are Ed25519/Ed448.
 
 | Route | Recipe | Registry | Driver | Backend | Tests | Gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| Pure sign/verify (`CKM_EDDSA`) | `core/Haskoki/Recipe/Eddsa.hs:132` (`eddsaRecipes`) | `core/Haskoki/Registry/Tables.hs:438` (`eddsaDescs`) | `src/Haskoki/Engine/Driver/Eddsa.hs:39` (`eddsaSpecFor`; curve hint at `src/Haskoki/Engine/Driver/Eddsa.hs:63`) | `src/Haskoki/Engine/Backend.hs:773` (`SigEdDSA`) + `src/Haskoki/Engine/OpenSSL4.hs:375` (`sign`) + `src/Haskoki/Engine/OpenSSL4.hs:1677` (`eddsaNativeCurve`) + `src/Haskoki/Engine/Synthetic.hs:248` | `tests/recipes/RecipeEddsaSpec.hs:82` + `tests/engine/OpenSSL/Dsa.hs:260` (`caseEddsa`) + `tests/engine/SyntheticSpec.hs:1946` (`caseEddsaRoundtrip`) | Served pure only, one-shot + buffered multipart (no streaming backend leg: EDDSA-3) |
+| Sign/verify (`CKM_EDDSA`) | `core/Haskoki/Recipe/Eddsa.hs:132` (`eddsaRecipes`) | `core/Haskoki/Registry/Tables.hs:438` (`eddsaDescs`) | `src/Haskoki/Engine/Driver/Eddsa.hs:39` (`eddsaSpecFor`; curve hint at `src/Haskoki/Engine/Driver/Eddsa.hs:63`) | `src/Haskoki/Engine/Backend.hs:773` (`SigEdDSA`) + `src/Haskoki/Engine/OpenSSL4.hs:375` (`sign`) + `src/Haskoki/Engine/OpenSSL4.hs:1677` (`eddsaNativeCurve`) + `src/Haskoki/Engine/Synthetic.hs:248` | `tests/recipes/RecipeEddsaSpec.hs:82` + `tests/engine/OpenSSL/Dsa.hs` (`caseEddsa`, `caseEddsaRfc8032`) + `tests/c/consumer_eddsa.c` + `tests/engine/SyntheticSpec.hs:1946` (`caseEddsaRoundtrip`) | Served, one-shot + buffered multipart (no streaming backend leg: EDDSA-3) |
 | EDDSA-1: XEdDSA | `core/Haskoki/Recipe/Eddsa.hs:13` (not a recipe: absent from both pinned providers) | — | — | No XEdDSA in either pinned provider signature list | `spec/mechanisms.json:33871` (`CKM_XEDDSA`) `planned` with `unsupported-with-reason` real | absent |
-| EDDSA-2: non-pure params (prehash set or non-empty context) | `core/Haskoki/Recipe/Eddsa.hs:8` (only pure validates; others translate and refuse at init) | — | Driver refuses unconditionally (`src/Haskoki/Engine/Driver/Eddsa.hs:71` `eddsaRefusal`) | — | Recipe spec pins pure mapping + init refusal (`tests/recipes/RecipeEddsaSpec.hs:82`) | refused by design |
 | EDDSA-3: streaming sign at the backend boundary (multipart served via planner buffering) | Buffered route served on plain slots: updates buffer purely and the final plans one `FxSign` over the concatenation (`core/Haskoki/Operation/Signature.hs:3`, `core/Haskoki/Operation/Signature.hs:253`); two-update ECDSA finals pass (`tests/c/consumer_roundtrip.c:1446`) | Registry records one-shot sign only, no streaming entry (`core/Haskoki/Registry/Tables.hs:435`) | — | Backends expose one-shot `sign` only, no init/update/final leg (`src/Haskoki/Engine/Backend.hs:1024`) | — | missing leg (the streaming backend API; the buffered route is served) |
 
 ## SHA3
