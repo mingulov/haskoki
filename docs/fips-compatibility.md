@@ -18,6 +18,6 @@ and the applicable module's
 Follow that module's Security Policy rather than assuming Haskoki's current
 OpenSSL pin or Docker environment is covered.
 
-The [dependency inventory](dependency-inventory.md) distinguishes Haskoki's
-crypto build from OpenSSL copies used by client tools. There is no FIPS
+The bundle's `licenses/NOTICES.md` names Haskoki's crypto build; client tools
+use their own copies of OpenSSL. There is no FIPS
 configuration switch to enable in the current demo.

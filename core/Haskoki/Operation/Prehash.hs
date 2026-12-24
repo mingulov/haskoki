@@ -4,10 +4,8 @@ The ten PKCS #11 v3.2 pre-hash digests (Tables 284/294: SHA-224,
 SHA-256, SHA-384, SHA-512, SHA3-224, SHA3-256, SHA3-384,
 SHA3-512, SHAKE128, SHAKE256) with their FIPS 204/205
 outer-encoding parameters: the DER algorithm OID carried in M'
-and the pre-hash output width. The SHAKE widths are the R-11
-calibrated rule (SHAKE-128: 32 bytes, SHAKE-256: 64 bytes),
-proven against ACVP sigVer ground truth
-(@spec/pqc-prehash-probe-receipt.json@).
+and the pre-hash output width. The SHAKE widths (SHAKE-128: 32 bytes,
+SHAKE-256: 64 bytes) were checked against ACVP sigVer ground truth.
 
 M' = @0x01 || len(ctx) || ctx || DER-OID(PH) || PH(message)@:
 the caller-formed external encoding the provider signs and
