@@ -64,5 +64,6 @@ void *haskoki_served_list_240(void);
  * straight to their implementation again. */
 unsigned long haskoki_live_start(void *std);
 void haskoki_live_stop(void);
+int haskoki_live_active(void);
 
 #endif /* HASKOKI_ABI_PROBE_H */
