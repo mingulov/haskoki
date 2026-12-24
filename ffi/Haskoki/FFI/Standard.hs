@@ -462,7 +462,7 @@ import Haskoki.Recipe.TlsKdf (TlsKdfKind (..), TlsKdfRecipe (..), tlsKdfRecipeFo
 import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsRecipeFor)
 import Haskoki.Recipe.Ssl3 (Ssl3Kind (..), Ssl3Recipe (ssl3Kind), ssl3RecipeFor)
 import Haskoki.Recipe.TlsKeyMat (TlsKeyMatKind (..), TlsKeyMatRecipe (tkmKind), tlsKeyMatRecipeFor)
-import Haskoki.Recipe.Pbe (PbeKind, PbeRecipe (pbeKind), pbeIvLen, pbeRecipeFor)
+import Haskoki.Recipe.Pbe (PbeRecipe (pbeKind), pbeIvLen, pbeRecipeFor)
 import Haskoki.Recipe.Ike (IkeKind (..), IkeRecipe (..), ikeRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
@@ -6003,7 +6003,10 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
               _ | Just r <- pbeRecipeFor mid -> do
                 mPbe <- normalizePbeParamsMaybeIv pParams paramsLen
                 pure $ case mPbe of
-                  Just (b, slot) | pbeSlotOk (pbeKind r) slot -> (b, slot)
+                  -- RC4 makes no IV: pInitVector is ignored.
+                  Just (b, slot)
+                    | pbeIvLen (pbeKind r) == 0 -> (b, Nothing)
+                    | isJust slot -> (b, slot)
                   _ -> (raw, Nothing)
               _ -> pure (raw, Nothing)
             m <- snapshotModel (siEnv inst)
@@ -6026,13 +6029,6 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
                     usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing ckrOk
                   Right _ -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
                     ckrGeneralError
-
--- | A PBE IV slot matches its row: IV rows require the
--- caller buffer, no-IV rows (RC4) require its absence.
--- Anything off-shape fails closed upstream (raw params).
-pbeSlotOk :: PbeKind -> Maybe (Ptr Word8) -> Bool
-pbeSlotOk kind (Just _) = pbeIvLen kind > 0
-pbeSlotOk kind Nothing = pbeIvLen kind == 0
 
 -- | Publish one PBE keygen result: the handle into the caller
 -- slot and the 8 IV bytes into the params-embedded buffer.
