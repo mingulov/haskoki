@@ -364,14 +364,14 @@ expandPid ('{' : 'p' : 'i' : 'd' : '}' : rest) pid =
   show (pid :: Int) ++ expandPid rest pid
 expandPid (c : rest) pid = c : expandPid rest pid
 
--- | A file-backed tracer from the trace config (queue bound from
--- the config floor, non-strict). Records the destination for the
+-- | A file-backed tracer from the trace config (4096 lines wait at
+-- most, non-strict). Records the destination for the
 -- store-alias guard ('tracerAliasesStoreWith'); nothing when disabled,
 -- so disabled tracers skip the alias lookups for rows that can
 -- never be written.
 newFileTracer :: TraceCfg -> IO Tracer
 newFileTracer tc = do
-  tr <- newTracer (max 8 (tcQueueLimit tc)) (fileSink tc) False
+  tr <- newTracer 4096 (fileSink tc) False
   pure (tr { trPath = if tcEnabled tc then Just (tcPath tc) else Nothing })
 
 -- | Whether a file tracer's destination aliases the store: the

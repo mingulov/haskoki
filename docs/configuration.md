@@ -32,13 +32,11 @@ the file, so a directory with the file and the store can be moved or mounted.
 | `tokens.so_pins` | `["5678", ...]` | The SO PIN of each token, 4 to 32 ASCII characters. |
 | `tokens.user_pins` | `["1234", ...]` | The user PIN of each token. A SQLite store takes the PINs when it creates the token; later changes here do nothing to it. |
 | `tokens.token_ids` | `["1", "2", ...]` | Decimal identity of each token, which is also its serial number; the first stays `"1"`. The tokens of a SQLite store cannot be reordered or removed. |
-| `limits.slots` | 16 | Most tokens; `C_Initialize` fails with more labels. |
 | `limits.sessions` | 1024 | Most open sessions, then `CKR_SESSION_COUNT`. |
 | `limits.objects` | 100000 | Most objects, then `CKR_DEVICE_MEMORY`. |
 | `control.file` | none | File for [live control](live-control.md). It need not exist. The slots are then removable. |
 | `trace.enabled` | false | Append a JSON line for what a return value does not tell: why `C_Initialize` failed, the cause of a `CKR_GENERAL_ERROR`, a mistake in the control file. Each line has the time and the process number. No PIN or key bytes. |
 | `trace.path` | `"haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE=FILE` turns the trace on and replaces the path. |
-| `trace.queue_limit` | 4096 | Most lines kept until they are written, at least 8; more are dropped. |
 
 A complete file, with two tokens that stay:
 
@@ -89,10 +87,10 @@ Files for 0.7 and 0.8 still load. These settings of theirs do nothing, and
   `storage.allow_env_seams`
 - `engine.kind`, `engine.allow_synthetic_fallback`,
   `engine.private_library_context`
-- `limits.buffer_bytes`, `limits.transcript_bytes`,
+- `limits.slots`, `limits.buffer_bytes`, `limits.transcript_bytes`,
   `limits.aggregate_payload_bytes`, `limits.attribute_entries`,
   `limits.attribute_depth`, `limits.jobs`, `limits.events`
-- `trace.redact_secrets`
+- `trace.queue_limit`, `trace.redact_secrets`
 - `control.enabled`, `control.test_enabled`, `control.max_request_bytes`,
   `control.response_budget_bytes`
 - `fixtures.set`, `fixtures.apply`

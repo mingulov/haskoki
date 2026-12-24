@@ -4,7 +4,6 @@
 module FfiAsync.Fixtures
   ( isNull
   , badSqliteCfg
-  , zeroSlotCfg
   , oversizeCatalogCfg
   , cannedFfiDigest
   , countingRunner
@@ -182,7 +181,6 @@ import Haskoki.Runtime.Async
   )
 import Haskoki.Runtime.Config
   ( Config (..)
-  , Limits (..)
   , StorageCfg (..)
   , StorageKind (..)
   , TokensCfg (..)
@@ -252,21 +250,9 @@ badSqliteCfg = defaultConfig
       }
   }
 
-zeroSlotCfg :: Config
-zeroSlotCfg = defaultConfig
-  { cfgLimits = (cfgLimits defaultConfig) { limSlots = 0 } }
-
 oversizeCatalogCfg :: Config
 oversizeCatalogCfg = defaultConfig
-  { cfgLimits = (cfgLimits defaultConfig) { limSlots = 2 }
-  , cfgTokens = (cfgTokens defaultConfig)
-      { tcEntries =
-          [ ("tok-a", "0000", "1111")
-          , ("tok-b", "0000", "2222")
-          , ("tok-c", "0000", "3333")
-          ]
-      }
-  }
+  { cfgTokens = TokensCfg [("tok-" ++ show n, "0000", "1111") | n <- [0 .. 16 :: Int]] }
 
 -- Table-scoped close over a shared store (private FFI surface)
 

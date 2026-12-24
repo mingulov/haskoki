@@ -411,11 +411,10 @@ rulesO = defaultRules { rulesMaxObjects = 2 }
 
 caseTracksConfig :: IO ()
 caseTracksConfig = do
-  let lims = (cfgLimits defaultConfig) { limObjects = 8, limSlots = 2 }
+  let lims = (cfgLimits defaultConfig) { limObjects = 8 }
       cfg = defaultConfig { cfgLimits = lims }
       rules = rulesFromConfig cfg
   assertEqual "objects tracked" 8 (rulesMaxObjects rules)
-  assertEqual "slots tracked" 2 (rulesMaxTokens rules)
   (sid, m1) <- openSession rules seeded
   mFull <- fillObjects rules sid 8 m1
   let req = (mkRequest F_CreateObject (Just sid))
@@ -424,10 +423,9 @@ caseTracksConfig = do
     Reject rej -> assertEqual "refusal code" CKR_DEVICE_MEMORY (rejCode rej)
     other -> assertFailure ("9th create not refused: " ++ show other)
   env <- newEnv rules
-  _ <- seatToken env (SlotId 0)
-  _ <- seatToken env (SlotId 1)
-  e2 <- seatToken env (SlotId 2)
-  assertEqual "3rd seat refused" (Left AdmitTokensFull) e2
+  mapM_ (seatToken env . SlotId) [0 .. 15]
+  e2 <- seatToken env (SlotId 16)
+  assertEqual "17th seat refused" (Left AdmitTokensFull) e2
 
 caseDefaultEquality :: IO ()
 caseDefaultEquality =

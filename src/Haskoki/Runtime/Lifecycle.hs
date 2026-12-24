@@ -289,8 +289,8 @@ sameEnv :: Env -> Env -> Bool
 sameEnv a b = envModel a == envModel b && envProvider a == envProvider b
 
 -- | Derive instance policy from a resolved config: the @[limits]@
--- admission bounds become the 'Rules' bounds (sessions, objects,
--- slots) and @pin_tries@ the lockout threshold; every other knob stays at 'defaultRules'. This is the
+-- admission bounds become the 'Rules' bounds (sessions,
+-- objects) and @pin_tries@ the lockout threshold; every other knob stays at 'defaultRules'. This is the
 -- single source of truth for the bounds on native paths: operators
 -- tune @limits.*@ and enforcement tracks it. On 'defaultConfig' this
 -- equals 'defaultRules' (pinned by the admission spec).
@@ -298,7 +298,6 @@ rulesFromConfig :: Config -> Rules
 rulesFromConfig cfg = defaultRules
   { rulesMaxSessions = limSessions lims
   , rulesMaxObjects = limObjects lims
-  , rulesMaxTokens = limSlots lims
   , rulesMaxPinAttempts = cfgPinTries cfg
   }
   where
