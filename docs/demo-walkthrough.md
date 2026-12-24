@@ -9,13 +9,13 @@ checks. [docs/trust-ladder.md](trust-ladder.md) explains their evidence levels.
 Download the native archive and `SHA256SUMS` from
 [GitHub Releases](https://github.com/mingulov/haskoki/releases). Check its
 checksum against the downloaded file. There is one for x86-64 and, from
-0.8.0.0 on, one for ARM (`linux-aarch64`). It runs on Linux with
+0.8.1.0 on, one for ARM (`linux-aarch64`). It runs on Linux with
 glibc 2.34 or newer (RHEL 9, Ubuntu 22.04, Debian 12 and later; see
 [host requirements](../SUPPORTED-HOSTS.md)) and needs no other package.
 Extract the whole bundle so the module can find its runtime libraries.
 
 ```sh
-HASKOKI_VERSION=0.8.0.0
+HASKOKI_VERSION=0.8.1.0
 tar -xzf "haskoki-$HASKOKI_VERSION-linux-x86_64.tar.gz"
 HASKOKI_BUNDLE="$PWD/haskoki-$HASKOKI_VERSION"
 "$HASKOKI_BUNDLE/bin/haskoki-ctl" --version
