@@ -41,14 +41,14 @@ module Haskoki.Runtime.Live
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
-import Control.Monad (foldM, when)
+import Control.Monad (foldM, forM_, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, stripPrefix)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word32, Word64)
@@ -68,16 +68,12 @@ import System.Posix.Files
 import Haskoki.Attribute.Generated (attributeIdByName)
 import Haskoki.Registry.Generated (generatedIdByName)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
-import Haskoki.Runtime.Config
-  ( ConfigError (..)
-  , TomlVal (..)
-  , parseTomlWith
-  )
 import Haskoki.Runtime.Live.Functions
   ( liveFunctions
   , longOutputFunctions
   , slotlessFunctions
   )
+import Haskoki.Runtime.Toml (Toml (..), TomlVal (..), parseTomlText)
 
 -- ---------------------------------------------------------------------------
 -- Settings
@@ -171,13 +167,11 @@ forSlot slot s = case slot >>= (`Map.lookup` lsSlots s) of
 -- does nothing would make a test pass for the wrong reason.
 parseLive :: [Int] -> String -> Either String LiveSettings
 parseLive slots body = do
-  kvs <- either (Left . reason) Right (parseTomlWith (isJust . slotOf) body)
-  foldM add noEffects (Map.toList kvs)
+  toml <- parseTomlText body
+  forM_ (tomlSections toml) $ \section -> when (isNothing (slotOf section)) $
+    Left ("unknown section: [" ++ section ++ "] (only [slot.N] is used here)")
+  foldM add noEffects (Map.toList (tomlValues toml))
   where
-    reason err = case err of
-      CfgParseError why -> why
-      CfgUnknownKey k -> "unknown section: [" ++ k ++ "] (only [slot.N] is used here)"
-      other -> show other
     slotOf section = do
       n <- number =<< stripPrefix "slot." section
       if section == "slot." ++ show n then Just n else Nothing

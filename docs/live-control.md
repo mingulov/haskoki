@@ -29,6 +29,9 @@ Without `control.file` nothing is looked at.
 | `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`. |
 | `long_output = ["C_Sign:8"]` | A successful `C_Sign` reports 8 bytes more than it wrote. |
 
+The file has the format of the [configuration](configuration.md): a list can go
+over several lines, and a setting that is there twice is a mistake.
+
 The settings hold for all configured tokens. A setting that is left out, or a
 file that is removed, goes back to normal.
 

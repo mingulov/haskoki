@@ -58,7 +58,10 @@ spec = testGroup "Config"
   , testCase "em-space section switch is honored (runbook gate)" caseEmSpaceSection
   , testCase "non-folded spaces are rejected (runbook gate)" caseNonFoldedRejected
   , testCase "non-folded spaces parse in comments/values (runbook gate)" caseNonFoldedAccepted
-  , testCase "duplicate storage path is last-wins (runbook gate)" caseDupPathLastWins
+  , testCase "a setting or a section written twice is refused" caseTwice
+  , testCase "lists over several lines, a last comma, single quotes" caseLists
+  , testCase "a mistake names its line and no value" caseMistakes
+  , testCase "PINs left out are the example PINs" casePinsLeftOut
   , testCase "nbsp section switch is honored (runbook gate)" caseNbspSection
   ]
 
@@ -464,40 +467,18 @@ caseDocumented = do
   assertEqual "removed settings that the page does not name" []
     [k | k <- removedSettings, not (whole (fst k)), not (("`" ++ dotted k ++ "`") `isInfixOf` unlines rest)]
 
--- | The rehearsal runbook's config-path extraction must agree with
--- the CLI on padding the CLI folds but POSIX awk does not: a later
--- NBSP-indented assignment wins ('isSpace' folds U+00A0).
+-- | A no-break space pads like any other (docs/operations-notes.md
+-- takes the path from the file with awk).
 caseNbspPath :: IO ()
-caseNbspPath = do
-  let doc = unlines
-        [ "schema_version = 1"
-        , "[storage]"
-        , "kind = \"sqlite\""
-        , "path = \"/abs/A\""
-        , "\x00a0path = \"rel/R\""
-        ]
-  case parseConfig doc of
-    Left err -> assertFailure (show err)
-    Right cfg -> assertEqual "nbsp-indented later path wins"
-      (Just "rel/R") (scPath (cfgStorage cfg))
+caseNbspPath = casePadded "\x00a0path = \"rel/R\"" "rel/R"
 
--- | U+2003 (em space) between @=@ and the quote folds like any
--- padding ('isSpace'): the runbook extraction must treat a
--- matched-but-unparseable line as fatal, since the CLI selects
--- it while the awk value would stay behind.
+-- | So does an em space.
 caseEmSpacePath :: IO ()
-caseEmSpacePath = do
-  let doc = unlines
-        [ "schema_version = 1"
-        , "[storage]"
-        , "kind = \"sqlite\""
-        , "path = \"/abs/A\""
-        , "path =\x2003\"./file:x\""
-        ]
-  case parseConfig doc of
-    Left err -> assertFailure (show err)
-    Right cfg -> assertEqual "em-space-padded later path wins"
-      (Just "./file:x") (scPath (cfgStorage cfg))
+caseEmSpacePath = casePadded "path =\x2003\"./file:x\"" "./file:x"
+
+casePadded :: String -> FilePath -> IO ()
+casePadded line path = assertEqual line (Right (Just path)) (scPath . cfgStorage
+  <$> parseConfig (unlines ["schema_version = 1", "[storage]", "kind = \"sqlite\"", line]))
 
 -- | An em-space-indented section header still switches sections:
 -- the runbook matchers must see it too, or the extraction
@@ -578,21 +559,51 @@ caseNonFoldedAccepted = do
           (Just ("/a" ++ z ++ "b")) (scPath (cfgStorage cfg))
   mapM_ accepts ["\x85", "\x2028", "\x2029", "\x200b"]
 
--- | Duplicate assignments resolve last-wins ('Map.insert'
--- overwrites): the runbook extraction keeps the last match.
-caseDupPathLastWins :: IO ()
-caseDupPathLastWins = do
-  let doc = unlines
-        [ "schema_version = 1"
-        , "[storage]"
-        , "kind = \"sqlite\""
-        , "path = \"/abs/A\""
-        , "path = \"/abs/B\""
-        ]
-  case parseConfig doc of
-    Left err -> assertFailure (show err)
-    Right cfg -> assertEqual "later duplicate wins"
-      (Just "/abs/B") (scPath (cfgStorage cfg))
+caseTwice :: IO ()
+caseTwice = do
+  let refused why doc = assertEqual why (Left (CfgParseError why)) (parseConfig (unlines doc))
+  refused "line 2: pin_tries is already in line 1" ["pin_tries = 3", "pin_tries = 3"]
+  refused "line 3: path is already in line 2" ["[trace]", "path = \"/a\"", "path = \"/b\""]
+  refused "line 5: [trace] is already in line 1"
+    ["[trace]", "path = \"/a\"", "[limits]", "sessions = 3", "[trace]", "enabled = true"]
+
+caseLists :: IO ()
+caseLists = do
+  let entries = fmap (tcEntries . cfgTokens) . parseConfig . unlines
+  assertEqual "the reference" (Right [("a#", "5678", "1234"), ("b", "87654321", "2345")]) (entries
+    [ "[tokens]"
+    , "labels = [   # two tokens"
+    , "  'a#',"
+    , ""
+    , "  \"b\", # the last one"
+    , "]"
+    , "so_pins = [\"5678\", '87654321' , ]"
+    , "user_pins = ['1234'"
+    , "  ,'2345']  # end"
+    ])
+  assertEqual "a backslash in single quotes" (Right "/t\\n") (tcPath . cfgTrace
+    <$> parseConfig "[trace]\r\npath = '/t\\n'\r\n")
+
+caseMistakes :: IO ()
+caseMistakes = mapM_ check
+  [ (["pin_tries"], "line 1: expected name = value")
+  , (["pin_tries = "], "line 1: pin_tries needs a number, true, false, a text in quotes or a list")
+  , (["pin_tries = 1 2"], "line 1: pin_tries: there is more text after it")
+  , (["[tokens]", "user_pins = ['secret]"], "line 2: user_pins: no closing quote in this line")
+  , (["[tokens]", "user_pins = [", "'secret'", "'secret2']"], "line 3: user_pins: the list needs a comma or a closing ] after this entry")
+  , (["[tokens]", "user_pins = [ 1234 ]"], "line 2: user_pins: a list has texts in quotes")
+  , (["[tokens]", "user_pins = [ 'secret',"], "line 3: user_pins: the list needs a closing ]")
+  , (["[tokens", "a = 1"], "line 1: a section needs a closing ]")
+  , (["[tokens] x"], "line 1: [tokens]: there is more text after it")
+  ]
+  where check (doc, why) = assertEqual why (Left (CfgParseError why)) (parseConfig (unlines doc))
+
+casePinsLeftOut :: IO ()
+casePinsLeftOut = do
+  let entries = fmap (tcEntries . cfgTokens) . parseConfig . unlines . ("[tokens]" :)
+  assertEqual "labels only" (Right [("a", "5678", "1234"), ("b", "5678", "1234")])
+    (entries ["labels = ['a', 'b']"])
+  assertEqual "a user PIN only" (Right [("haskoki-demo", "5678", "9999")]) (entries ["user_pins = ['9999']"])
 
 -- | An NBSP-indented section header still switches sections, so a
 -- @path@ under a later section never selects the store.

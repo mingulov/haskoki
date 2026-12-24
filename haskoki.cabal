@@ -315,6 +315,7 @@ library haskoki-internal
     Haskoki.Runtime.Live
     Haskoki.Runtime.Live.Functions
     Haskoki.Runtime.SlotEvents
+    Haskoki.Runtime.Toml
     Haskoki.Runtime.Catalog
     Haskoki.Runtime.Storage
     Haskoki.Runtime.Storage.Limits
@@ -494,6 +495,7 @@ foreign-library haskoki
     Haskoki.Runtime.Live
     Haskoki.Runtime.Live.Functions
     Haskoki.Runtime.SlotEvents
+    Haskoki.Runtime.Toml
     Haskoki.Runtime.Catalog
     Haskoki.Runtime.Storage
     Haskoki.Runtime.Storage.Limits

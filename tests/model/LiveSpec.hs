@@ -85,6 +85,8 @@ caseRoundTrip = do
   assertEqual "parsed" (Right exampleSettings) (parse example)
   assertEqual "rendered" (Right exampleSettings) (parse (renderLive exampleSettings))
   assertEqual "empty" (Right noEffects) (parse "")
+  assertEqual "a list over several lines" (parse "fail = [\"C_Sign:3:CKR_DEVICE_ERROR\"]")
+    (parse "fail = [\n  'C_Sign:3:CKR_DEVICE_ERROR', # the third\n]\n")
   assertEqual "nothing to render" "" (renderLive noEffects)
 
 caseRefused :: Assertion
@@ -127,6 +129,8 @@ caseRefused = mapM_ refused
   , ("[slot.2]\nwrite_protected = true", "no such slot")
   , ("[slot.01]\nwrite_protected = true", "unknown section")
   , ("[slot]\nwrite_protected = true", "unknown section")
+  , ("fail = []\nfail = []", "line 2: fail is already in line 1")
+  , ("[slot.1]\n[slot.1]", "line 2: [slot.1] is already in line 1")
   ]
   where
     refused (text, why) = case parse text of
