@@ -6,14 +6,14 @@ run **CI and Release** manually with **mode=build** on your branch. The
 [publishing guide](publishing.md) explains the tested-image download and
 separate release action. No local compiler build is needed for either route.
 
-For using the demo, start with the [README](../README.md). The runtime demo
+For using the demo, start with the [README](../../README.md). The runtime demo
 image and the larger developer image below have different purposes.
 
 ## Pinned environment
 
-The [Dockerfile](../Dockerfile) names GHC, cabal, OpenSSL and SQLite with
+The [Dockerfile](../../Dockerfile) names GHC, cabal, OpenSSL and SQLite with
 their checksums, and
-[cabal.project.freeze](../cabal.project.freeze) the Hackage packages and the
+[cabal.project.freeze](../../cabal.project.freeze) the Hackage packages and the
 index date. GHC 9.14 is the only compiler line that is tested.
 
 The image has OpenSSL in `/opt/openssl`, GHC in `/opt/ghc` and SQLite in
@@ -178,9 +178,9 @@ scripts:
 CI adds the pkcs11-check run with test vectors, the source package, the USDT
 build and the demo image. On arm64 it runs the Haskell suites, the C drivers,
 the bundle with its install test, and the demo image with every documented
-command; the rest runs on amd64 only. [weekly.yml](../.github/workflows/weekly.yml) adds
-[stress runs](../scripts/test-stress.sh), the
-[client portfolio](client-portfolio.md) and [coverage](../scripts/coverage.sh).
+command; the rest runs on amd64 only. [weekly.yml](../../.github/workflows/weekly.yml) adds
+[stress runs](../../scripts/test-stress.sh), the
+[client portfolio](../client-portfolio.md) and [coverage](../../scripts/coverage.sh).
 
 pkcs11-check is pinned in `spec/pkcs11-check/PIN`; the findings it is
 expected to report are listed per lane next to it. A new finding, a crash or

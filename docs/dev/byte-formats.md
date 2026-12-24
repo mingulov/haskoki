@@ -76,7 +76,7 @@ entry: tag:u8 vlen:u32 value:vlen
 ```
 
 `tag` comes from the `AttributeType` enumerant (`attrTag = fromEnum`)
-in [Attribute.hs](../core/Haskoki/Attribute.hs). Unknown tags reject;
+in [Attribute.hs](../../core/Haskoki/Attribute.hs). Unknown tags reject;
 at most `maxTemplateEntries` (64) entries decode. Use that enum and
 `shapeOf` as the complete inventory instead of a separately maintained list.
 
@@ -207,7 +207,7 @@ database.
 ## 6. Proxy transport
 
 The proxy pair (`pkcs11-proxy-ng` daemon + shim) is maintained
-externally (see [the parity driver](../scripts/test-proxy-parity.sh));
+externally (see [the parity driver](../../scripts/test-proxy-parity.sh));
 its wire framing (protobuf RPC) is owned by that project, and no
 haskoki code parses or emits it. What crosses between our module
 and the proxy is the C PKCS#11 ABI surface (function tables,
@@ -230,13 +230,13 @@ record: type:u64le len:u64le value:len
 ```
 
 The C packer `haskoki_std_pack_template` in
-[standard_surface.c](../cbits/standard_surface.c) copies attribute values
+[standard_surface.c](../../cbits/standard_surface.c) copies attribute values
 into a flat allocation. It rejects a NULL array/value with nonzero count/
 length, more than 64 attributes, values past 16 MiB, and oversized frames
 (the Haskell decoder re-bounds values to 4 MiB; see below).
 
 `parseTemplateFrame` and `readFrame` in
-[Standard.hs](../ffi/Haskoki/FFI/Standard.hs) recheck the frame. They require
+[Standard.hs](../../ffi/Haskoki/FFI/Standard.hs) recheck the frame. They require
 complete headers/records, exact consumption, at most 64 entries, known
 attribute IDs, and valid typed values. Booleans use one byte (0 or 1);
 native unsigned longs use eight little-endian bytes on this ABI; raw byte
@@ -246,7 +246,7 @@ values are bounded at 4 MiB. The generated attribute inventory maps IDs;
 `frameErrorRV` maps truncation/over-count to `CKR_ARGUMENTS_BAD`, unknown
 types to `CKR_ATTRIBUTE_TYPE_INVALID`, and invalid values to
 `CKR_ATTRIBUTE_VALUE_INVALID`.
-[StandardSurfaceSpec](../tests/model/StandardSurfaceSpec.hs) covers empty,
+[StandardSurfaceSpec](../../tests/model/StandardSurfaceSpec.hs) covers empty,
 malformed, bounded, typed, and native-encoding cases. No caller pointer is
 embedded in the copied frame.
 

@@ -188,7 +188,7 @@ data TypedError
 -- resolve per function ('badKeyCode', 'badParamCode',
 -- 'resourceGoneCode'); unclassified driver, invalid-state and
 -- native failures keep the general collapse deliberately (see
--- docs/adr/ADR-20.md - the typed failure reaches the trace
+-- docs/dev/adr/ADR-20.md - the typed failure reaches the trace
 -- sink). Verify-shaped calls report authentication as
 -- a verdict ('GotValid False'), never through an error. Backend
 -- failures normalize through the adapters first ('toCryptoError'

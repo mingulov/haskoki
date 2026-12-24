@@ -73,7 +73,7 @@ consumer_aead $MODULE
 ```
 
 It expects exit 0 with `PASS: consumer_aead`. Evidence: pass P+I
-([client-journeys.json](release-results/client-journeys.json)).
+([client-journeys.json](../release-results/client-journeys.json)).
 Evidence scope stays native-consumer: a direct C-surface receipt,
 not an independent client. Every session leg uses the `crypto:`
 prefix, so the parity driver excludes these lines from its

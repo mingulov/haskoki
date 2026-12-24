@@ -1,5 +1,5 @@
 -- Pinned versions of the Hackage packages. GHC's own libraries are left out:
--- they come with the compiler. See docs/toolchain.md to change them.
+-- they come with the compiler. See docs/dev/toolchain.md to change them.
 active-repositories: hackage.haskell.org:merge
 constraints: any.QuickCheck ==2.19.0.0,
              QuickCheck -old-random +templatehaskell,

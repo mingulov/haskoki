@@ -31,6 +31,6 @@ in-repo components take `haskoki:haskoki-internal` /
 mutation-proven: bare goals fail on main-less packages,
 each private sublibrary fails direct external goals
 independently, and the static gate rejects any publicity
-(see `docs/private-apis.md`). Restoring a public API means
+(see `docs/dev/private-apis.md`). Restoring a public API means
 re-adding an unnamed stanza with a blessed surface plus PVP
 discipline (same doc).

@@ -9,32 +9,32 @@ finishing its result are separate from running native crypto:
 decoded call -> pure plan -> crypto effect -> pure finish -> publish
 ```
 
-[`Transition.hs`](../core/Haskoki/Transition.hs) describes the planning
-and finishing steps. [`CryptoEffect`](../core/Haskoki/Operation/Effect.hs)
+[`Transition.hs`](../../core/Haskoki/Transition.hs) describes the planning
+and finishing steps. [`CryptoEffect`](../../core/Haskoki/Operation/Effect.hs)
 records the requested work, and the
-[engine driver](../src/Haskoki/Engine/Driver.hs) interprets it. The same
+[engine driver](../../src/Haskoki/Engine/Driver.hs) interprets it. The same
 backend interface supports controlled synthetic tests and real OpenSSL
 operations. The public C demo uses OpenSSL.
 
 ## Benefits in this codebase
 
-- The private `haskoki-core` [Cabal component](../haskoki.cabal) depends
+- The private `haskoki-core` [Cabal component](../../haskoki.cabal) depends
   on data libraries. Runtime, storage, and native bindings sit outside it.
   This keeps protocol tests usable without loading a native consumer.
-- Distinct [handle types](../core/Haskoki/Types.hs) prevent mixing session,
-  object, and resource IDs accidentally. [Output requests](../core/Haskoki/Request.hs)
+- Distinct [handle types](../../core/Haskoki/Types.hs) prevent mixing session,
+  object, and resource IDs accidentally. [Output requests](../../core/Haskoki/Request.hs)
   distinguish a size query from a supplied buffer.
-- [Attribute values](../core/Haskoki/Attribute.hs) use `ByteString` for
+- [Attribute values](../../core/Haskoki/Attribute.hs) use `ByteString` for
   binary data and distinguish readable, sensitive, and unavailable values.
-  [Byte-preservation tests](../tests/model/BytesSpec.hs) exercise that choice.
+  [Byte-preservation tests](../../tests/model/BytesSpec.hs) exercise that choice.
 - The compiler rejects selected omissions, including incomplete patterns
-  and missing record fields. [Delta properties](../tests/prop/DeltaProps.hs)
-  and [streaming properties](../tests/prop/StreamProps.hs) then check behavior
+  and missing record fields. [Delta properties](../../tests/prop/DeltaProps.hs)
+  and [streaming properties](../../tests/prop/StreamProps.hs) then check behavior
   that types alone do not describe.
 
 The separation also helps with failures. Async execution must finish or
 repair a claimed job if its runner throws or is interrupted; the
-[ownership tests](../tests/model/OwnershipSpec.hs) inject both cases.
+[ownership tests](../../tests/model/OwnershipSpec.hs) inject both cases.
 Native digest contexts are borrowed under a registry lock while used;
 their lifetime is a runtime responsibility, not a consequence of purity.
 
@@ -42,26 +42,26 @@ their lifetime is a runtime responsibility, not a consequence of purity.
 
 Call execution binds three values — the submitting session, the
 guarding reservation, and the planned effect — and every consumer
-must agree on what the triple means. [`CallWork`](../core/Haskoki/CallWork.hs)
-is the checked form of that triple: [`checkedCallWork`](../core/Haskoki/CallWork.hs)
+must agree on what the triple means. [`CallWork`](../../core/Haskoki/CallWork.hs)
+is the checked form of that triple: [`checkedCallWork`](../../core/Haskoki/CallWork.hs)
 validates step presence, step/session identity, the function/slot
 family, and effect compatibility, in that order, reporting the first
-failure as a typed [`WorkMismatch`](../core/Haskoki/CallWork.hs). The
+failure as a typed [`WorkMismatch`](../../core/Haskoki/CallWork.hs). The
 function tables are explicit per-`FunctionId` arms with no wildcard,
-mirroring [`runFinisher`](../core/Haskoki/Transition.hs) leg for leg;
-the [matrix test](../tests/model/TransitionSpec.hs) pins every
+mirroring [`runFinisher`](../../core/Haskoki/Transition.hs) leg for leg;
+the [matrix test](../../tests/model/TransitionSpec.hs) pins every
 accepted triple and every refused cross-family combination, and the
-[coherence sweep](../tests/model/TransitionSpec.hs) proves every
+[coherence sweep](../../tests/model/TransitionSpec.hs) proves every
 planner-produced execution checks.
 
 Enforcement sits at the boundaries that admit held work, never in the
 planner: async submit checks holdability first, then re-checks the
 carried triple and its outer function, then enablement and capacity,
 refusing with no id consumed and the table untouched (see the [submit
-tests](../tests/model/AsyncSpec.hs)); the FFI submit leg and the
+tests](../../tests/model/AsyncSpec.hs)); the FFI submit leg and the
 detach rejoin replay table only checked proofs the same way.
 Hand-built fixtures without a pinned step construct through
-[`mkFixtureCallWork`](../core/Haskoki/CallWork.hs) and submit through
+[`mkFixtureCallWork`](../../core/Haskoki/CallWork.hs) and submit through
 the test-only `startFixtureJob` — normal submission refuses them. Key
 work keeps its own contract: the outer single/pair shape pins at
 submit while the drive still refuses incoherent pairs before the
@@ -79,10 +79,10 @@ every mutation. Async submit validates holdability first (bytes-like
 holdings only), then call-work coherence — the submitting session,
 the pinned step's session, function, and slot, and the planned effect
 must agree as one checked triple (see
-[`CallWork`](../core/Haskoki/CallWork.hs)) — then session enablement,
+[`CallWork`](../../core/Haskoki/CallWork.hs)) — then session enablement,
 attached-capacity bounds, and live capacity, all in one transaction
 with the id allocation. Any refusal consumes no id and leaves the
-table unchanged; the [submit tests](../tests/model/AsyncSpec.hs) pin
+table unchanged; the [submit tests](../../tests/model/AsyncSpec.hs) pin
 the verdicts and the untouched table. The FFI submit leg and the
 detach rejoin replay apply the same triple check to their re-planned
 pairs. Key work is admitted unconditionally at submit and refused at
@@ -101,7 +101,7 @@ bytes the job already holds — so a key destroyed or revoked mid-flight
 does not fail the in-flight effect. Later calls observe the mutation:
 fresh plans resolve handles and usage flags against the current model
 and refuse typed. The
-[two-session blocked-runner cases](../tests/model/MultiSessionSpec.hs)
+[two-session blocked-runner cases](../../tests/model/MultiSessionSpec.hs)
 prove both halves across destruction, permitted-use change, unrelated
 label change, and different-key change. Narrow reservations are what
 make the in-flight half hold: plans record only the session revision
@@ -118,7 +118,7 @@ request/outcome contracts (`planCall`, `finishEffect`,
 `publishDelta`) through the two private libraries
 (`haskoki-core`, `haskoki-internal`; `visibility: private`, so no
 downstream package can depend on them — see
-`docs/private-apis.md`). The implementation modules below are
+`docs/dev/private-apis.md`). The implementation modules below are
 developer interfaces; their names and shapes may change. (The
 0.5.0.0 stub facade, `Haskoki.PKCS11`, was deleted with this
 policy.)
@@ -216,7 +216,7 @@ touched; existing codec meanings stand.
 
 Loading the module also loads the GHC runtime. The release bundles its
 runtime dependencies and keeps the runtime alive for the process lifetime.
-The [host contract](../SUPPORTED-HOSTS.md) covers threading, loading, and
+The [host contract](../../SUPPORTED-HOSTS.md) covers threading, loading, and
 finalization. Async coordination uses software transactional memory (STM)
 and IO. The foreign-function interface (FFI) contains
 substantial validation, admission, persistence, and delivery logic.
@@ -224,13 +224,13 @@ substantial validation, admission, persistence, and delivery logic.
 Some requests still carry generic byte payloads, and effect/result
 compatibility still needs runtime checks. Native digest state cannot be
 serialized into an operation snapshot. The
-[core-boundary checker](../scripts/check-core-boundary.py) is a textual
+[core-boundary checker](../../scripts/check-core-boundary.py) is a textual
 guard, not a proof of purity or totality.
 
 Haskell helps explain and maintain protocol behavior. It does not prove
 PKCS#11 conformance, eliminate timing leaks, or make C and OpenSSL memory-safe.
 That boundary still needs native tests and careful ownership.
-See the [evidence levels](trust-ladder.md) and [current results](release-results.md).
+See the [evidence levels](trust-ladder.md) and [current results](../release-results.md).
 
 ## Module surface
 
@@ -248,7 +248,7 @@ Two facts from that survey matter here: the `Haskoki.PKCS11` facade
 `CKR_GENERAL_ERROR` and was not the serving path, and 7 library-exposed
 modules were absent from the foreign library while flib-only
 `Haskoki.FFI.Types` had zero in-tree importers. At this tree there is no
-public library at all (`docs/private-apis.md`); the private
+public library at all (`docs/dev/private-apis.md`); the private
 `haskoki-internal` holds the implementation modules, the foreign
 library bundles its own sources, and `haskoki-core` holds the pure
 core. The facade is deleted; the Public Haskell surface section above

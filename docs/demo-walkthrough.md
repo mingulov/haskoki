@@ -2,7 +2,7 @@
 
 For the Docker demo and hands-on signing, start with [Try Haskoki](try-it.md).
 This page covers loading the native module, configuration, and developer
-checks. [docs/trust-ladder.md](trust-ladder.md) explains their evidence levels.
+checks. [docs/dev/trust-ladder.md](dev/trust-ladder.md) explains their evidence levels.
 
 ## Install the native bundle
 
@@ -140,7 +140,7 @@ the loaded module looks at, see [live control](live-control.md).
 
 ## Native behavior checks
 
-Contributors use the [developer environment](toolchain.md); GitHub runs the
+Contributors use the [developer environment](dev/toolchain.md); GitHub runs the
 build and qualification jobs. From a prepared source checkout:
 
 ```sh

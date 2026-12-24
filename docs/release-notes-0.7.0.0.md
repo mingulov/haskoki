@@ -107,7 +107,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
 
 - Generated CKR-by-operation matrix (`docs/ckr-operation-matrix.md`),
   proxy-forwarding matrix (`docs/proxy-forwarding-matrix.md`),
-  classical-route gap tables (`docs/classical-route-gaps.md`), and
+  classical-route gap tables (`docs/dev/classical-route-gaps.md`), and
   an ADR on baseline semantics (ADR-23) with a 3.3 rotation
   rehearsal script.
 
@@ -117,7 +117,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
   non-main branches.
 - A final route-named `full` check is the one publishing requires.
 - Manual release dispatch requires the `sha` input
-  (`docs/publishing.md`).
+  (`docs/dev/publishing.md`).
 - Conformance lane: the checker is pinned by commit SHA (pkcs11-check
   0.3.2), with a separate fuzz lane; coverage totals have a
   ratchet in the HPC workflow.
@@ -125,7 +125,7 @@ docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.7.0.0
   the simulation spec needs.
 - The fast lane is hermetic and uses a pinned uv.
 - Prerequisites for the local `scripts/run-gates.sh` full gate are
-  documented in `docs/toolchain.md`.
+  documented in `docs/dev/toolchain.md`.
 
 ## Identity
 

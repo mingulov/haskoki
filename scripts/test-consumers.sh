@@ -214,6 +214,9 @@ for scen in $SCEN_LIST; do
   run_scenario "$scen"
 done
 
+# The example that users are shown must work.
+run_scenario examples/hybrid-kex/hybrid-kex.c
+
 # A program that links SQLite itself, as Node.js of Ubuntu does: its
 # library comes first in the name lookup, and must not get our handles.
 case "$SCEN_LIST" in *consumer_login_reopen.c*)

@@ -87,4 +87,4 @@ GitHub attestation instead:
 gh attestation verify haskoki-0.7.1.0-linux-x86_64.tar.gz -R mingulov/haskoki
 ```
 
-See [toolchain](toolchain.md#checks) and [publishing](publishing.md).
+See [toolchain](dev/toolchain.md#checks) and [publishing](dev/publishing.md).

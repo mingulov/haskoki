@@ -11,7 +11,7 @@
 #                                 (elsewhere) docker load < haskoki-dev.tar.zst
 #
 # The versions and checksums of the tools stand in the ARG lines here and
-# nowhere else; see docs/toolchain.md for an update. The user has the usual
+# nowhere else; see docs/dev/toolchain.md for an update. The user has the usual
 # first uid, so bind-mounted files keep host ownership; for other ids pass
 # --build-arg UID=2000 --build-arg GID=2000.
 ARG BASE=almalinux:9

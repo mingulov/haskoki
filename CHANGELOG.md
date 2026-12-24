@@ -231,7 +231,7 @@ Reports `libraryVersion` 0.7 and `haskoki-ctl 0.7.0.0`.
   HPC per-library totals ratchet.
 - The source distribution ships `scripts/ci-backend.toml`.
 - Hermetic fast lane with a pinned uv; local `run-gates.sh`
-  prerequisites documented in `docs/toolchain.md`.
+  prerequisites documented in `docs/dev/toolchain.md`.
 
 ## [0.6.5.0] - 2026-11-28
 
