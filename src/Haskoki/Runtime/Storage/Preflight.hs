@@ -228,8 +228,8 @@ planVerdict p = case sopIdentity p of
 -- | The demo-PIN exposure a plan carries: the seed and freeze
 -- token ids whose catalog credentials are example-PIN rows,
 -- ascending. Writers consult this before persisting (warn, or
--- refuse under the restricted profile); check reports the
--- restricted refusal with the plan.
+-- refuse with @refuse_example_pins@); check reports the
+-- refusal with the plan.
 planDemoPins :: Config -> StoreOpenPlan -> [TokenId]
 planDemoPins cfg plan = demoCredentialIds cfg (seeds ++ sopAbsentCredentials plan)
   where seeds = fromRight [] (sopIdentity plan)
@@ -306,7 +306,7 @@ renderPlan p = unlines $
 -- share it; the migrate render appends its not-changed clause.
 renderDemoPinRefusal :: [TokenId] -> (String, String)
 renderDemoPinRefusal tids = ("store-demo-pins-refused",
-  "the restricted profile refuses example PINs on a persistent store (tokens "
+  "refuse_example_pins refuses example PINs on a persistent store (tokens "
     ++ unwords (map tokenSerial tids)
     ++ "); replace the catalog PINs with private values and retry")
 

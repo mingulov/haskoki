@@ -7,13 +7,11 @@ StdInstance@ per init interval: opened from @C_Initialize@ (fresh
 find cursors, optional SQLite store), closed from @C_Finalize@
 (backend and store close, handle freed). No top-level mutable
 Haskell state: the instance handle crosses as an explicit pointer
-(the control-entry precedent), and every export re-validates it.
+and every export re-validates it.
 
 Engine policy (documented, no silent substitution):
 
-* The crypto backend is always OpenSSL4 (established precedent:
-  @HASKOKI_CONFIG@ @engine.kind@ is not consulted by the C
-  surface). The advertised mechanism catalog is therefore exactly
+* The crypto backend is always OpenSSL4. The advertised mechanism catalog is therefore exactly
   the @support.real == \"tested\"@ projection of
   @spec\/mechanisms.json@ (see @cbits\/mech_catalog.inc@).
 * Tokens are provisioned at open from the @[tokens]@ catalog
@@ -1274,7 +1272,7 @@ data StdStoreError
   -- (An old-schema store never gets this far: it refuses as
   -- @StdStoreSQLite (StoreNeedsMigration n 3)@ before identity.)
   | StdStoreMigrationRequired ![TokenId]
-  -- | The restricted profile refuses to seed example PINs onto a
+  -- | @refuse_example_pins@ refuses to seed example PINs onto a
   -- persistent store. Lists every affected token, ascending; the
   -- refusal returns before the seed commit, so no rows land.
   | StdStoreDemoPinsRefused ![TokenId]
@@ -1343,7 +1341,7 @@ renderInitRefusal e = case e of
   StdStoreMigrationRequired _ -> ("store-migration-required"
     , "stored tokens lack credential rows: run haskoki-ctl store migrate")
   StdStoreDemoPinsRefused _ -> ("store-demo-pins-refused"
-    , "the restricted profile refuses example PINs on a persistent store:"
+    , "refuse_example_pins refuses example PINs on a persistent store:"
       ++ " replace the catalog PINs with private values and retry")
 
 -- | Fixed trace remedy per 'StoreError' constructor. The two
