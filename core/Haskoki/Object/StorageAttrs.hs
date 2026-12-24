@@ -37,7 +37,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   )
 import Haskoki.Attribute.Generated
-  (mustClassId)
+  (mustClassId, mustKeyTypeId)
 import Haskoki.Model
   ( ObjectState (..)
   , SessionState (..)
@@ -241,7 +241,15 @@ effectiveAttrs attrs
         : [(t, ValBool d) | (t, d) <- storageFlagDefaults])
     hasClass c = Map.lookup AttrClass attrs == Just (ValULong c)
     privateKeyDefaultMap = Map.fromList (keyDefaults ++ commonKeyDefaults ++ privateOnlyDefaults)
-    secretKeyDefaultMap = Map.fromList (keyDefaults ++ commonKeyDefaults ++ secretOnlyDefaults)
+    secretKeyDefaultMap = Map.fromList
+      (keyDefaults ++ commonKeyDefaults ++ secretOnlyDefaults ++ secretLen)
+    -- An unwrapped key is stored without its length. The DES types
+    -- have no @CKA_VALUE_LEN@ (PKCS#11 v3.2 section 6.18).
+    secretLen = case (Map.lookup AttrKeyType attrs, Map.lookup AttrValue attrs) of
+      (Just (ValULong k), Just (ValBytes v))
+        | k `notElem` map mustKeyTypeId ["CKK_DES", "CKK_DES2", "CKK_DES3"] ->
+            [(AttrValueLen, ValULong (fromIntegral (BS.length v)))]
+      _ -> []
     publicKeyDefaultMap = Map.fromList (publicKeyDefaults ++ commonKeyDefaults ++ publicOnlyDefaults)
 
 -- | Effective protection flags for enforcement: the stored value,
