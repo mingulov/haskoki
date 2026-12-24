@@ -27,7 +27,6 @@ import Data.Text.Encoding.Error (lenientDecode)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
 import System.Directory (copyFile, doesFileExist, removeFile, renameFile)
-import System.Environment (lookupEnv)
 import System.FilePath ((</>))
 import Text.Printf (printf)
 
@@ -37,7 +36,7 @@ import Haskoki.Ctl.Init (isOption)
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Der (curveNameOf)
 import Haskoki.Runtime.Catalog (desiredTokens)
-import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), loadConfigFile)
+import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..), findConfig, loadConfigFile)
 import Haskoki.Runtime.Storage (ObjectRecord (..), StoreError (..), TokenRecord (..), labelNotes)
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadTokens)
@@ -104,9 +103,7 @@ showUsage = "usage: haskoki-ctl token show [--dir DIR | --config FILE] [--json]"
 
 tokenShowCommand :: [String] -> IO Result
 tokenShowCommand args = case filter (/= "--json") args of
-  [] -> lookupEnv "HASKOKI_CONFIG" >>= \env -> case env of
-    Just cfg | not (null cfg) -> fromConfig cfg
-    _ -> usage (showUsage ++ " (or set HASKOKI_CONFIG)")
+  [] -> findConfig >>= maybe (usage (showUsage ++ " (or set HASKOKI_CONFIG)")) fromConfig
   ["--dir", dir] | not (null dir), not (isOption dir) -> fromConfig (dir </> "haskoki.toml")
   ["--config", cfg] | not (null cfg), not (isOption cfg) -> fromConfig cfg
   _ -> usage showUsage

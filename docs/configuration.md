@@ -1,8 +1,22 @@
 # Configuration
 
-`HASKOKI_CONFIG` names a TOML file. Without it Haskoki serves one memory
-token with the defaults below. The file is read once, at `C_Initialize`; to
-change a loaded token use [live control](live-control.md).
+Haskoki reads one TOML file, the first of these:
+
+1. the file that `HASKOKI_CONFIG` names;
+2. `$XDG_CONFIG_HOME/haskoki/haskoki.toml`, which is
+   `~/.config/haskoki/haskoki.toml` when the variable is not set;
+3. `/etc/haskoki/haskoki.toml`.
+
+Without any of them it serves one memory token with the defaults below;
+`HASKOKI_CONFIG=/dev/null` asks for that token. A file that is there but wrong
+is an error, and the next one is not tried. The second and the third are for
+programs that do not get your environment, such as an agent or a service: a
+link `~/.config/haskoki` to a directory of `haskoki-ctl token new` is enough.
+A set-uid program only reads `/etc/haskoki/haskoki.toml`.
+
+The file is read once, at `C_Initialize`; to change a loaded token use [live
+control](live-control.md). A relative path in it counts from the directory of
+the file, so a directory with the file and the store can be moved or mounted.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -23,7 +37,7 @@ change a loaded token use [live control](live-control.md).
 | `limits.objects` | 100000 | Most objects, then `CKR_DEVICE_MEMORY`. |
 | `control.file` | none | File for [live control](live-control.md). It need not exist. The slots are then removable. |
 | `trace.enabled` | false | Append a JSON line for what a return value does not tell: why `C_Initialize` failed, the cause of a `CKR_GENERAL_ERROR`, a mistake in the control file. No PIN or key bytes. |
-| `trace.path` | `"./haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE` replaces the path, but does not turn the trace on. |
+| `trace.path` | `"haskoki-{pid}.jsonl"` | That file. `HASKOKI_TRACE` replaces the path, but does not turn the trace on. |
 | `trace.queue_limit` | 4096 | Most lines kept until they are written, at least 8; more are dropped. |
 
 A complete file, with two tokens that stay:

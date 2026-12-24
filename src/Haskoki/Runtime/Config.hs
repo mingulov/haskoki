@@ -1,10 +1,12 @@
+{-# LANGUAGE ForeignFunctionInterface #-}
 {- | Immutable provider configuration.
 
-One TOML file selected by @HASKOKI_CONFIG@, resolved and validated
-ONCE at init ('resolveOnce' \/ 'cellResolve'); unknown keys are
-REJECTED ('CfgUnknownKey'); the resolved value is pure data and
-immutable. The only environment overrides are the config path
-(@HASKOKI_CONFIG@) and the trace destination (@HASKOKI_TRACE@).
+One TOML file, named by @HASKOKI_CONFIG@ or at a usual place
+('findConfig'), resolved and validated ONCE at init ('resolveOnce' \/
+'cellResolve'); unknown keys are REJECTED ('CfgUnknownKey'); the
+resolved value is pure data and immutable. The only environment
+overrides are the config path and the trace destination
+(@HASKOKI_TRACE@).
 
 "Haskoki.Runtime.Toml" reads the text.
 -}
@@ -34,21 +36,29 @@ module Haskoki.Runtime.Config
   , newConfigCell
   , cellResolve
   , cellConfig
+  , findConfig
+  , findConfigWith
   , resolveFrom
   , resolveOnce
   ) where
 
 import Control.Exception (try, IOException)
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import Data.Char (isAscii, isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, nub)
+import Data.List (find, intercalate, isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (isJust)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import System.Environment (lookupEnv)
+import Foreign (nullPtr)
+import Foreign.C (CString)
+import System.Directory (canonicalizePath)
+import System.FilePath (isAbsolute, normalise, takeDirectory, (</>))
+import System.Posix.Files (getFileStatus)
+import System.Posix.Internals (peekFilePath, withFilePath)
 
 import Haskoki.Rules (defaultRules)
 import Haskoki.Session
@@ -358,7 +368,9 @@ parseConfigNoting body = do
 loadConfigFile :: FilePath -> IO (Either ConfigError Config)
 loadConfigFile path = fmap (fmap fst) (loadConfigFileNoting path)
 
--- | 'loadConfigFile' with the notes of 'parseConfigNoting'.
+-- | 'loadConfigFile' with the notes of 'parseConfigNoting'. Relative
+-- paths in the file count from its directory, so that a program can start
+-- anywhere, and a directory that holds both can move.
 loadConfigFileNoting :: FilePath -> IO (Either ConfigError (Config, [String]))
 loadConfigFileNoting path = do
   eBytes <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
@@ -368,7 +380,25 @@ loadConfigFileNoting path = do
       -- Fixed text, never the decode exception: `show` of it
       -- echoes one raw byte, which may belong to a PIN.
       Left _ -> pure (Left (CfgInvalid "config file is not valid UTF-8"))
-      Right text -> pure (parseConfigNoting (T.unpack text))
+      Right text -> do
+        eReal <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+        let dir = takeDirectory (either (const path) id eReal)
+        pure (first (pathsFrom dir) <$> parseConfigNoting (T.unpack text))
+
+pathsFrom :: FilePath -> Config -> Config
+pathsFrom dir cfg = cfg
+  { cfgStorage = storage { scPath = place <$> scPath storage }
+  , cfgControl = control { ccFile = place <$> ccFile control }
+  , cfgTrace = trace { tcPath = place (tcPath trace) }
+  }
+  where
+    storage = cfgStorage cfg
+    control = cfgControl cfg
+    trace = cfgTrace cfg
+    -- The store has its own rules for file: names and :memory:.
+    place path
+      | isAbsolute path || null path || "file:" `isPrefixOf` path || path == ":memory:" = path
+      | otherwise = normalise (dir </> path)
 
 getInt :: Map TomlKey TomlVal -> TomlKey -> Integer -> Either ConfigError Int
 getInt kvs k def = case Map.lookup k kvs of
@@ -673,12 +703,48 @@ resolveFrom mPath mTrace = do
         let tr = cfgTrace cfg
         in pure (Right cfg { cfgTrace = tr { tcPath = tp } })
 
--- | Resolve once from the environment: @HASKOKI_CONFIG@ selects the
--- file, @HASKOKI_TRACE@ overrides the trace destination. No other
+foreign import ccall unsafe "secure_getenv" cSecureGetenv :: CString -> IO CString
+
+-- | A variable of the environment; an empty one counts as not set. In a
+-- set-uid or set-gid program nothing is set: its caller must not choose
+-- the files that it reads.
+secureEnv :: String -> IO (Maybe String)
+secureEnv name = withFilePath name $ \cName -> do
+  p <- cSecureGetenv cName
+  if p == nullPtr then pure Nothing else do
+    v <- peekFilePath p
+    pure (if null v then Nothing else Just v)
+
+-- | The configuration file: the one that @HASKOKI_CONFIG@ names, or the
+-- first that is there of @$XDG_CONFIG_HOME/haskoki/haskoki.toml@ (without
+-- the variable in @~/.config@) and @/etc/haskoki/haskoki.toml@. 'Nothing'
+-- is the default configuration.
+findConfig :: IO (Maybe FilePath)
+findConfig = findConfigWith secureEnv "/etc"
+
+findConfigWith :: (String -> IO (Maybe String)) -> FilePath -> IO (Maybe FilePath)
+findConfigWith env etc = env "HASKOKI_CONFIG" >>= \named -> case named of
+  Just path -> pure (Just path)
+  Nothing -> do
+    xdg <- env "XDG_CONFIG_HOME"
+    home <- env "HOME"
+    firstThere [dir </> "haskoki" </> "haskoki.toml" | dir <- user xdg home ++ [etc]]
+  where
+    user (Just xdg) _ | isAbsolute xdg = [xdg]
+    user _ home = [h </> ".config" | Just h <- [home]]
+    firstThere [] = pure Nothing
+    firstThere (path : rest) = do
+      there <- try (getFileStatus path)
+      case there of
+        Right _ -> pure (Just path)
+        Left (_ :: IOException) -> firstThere rest
+
+-- | Resolve once from the environment: 'findConfig' selects the file,
+-- @HASKOKI_TRACE@ overrides the trace destination. No other
 -- environment reads, no live watch: later environment changes are
 -- invisible to the resolved value.
 resolveOnce :: ConfigCell -> IO (Either ConfigError Config)
 resolveOnce cell = do
-  mPath <- lookupEnv "HASKOKI_CONFIG"
-  mTrace <- lookupEnv "HASKOKI_TRACE"
+  mPath <- findConfig
+  mTrace <- secureEnv "HASKOKI_TRACE"
   cellResolve cell (resolveFrom mPath mTrace)

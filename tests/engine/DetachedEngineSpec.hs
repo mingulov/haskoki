@@ -1121,7 +1121,7 @@ withSurfaceStore envLock tag wrap action = do
       [ "schema_version = 1"
       , "[tokens]", "labels = [\"haskoki-demo\", \"other\"]"
       , "so_pins = [\"5678\", \"6789\"]", "user_pins = [\"1234\", \"2345\"]"
-      , "[storage]", "kind = \"sqlite\"", "path = \"" ++ dir ++ "/jobs.db\""
+      , "[storage]", "kind = \"sqlite\"", "path = \"jobs.db\""
       ]
     resolveFrom (Just path) Nothing >>= either (assertFailure . show) pure
   let acquisition = stdAcquisition { saOpenStore = \env config -> do

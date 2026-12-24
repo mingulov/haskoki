@@ -1117,7 +1117,7 @@ stdAsyncConfig envLock tag sqlite = withEnvLock envLock $ do
     ] ++ if sqlite then
       [ "[storage]"
       , "kind = \"sqlite\""
-      , "path = \"" ++ dir ++ "/" ++ tag ++ ".db\""
+      , "path = \"" ++ tag ++ ".db\""
       ] else []
   resolved <- resolveFrom (Just path) Nothing
   either (assertFailure . show) pure resolved

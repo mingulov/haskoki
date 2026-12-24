@@ -10,7 +10,7 @@ import Control.Exception (IOException, bracket, try)
 import Data.Bifunctor (first)
 import Data.List (intercalate, isInfixOf, sort)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.Directory (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import System.Directory (canonicalizePath, createDirectory, createDirectoryIfMissing, createFileLink, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.Environment (lookupEnv, setEnv, unsetEnv)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
@@ -62,6 +62,8 @@ spec = testGroup "Config"
   , testCase "lists over several lines, a last comma, single quotes" caseLists
   , testCase "a mistake names its line and no value" caseMistakes
   , testCase "PINs left out are the example PINs" casePinsLeftOut
+  , testCase "relative paths count from the directory of the file" caseRelative
+  , testCase "the usual places of the file" caseFindConfig
   , testCase "nbsp section switch is honored (runbook gate)" caseNbspSection
   ]
 
@@ -70,7 +72,8 @@ fixture name = "tests/ops/fixtures/" ++ name
 
 caseExamplesParse :: IO ()
 caseExamplesParse = do
-  loadConfigFile (fixture "demo.toml") >>= assertEqual "demo is the default" (Right defaultConfig)
+  body <- readFile (fixture "demo.toml")
+  assertEqual "demo is the default" (Right defaultConfig) (parseConfig body)
   eCfg <- loadConfigFile (fixture "multi-token.toml")
   assertEqual "three tokens" (Right 3) (length . tcEntries . cfgTokens <$> eCfg)
 
@@ -392,7 +395,7 @@ caseOldFiles = do
   assertEqual "config check"
     (CtlExit 0 "config-ok\nno longer used: profile\nno longer used: engine.kind\n" "") r
   where
-    load name = loadConfigFile (fixture ("old/" ++ name))
+    load name = parseConfig <$> readFile (fixture ("old/" ++ name))
     traced = defaultConfig { cfgTrace = TraceCfg True "./hsp11-{pid}.jsonl" 4096 }
 
 oldLine :: String -> String -> String -> String
@@ -597,6 +600,49 @@ caseMistakes = mapM_ check
   , (["[tokens] x"], "line 1: [tokens]: there is more text after it")
   ]
   where check (doc, why) = assertEqual why (Left (CfgParseError why)) (parseConfig (unlines doc))
+
+caseRelative :: IO ()
+caseRelative = withPrivateDir $ \tmp -> do
+  dir <- canonicalizePath tmp
+  let file = dir </> "haskoki.toml"
+      load body = writeFile file (unlines body) >> loadConfigFile file
+      paths cfg = (scPath (cfgStorage cfg), ccFile (cfgControl cfg), tcPath (cfgTrace cfg))
+      sqlite path = ["[storage]", "kind = 'sqlite'", "path = '" ++ path ++ "'"]
+  r <- load (sqlite "./token.sqlite" ++ ["[control]", "file = '../live.toml'", "[trace]", "path = 'a/t'"])
+  assertEqual "all three" (Right (Just (dir </> "token.sqlite"), Just (dir </> "../live.toml"), dir </> "a/t"))
+    (paths <$> r)
+  a <- load (sqlite "/abs//token.sqlite" ++ ["[control]", "file = '/live'"])
+  assertEqual "absolute paths, and the default trace"
+    (Right (Just "/abs//token.sqlite", Just "/live", dir </> "haskoki-{pid}.jsonl")) (paths <$> a)
+  u <- load (sqlite "file:/abs/token.sqlite")
+  assertEqual "a file: name" (Right (Just "file:/abs/token.sqlite")) (scPath . cfgStorage <$> u)
+  _ <- load (sqlite "token.sqlite")
+  createDirectory (dir </> "other")
+  createFileLink file (dir </> "other" </> "link.toml")
+  l <- loadConfigFile (dir </> "other" </> "link.toml")
+  assertEqual "through a link" (Right (Just (dir </> "token.sqlite"))) (scPath . cfgStorage <$> l)
+
+caseFindConfig :: IO ()
+caseFindConfig = withPrivateDir $ \dir -> do
+  let etc = dir </> "etc"
+      find vars = findConfigWith (\name -> pure (lookup name vars)) etc
+      home = ("HOME", dir </> "home")
+      xdg = ("XDG_CONFIG_HOME", dir </> "xdg")
+      made base = do
+        createDirectoryIfMissing True (dir </> base </> "haskoki")
+        writeFile (dir </> base </> "haskoki/haskoki.toml") ""
+        pure (Just (dir </> base </> "haskoki/haskoki.toml"))
+  find [home, xdg] >>= assertEqual "none there" Nothing
+  system <- made "etc"
+  find [home, xdg] >>= assertEqual "the system's" system
+  find [] >>= assertEqual "no home directory" system
+  user <- made "home/.config"
+  find [home] >>= assertEqual "the user's" user
+  find [home, xdg] >>= assertEqual "XDG_CONFIG_HOME replaces ~/.config" system
+  find [home, ("XDG_CONFIG_HOME", "xdg")] >>= assertEqual "unless it is relative" user
+  own <- made "xdg"
+  find [home, xdg] >>= assertEqual "XDG_CONFIG_HOME" own
+  find [home, xdg, ("HASKOKI_CONFIG", "/no/such")] >>= assertEqual "the named one, there or not" (Just "/no/such")
 
 casePinsLeftOut :: IO ()
 casePinsLeftOut = do

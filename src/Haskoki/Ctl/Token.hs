@@ -302,7 +302,7 @@ configText p = unlines
   , ""
   , "[storage]"
   , "kind = \"sqlite\""
-  , "path = " ++ quoted (pDir p </> "token.sqlite")
+  , "path = \"token.sqlite\"   # next to this file"
   , ""
   , "[tokens]"
   , "labels = " ++ list (pLabels p)

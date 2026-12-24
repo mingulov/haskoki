@@ -30,15 +30,19 @@ jobs:
 
 On an ARM runner (`ubuntu-24.04-arm`) take the `linux-aarch64` archive.
 
-In a shell, `. /tmp/token/env.sh` sets the same variables. Every client needs
-`HASKOKI_CONFIG` in its environment besides the module path.
+In a shell, `. /tmp/token/env.sh` sets the same variables. A client needs
+`HASKOKI_CONFIG` in its environment besides the module path. For one that does
+not get your environment, such as `ssh-agent` or a service, link the directory:
+`ln -s /tmp/token ~/.config/haskoki` ([all places](configuration.md)).
 
 ## What you get
 
 `--dir` must be absent or empty. It receives the config, the SQLite store,
 `env.sh`, `haskoki.module` (for p11-kit: copy it to
 `~/.config/pkcs11/modules/`, or `/etc/pkcs11/modules/` when running as root) and `openssl.cnf` (for pkcs11-provider: set
-`OPENSSL_CONF`, then use `pkcs11:` URIs). The files hold absolute paths.
+`OPENSSL_CONF`, then use `pkcs11:` URIs). The directory can be moved or mounted elsewhere: set
+`HASKOKI_CONFIG` to `haskoki.toml` in the new place. The other files hold
+absolute paths.
 
 | Option | Effect |
 | --- | --- |
