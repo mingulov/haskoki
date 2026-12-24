@@ -73,8 +73,11 @@ catalogCredential :: Config -> TokenId -> Maybe CredentialRecord
 catalogCredential cfg tid =
   case [slot | (slot, (t, _)) <- Map.toList (identityCatalog cfg), t == tid] of
     [slot] -> do
-      (_, so, user) <- Map.lookup slot (effectiveCatalog cfg)
-      pure (CredentialRecord tid (BC8.pack so) (Just (BC8.pack user)))
+      (label, so, user) <- Map.lookup slot (effectiveCatalog cfg)
+      -- A blank token has no PINs: its row holds an empty one for the SO,
+      -- which no client can give.
+      pure (CredentialRecord tid (BC8.pack so)
+        (if null label then Nothing else Just (BC8.pack user)))
     _ -> Nothing
 
 -- | Pinned identities when rectangular, else legacy positional.

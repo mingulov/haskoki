@@ -171,7 +171,7 @@ reconcileIdentities desired stored = do
         | trSlot t /= dtSlot d ->
             Left (RefuseSlotChanged (trId t) (trSlot t) (dtSlot d) (trLabel t))
         | otherwise -> Right ()
-    checkSeed s = case [trId t | t <- stored, trLabel t == trLabel s] of
+    checkSeed s = case [trId t | not (tokenBlank s), t <- stored, trLabel t == trLabel s] of
       holder : _ -> Left (RefuseLabelTaken (trId s) (trSlot s) (trLabel s) holder)
       [] -> Right ()
     seeds =
@@ -187,13 +187,16 @@ reconcileIdentities desired stored = do
 -- words for the operator who edited the entry and expects a new name.
 labelNotes :: [DesiredToken] -> [TokenRecord] -> [String]
 labelNotes desired stored =
-  [ "the token in slot " ++ show (unSlotId (trSlot t)) ++ " is named \"" ++ labelText (trLabel t)
-      ++ "\", not \"" ++ dtLabel d ++ "\" as in tokens.labels, which counts only when a token"
-      ++ " is made. C_InitToken with a new label renames it, and empties it"
+  [ "the token in slot " ++ show (unSlotId (trSlot t)) ++ " is "
+      ++ (if tokenBlank t then "blank" else "named \"" ++ labelText (trLabel t) ++ "\"")
+      ++ ", not \"" ++ dtLabel d ++ "\" as in tokens.labels, which counts only when a token"
+      ++ " is made. C_InitToken " ++ (if tokenBlank t then "names it"
+        else "with a new label renames it, and empties it")
   | t <- sortOn (unSlotId . trSlot) stored
   , d <- desired
   , dtId d == trId t
   , trLabel t /= dtLabel d
+  , not (null (dtLabel d)) -- blank when it was made
   ]
 
 -- | A stored label as text: the store keeps the bytes a client gave.

@@ -719,8 +719,11 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   tmp.flags = (CK_FLAGS)(CKF_RNG | CKF_LOGIN_REQUIRED |
                          CKF_USER_PIN_INITIALIZED | CKF_TOKEN_INITIALIZED |
                          CKF_ASYNC_SESSION_SUPPORTED);
-  if (uInit == 0) {
+  if (uInit != 1) {
     tmp.flags &= (CK_FLAGS)~CKF_USER_PIN_INITIALIZED;
+  }
+  if (uInit == 2) { /* blank */
+    tmp.flags &= (CK_FLAGS)~CKF_TOKEN_INITIALIZED;
   }
   if (uProtected != 0) {
     tmp.flags |= CKF_WRITE_PROTECTED;

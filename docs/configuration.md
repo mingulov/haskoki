@@ -28,7 +28,7 @@ the file, so a directory with the file and the store can be moved or mounted.
 | `refuse_example_pins` | false | `C_Initialize` fails instead of writing the example PINs (`1234`, `5678`) into a new SQLite store; `store migrate` refuses them too. |
 | `storage.kind` | `"memory"` | `"memory"` is gone when the process ends; `"sqlite"` keeps token objects and PINs in a file. |
 | `storage.path` | none | The SQLite file. Required with `"sqlite"`, refused with `"memory"`. Several processes can use one file. |
-| `tokens.labels` | `["haskoki-demo"]` | One token per label, slot 0 first: 1 to 16 different ASCII labels of 1 to 32 characters. A SQLite store takes the label when it creates the token; later only `C_InitToken` changes it, and `config check` tells where the two differ. |
+| `tokens.labels` | `["haskoki-demo"]` | One token per label, slot 0 first: 1 to 16 different ASCII labels of 1 to 32 characters. The label `""` makes a [blank token](#a-blank-token). A SQLite store takes the label when it creates the token; later only `C_InitToken` changes it, and `config check` tells where the two differ. |
 | `tokens.so_pins` | `["5678", ...]` | The SO PIN of each token, 4 to 32 ASCII characters. |
 | `tokens.user_pins` | `["1234", ...]` | The user PIN of each token. A SQLite store takes the PINs when it creates the token; later changes here do nothing to it. |
 | `tokens.token_ids` | `["1", "2", ...]` | Decimal identity of each token, which is also its serial number; the first stays `"1"`. The tokens of a SQLite store cannot be reordered or removed. |
@@ -77,6 +77,29 @@ a comma. A setting or a section that is there twice is an error.
 Not configurable: a template has at most 64 attributes of at most 4 MiB each,
 and one call takes at most 16 MiB of input.
 
+## A blank token
+
+A client that sets up its own token needs one that nobody has set up yet:
+
+```toml
+[tokens]
+labels = ["app", ""]     # slot 0 is ready, slot 1 is blank
+```
+
+`haskoki-ctl token new --blank 1` writes the same. `so_pins` and `user_pins` can
+be left out; if they are there, a blank token has `""` in both.
+
+A blank token has no label, no `CKF_TOKEN_INITIALIZED` and no PINs. The first
+`C_InitToken` takes any label that no other token has and any SO PIN of 4 to 32
+characters. From then on it is a token like the others: `C_InitPIN` sets the user PIN, and
+another `C_InitToken` needs the SO PIN. Until then `C_OpenSession` returns
+`CKR_TOKEN_NOT_INITIALIZED`, so there is no login and no object. A SQLite store
+keeps what the client did; a token in memory is blank again after each
+`C_Initialize`.
+
+`token show` says `blank token` for its slot (`"initialized": false` in JSON),
+and `store check` lists it under `blank:`.
+
 ## Rules of the control file
 
 The lists `fail`, `report`, `output`, `crash` and `delay_ms` of the
@@ -113,6 +136,11 @@ delay_ms = ["*:20"]
 - **`report`** replaces whatever the call answered, also for a length query.
   `report = ["C_Initialize:*:CKR_CRYPTOKI_ALREADY_INITIALIZED"]` starts the
   module.
+
+- **In the trace**: each rule that fires writes a [line](live-control.md#did-my-rule-fire).
+
+`mechanisms = ["CKM_RSA_PKCS", "CKM_SHA256"]` is not a rule but the list of what
+the token has: every other mechanism is refused with `CKR_MECHANISM_INVALID`.
 
 A rule that cannot be meant, such as an unknown function, the calls `5-3` or
 `output` for a function that gives out no bytes, is an error, and the file is

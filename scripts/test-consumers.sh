@@ -22,6 +22,8 @@
 #                       full-byte agreement, size-query liveness, an
 #                       independent sha256("abc") oracle, cross-worker
 #                       distinctness, and session conservation
+#   consumer_blank_token  a client that sets up its own token with
+#                       C_InitToken and C_InitPIN
 #   consumer_processes  several processes on one SQLite store: objects,
 #                       PINs, C_InitToken, detached jobs, first creation,
 #                       and a load in which one process is killed
