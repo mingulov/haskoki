@@ -7940,6 +7940,25 @@ int main(int argc, char **argv) {
             CHECKC(rv == CKR_OK && smoutlen == 8 && memcmp(smout, smsha, 8) == 0,
                    "ssl3 sha1 matches KAT bytes");
             f->C_DestroyObject(sess, smkeyh);
+            {
+              CK_KEY_TYPE smaes = CKK_AES;
+              smkeyT[1].pValue = &smaes;
+              smkeyh = 0;
+              rv = f->C_CreateObject(sess, smkeyT, 6, &smkeyh);
+              CHECKC(rv == CKR_OK && smkeyh != 0, "aes key with sign imports");
+              smec.mechanism = CKM_SSL3_MD5_MAC;
+              CHECKC(f->C_SignInit(sess, &smec, smkeyh) ==
+                     CKR_KEY_TYPE_INCONSISTENT, "ssl3 md5 refuses an aes key");
+              CHECKC(f->C_VerifyInit(sess, &smec, smkeyh) ==
+                     CKR_KEY_TYPE_INCONSISTENT, "ssl3 md5 verify refuses an aes key");
+              smec.mechanism = CKM_SSL3_SHA1_MAC;
+              CHECKC(f->C_SignInit(sess, &smec, smkeyh) ==
+                     CKR_KEY_TYPE_INCONSISTENT, "ssl3 sha1 refuses an aes key");
+              CHECKC(f->C_VerifyInit(sess, &smec, smkeyh) ==
+                     CKR_KEY_TYPE_INCONSISTENT, "ssl3 sha1 verify refuses an aes key");
+              f->C_DestroyObject(sess, smkeyh);
+              smkeyT[1].pValue = &sgenkt;
+            }
           }
           f->C_DestroyObject(sess, sbase);
           f->C_DestroyObject(sess, sdhb);
