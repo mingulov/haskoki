@@ -368,6 +368,7 @@ import Haskoki.FFI.MessageParams
   , decodeMessageVerifyNextFrame
   , AeadCall (..)
   , AeadUse (..)
+  , MsgParamError (MsgInitBare)
   , readAeadParams
   )
 import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
@@ -6530,6 +6531,7 @@ haskokiStdMessageEncryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgEncrypt mech p (fromIntegral pn)
     case frame of
+      Left MsgInitBare -> pure (stdRvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageEncryptInit (Just sid)
@@ -6571,6 +6573,7 @@ haskokiStdMessageDecryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgDecrypt mech p (fromIntegral pn)
     case frame of
+      Left MsgInitBare -> pure (stdRvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageDecryptInit (Just sid)
