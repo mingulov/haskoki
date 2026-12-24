@@ -206,7 +206,7 @@ caseSoRoConflict = do
   assertEqual "RW sees SO" LoginSO (loginOf m5 rw)
   -- The exclusion runs the other way too: no RO opens under SO.
   (code2, _) <- runReject defaultRules m5 (openReq slot0 True)
-  assertEqual "RO blocked under SO" CKR_SESSION_READ_ONLY_EXISTS code2
+  assertEqual "RO blocked under SO" CKR_SESSION_READ_WRITE_SO_EXISTS code2
   -- But a second RW session is fine, and it observes the SO login.
   (rw2, m6) <- openSession defaultRules m5 slot0 False
   assertEqual "new RW observes SO" LoginSO (loginOf m6 rw2)

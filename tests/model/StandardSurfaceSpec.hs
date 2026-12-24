@@ -260,13 +260,13 @@ caseNativeEncode = do
 caseFrameRV :: IO ()
 caseFrameRV = do
   -- Pinned header values (spec/vendor/pkcs11.h):
-  -- ARGUMENTS_BAD 0x07, TEMPLATE_INCONSISTENT 0xD1,
+  -- ARGUMENTS_BAD 0x07, ATTRIBUTE_VALUE_INVALID 0x13,
   -- ATTRIBUTE_TYPE_INVALID 0x12.
   assertEqual "truncated" (CULong 0x07) (frameErrorRV FrameTruncated)
   assertEqual "too many" (CULong 0x07) (frameErrorRV FrameTooManyAttrs)
   assertEqual "unknown type" (CULong 0x12)
     (frameErrorRV (FrameUnknownType 0xDEAD))
-  assertEqual "bad value" (CULong 0xD1)
+  assertEqual "bad value" (CULong 0x13)
     (frameErrorRV (FrameBadValue AttrToken))
 
 caseEmptyFrame :: IO ()
@@ -336,7 +336,7 @@ caseEmbeddedRecords = do
   same "valid then malformed"
     [(0x00, word 4), (0x161, word 16), (0x161, BS.pack [16, 0, 0])]
     (Left (FrameBadValue AttrValueLen))
-  assertEqual "3-byte word answers TEMPLATE_INCONSISTENT" (CULong 0xD1)
+  assertEqual "3-byte word answers ATTRIBUTE_VALUE_INVALID" (CULong 0x13)
     (either frameErrorRV (const 0) (decodeFrameRecords [(0x161, BS.pack [16, 0, 0])]))
 
 caseTypedFaults :: IO ()

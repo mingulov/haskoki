@@ -1664,8 +1664,8 @@ caseDsaParamSizesPlanner = do
     (argsOf (dsaParamsTmpl 512))
   assertEqual "unserved pair" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf (withN (dsaParamsTmpl 2048) 160))
-  -- Malformed sizes are inconsistent.
-  assertEqual "malformed prime bits" (Left CKR_TEMPLATE_INCONSISTENT)
+  -- Malformed sizes are invalid values.
+  assertEqual "malformed prime bits" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf [(AttrPrimeBits, ValBool True), (AttrToken, ValBool False)])
 
 caseDsaDomainPlanner :: IO ()
@@ -1709,7 +1709,7 @@ caseDsaDomainPlanner = do
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValBytes BS.empty)) dsaPrivTmpl)
   assertEqual "oversized prime" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValBytes (BS.replicate 513 1))) dsaPrivTmpl)
-  assertEqual "malformed prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrPrime dsaPubTmpl) AttrPrime (ValULong 7)) dsaPrivTmpl)
   -- Private-side agreement plans.
   case argsOf dsaPubTmpl (dsaPrivTmpl ++
@@ -1896,7 +1896,7 @@ caseDhDomainPlanner = do
   assertEqual "oversized prime" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValBytes (BS.replicate 513 1))) dhPrivTmpl)
-  assertEqual "malformed prime" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed prime" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf dhKeyPairGenMech
       (withT (dropT AttrPrime dhPubTmpl) AttrPrime (ValULong 7)) dhPrivTmpl)
   -- Private-side agreement plans.
@@ -2068,12 +2068,12 @@ caseEdwardsPairPlanner = do
     (argsOf (setParams edPubTmpl "P-256") edPrivTmpl)
   assertEqual "garbage refused" (Left CKR_DOMAIN_PARAMS_INVALID)
     (argsOf (setParams edPubTmpl "nope") edPrivTmpl)
-  -- Disagreement and malformed parts refuse inconsistent.
+  -- Disagreement and malformed parts refuse.
   assertEqual "curve disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf edPubTmpl (withT edPrivTmpl AttrEcParams (ValBytes "Ed448")))
-  assertEqual "malformed params" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed params" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrEcParams edPubTmpl) AttrEcParams (ValULong 7)) edPrivTmpl)
-  assertEqual "malformed priv params" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed priv params" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf edPubTmpl (withT edPrivTmpl AttrEcParams (ValULong 7)))
   -- Private-side agreement plans; key-type contradiction refuses.
   case argsOf edPubTmpl (withT edPrivTmpl AttrEcParams (ValBytes "Ed25519")) of
@@ -2170,12 +2170,12 @@ caseMontgomeryPairPlanner = do
     (argsOf (setParams xdPubTmpl "Ed25519") xdPrivTmpl)
   assertEqual "garbage refused" (Left CKR_DOMAIN_PARAMS_INVALID)
     (argsOf (setParams xdPubTmpl "nope") xdPrivTmpl)
-  -- Disagreement and malformed parts refuse inconsistent.
+  -- Disagreement and malformed parts refuse.
   assertEqual "curve disagreement" (Left CKR_TEMPLATE_INCONSISTENT)
     (argsOf xdPubTmpl (withT xdPrivTmpl AttrEcParams (ValBytes "X448")))
-  assertEqual "malformed params" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed params" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf (withT (dropT AttrEcParams xdPubTmpl) AttrEcParams (ValULong 7)) xdPrivTmpl)
-  assertEqual "malformed priv params" (Left CKR_TEMPLATE_INCONSISTENT)
+  assertEqual "malformed priv params" (Left CKR_ATTRIBUTE_VALUE_INVALID)
     (argsOf xdPubTmpl (withT xdPrivTmpl AttrEcParams (ValULong 7)))
   -- Private-side agreement plans; key-type contradiction refuses.
   case argsOf xdPubTmpl (withT xdPrivTmpl AttrEcParams (ValBytes "X25519")) of
@@ -3473,7 +3473,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
   assertEqual "over-wide length code" CKR_TEMPLATE_INCONSISTENT xcode3
   xcode4 <- denyUnwrap m2 rsaX509Mech BS.empty privH (BS.replicate 256 0)
     (notmpl ++ [(AttrValueLen, ValBool True)])
-  assertEqual "malformed length code" CKR_TEMPLATE_INCONSISTENT xcode4
+  assertEqual "malformed length code" CKR_ATTRIBUTE_VALUE_INVALID xcode4
   xcode5 <- denyUnwrap m2 rsaX509Mech BS.empty privH "short" tmpl16
   assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE xcode5
   -- Zero overhead: the widest generatable secret (255) fits, while

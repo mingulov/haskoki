@@ -580,10 +580,10 @@ static void run_journey(void) {
         const char *tag;
         CK_RV want;
       } shapes[] = {
-        { BAD_LENSHAPE, "lenshape", CKR_TEMPLATE_INCONSISTENT },
+        { BAD_LENSHAPE, "lenshape", CKR_ATTRIBUTE_VALUE_INVALID },
         { BAD_HUGELEN, "hugelen", CKR_KEY_SIZE_RANGE },
-        { BAD_BOOLSHAPE, "boolshape", CKR_TEMPLATE_INCONSISTENT },
-        { BAD_BIGID, "bigid", CKR_TEMPLATE_INCONSISTENT },
+        { BAD_BOOLSHAPE, "boolshape", CKR_ATTRIBUTE_VALUE_INVALID },
+        { BAD_BIGID, "bigid", CKR_ATTRIBUTE_VALUE_INVALID },
         { BAD_UNKATTR, "unkattr", CKR_ATTRIBUTE_TYPE_INVALID },
       };
       size_t j;

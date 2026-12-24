@@ -204,7 +204,7 @@ sealedAttrs =
 
 -- | Token-assigned history/origin attributes: the module stamps
 -- them at creation, so caller templates and copy overrides may
--- never carry them (every entry refuses them as inconsistent).
+-- never carry them (every entry refuses them as read-only).
 historyAttrs :: [AttributeType]
 historyAttrs =
   [ AttrAlwaysSensitive
@@ -340,7 +340,7 @@ shapeOf t = case t of
 
 -- | Whether a value carries its type's shape. The template
 -- wrong-type gate ('Haskoki.Object.validateTemplate' refuses
--- mismatches as inconsistent) and nothing else; value RANGES stay
+-- mismatches as invalid values) and nothing else; value RANGES stay
 -- the planners' call.
 shapeMatches :: AttributeType -> AttributeValue -> Bool
 shapeMatches t v = valueShape v == shapeOf t

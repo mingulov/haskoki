@@ -1002,7 +1002,7 @@ caseModifiableDataFlow = do
     (rvU, hU) <- createViaC inst hRW (frameOf unmodTmpl)
     assertEqual "unmodifiable create" (CULong 0) rvU
     rvSetU <- setViaC inst hRW hU (frameOf [(AttrLabel, ValBytes "c")])
-    assertEqual "unmodifiable change refuses" (CULong 0x10) rvSetU
+    assertEqual "unmodifiable change refuses" (CULong 0x1B) rvSetU
     rvNoop <- setViaC inst hRW hU (frameOf [(AttrLabel, ValBytes "a")])
     assertEqual "unmodifiable no-op admits" (CULong 0) rvNoop
   case mTimed of

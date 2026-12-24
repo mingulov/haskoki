@@ -719,15 +719,15 @@ caseCopyExtractableAbsent = do
   assertEqual "explicitly extractable source copies as extractable" CKR_OK (pcCode pcT)
 
 -- | Caller templates may not carry history attributes: creation
--- refuses inconsistent, and a copy override naming one refuses
--- read-only (the set path's code). Both leave the count unchanged.
+-- and a copy override naming one refuse read-only, as the set path
+-- does. Both leave the count unchanged.
 caseCreateRefusesHistory :: IO ()
 caseCreateRefusesHistory = do
   (sid, m0) <- openSession seeded
   let nBefore = Map.size (mObjects m0)
   (code, m1) <- runReject m0
     (createReq sid (secretAes (BS.replicate 16 7) ++ [(AttrLocal, ValBool True)]))
-  assertEqual "history create refused" CKR_TEMPLATE_INCONSISTENT code
+  assertEqual "history create refused" CKR_ATTRIBUTE_READ_ONLY code
   assertEqual "no history object created" nBefore (Map.size (mObjects m1))
   (pc, m2) <- runCommit m1 (createReq sid (secretAes (BS.replicate 16 3)))
   h <- commitHandle pc
@@ -1152,7 +1152,7 @@ caseCopyDecryptAddedRefused = do
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   (code, _) <- runReject m1 (setReq sid h [(AttrDecrypt, ValBool True)])
-  assertEqual "set decrypt on non-modifiable" CKR_ATTRIBUTE_READ_ONLY code
+  assertEqual "set decrypt on non-modifiable" CKR_ACTION_PROHIBITED code
 
 -- | On a MODIFIABLE=false source, a non-exempt label change by copy
 -- is refused read-only, and the set path refuses it too.
@@ -1165,7 +1165,7 @@ caseCopyNonModifiableRefused = do
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   (code, _) <- runReject m1 (setReq sid h [label "b"])
-  assertEqual "set label on non-modifiable" CKR_ATTRIBUTE_READ_ONLY code
+  assertEqual "set label on non-modifiable" CKR_ACTION_PROHIBITED code
 
 -- | Widening ALLOWED_MECHANISMS by copy is refused read-only: a
 -- wrapping key (WRAP-only, DECRYPT denied, mechanisms pinned to
@@ -1275,7 +1275,7 @@ caseCopyModifiableLoosenTwoStepBlocked = do
       only <- findHandles pcL
       assertEqual "only the source remains" [h] only
       (code, _) <- runReject m2 (setReq sid h [(AttrDecrypt, ValBool True)])
-      assertEqual "source DECRYPT still refused" CKR_ATTRIBUTE_READ_ONLY code
+      assertEqual "source DECRYPT still refused" CKR_ACTION_PROHIBITED code
     Immediate pcC -> do
       mC <- case publishDelta m1 (pcDelta pcC) of
         Left fault -> assertFailure ("copy delta fault: " ++ show fault)

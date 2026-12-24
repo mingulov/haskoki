@@ -492,7 +492,7 @@ static void empty_date(void) {
   CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_OK, "empty date");
   t[3].pValue = "2026";
   t[3].ulValueLen = 4;
-  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_TEMPLATE_INCONSISTENT,
+  CHECK_RV(f->C_CreateObject(s, t, COUNT(t), &h), CKR_ATTRIBUTE_VALUE_INVALID,
            "short date");
 }
 
@@ -612,6 +612,70 @@ static void object_defaults(void) {
     CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "defaults: find final");
     CHECK(n == 1 && got == h, "defaults: not found by 0x%lx", want[i].type);
   }
+}
+
+/* A template error has the code that the standard gives it (PKCS#11 v3.2
+ * sections 4.1.1, 5.7.6 and 5.1.6). */
+static void template_codes(void) {
+  static const CK_BYTE value[16] = {5};
+  CK_OBJECT_CLASS data = CKO_DATA, odd = 0x7fff1234, pub = CKO_PUBLIC_KEY;
+  CK_KEY_TYPE aes = CKK_AES, unknown = 0x7fff1234, vendor = 0x80001234,
+              generic = CKK_GENERIC_SECRET, rsa = CKK_RSA;
+  CK_BYTE four[4] = {1};
+  CK_BYTE modulus[128] = {0xc1};
+  modulus[127] = 1;
+#define KEY(t) {CKA_CLASS, &secret, sizeof(secret)}, {CKA_KEY_TYPE, &(t), sizeof(t)}
+#define VALUE {CKA_VALUE, (CK_VOID_PTR)value, sizeof(value)}
+  struct {
+    const char *what;
+    CK_ATTRIBUTE t[4];
+    CK_ULONG n;
+    CK_RV want;
+  } rows[] = {
+      {"CKA_LOCAL", {KEY(aes), VALUE, {CKA_LOCAL, &bTrue, 1}}, 4, CKR_ATTRIBUTE_READ_ONLY},
+      {"CKA_ALWAYS_SENSITIVE", {KEY(aes), VALUE, {CKA_ALWAYS_SENSITIVE, &bTrue, 1}}, 4,
+       CKR_ATTRIBUTE_READ_ONLY},
+      {"CKA_TOKEN of 4 bytes", {{CKA_CLASS, &data, sizeof(data)}, {CKA_TOKEN, four, 4}}, 2,
+       CKR_ATTRIBUTE_VALUE_INVALID},
+      {"unknown class", {{CKA_CLASS, &odd, sizeof(odd)}}, 1, CKR_ATTRIBUTE_VALUE_INVALID},
+      {"unknown key type", {KEY(unknown), VALUE}, 3, CKR_ATTRIBUTE_VALUE_INVALID},
+      {"vendor key type", {KEY(vendor), VALUE}, 3, CKR_OK},
+      {"CKA_MODULUS on an AES key", {KEY(aes), VALUE, {CKA_MODULUS, modulus, sizeof(modulus)}},
+       4, CKR_TEMPLATE_INCONSISTENT},
+  };
+  CK_OBJECT_HANDLE h = 0;
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    CK_RV rv = f->C_CreateObject(s, rows[i].t, rows[i].n, &h);
+    CHECK(rv == rows[i].want, "create with %s: 0x%lx", rows[i].what, rv);
+  }
+
+  CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL, 0}, sha = {CKM_SHA256, NULL, 0};
+  CK_ULONG len = 16;
+  CK_ATTRIBUTE g[] = {{CKA_VALUE_LEN, &len, sizeof(len)}, {CKA_LOCAL, &bFalse, 1}};
+  CHECK_RV(f->C_GenerateKey(s, &gen, g, 2, &h), CKR_ATTRIBUTE_READ_ONLY,
+           "generate with CKA_LOCAL");
+
+  CK_ATTRIBUTE fixed[] = {{CKA_CLASS, &data, sizeof(data)}, {CKA_MODIFIABLE, &bFalse, 1}};
+  CK_ATTRIBUTE label = {CKA_LABEL, "new", 3};
+  CK_OBJECT_HANDLE copy = 0;
+  CHECK_RV(f->C_CreateObject(s, fixed, 2, &h), CKR_OK, "not modifiable: create");
+  CHECK_RV(f->C_SetAttributeValue(s, h, &label, 1), CKR_ACTION_PROHIBITED,
+           "not modifiable: set");
+  CHECK_RV(f->C_CopyObject(s, h, &label, 1, &copy), CKR_ATTRIBUTE_READ_ONLY,
+           "not modifiable: copy with a label");
+  h = import_key(generic, value, sizeof(value));
+  CHECK_RV(f->C_SetAttributeValue(s, h, &(CK_ATTRIBUTE){CKA_SENSITIVE, four, 4}, 1),
+           CKR_ATTRIBUTE_VALUE_INVALID, "set CKA_SENSITIVE of 4 bytes");
+
+  CK_ATTRIBUTE p[] = {{CKA_CLASS, &pub, sizeof(pub)},
+                      {CKA_KEY_TYPE, &rsa, sizeof(rsa)},
+                      {CKA_MODULUS, modulus, sizeof(modulus)},
+                      {CKA_PUBLIC_EXPONENT, "\x01\x00\x01", 3}};
+  CHECK_RV(f->C_CreateObject(s, p, 4, &h), CKR_OK, "public key: create");
+  CHECK_RV(f->C_DigestInit(s, &sha), CKR_OK, "public key: digest init");
+  CHECK_RV(f->C_DigestKey(s, h), CKR_KEY_INDIGESTIBLE, "public key: digest");
+#undef KEY
+#undef VALUE
 }
 
 /* A MAC of a wrong length is a length error, a wrong MAC of the right
@@ -834,6 +898,7 @@ int main(int argc, char **argv) {
   x509_range();
   unwrapped_length();
   object_defaults();
+  template_codes();
   mac_length();
   hmac_length_parameter();
   gcm_iv();

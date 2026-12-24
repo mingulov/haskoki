@@ -513,7 +513,7 @@ int main(int argc, char **argv) {
               (unsigned long)rv2);
       }
       rv = f->C_SetAttributeValue(sess, nonmod, decSet, 1);
-      CHECK(rv == CKR_ATTRIBUTE_READ_ONLY,
+      CHECK(rv == CKR_ACTION_PROHIBITED,
             "nonmod source DECRYPT still refused (rv=0x%lx)",
             (unsigned long)rv);
     }

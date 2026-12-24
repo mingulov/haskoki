@@ -108,13 +108,13 @@ spec = testGroup "Template rules"
   , testCase "RSA pair without modulus bits is incomplete" caseRsaMissingBits
   , testCase "wrong class value is inconsistent" caseWrongClass
   , testCase "wrong key type value is inconsistent" caseWrongKeyType
-  , testCase "malformed key type is inconsistent" caseMalformedKeyType
+  , testCase "malformed key type is an invalid value" caseMalformedKeyType
   , testCase "pair disagreements are inconsistent" casePairDisagree
   , testCase "HOTP keygen without VALUE_LEN is incomplete" caseHotpMissingLen
   , testCase "validateTemplate refuses wrong shapes" caseWrongShape
   , testCase "per-use authentication needs a private key object" caseAlwaysAuthNeedsPrivate
-  , testCase "mistyped class is inconsistent at keygen" caseMistypedClassKeygen
-  , testCase "mistyped class is inconsistent at creation" caseMistypedClassCreate
+  , testCase "mistyped class is an invalid value at keygen" caseMistypedClassKeygen
+  , testCase "mistyped class is an invalid value at creation" caseMistypedClassCreate
   , testCase "classless AES keygen defaults the class" caseClasslessAesKeygen
   , testCase "classless EC keypair defaults classes" caseClasslessEcKeypair
   , testCase "classless derive check defaults the class" caseClasslessDeriveCheck
@@ -422,8 +422,8 @@ caseMalformedKeyType = do
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValBool True)
              , (AttrValueLen, ValULong 32)]
   case checkKeyTemplate ckoSecretKey ckkAes tmpl of
-    Left (KeyDeny code _) -> assertEqual "inconsistent code"
-      CKR_TEMPLATE_INCONSISTENT code
+    Left (KeyDeny code _) -> assertEqual "value code"
+      CKR_ATTRIBUTE_VALUE_INVALID code
     other -> assertFailure ("must deny, got: " ++ show other)
 
 casePairDisagree :: IO ()
@@ -494,12 +494,12 @@ caseAlwaysAuthNeedsPrivate = do
 
 caseMistypedClassKeygen :: IO ()
 caseMistypedClassKeygen = do
-  -- A present-but-mistyped class is inconsistent (malformedness
+  -- A present-but-mistyped class is an invalid value (malformedness
   -- outranks incompleteness), not a missing class.
   let tmpl = [(AttrClass, ValBool True), (AttrValueLen, ValULong 32)]
   case checkKeyTemplate ckoSecretKey ckkAes tmpl of
-    Left (KeyDeny code _) -> assertEqual "inconsistent code"
-      CKR_TEMPLATE_INCONSISTENT code
+    Left (KeyDeny code _) -> assertEqual "value code"
+      CKR_ATTRIBUTE_VALUE_INVALID code
     other -> assertFailure ("must deny, got: " ++ show other)
 
 caseMistypedClassCreate :: IO ()
@@ -507,8 +507,8 @@ caseMistypedClassCreate = do
   -- Creation shares the choke point: no object with a mistyped
   -- class is ever allocated.
   case planCreateObject emptyModel testSession [(AttrClass, ValBool True)] of
-    Reject rej -> assertEqual "inconsistent code"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+    Reject rej -> assertEqual "value code"
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "must reject, committed"
     Execute _ _ -> assertFailure "must reject, reserved execution"
 
@@ -560,11 +560,10 @@ caseClasslessUnwrapCheck = do
 
 caseCreateUnknownClass :: IO ()
 caseCreateUnknownClass = do
-  -- 0xDEADBEEF is not an object class: creation refuses with
-  -- INCONSISTENT, the established code for bad template values
-  -- (oracle: invalid-class-value probe accepts any template error).
+  -- 0xDEADBEEF is not an object class: creation refuses it
+  -- as an invalid value (PKCS#11 v3.2 section 4.1.1, item 2).
   case planCreateObject emptyModel testSession [(AttrClass, ValULong 0xDEADBEEF)] of
     Reject rej -> assertEqual "value code"
-      CKR_TEMPLATE_INCONSISTENT (rejCode rej)
+      CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
     Immediate _ -> assertFailure "must reject, committed"
     Execute _ _ -> assertFailure "must reject, reserved execution"
