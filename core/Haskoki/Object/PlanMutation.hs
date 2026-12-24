@@ -16,6 +16,7 @@ import Haskoki.Attribute
   , payloadSealed
   , sealedAttrs
   )
+import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Model
   ( Model (..)
   , nextObjectId
@@ -119,6 +120,11 @@ setAttributePolicy cur t v
   | t == AttrDestroyable = ratchet (flagOr destroyableDefault AttrDestroyable cur) False
       "CKA_DESTROYABLE can only change true->false"
   | t == AttrTrusted = Nothing
+  -- Modifiable on public and private keys (footnote 8 of their
+  -- tables); NSS sets it on a key it has just unwrapped.
+  | t == AttrSubject
+  , Map.lookup AttrClass cur `elem`
+      map (Just . ValULong . mustClassId) ["CKO_PUBLIC_KEY", "CKO_PRIVATE_KEY"] = Nothing
   | otherwise = Just (CKR_ATTRIBUTE_READ_ONLY,
       "attribute is not modifiable: " ++ show t)
   where
