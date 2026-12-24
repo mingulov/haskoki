@@ -390,8 +390,8 @@ isRc4Mech m = case cipherRecipeFor m of
 -- operations whose recipe constrains mechanism parameters enforce
 -- here. Digest inits take empty parameters only
 -- ('Haskoki.Recipe.Digest.digestParamsValid'); HMAC inits enforce
--- per-mechanism parameters (plain: empty only; GENERAL: in-range
--- tag length) via 'hmacRecipeFor'; cipher inits enforce
+-- per-mechanism parameters (plain: empty or the full tag length;
+-- GENERAL: in-range tag length) via 'hmacRecipeFor'; cipher inits enforce
 -- per-mechanism IV geometry (CBC: one block; ECB: empty only) via
 -- 'cipherRecipeFor'; RSA v1.5 inits take empty parameters only via
 -- 'rsaPkcs1RecipeFor'; RSA-PSS inits enforce the salted binding via

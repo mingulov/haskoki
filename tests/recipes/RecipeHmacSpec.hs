@@ -188,6 +188,10 @@ caseParams = do
       (hmacParamsValid r (encodeMacGeneral width))
     assertBool ("ceiling+1 refused " ++ T.unpack stem)
       (not (hmacParamsValid r (encodeMacGeneral (width + 1))))
+    -- A plain row takes its full width, and nothing else.
+    let p = recipeOf ("CKM_" <> stem <> "_HMAC")
+    assertEqual ("plain " ++ T.unpack stem) [False, True, False]
+      [ hmacParamsValid p (encodeMacGeneral n) | n <- [width - 1, width, width + 1] ]
     ) groupShape
 
 caseCodecRoundTrip :: IO ()

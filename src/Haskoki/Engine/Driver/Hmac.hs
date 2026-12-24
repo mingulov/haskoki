@@ -5,7 +5,6 @@ module Haskoki.Engine.Driver.Hmac
   ( hmacSpecFor
   , isHmacMech
   ) where
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
 import Data.Maybe (isJust)
@@ -15,6 +14,7 @@ import Haskoki.Engine.Backend (DigestAlg (..), MacSpec (..))
 import Haskoki.Recipe.Hmac
   ( HmacRecipe (..)
   , decodeMacGeneral
+  , hmacParamsValid
   , hmacRecipeFor
   )
 import Haskoki.Registry (MechanismId (..), MechanismName)
@@ -23,21 +23,15 @@ import Haskoki.Registry (MechanismId (..), MechanismName)
 -- | HMAC dispatch: covered (mechanism, params) pairs to backend
 -- specs (pinned against 'Haskoki.Recipe.Hmac' by
 -- RecipeHmacSpec, so the table and the recipe can never drift
--- silently). Plain mechanisms resolve on empty parameters only;
+-- silently). Plain mechanisms give the full tag;
 -- GENERAL mechanisms thread the decoded tag length. 'Nothing'
 -- means uncovered (non-HMAC mechanism) or malformed parameters.
 hmacSpecFor :: MechanismId -> ByteString -> Maybe MacSpec
 hmacSpecFor mech params = do
   r <- hmacRecipeFor mech
   alg <- hmacDigest (hrName r)
-  if hrGeneral r
-    then do
-      n <- decodeMacGeneral params
-      guard (n >= 1 && n <= hrOutLen r)
-      pure (MacHMAC alg (Just n))
-    else do
-      guard (BS.null params)
-      pure (MacHMAC alg Nothing)
+  guard (hmacParamsValid r params)
+  pure (MacHMAC alg (if hrGeneral r then decodeMacGeneral params else Nothing))
 
 -- | An HMAC mechanism regardless of parameter validity (drives the
 -- parameter-refusal branch: malformed HMAC params are

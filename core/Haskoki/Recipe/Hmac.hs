@@ -103,14 +103,16 @@ decodeMacGeneral bs
   | BS.length bs /= 8 = Nothing
   | otherwise = Just (BS.foldr (\b a -> a `shiftL` 8 + fromIntegral b) 0 bs)
 
--- | HMAC parameter validation: plain rows accept empty parameters
--- only; GENERAL rows accept an in-range length (@1 .. full width@).
+-- | HMAC parameter validation: GENERAL rows accept an in-range length
+-- (@1 .. full width@). Plain rows have no parameter in the standard;
+-- NSS sends the full width as one, so that value is accepted and
+-- changes nothing.
 hmacParamsValid :: HmacRecipe -> ByteString -> Bool
 hmacParamsValid r params
   | hrGeneral r = case decodeMacGeneral params of
       Just n -> n >= 1 && n <= hrOutLen r
       Nothing -> False
-  | otherwise = BS.null params
+  | otherwise = BS.null params || params == encodeMacGeneral (hrOutLen r)
 
 -- | All thirty-four covered mechanisms with their tag widths:
 -- each of the seventeen digest algorithms in plain and GENERAL
