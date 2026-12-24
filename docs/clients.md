@@ -8,7 +8,7 @@ numbers are the suites' own counts.
 | --- | --- | --- | --- | --- | --- |
 | python-pkcs11 | 0.10.1 | 151 | 3 | 9 | [expectations](#expectations-of-the-suites), [ML-KEM](#not-served) |
 | pkcs11-provider (OpenSSL 3) | 1.3.0 | 25 | 10 | 2 | [fork](#fork), [stream ciphers](#stream-ciphers-in-parts), [not served](#not-served), [expectations](#expectations-of-the-suites) |
-| rust-cryptoki | 0.12.1 | 87 | 18 | 2 | [not served](#not-served), [defaults](#defaults), [expectations](#expectations-of-the-suites) |
+| rust-cryptoki | 0.12.1 | 89 | 16 | 2 | [not served](#not-served), [defaults](#defaults), [expectations](#expectations-of-the-suites) |
 | miekg/pkcs11 (Go) | 1.1.2 | 28 | 1 | 0 | [expectations](#expectations-of-the-suites) |
 | crypto11 (Go) | 2.0.4 | 622 | 1 | 1 | [PIN lock](#defaults) |
 | libp11 (engine and provider) | 0.4.21 | 48 | 4 | 1 | [fork](#fork) |
@@ -35,7 +35,8 @@ standard allows it, but `openssl enc` through pkcs11-provider fails with
 These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 
 - EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID; the
-  standard gives these to keys made with the curve name.
+  standard gives these to keys made with the curve name. pkcs11-provider makes its
+  keys with the OID, `pkcs11-tool --key-type EC:edwards25519` with the name.
 - ECDH with a key derivation function other than `CKD_NULL` (`openssl cms` with
   EC keys).
 - `C_MessageEncryptInit` and `C_MessageDecryptInit` with AES-GCM or
