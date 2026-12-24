@@ -230,8 +230,7 @@ decodeInitInput bs = do
 -- 8-byte block (PAD rows share the CBC block with planner-side
 -- PKCS#7), SEED the 16-byte block, RC4 the unit-width stream shape.
 -- The DES stream rows (CFB64/CFB8/OFB64) carry the block width but
--- accept any length through 'isDesStreamMech'; OFB additionally
--- never streams multipart updates ('isOfbMech').
+-- accept any length through 'isDesStreamMech'.
 cipherShapeFor :: MechanismId -> Maybe CipherSpec
 cipherShapeFor (MechanismId m)
   | m == ckm_AES_CBC = Just (CipherSpec 16 False)

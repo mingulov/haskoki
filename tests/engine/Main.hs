@@ -8,6 +8,7 @@ import qualified AsyncEngineSpec
 import qualified CertificateEngineSpec
 import qualified CryptoExportSpec
 import qualified CtrOverflowSpec
+import qualified StreamPartsSpec
 import qualified DetachedEngineSpec
 import qualified DriverGoldenSpec
 import qualified FfiAcquireSpec
@@ -63,6 +64,7 @@ main = do
     , CertificateEngineSpec.spec envLock
     , DriverGoldenSpec.spec
     , CtrOverflowSpec.spec
+    , StreamPartsSpec.spec
     ]
 
 -- | GHC #27272 warm-up MITIGATION (not a fix): one seat-token

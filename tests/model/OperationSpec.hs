@@ -1054,8 +1054,7 @@ ctsDecArgs :: InitArgs
 ctsDecArgs = ctsEncArgs { iaOp = OpDecrypt }
 
 -- | AES stream init environment and arguments: the 16-byte shape
--- with raw IV parameters; CFB128 represents the streaming rows,
--- OFB the buffer-all row.
+-- with raw IV parameters.
 streamEnv :: OpEnv
 streamEnv = testEnv
   { oeCaps = mkCapabilities
@@ -1208,17 +1207,6 @@ caseUpdateSplitTable = do
     (cipherUpdateSplit oaep (CipherSpec 16 False) DirEncrypt 64)
   assertEqual "zero block buffers" (0, 32)
     (cipherUpdateSplit cbc (CipherSpec 0 False) DirEncrypt 32)
-  -- CTR streams whole counter blocks despite its unit shape (the
-  -- partial tail retains for final: the chain cannot name a
-  -- mid-block offset).
-  let ctr = MechanismId 0x1086
-      stream = CipherSpec 1 False
-  mapM_ (\(total, want) -> do
-      assertEqual ("ctr enc " ++ show total) want
-        (cipherUpdateSplit ctr stream DirEncrypt total)
-      assertEqual ("ctr dec " ++ show total) want
-        (cipherUpdateSplit ctr stream DirDecrypt total)
-    ) [(0, (0, 0)), (15, (0, 15)), (16, (16, 0)), (20, (16, 4)), (31, (16, 15)), (32, (32, 0))]
   -- CTS buffers whole input by haskoki's choice (CBC-CS1 could
   -- stream the prefix as ordinary CBC): every update buffers and
   -- only the final runs the effect over the whole input.
@@ -1229,51 +1217,31 @@ caseUpdateSplitTable = do
       assertEqual ("cts dec " ++ show total) want
         (cipherUpdateSplit cts plain DirDecrypt total)
     ) [(0, (0, 0)), (5, (0, 5)), (16, (0, 16)), (19, (0, 19)), (32, (0, 32)), (37, (0, 37))]
-  -- CFB128/CFB8/CFB1 stream full 16-byte chunks like unpadded CBC
-  -- (ciphertext-tail chaining); OFB buffers everything (its
-  -- register evolves through the block cipher).
-  mapM_ (\(total, want) -> do
-      assertEqual ("cfb128 enc " ++ show total) want
-        (cipherUpdateSplit aesCfb128Mech plain DirEncrypt total)
-      assertEqual ("cfb128 dec " ++ show total) want
-        (cipherUpdateSplit aesCfb128Mech plain DirDecrypt total)
-      assertEqual ("cfb8 enc " ++ show total) want
-        (cipherUpdateSplit aesCfb8Mech plain DirEncrypt total)
-      assertEqual ("cfb1 enc " ++ show total) want
-        (cipherUpdateSplit aesCfb1Mech plain DirEncrypt total)
-    ) [(0, (0, 0)), (15, (0, 15)), (16, (16, 0)), (20, (16, 4)), (32, (32, 0)), (37, (32, 5))]
-  mapM_ (\(total, want) -> do
-      assertEqual ("ofb enc " ++ show total) want
-        (cipherUpdateSplit aesOfbMech plain DirEncrypt total)
-      assertEqual ("ofb dec " ++ show total) want
-        (cipherUpdateSplit aesOfbMech plain DirDecrypt total)
-    ) [(0, (0, 0)), (15, (0, 15)), (16, (0, 16)), (20, (0, 20)), (32, (0, 32))]
-  -- DES CFB64/CFB8 stream full 8-byte chunks like unpadded CBC;
-  -- DES-OFB64 buffers everything (same register reason as AES
-  -- OFB); RC4 buffers everything too (no chaining state: every
-  -- streamed chunk would restart the keystream).
+  -- Stream ciphers give out everything; RC4 buffers everything (its
+  -- state is no parameter to start from).
   let des8 = CipherSpec 8 False
       desCfb64Mech = MechanismId 0x0152
       desCfb8Mech = MechanismId 0x0153
       desOfb64Mech = MechanismId 0x0150
       rc4Mech = MechanismId 0x0111
       rc4shape = CipherSpec 1 False
-  mapM_ (\(total, want) -> do
-      assertEqual ("des-cfb64 enc " ++ show total) want
-        (cipherUpdateSplit desCfb64Mech des8 DirEncrypt total)
-      assertEqual ("des-cfb64 dec " ++ show total) want
-        (cipherUpdateSplit desCfb64Mech des8 DirDecrypt total)
-      assertEqual ("des-cfb8 enc " ++ show total) want
-        (cipherUpdateSplit desCfb8Mech des8 DirEncrypt total)
-      assertEqual ("des-cfb8 dec " ++ show total) want
-        (cipherUpdateSplit desCfb8Mech des8 DirDecrypt total)
-    ) [(0, (0, 0)), (7, (0, 7)), (8, (8, 0)), (10, (8, 2)), (16, (16, 0)), (19, (16, 3))]
-  mapM_ (\(total, want) -> do
-      assertEqual ("des-ofb64 enc " ++ show total) want
-        (cipherUpdateSplit desOfb64Mech des8 DirEncrypt total)
-      assertEqual ("des-ofb64 dec " ++ show total) want
-        (cipherUpdateSplit desOfb64Mech des8 DirDecrypt total)
-    ) [(0, (0, 0)), (7, (0, 7)), (8, (0, 8)), (10, (0, 10)), (16, (0, 16))]
+  mapM_ (\(name, mech, shape) -> mapM_ (\total -> do
+      assertEqual (name ++ " enc " ++ show total) (total, 0)
+        (cipherUpdateSplit mech shape DirEncrypt total)
+      assertEqual (name ++ " dec " ++ show total) (total, 0)
+        (cipherUpdateSplit mech shape DirDecrypt total)
+      ) [0, 1, 7, 8, 15, 16, 20, 32])
+    [ ("ctr", MechanismId 0x1086, CipherSpec 1 False)
+    , ("camellia-ctr", MechanismId 0x0558, CipherSpec 1 False)
+    , ("chacha20", MechanismId 0x1226, CipherSpec 1 False)
+    , ("cfb128", aesCfb128Mech, plain)
+    , ("cfb8", aesCfb8Mech, plain)
+    , ("cfb1", aesCfb1Mech, plain)
+    , ("ofb", aesOfbMech, plain)
+    , ("des-cfb64", desCfb64Mech, des8)
+    , ("des-cfb8", desCfb8Mech, des8)
+    , ("des-ofb64", desOfb64Mech, des8)
+    ]
   mapM_ (\(total, want) -> do
       assertEqual ("rc4 enc " ++ show total) want
         (cipherUpdateSplit rc4Mech rc4shape DirEncrypt total)
@@ -1567,9 +1535,8 @@ caseCtsFloor = do
   assertEqual "cts short decrypt frees" [] (activeSlots opsL)
 
 -- | AES stream rows (CFB128/CFB8/CFB1/OFB) accept any input length,
--- empty included: ragged one-shots plan, CFB* multipart streams
--- 16-byte chunks with ciphertext-tail chaining, OFB multipart
--- buffers to the final, and decrypt finish stages ragged answers.
+-- empty included: ragged one-shots plan, updates give out every byte,
+-- and decrypt finish stages ragged answers.
 caseAesStreamFloor :: IO ()
 caseAesStreamFloor = do
   let ragged20 = "0123456789abcdefghij" :: ByteString
@@ -1588,41 +1555,44 @@ caseAesStreamFloor = do
   let (opsE, _) = initOperation streamEnv emptySessionOps testSession (streamArgs aesCfb128Mech)
   let (_, _, empty) = planCipherOneShot opsE testSession SlotEncrypt "cipher" BS.empty
   assertEqual "empty one-shot plans" CKR_OK (soCode empty)
-  -- CFB128 multipart streams 16, chains the answer tail, finals 4.
-  let (ops0, _) = initOperation streamEnv emptySessionOps testSession (streamArgs aesCfb128Mech)
-  let (ops1, _, u1) = planCipherUpdate ops0 testSession SlotEncrypt "0123456789abcdef" Nothing
-  assertEqual "cfb128 update ok" CKR_OK (soCode u1)
-  updAns <- case soEffects u1 of
-    [fx@(FxCipher DirEncrypt _ _ _ input)] -> do
-      assertEqual "update streams one block" 16 (BS.length input)
-      pure (runCipherEffect fx)
-    other -> assertFailure ("expected one update effect, got " ++ show other)
-  let (ops2, finU) = finishCipherUpdate F_EncryptUpdate ops1 SlotEncrypt "cipher" updAns (IntentBuffer 128)
-  assertEqual "update finish ok" CKR_OK (soCode finU)
-  let (ops3, _, u2) = planCipherUpdate ops2 testSession SlotEncrypt "ghij" Nothing
-  assertEqual "cfb128 tail update ok" CKR_OK (soCode u2)
-  assertEqual "tail update plans no crypto" [] (soEffects u2)
-  let (_, _, f0) = planCipherFinal ops3 testSession SlotEncrypt "cipher"
-  assertEqual "cfb128 final plans" CKR_OK (soCode f0)
-  case (updAns, soEffects f0) of
-    (GotBytes ans, [FxCipher DirEncrypt _ _ params input]) -> do
-      assertEqual "final input is the retained tail" "ghij" input
-      assertEqual "final chains the answer tail" ans params
-    other -> assertFailure ("expected chained final effect, got " ++ show other)
-  -- OFB multipart buffers everything: updates plan no crypto.
-  let (opsA, _) = initOperation streamEnv emptySessionOps testSession (streamArgs aesOfbMech)
-  let (opsB, _, uo1) = planCipherUpdate opsA testSession SlotEncrypt "0123456789abcdef" Nothing
-  assertEqual "ofb update ok" CKR_OK (soCode uo1)
-  assertEqual "ofb update plans no crypto" [] (soEffects uo1)
-  let (opsC, _, uo2) = planCipherUpdate opsB testSession SlotEncrypt ragged20 Nothing
-  assertEqual "ofb update 2 plans no crypto" [] (soEffects uo2)
-  assertEqual "ofb buffered all" (Just 36) (bufferedLength opsC SlotEncrypt)
-  let (_, _, fo) = planCipherFinal opsC testSession SlotEncrypt "cipher"
-  assertEqual "ofb final plans" CKR_OK (soCode fo)
-  case soEffects fo of
-    [FxCipher DirEncrypt _ _ _ input] ->
-      assertEqual "ofb final input is the whole buffer" 36 (BS.length input)
-    other -> assertFailure ("expected one ofb final effect, got " ++ show other)
+  -- CFB128 and OFB in parts: each update gives out its length. The
+  -- second starts inside the first block, so it runs from the IV over
+  -- both parts; the third starts after that block.
+  mapM_ (\(mech, chain) -> do
+      let (ops0, _) = initOperation streamEnv emptySessionOps testSession (streamArgs mech)
+          flipped = BS.map complement
+          update ops part = do
+            let (opsP, _, up) = planCipherUpdate ops testSession SlotEncrypt part Nothing
+            assertEqual "update plans" CKR_OK (soCode up)
+            case soEffects up of
+              [FxCipher DirEncrypt _ _ params input] -> do
+                let (opsF, fin) = finishCipherUpdate F_EncryptUpdate opsP SlotEncrypt
+                      "cipher" (GotBytes (flipped input))
+                      (IntentBuffer (fromIntegral (BS.length part)))
+                assertEqual "update finishes" CKR_OK (soCode fin)
+                assertEqual "update gives out its part" (Just (flipped part)) (stagedBytes fin)
+                pure (opsF, params, input)
+              other -> assertFailure ("expected one update effect, got " ++ show other)
+      (ops1, p1, i1) <- update ops0 "0123"
+      assertEqual "first run" (BS.replicate 16 0, "0123") (p1, i1)
+      (ops2, p2, i2) <- update ops1 "456789abcdefg"
+      assertEqual "second run repeats the open block"
+        (BS.replicate 16 0, "0123456789abcdefg") (p2, i2)
+      (ops3, p3, i3) <- update ops2 "h"
+      assertEqual "third run starts at the block" (chain "0123456789abcdef", "gh") (p3, i3)
+      let (_, _, f0) = planCipherFinal ops3 testSession SlotEncrypt "cipher"
+      assertEqual "final plans" CKR_OK (soCode f0)
+      case soEffects f0 of
+        [FxCipher DirEncrypt _ _ _ input] ->
+          assertEqual "final has nothing left" BS.empty input
+        other -> assertFailure ("expected one final effect, got " ++ show other)
+      -- A short buffer uses nothing up.
+      let (opsS, _, short) = planCipherUpdate ops2 testSession SlotEncrypt "hij" (Just (IntentBuffer 2))
+      assertEqual "short buffer" CKR_BUFFER_TOO_SMALL (soCode short)
+      assertEqual "short buffer keeps the slot" ops2 opsS
+    ) [ (aesCfb128Mech, BS.map complement)
+      , (aesOfbMech, BS.map (const 0xff))
+      ]
   -- Decrypt finish stages ragged answers (even 1-byte CFB8).
   let (opsD, _) = initOperation streamEnv emptySessionOps testSession
         ((streamArgs aesCfb8Mech) { iaOp = OpDecrypt })

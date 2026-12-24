@@ -70,7 +70,6 @@ module Haskoki.Operation
   , isAesWrapMech
   , isKwpMech
   , isKwPkcs7Mech
-  , isOfbMech
   , isXtsMech
   , isRc4Mech
     -- * Buffer bound for the per-kind lifecycles
@@ -97,7 +96,7 @@ import Haskoki.Output
   , planOneShot
   )
 import Haskoki.Recipe.Ccm (ccmParamsValid, ccmRecipeFor)
-import Haskoki.Recipe.Cipher (BlockCipherRecipe (crName), cipherKeyLenValid, cipherParamsValid, cipherRecipeFor, ctsName, desOfbName, desStreamNames, kwPkcs7Name, kwpNames, ofbName, rc4Name, streamNames, wrapNames, xtsName)
+import Haskoki.Recipe.Cipher (BlockCipherRecipe (crName), cipherKeyLenValid, cipherParamsValid, cipherRecipeFor, ctsName, desStreamNames, kwPkcs7Name, kwpNames, rc4Name, streamNames, wrapNames, xtsName)
 import Haskoki.Recipe.CbcMac (cbcmacParamsValid, cbcmacRecipeFor)
 import Haskoki.Recipe.Cmac (cmacParamsValid, cmacRecipeFor)
 import Haskoki.Recipe.Des3Mac (des3macParamsValid, des3macRecipeFor)
@@ -308,10 +307,8 @@ isCtsMech m = case cipherRecipeFor m of
 -- | Length-preserving AES stream rows (@CKM_AES_CFB128@,
 -- @CKM_AES_CFB8@, @CKM_AES_CFB1@, @CKM_AES_OFB@): any input length
 -- round-trips length-preserved, including empty. The planners
--- accept unaligned input for these rows; chaining follows the
--- ciphertext tail like CBC (streamed answers are always >= 1
--- block, so the tail IS the next register), except OFB (see
--- 'isOfbMech').
+-- accept unaligned input for these rows, and updates give out every
+-- byte ('Haskoki.Operation.Cipher.cipherUpdateSplit').
 isAesStreamMech :: MechanismId -> Bool
 isAesStreamMech m = case cipherRecipeFor m of
   Just r -> crName r `elem` streamNames
@@ -319,22 +316,10 @@ isAesStreamMech m = case cipherRecipeFor m of
 
 -- | Length-preserving single-DES stream rows (@CKM_DES_CFB64@,
 -- @CKM_DES_CFB8@, @CKM_DES_OFB64@): same contract as the AES
--- stream rows - any input length round-trips length-preserved,
--- ciphertext-tail chaining. (@CKM_DES_OFB64@ additionally joins
--- 'isOfbMech' and never streams multipart updates.)
+-- stream rows.
 isDesStreamMech :: MechanismId -> Bool
 isDesStreamMech m = case cipherRecipeFor m of
   Just r -> crName r `elem` desStreamNames
-  Nothing -> False
-
--- | OFB never streams multipart updates: its register evolves
--- through the block cipher, so the planner cannot derive the next
--- register from the answer tail - only the final (which sees the
--- whole buffer) runs the effect. CFB128/CFB8/CFB1 (and DES
--- CFB64/CFB8) stream like CBC.
-isOfbMech :: MechanismId -> Bool
-isOfbMech m = case cipherRecipeFor m of
-  Just r -> crName r == ofbName || crName r == desOfbName
   Nothing -> False
 
 -- | AES key-wrap rows (@CKM_AES_KEY_WRAP@, @CKM_AES_KEY_WRAP_PAD@,
@@ -371,16 +356,16 @@ isKwPkcs7Mech m = case cipherRecipeFor m of
 -- covers ragged tails). Multipart updates never stream (only the
 -- final runs the effect): within-call tweak evolution is GF
 -- doubling per block, which the planner cannot advance from the
--- answer tail, so the whole unit buffers to the final like OFB.
+-- answer tail, so the whole unit buffers to the final.
 isXtsMech :: MechanismId -> Bool
 isXtsMech m = case cipherRecipeFor m of
   Just r -> crName r == xtsName
   Nothing -> False
 
--- | RC4 (@CKM_RC4@): a pure stream cipher with no IV and no
--- chaining state, so multipart updates never stream (only the
--- final runs the whole buffer one-shot, like OFB/XTS). The
--- planners consult this alongside 'isUnframedCipher'.
+-- | RC4 (@CKM_RC4@): its state is no parameter an effect could start
+-- from, so multipart updates never stream (only the final runs the
+-- whole buffer one-shot, like XTS). The planners consult this
+-- alongside 'isUnframedCipher'.
 isRc4Mech :: MechanismId -> Bool
 isRc4Mech m = case cipherRecipeFor m of
   Just r -> crName r == rc4Name

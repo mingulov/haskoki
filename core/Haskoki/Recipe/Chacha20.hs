@@ -26,6 +26,7 @@ module Haskoki.Recipe.Chacha20
   , encodeChachaStreamParams
   , decodeChachaStreamParams
   , encodeChachaIv
+  , chachaNextImage
   , chachaStreamParamsValid
   , chachaParamsValid
   , chachaMaxCounter
@@ -36,7 +37,7 @@ module Haskoki.Recipe.Chacha20
 import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word8)
+import Data.Word (Word64, Word8)
 
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -153,6 +154,18 @@ decodeChachaStreamParams bs = do
 -- RFC 8439 section 2.4.2).
 encodeChachaIv :: Int -> ByteString -> ByteString
 encodeChachaIv counter nonce = encodeWord32LE counter <> nonce
+
+-- | Advance a raw-stream image by whole 64-byte blocks. The counter
+-- carries into the first nonce word, as libcrypto counts within one
+-- call. 'Nothing' on a malformed image.
+chachaNextImage :: ByteString -> Int -> Maybe ByteString
+chachaNextImage bs blocks = do
+  (counter, nonce) <- decodeChachaStreamParams bs
+  let (w, rest) = BS.splitAt 4 nonce
+      high = BS.foldr (\b acc -> acc * 256 + fromIntegral b) 0 w :: Word64
+      next = high * 0x100000000 + fromIntegral counter + fromIntegral blocks
+  pure (encodeChachaStreamParams (fromIntegral (next .&. 0xffffffff))
+    (encodeWord32LE (fromIntegral (next `shiftR` 32)) <> rest))
 
 -- | Encode one 4-byte little-endian word.
 encodeWord32LE :: Int -> ByteString

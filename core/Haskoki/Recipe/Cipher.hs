@@ -188,16 +188,12 @@ ctsName = "CKM_AES_CTS"
 streamNames :: [MechanismName]
 streamNames = ["CKM_AES_CFB128", "CKM_AES_CFB8", "CKM_AES_CFB1", "CKM_AES_OFB"]
 
--- | The OFB row, which never streams multipart updates (see
--- 'Haskoki.Operation.isOfbMech').
+-- | The AES OFB row: its register evolves through the block cipher,
+-- not from the ciphertext.
 ofbName :: MechanismName
 ofbName = "CKM_AES_OFB"
 
--- | Length-preserving single-DES stream rows: CFB64/CFB8 chain
--- like CBC (the ciphertext tail is the next register); OFB64
--- takes any length too but never streams (register evolves
--- through the block cipher - 'desOfbName' excludes it from
--- streaming, mirroring the AES row).
+-- | Length-preserving single-DES stream rows.
 desStreamNames :: [MechanismName]
 desStreamNames = ["CKM_DES_CFB64", "CKM_DES_CFB8", "CKM_DES_OFB64"]
 
