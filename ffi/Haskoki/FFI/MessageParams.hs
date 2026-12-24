@@ -113,10 +113,10 @@ bindMessage action next = action >>= either (pure . Left) next
 decodeMessageInitFrame :: MsgFamily -> CULong -> Ptr Word8 -> Word64 -> IO (Either MsgParamError ByteString)
 decodeMessageInitFrame fam mech p n = bindMessage (copyMessageBytes p n) $ \raw -> do
   let mid = MechanismId (fromIntegral mech)
-  -- An AEAD init reads nothing behind the structure: every message
-  -- brings its own parameters.
+  -- An AEAD init needs the structure but keeps nothing of it: every
+  -- message brings its own parameters.
   params <- if isMessageAead mid
-    then pure (if n == 0 || n == aeadStructSize mid then BS.empty else badAead)
+    then pure (if n == aeadStructSize mid then BS.empty else badAead)
     else normalizeMechParams mid p n raw
   pure (Right (encodeInitInput mid [msgFamilyOp fam] False params))
 
