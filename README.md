@@ -14,6 +14,30 @@ performs the cryptography; ordinary tools talk to Haskoki through
 Use disposable keys. This is a demonstrator for learning and client testing,
 not a production HSM; its stored keys are not encrypted at rest.
 
+## Use it with your PKCS#11 client
+
+On Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12, RHEL 9 and later),
+x86-64 or ARM: download the bundle, make a token, point the client at the
+module.
+
+```sh
+V=0.8.0.0
+curl -fsSLO "https://github.com/mingulov/haskoki/releases/download/v$V/haskoki-$V-linux-$(uname -m).tar.gz"
+tar xzf "haskoki-$V-linux-$(uname -m).tar.gz"
+"haskoki-$V/bin/haskoki-ctl" token new --dir token --seed-keys
+. token/env.sh       # sets HASKOKI_MODULE, HASKOKI_CONFIG and the PINs
+
+# any client works like this; pkcs11-tool is in the package "opensc"
+pkcs11-tool --module "$HASKOKI_MODULE" --login --pin "$HASKOKI_USER_PIN" --list-objects
+echo hello > message.txt
+pkcs11-tool --module "$HASKOKI_MODULE" --login --pin "$HASKOKI_USER_PIN" \
+  --sign --mechanism ECDSA-SHA256 --id 02 --input-file message.txt --output-file message.sig
+```
+
+The user PIN is `1234`, the SO PIN `5678`. Other options, and how to look into
+the token or reset it: [a test token](docs/use-in-ci.md). Whether your client is
+known to work: [clients](docs/clients.md).
+
 ## Try it with Docker
 
 With Docker running, paste this into a terminal:
@@ -37,7 +61,7 @@ and encrypts then decrypts another message. Look for:
 demo-ok: 8/8 verifications hold
 ```
 
-That's the complete first run. No clone, compiler, account, PIN setup, or
+That's the complete run. No clone, compiler, account, PIN setup, or
 physical token is needed. Reports and disposable keys remain in `out/demo-*/`.
 
 What changed in each version is in the [changelog](CHANGELOG.md). The
@@ -83,6 +107,7 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | See how my client copes with errors, lost sessions or a pulled token | [Live control](docs/live-control.md) |
 | Try the checker or another process | [Checker and remoting](docs/try-it.md) |
 | Understand the project and its creation | [Development story](docs/haskoki-creation-story.md) |
+| Know whether my client works with it | [Clients](docs/clients.md) |
 | Point a CI job at a ready token | [A test token in CI](docs/use-in-ci.md) |
 | Use it from a server that forks workers | [Pre-fork servers](docs/pre-fork.md) |
 | See which calls my client makes | [Observing with p11scope](docs/p11scope-trace.md) |
