@@ -733,14 +733,17 @@ static void protected_path(void) {
 }
 
 /* One run of the module with its own settings in the configuration. */
-static void start_with(const char *settings) {
-  char text[640];
-  CK_ULONG n = 1;
+static CK_ULONG start_with(const char *settings) {
+  char text[800];
+  CK_SLOT_ID ids[2] = {0, 0};
+  CK_ULONG n = 2;
   snprintf(text, sizeof(text), "schema_version = 1\n%s\n[control]\nfile = \"%s\"\n",
            settings, g_live);
   write_file(g_cfg, text);
   if (g_api->C_Initialize(NULL_PTR) != CKR_OK ||
-      g_api->C_GetSlotList(CK_TRUE, &g_slot, &n) != CKR_OK) die("restart");
+      g_api->C_GetSlotList(CK_TRUE, ids, &n) != CKR_OK) die("restart");
+  g_slot = ids[0];
+  return n;
 }
 
 static int has(CK_FLAGS want, CK_FLAGS unwanted) {
@@ -788,6 +791,312 @@ static void pin_tries(void) {
   CHECK(has(CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH, 0),
         "configured: and gives way again");
   CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "configured: C_Finalize");
+}
+
+/* ---------- two tokens: slot 0 is broken, slot 1 is normal ---------- */
+
+#define TWO_TOKENS                                 \
+  "[tokens]\nlabels = [\"broken\", \"normal\"]\n" \
+  "so_pins = [\"5678\", \"5678\"]\nuser_pins = [\"1234\", \"1234\"]\n"
+
+static CK_SESSION_HANDLE g_s[2]; /* a read/write session on each */
+
+static void open_both(void) {
+  CK_SLOT_ID slot;
+  for (slot = 0; slot < 2; slot++) {
+    if (g_api->C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR, NULL_PTR,
+                             &g_s[slot]) != CKR_OK) die("session on each token");
+  }
+}
+
+static int both(CK_RV on0, CK_RV want0, CK_RV on1, CK_RV want1) {
+  if (on0 != want0 || on1 != want1)
+    printf("slot 0: 0x%lx, slot 1: 0x%lx\n", on0, on1);
+  return on0 == want0 && on1 == want1;
+}
+
+static CK_FLAGS flags_of(CK_SLOT_ID slot) {
+  CK_TOKEN_INFO info;
+  return g_api->C_GetTokenInfo(slot, &info) == CKR_OK ? info.flags : 0;
+}
+
+static CK_RV random8(int slot) {
+  CK_BYTE b[8];
+  return g_api->C_GenerateRandom(g_s[slot], b, sizeof(b));
+}
+
+static void slot_tables(void) {
+  CK_OBJECT_HANDLE obj = 0, key[2] = {0, 0};
+  CK_INFO info;
+  CK_RV first;
+  live("fail = [\"C_GenerateRandom:2:CKR_DEVICE_ERROR\", \"C_GetInfo:*:CKR_HOST_MEMORY\"]\n"
+       "[slot.0]\nfail = [\"C_GenerateRandom:2:CKR_FUNCTION_FAILED\"]\n");
+  first = random8(0);
+  CHECK(both(first, CKR_OK, random8(1), CKR_DEVICE_ERROR),
+        "slots: above the tables all calls count");
+  first = random8(0);
+  CHECK(both(first, CKR_FUNCTION_FAILED, random8(1), CKR_OK),
+        "slots: a table counts the calls to its slot");
+  CHECK(g_api->C_GetInfo(&info) == CKR_HOST_MEMORY,
+        "slots: a call without a slot follows the settings above the tables");
+
+  CHECK(create_mac_key(g_s[0], &key[0]) == CKR_OK && create_mac_key(g_s[1], &key[1]) == CKR_OK &&
+            sign_init(g_s[0], key[0]) == CKR_OK && sign_init(g_s[1], key[1]) == CKR_OK,
+        "slots: an operation on each token");
+  live("[slot.0]\nfail = [\"C_Sign:1:CKR_DEVICE_ERROR\"]\n");
+  CHECK(both(sign(g_s[0]), CKR_DEVICE_ERROR, sign(g_s[1]), CKR_OK), "slots: C_Sign fails on one");
+  CHECK(sign_init(g_s[0], key[0]) == CKR_OK && sign(g_s[0]) == CKR_OK,
+        "slots: the error of a table ends the operation");
+
+  live("write_protected = true\n[slot.1]\nwrite_protected = false\n");
+  CHECK((flags_of(0) & CKF_WRITE_PROTECTED) != 0 && (flags_of(1) & CKF_WRITE_PROTECTED) == 0,
+        "slots: the table wins over the setting above");
+  CHECK(both(create_data(g_s[0], CK_TRUE, &obj), CKR_TOKEN_WRITE_PROTECTED,
+             create_data(g_s[1], CK_TRUE, &obj), CKR_OK),
+        "slots: only one token is protected");
+  CHECK(g_api->C_DestroyObject(g_s[1], obj) == CKR_OK, "slots: the other one works");
+
+  live("[slot.0]\npin_change_required = true\nprotected_auth = true\n");
+  CHECK((flags_of(0) & (CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH)) ==
+                (CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH) &&
+            (flags_of(1) & (CKF_USER_PIN_TO_BE_CHANGED | CKF_PROTECTED_AUTHENTICATION_PATH)) == 0,
+        "slots: PIN flags of one token");
+  CHECK(both(login(g_s[0], CKU_USER, NULL), CKR_OK, login(g_s[1], CKU_USER, NULL),
+             CKR_PIN_INCORRECT),
+        "slots: PIN pad on one token");
+  CHECK(login(g_s[1], CKU_USER, "1234") == CKR_OK &&
+            both(create_data(g_s[0], CK_FALSE, &obj), CKR_PIN_EXPIRED,
+                 create_data(g_s[1], CK_FALSE, &obj), CKR_OK),
+        "slots: the PIN of one token has to be changed");
+
+  live("[slot.0]\ndrop_sessions = 1\n");
+  CHECK(both(session_alive(g_s[0]), CKR_SESSION_HANDLE_INVALID, session_alive(g_s[1]), CKR_OK),
+        "slots: sessions of one token are dropped");
+  live("[slot.0]\ntoken_present = false\n");
+  CHECK(slots(CK_TRUE) == 1 && slots(CK_FALSE) == 2 && session_alive(g_s[1]) == CKR_OK,
+        "slots: one token is pulled");
+  live("");
+  CHECK(slots(CK_TRUE) == 2, "slots: and is back");
+  g_api->C_CloseAllSessions(1);
+  open_both();
+}
+
+/* Label, class and ID of one object, with lengths no call would leave. */
+struct view {
+  CK_BYTE label[16], id[16];
+  CK_OBJECT_CLASS klass;
+  CK_ATTRIBUTE t[3];
+};
+
+static CK_RV look(int slot, CK_OBJECT_HANDLE obj, struct view *v) {
+  CK_ATTRIBUTE t[3] = {{CKA_LABEL, v->label, sizeof(v->label)},
+                       {CKA_CLASS, &v->klass, sizeof(v->klass)},
+                       {CKA_ID, v->id, sizeof(v->id)}};
+  memset(v, 0xEE, sizeof(*v));
+  memcpy(v->t, t, sizeof(t));
+  return g_api->C_GetAttributeValue(g_s[slot], obj, v->t, 3);
+}
+
+#define GONE CK_UNAVAILABLE_INFORMATION
+
+static int shows(const struct view *v, CK_ULONG label, CK_ULONG klass, CK_ULONG id) {
+  if (v->t[0].ulValueLen != label || v->t[1].ulValueLen != klass || v->t[2].ulValueLen != id)
+    printf("lengths %ld %ld %ld\n", (long)v->t[0].ulValueLen, (long)v->t[1].ulValueLen,
+           (long)v->t[2].ulValueLen);
+  return v->t[0].ulValueLen == label && v->t[1].ulValueLen == klass && v->t[2].ulValueLen == id;
+}
+
+static CK_RV labelled_key(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE *ph) {
+  CK_BYTE id[] = {1, 2, 3};
+  CK_ATTRIBUTE t[] = {{CKA_LABEL, (void *)"real", 4}, {CKA_ID, id, sizeof(id)}};
+  CK_RV rv = create_mac_key(h, ph);
+  return rv != CKR_OK ? rv : g_api->C_SetAttributeValue(h, *ph, t, 2);
+}
+
+static CK_ULONG found_by_label(int slot, const char *label) {
+  CK_ATTRIBUTE t = {CKA_LABEL, (void *)label, strlen(label)};
+  CK_OBJECT_HANDLE h[4];
+  CK_ULONG n = 99;
+  if (g_api->C_FindObjectsInit(g_s[slot], &t, 1) != CKR_OK ||
+      g_api->C_FindObjects(g_s[slot], h, 4, &n) != CKR_OK ||
+      g_api->C_FindObjectsFinal(g_s[slot]) != CKR_OK) return 99;
+  return n;
+}
+
+static void wrong_attributes(void) {
+  CK_OBJECT_HANDLE key[2] = {0, 0};
+  struct view v;
+  CK_BYTE big[300];
+  CK_ATTRIBUTE one = {CKA_ID, NULL_PTR, 0};
+  CK_ATTRIBUTE vendor = {CKA_VENDOR_DEFINED | 7, big, sizeof(big)};
+  const CK_ULONG k = sizeof(CK_OBJECT_CLASS);
+  CK_RV rv;
+  CHECK(labelled_key(g_s[0], &key[0]) == CKR_OK && labelled_key(g_s[1], &key[1]) == CKR_OK,
+        "attributes: a key on each token");
+  CHECK(look(0, key[0], &v) == CKR_OK && shows(&v, 4, k, 3), "attributes: without a rule");
+
+  live("[slot.0]\nattributes = [\"CKA_LABEL:missing\"]\n");
+  CHECK(look(0, key[0], &v) == CKR_ATTRIBUTE_TYPE_INVALID && shows(&v, GONE, k, 3) &&
+            v.label[0] == 0xEE && v.klass == CKO_SECRET_KEY && v.id[2] == 3,
+        "attributes: missing, the others are answered");
+  CHECK(look(1, key[1], &v) == CKR_OK && shows(&v, 4, k, 3), "attributes: slot 1 is normal");
+  CHECK(found_by_label(0, "real") == 1, "attributes: search works with the real value");
+  CHECK(sign_init(g_s[0], key[0]) == CKR_OK && sign(g_s[0]) == CKR_OK,
+        "attributes: and so does the key");
+
+  live("[slot.0]\nattributes = [\"0x3:stop\"]\n");
+  CHECK(look(0, key[0], &v) == CKR_ATTRIBUTE_TYPE_INVALID && shows(&v, GONE, k, 16) &&
+            v.klass != CKO_SECRET_KEY && v.id[0] == 0xEE,
+        "attributes: stop, the rest is not touched");
+
+  live("[slot.0]\nattributes = [\"CKA_LABEL:length:0\", \"CKA_ID:length:300\"]\n");
+  rv = g_api->C_GetAttributeValue(g_s[0], key[0], &one, 1);
+  CHECK(rv == CKR_OK && one.ulValueLen == 300, "attributes: length, asked for");
+  one.pValue = big;
+  memset(big, 0, sizeof(big));
+  rv = g_api->C_GetAttributeValue(g_s[0], key[0], &one, 1);
+  CHECK(rv == CKR_OK && one.ulValueLen == 300 && big[0] == 1 && big[2] == 3 && big[299] == 3,
+        "attributes: length, the real value repeated");
+  CHECK(look(0, key[0], &v) == CKR_BUFFER_TOO_SMALL && shows(&v, 0, k, GONE) &&
+            v.id[0] == 0xEE,
+        "attributes: length 0, and too long for the buffer");
+  live("[slot.0]\nattributes = [\"CKA_LABEL:length:2\"]\n");
+  CHECK(look(0, key[0], &v) == CKR_OK && shows(&v, 2, k, 3) && v.label[1] == 'e' &&
+            v.label[2] == 0xEE,
+        "attributes: length, the real value cut");
+
+  live("[slot.0]\nattributes = [\"CKA_CLASS:value:0200000000000000\","
+       " \"0x80000007:value:c3\"]\n");
+  CHECK(look(0, key[0], &v) == CKR_OK && v.klass == CKO_PUBLIC_KEY,
+        "attributes: value");
+  CHECK(g_api->C_GetAttributeValue(g_s[0], key[0], &vendor, 1) == CKR_OK &&
+            vendor.ulValueLen == 1 && big[0] == 0xc3,
+        "attributes: value of an attribute the object does not have");
+  vendor.ulValueLen = sizeof(big);
+  CHECK(g_api->C_GetAttributeValue(g_s[0], 9999, &vendor, 1) == CKR_OBJECT_HANDLE_INVALID,
+        "attributes: but the object has to exist");
+  live("");
+  CHECK(look(0, key[0], &v) == CKR_OK && shows(&v, 4, k, 3) && memcmp(v.label, "real", 4) == 0,
+        "attributes: nothing was stored");
+}
+
+static int listed(CK_SLOT_ID slot, CK_MECHANISM_TYPE type, CK_ULONG *n) {
+  static CK_MECHANISM_TYPE list[1024];
+  CK_ULONG i, asked = 0;
+  int hits = 0;
+  if (g_api->C_GetMechanismList(slot, NULL_PTR, &asked) != CKR_OK || asked > 1024) return -1;
+  *n = asked;
+  if (g_api->C_GetMechanismList(slot, list, n) != CKR_OK || *n != asked) return -1;
+  for (i = 0; i < *n; i++) hits += list[i] == type;
+  return hits;
+}
+
+static void hidden_mechanisms(void) {
+  CK_MECHANISM_INFO info;
+  CK_ULONG broken = 0, normal = 0;
+  CK_OBJECT_HANDLE key = 0;
+  live("[slot.0]\nhide_mechanisms = [\"CKM_SHA256_HMAC\", \"0x1087\"]\n");
+  CHECK(listed(0, CKM_SHA256_HMAC, &broken) == 0 && listed(1, CKM_SHA256_HMAC, &normal) == 1 &&
+            broken + 2 == normal,
+        "mechanisms: gone from one list");
+  CHECK(both(g_api->C_GetMechanismInfo(0, CKM_AES_GCM, &info), CKR_MECHANISM_INVALID,
+             g_api->C_GetMechanismInfo(1, CKM_AES_GCM, &info), CKR_OK),
+        "mechanisms: C_GetMechanismInfo");
+  CHECK(create_mac_key(g_s[0], &key) == CKR_OK && sign_init(g_s[0], key) == CKR_OK &&
+            sign(g_s[0]) == CKR_OK,
+        "mechanisms: a hidden one still works");
+  live("");
+}
+
+static void long_output(void) {
+  CK_MECHANISM m = {CKM_SHA256, NULL_PTR, 0};
+  CK_BYTE out[48];
+  CK_ULONG n = 0;
+  int slot, i, intact;
+  live("[slot.0]\nlong_output = [\"C_Digest:5\"]\n");
+  for (slot = 0; slot < 2; slot++) {
+    CK_ULONG want = slot == 0 ? 37 : 32;
+    memset(out, 0xEE, sizeof(out));
+    CHECK(g_api->C_DigestInit(g_s[slot], &m) == CKR_OK &&
+              g_api->C_Digest(g_s[slot], (CK_BYTE *)"abc", 3, NULL_PTR, &n) == CKR_OK && n == 32,
+          "long output: the length query of slot %d is right", slot);
+    n = 31;
+    CHECK(g_api->C_Digest(g_s[slot], (CK_BYTE *)"abc", 3, out, &n) == CKR_BUFFER_TOO_SMALL &&
+              n == 32 && out[0] == 0xEE,
+          "long output: a refused call of slot %d is right", slot);
+    CHECK(g_api->C_Digest(g_s[slot], (CK_BYTE *)"abc", 3, out, &n) == CKR_OK && n == want,
+          "long output: slot %d reports %lu bytes for a buffer of 32", slot, want);
+    for (i = 32, intact = 1; i < 48; i++) intact &= out[i] == 0xEE;
+    CHECK(intact && out[0] == 0xba && out[31] == 0xad,
+          "long output: slot %d wrote the digest and nothing behind it", slot);
+  }
+  live("");
+}
+
+/* A mistake keeps the previous state. */
+static void refused_tables(void) {
+  static const char *const bad[] = {
+      "[slot.0]\nmax_sessions = 1\n",
+      "[slot.0]\nmax_objects = 1\n",
+      "[slot.2]\nwrite_protected = true\n",
+      "[slot.0]\nfail = [\"C_GetSlotList:*:CKR_HOST_MEMORY\"]\n",
+      "attributes = [\"CKA_LABLE:missing\"]\n",
+      "hide_mechanisms = [\"CKM_AES_GMC\"]\n",
+      "long_output = [\"C_SignInit:4\"]\n",
+  };
+  size_t i;
+  live("[slot.0]\nfail = [\"C_GenerateRandom:*:CKR_DEVICE_ERROR\"]\n");
+  CHECK(both(random8(0), CKR_DEVICE_ERROR, random8(1), CKR_OK), "refused: the state before");
+  for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    live(bad[i]);
+    CHECK(both(random8(0), CKR_DEVICE_ERROR, random8(1), CKR_OK), "refused: %s", bad[i]);
+  }
+  live("");
+}
+
+/* One token of a store is protected: the other one still stores. */
+static void protected_store(void) {
+  char settings[400];
+  CK_OBJECT_HANDLE obj = 0;
+  int i;
+  snprintf(settings, sizeof(settings),
+           TWO_TOKENS "[storage]\nkind = \"sqlite\"\npath = \"%s/two.db\"\n", g_dir);
+  if (start_with(settings) != 2) die("two stored tokens");
+  open_both();
+  live("[slot.0]\nwrite_protected = true\n");
+  CHECK(both(create_data(g_s[0], CK_TRUE, &obj), CKR_TOKEN_WRITE_PROTECTED,
+             create_data(g_s[1], CK_TRUE, &obj), CKR_OK),
+        "store: only slot 1 stores");
+  CHECK(create_data(g_s[0], CK_FALSE, &obj) == CKR_OK, "store: session objects on slot 0");
+  for (i = 0; i < 2; i++)
+    CHECK(both(login(g_s[0], CKU_USER, "9999"), CKR_PIN_INCORRECT,
+               login(g_s[1], CKU_USER, "9999"), CKR_PIN_INCORRECT),
+          "store: wrong PIN %d", i + 1);
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "store: C_Finalize");
+  live("");
+  if (start_with(settings) != 2) die("two stored tokens again");
+  CHECK((flags_of(0) & CKF_USER_PIN_FINAL_TRY) == 0 && (flags_of(1) & CKF_USER_PIN_FINAL_TRY) != 0,
+        "store: wrong PINs are stored for slot 1 only");
+  open_both();
+  for (i = 0; i < 2; i++) {
+    CK_ULONG n = 99;
+    CHECK(g_api->C_FindObjectsInit(g_s[i], NULL_PTR, 0) == CKR_OK &&
+              g_api->C_FindObjects(g_s[i], &obj, 1, &n) == CKR_OK && n == (CK_ULONG)i,
+          "store: slot %d holds %d objects", i, i);
+  }
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "store: C_Finalize again");
+}
+
+static void two_tokens(void) {
+  if (start_with(TWO_TOKENS) != 2) die("two tokens");
+  open_both();
+  slot_tables();
+  wrong_attributes();
+  hidden_mechanisms();
+  long_output();
+  refused_tables();
+  CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "two tokens: C_Finalize");
+  protected_store();
 }
 
 struct wait {
@@ -909,6 +1218,7 @@ int main(int argc, char **argv) {
   /* A proxy daemon keeps its module initialized. */
   if (!g_proxied) intervals();
   if (!g_proxied) pin_tries();
+  if (!g_proxied) two_tokens();
 
   printf(g_failures ? "consumer_live_control: %d FAILURES\n"
                     : "consumer_live_control: all passing (%d failures)\n",
