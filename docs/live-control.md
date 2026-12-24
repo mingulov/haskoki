@@ -86,3 +86,5 @@ new one and rename it over the old one.
   they store a job record.
 - Through pkcs11-proxy-ng it works the same: the daemon loads the module, so
   give the daemon the `HASKOKI_CONFIG` and change the file on its machine.
+  Except message calls: after a failed `C_SignMessageNext`
+  (`C_VerifyMessageNext`, ...) call `C_SessionCancel` before you start again.
