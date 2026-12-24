@@ -9,16 +9,17 @@ across Wrap and WrapComp, so moving them would cycle.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.KeyManagement.Wrap
   ( withWrappingKey
+  , isCbcWrapMech
   , withRsaWrappingKey
   , withEcCompWrappingKey
   , withWrapTarget
   , planRsaWrapKey
-  , planAesWrapKey
+  , planCbcWrapKey
   , planRsaUnwrapKey
   , planAesKwWrapKey
   , kwBlobLen
   , answerWrapLength
-  , planAesUnwrapKey
+  , planCbcUnwrapKey
   , planAesKwUnwrapKey
   , kwBlobFramed
   ) where
@@ -26,6 +27,7 @@ module Haskoki.Operation.KeyManagement.Wrap
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (isJust)
 import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -97,7 +99,14 @@ wrappingHandleCode usage
 withWrappingKey
   :: Model -> SessionState -> AttributeType -> String -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectId, ByteString)
-withWrappingKey model st usage label dMech h = case resolveHandle model h of
+withWrappingKey = withSecretWrappingKey [ckkAes]
+
+-- | 'withWrappingKey' for a wrapping key of one of the given key
+-- types: the cipher of the mechanism.
+withSecretWrappingKey
+  :: [Word64] -> Model -> SessionState -> AttributeType -> String -> MechanismId -> ExternalHandle
+  -> Either KeyDeny (ObjectId, ByteString)
+withSecretWrappingKey kinds model st usage label dMech h = case resolveHandle model h of
   Nothing -> Left (KeyDeny (wrappingHandleCode usage)
     "unknown or destroyed wrapping-key handle")
   Just ost
@@ -109,11 +118,11 @@ withWrappingKey model st usage label dMech h = case resolveHandle model h of
     | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
         "mechanism is not in the key's allowed list")
     | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoSecretKey) ||
-      Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkAes) ->
+      Map.lookup AttrKeyType (osAttrs ost) `notElem` map (Just . ValULong) kinds ->
         Left (KeyDeny (if usage == AttrWrap
                         then CKR_WRAPPING_KEY_TYPE_INCONSISTENT
                         else CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
-          ("wrapping key is not an AES secret key: " ++ label))
+          ("wrapping key is not a secret key of the mechanism's cipher: " ++ label))
     | otherwise -> case keyBytesOf ost of
         Just mat -> Right (osId ost, mat)
         Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
@@ -286,26 +295,59 @@ planRsaWrapKey model st mech params wrapH targetH intent =
             | otherwise ->
                 answerWrapLength k intent (FxWrap mech (Just wrapOid) params mat)
 
--- | Plan one AES-CBC wrap: the wrapping key needs the wrap mark,
--- the target must be extractable. The material is padded with
--- zeros to the block (PKCS#11 v3.2 section 6.10.5). Length queries
--- and short buffers answer the padded length and plan no crypto; a
--- sufficient buffer plans one wrap effect over the padded
--- material.
-planAesWrapKey
+-- | A secret-key CBC mechanism that wraps: its block width, the key
+-- types of its wrapping key, and whether it pads with PKCS#7
+-- (the CBC_PAD mechanisms, PKCS#11 v3.2 section 6.10.6) or with
+-- zeros (CKM_AES_CBC, section 6.10.5).
+data CbcWrap = CbcWrap
+  { cwBlock :: !Int
+  , cwKinds :: ![Word64]
+  , cwPkcs7 :: !Bool
+  }
+
+cbcWrap :: MechanismId -> Maybe CbcWrap
+cbcWrap mech = lookup mech
+  [ (aesCbcMech, CbcWrap 16 [ckkAes] False)
+  , (aesCbcPadMech, CbcWrap 16 [ckkAes] True)
+  , (des3CbcPadMech, CbcWrap 8 [ckkDes3, ckkDes2] True)
+  , (camelliaCbcPadMech, CbcWrap 16 [ckkCamellia] True)
+  , (ariaCbcPadMech, CbcWrap 16 [ckkAria] True)
+  , (seedCbcPadMech, CbcWrap 16 [ckkSeed] True)
+  , (blowfishCbcPadMech, CbcWrap 8 [ckkBlowfish] True)
+  ]
+
+isCbcWrapMech :: MechanismId -> Bool
+isCbcWrapMech = isJust . cbcWrap
+
+-- | Plan one CBC wrap: the wrapping key needs the wrap mark, the
+-- target must be extractable. The material is padded as the
+-- mechanism says. Length queries and short buffers answer the
+-- padded length and plan no crypto; a sufficient buffer plans one
+-- wrap effect over the padded material.
+planCbcWrapKey
   :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ExternalHandle -> OutputIntent
   -> KeyPlan
-planAesWrapKey model st mech iv wrapH targetH intent
-  | BS.length iv /= 16 =
-      KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC wrap needs a 16-byte IV")
-  | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
-      Left deny -> KeyDenied deny
-      Right (wrapOid, _) -> case withWrapTarget model st targetH of
-        Left deny -> KeyDenied deny
-        Right mat ->
-          let padded = zeroPad 16 mat
-          in answerWrapLength (BS.length padded) intent (FxWrap mech (Just wrapOid) iv padded)
+planCbcWrapKey model st mech iv wrapH targetH intent = case cbcWrap mech of
+  Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_INVALID
+    ("not a CBC wrap mechanism: " ++ show mech))
+  Just row
+    | BS.length iv /= cwBlock row -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+        ("CBC wrap needs an IV of one block, " ++ show (cwBlock row) ++ " bytes"))
+    | otherwise ->
+        case withSecretWrappingKey (cwKinds row) model st AttrWrap "wrapping" mech wrapH of
+          Left deny -> KeyDenied deny
+          Right (wrapOid, _) -> case withWrapTarget model st targetH of
+            Left deny -> KeyDenied deny
+            Right mat -> case pad row mat of
+              Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                "wrap payload escapes the PKCS#7 range")
+              Just padded -> answerWrapLength (BS.length padded) intent
+                (FxWrap mech (Just wrapOid) iv padded)
+  where
+    pad row
+      | cwPkcs7 row = padPkcs7 (cwBlock row)
+      | otherwise = Just . zeroPad (cwBlock row)
 
 -- | Plan one RSA unwrap: the private wrapping key needs the
 -- unwrap mark, the blob must be exactly modulus-wide, and the
@@ -435,18 +477,18 @@ kwBlobLen mech n
   where
     padded = n + (8 - n `mod` 8) `mod` 8 + 8
 
--- | Plan one AES-CBC unwrap: the wrapping key needs the unwrap
+-- | Plan one CBC unwrap: the wrapping key needs the unwrap
 -- mark, the blob must be block-aligned, and the template must
 -- name the new key's class and key type explicitly (the blob
 -- carries no header). Admission gates last (parse-first):
 -- mechanism, IV, blob, key, template, then the bound check just
 -- before the effect.
-planAesUnwrapKey
+planCbcUnwrapKey
   :: Rules -> Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
-  case validated of
+planCbcUnwrapKey rules model st mech iv wrapH blob tmpl =
+  case maybe (Left notCbc) validated (cbcWrap mech) of
     Left deny -> KeyDenied deny
     Right (pw, fx) ->
       case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
@@ -454,22 +496,27 @@ planAesUnwrapKey rules model st mech iv wrapH blob tmpl =
           ("admission denied: " ++ show deny))
         Right () -> KeyEffect pw fx
   where
-    validated
-      | BS.length iv /= 16 =
-          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID "AES-CBC unwrap needs a 16-byte IV")
-      | BS.null blob || BS.length blob `mod` 16 /= 0 =
+    notCbc = KeyDeny CKR_MECHANISM_INVALID ("not a CBC wrap mechanism: " ++ show mech)
+    validated row
+      | BS.length iv /= cwBlock row = Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
+          ("CBC unwrap needs an IV of one block, " ++ show (cwBlock row) ++ " bytes"))
+      | BS.null blob || BS.length blob `mod` cwBlock row /= 0 =
           Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE "wrapped blob is not block-aligned")
       | not (any ((== AttrKeyType) . fst) tmpl) =
           Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
             "unwrap template must name the key type")
-      | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
+      | otherwise = case withSecretWrappingKey (cwKinds row) model st AttrUnwrap "unwrapping" mech wrapH of
           Left deny -> Left deny
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( PwUnwrapZeros (pendingFromAttrs st (stampUnwrapped attrs)) 16
+              ( finisher row (pendingFromAttrs st (stampUnwrapped attrs))
               , FxUnwrap mech (Just wrapOid) iv blob
               )
+    finisher row po
+      | not (cwPkcs7 row) = PwUnwrapZeros po (cwBlock row)
+      | cwBlock row == 8 = PwUnwrapPad8 po
+      | otherwise = PwUnwrap po WrapOrdinary
 
 -- | Plan one AES key-wrap unwrap: parameters are empty, the blob
 -- must satisfy the row's framing (KW: multiple-of-8 >= 24; KWP

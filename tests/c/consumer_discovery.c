@@ -507,9 +507,9 @@ int main(int argc, char **argv) {
         "SHA256 info: digest-only, no key sizes");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_AES_CBC_PAD, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 16 && mi.ulMaxKeySize == 32 &&
-            mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT),
-        "AES_CBC_PAD info: 16..32, encrypt/decrypt, message encrypt/decrypt");
+            mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_WRAP | CKF_UNWRAP |
+                         CKF_MESSAGE_ENCRYPT | CKF_MESSAGE_DECRYPT),
+        "AES_CBC_PAD info: 16..32, cipher, message and wrap");
   {
     /* EC mechanisms: the field sizes of the curves they serve. */
     static const struct { CK_MECHANISM_TYPE mech; CK_ULONG lo, hi; } ec[] = {

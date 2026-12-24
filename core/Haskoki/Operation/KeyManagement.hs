@@ -198,6 +198,7 @@ module Haskoki.Operation.KeyManagement
   , mldsaKeyPairGenMech
   , slhdsaKeyPairGenMech
   , aesCbcMech
+  , isCbcWrapMech
   , aesKwMech
   , aesKwPadMech
   , aesKwpMech
@@ -301,7 +302,7 @@ import Haskoki.Types
 -- Wrap and unwrap
 -- ---------------------------------------------------------------------------
 
--- | Plan one wrap: AES-CBC pads through 'planAesWrapKey', the
+-- | Plan one wrap: the CBC rows pad through 'planCbcWrapKey', the
 -- AES key-wrap rows expand through 'planAesKwWrapKey', KW-PKCS7
 -- pads plus wraps through 'planAesKwPkcs7WrapKey', the ECDH
 -- compositions frame through 'planEcdhCompWrapKey', the RSA
@@ -312,7 +313,7 @@ planWrapKey
   -> KeyPlan
 planWrapKey model st mech params wrapH targetH intent
   | pinExpired model st = KeyDenied (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
-  | mech == aesCbcMech = planAesWrapKey model st mech params wrapH targetH intent
+  | isCbcWrapMech mech = planCbcWrapKey model st mech params wrapH targetH intent
   | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech =
       planAesKwWrapKey model st mech params wrapH targetH intent
   | mech == aesKwp7Mech =
@@ -327,7 +328,7 @@ planWrapKey model st mech params wrapH targetH intent
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a wrap mechanism: " ++ show mech))
 
--- | Plan one unwrap: AES-CBC aligns through 'planAesUnwrapKey',
+-- | Plan one unwrap: the CBC rows align through 'planCbcUnwrapKey',
 -- the AES key-wrap rows frame through 'planAesKwUnwrapKey',
 -- KW-PKCS7 frames plus strips through
 -- 'planAesKwPkcs7UnwrapKey', the ECDH compositions split through
@@ -339,7 +340,7 @@ planUnwrapKey
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
 planUnwrapKey rules model st mech params wrapH blob tmpl
-  | mech == aesCbcMech = planAesUnwrapKey rules model st mech params wrapH blob tmpl
+  | isCbcWrapMech mech = planCbcUnwrapKey rules model st mech params wrapH blob tmpl
   | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech =
       planAesKwUnwrapKey rules model st mech params wrapH blob tmpl
   | mech == aesKwp7Mech =

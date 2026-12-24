@@ -4525,12 +4525,12 @@ int main(int argc, char **argv) {
     /* Wrap dialogue: query, short, full. */
     rv = f->C_WrapKey(wsess, NULL_PTR, wrapKey, targetKey, blob, &blobLen);
     CHECKC(rv == CKR_ARGUMENTS_BAD, "WrapKey NULL mech refused");
-    dmpad.mechanism = CKM_AES_CBC_PAD;
+    dmpad.mechanism = CKM_AES_CTR;
     dmpad.pParameter = iv;
     dmpad.ulParameterLen = sizeof(iv);
     blobLen = sizeof(blob);
     rv = f->C_WrapKey(wsess, &dmpad, wrapKey, targetKey, blob, &blobLen);
-    CHECKC(rv == CKR_MECHANISM_INVALID, "WrapKey PAD mech refused");
+    CHECKC(rv == CKR_MECHANISM_INVALID, "WrapKey CTR mech refused");
     blobLen = 0;
     rv = f->C_WrapKey(wsess, &wm, wrapKey, targetKey, NULL_PTR, &blobLen);
     CHECKC(rv == CKR_OK && blobLen == 16, "wrap size query reports 16");
@@ -4664,6 +4664,28 @@ int main(int argc, char **argv) {
                             dtmpl, 6, &bad);
         CHECKC(rv == CKR_WRAPPED_KEY_LEN_RANGE, "ragged blob refused");
         CHECKC(bad == 0, "refused unwrap writes no handle");
+      }
+      /* The PKCS#7 form: 16 bytes wrap to 32, one data block then a
+       * block of 16 x 0x10. XOR-ing 0x10 into the last byte of the
+       * previous block turns the last pad byte into 0x00. */
+      {
+        CK_MECHANISM pm;
+        CK_BYTE pblob[64];
+        CK_ULONG plen = sizeof(pblob);
+        CK_OBJECT_HANDLE got = 0, bad = 0;
+        pm.mechanism = CKM_AES_CBC_PAD;
+        pm.pParameter = iv;
+        pm.ulParameterLen = sizeof(iv);
+        rv = f->C_WrapKey(wsess, &pm, wrapKey, targetKey, pblob, &plen);
+        CHECKC(rv == CKR_OK && plen == 32, "CBC_PAD wrap yields 32 bytes");
+        rv = f->C_UnwrapKey(wsess, &pm, wrapKey, pblob, plen,
+                            dtmpl, 6, &got);
+        CHECKC(rv == CKR_OK && got != 0, "CBC_PAD unwrap mints a key");
+        pblob[plen - 17] ^= 0x10;
+        rv = f->C_UnwrapKey(wsess, &pm, wrapKey, pblob, plen,
+                            dtmpl, 6, &bad);
+        CHECKC(rv == CKR_WRAPPED_KEY_INVALID, "tampered blob refused");
+        CHECKC(bad == 0, "tampered unwrap writes no handle");
       }
     }
     /* AES-KW wrap/unwrap: the 16-byte target wraps to 24 (+8 IV);
