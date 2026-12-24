@@ -483,6 +483,68 @@ static void check_value(void) {
   }
 }
 
+/* A private key answers the public key that belongs to it (4.9), also
+ * when the public key object is gone; the token computes it. */
+static void public_key_info(void) {
+  CK_BYTE p256[] = {0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07};
+  CK_BYTE ed25519[] = {0x06, 0x03, 0x2b, 0x65, 0x70};
+  CK_BYTE ed448[] = {0x06, 0x03, 0x2b, 0x65, 0x71};
+  CK_BYTE x25519[] = {0x06, 0x03, 0x2b, 0x65, 0x6e};
+  CK_BYTE x448[] = {0x06, 0x03, 0x2b, 0x65, 0x6f};
+  CK_ULONG bits = 2048, set = 2;
+  struct {
+    CK_MECHANISM_TYPE gen;
+    CK_ATTRIBUTE pub;
+  } rows[] = {
+      {CKM_RSA_PKCS_KEY_PAIR_GEN, {CKA_MODULUS_BITS, &bits, sizeof(bits)}},
+      {CKM_EC_KEY_PAIR_GEN, {CKA_EC_PARAMS, p256, sizeof(p256)}},
+      {CKM_EC_EDWARDS_KEY_PAIR_GEN, {CKA_EC_PARAMS, ed25519, sizeof(ed25519)}},
+      {CKM_EC_EDWARDS_KEY_PAIR_GEN, {CKA_EC_PARAMS, ed448, sizeof(ed448)}},
+      {CKM_EC_MONTGOMERY_KEY_PAIR_GEN, {CKA_EC_PARAMS, x25519, sizeof(x25519)}},
+      {CKM_EC_MONTGOMERY_KEY_PAIR_GEN, {CKA_EC_PARAMS, x448, sizeof(x448)}},
+      {CKM_ML_DSA_KEY_PAIR_GEN, {CKA_PARAMETER_SET, &set, sizeof(set)}},
+      {CKM_ML_KEM_KEY_PAIR_GEN, {CKA_PARAMETER_SET, &set, sizeof(set)}},
+      {CKM_SLH_DSA_KEY_PAIR_GEN, {CKA_PARAMETER_SET, &set, sizeof(set)}},
+  };
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    static CK_BYTE a[4096], b[4096];
+    CK_ULONG an, bn, n = 0;
+    CK_OBJECT_HANDLE pub = 0, prv = 0, copy = 0, found[2];
+    CK_MECHANISM gen = {rows[i].gen, NULL, 0};
+    CK_ATTRIBUTE st[] = {{CKA_SENSITIVE, &bTrue, sizeof(bTrue)}};
+    CK_ATTRIBUTE info = {CKA_PUBLIC_KEY_INFO, a, 0};
+    CHECK_RV(f->C_GenerateKeyPair(s, &gen, &rows[i].pub, 1, st, 1, &pub, &prv),
+             CKR_OK, "public key info: generate");
+    an = read_attr(pub, CKA_PUBLIC_KEY_INFO, a, sizeof(a));
+    bn = read_attr(prv, CKA_PUBLIC_KEY_INFO, b, sizeof(b));
+    CHECK(an > 0 && a[0] == 0x30 && an == bn && memcmp(a, b, an) == 0,
+          "public key info: row %lu: public %lu, private %lu bytes",
+          (unsigned long)i, (unsigned long)an, (unsigned long)bn);
+    CHECK_RV(f->C_DestroyObject(s, pub), CKR_OK, "public key info: destroy");
+    info.ulValueLen = an;
+    CHECK_RV(f->C_FindObjectsInit(s, &info, 1), CKR_OK, "public key info: init");
+    CHECK_RV(f->C_FindObjects(s, found, 2, &n), CKR_OK, "public key info: find");
+    CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "public key info: final");
+    CHECK(n == 1 && found[0] == prv, "public key info: found %lu",
+          (unsigned long)n);
+    /* It may be named, if it is the right one, or empty. */
+    CHECK_RV(f->C_CopyObject(s, prv, &info, 1, &copy), CKR_OK,
+             "public key info: copy");
+    CHECK_RV(f->C_SetAttributeValue(s, prv, &info, 1), CKR_OK,
+             "public key info: set");
+    a[an - 1] ^= 1;
+    CHECK_RV(f->C_CopyObject(s, prv, &info, 1, &copy),
+             CKR_ATTRIBUTE_VALUE_INVALID, "public key info: wrong copy");
+    CHECK_RV(f->C_SetAttributeValue(s, prv, &info, 1),
+             CKR_ATTRIBUTE_VALUE_INVALID, "public key info: wrong set");
+    info.ulValueLen = 0;
+    CHECK_RV(f->C_SetAttributeValue(s, prv, &info, 1), CKR_OK,
+             "public key info: set empty");
+    CHECK(read_attr(prv, CKA_PUBLIC_KEY_INFO, a, sizeof(a)) == bn,
+          "public key info: gone after an empty value");
+  }
+}
+
 /* Every object has its own CKA_UNIQUE_ID, assigned by the token
  * (4.4.1). A search by it finds exactly that object. */
 static void unique_id(void) {
@@ -923,6 +985,7 @@ int main(int argc, char **argv) {
   des2_key();
   ctr_bits();
   check_value();
+  public_key_info();
   unique_id();
   empty_date();
   set_token();

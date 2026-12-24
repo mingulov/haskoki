@@ -123,6 +123,10 @@ setAttributePolicy cur t v
       "CKA_DESTROYABLE can only change true->false"
   | t == AttrTrusted = Nothing
   | t `elem` certModifiable cur = Nothing
+  -- The token computes it, and compares a value from outside.
+  | t == AttrPublicKeyInfo, Map.lookup AttrClass cur == Just (ValULong ckoPrivateKey) =
+      if Map.lookup t cur == Just v || v == ValBytes BS.empty then Nothing
+        else Just (CKR_ATTRIBUTE_VALUE_INVALID, "CKA_PUBLIC_KEY_INFO is not the one of this key")
   -- No value destroys the check value; another one cannot be right.
   | t == AttrCheckValue, ownsCheckValue cur, v == ValBytes BS.empty = Nothing
   -- Modifiable on public and private keys (footnote 8 of their

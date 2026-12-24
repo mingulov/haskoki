@@ -3793,6 +3793,7 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
             Left ferr -> pure (frameErrorRV ferr)
             Right entries -> do
               m0 <- snapshotModel (siEnv inst)
+                >>= withComputed inst (map fst entries) (Just (CULong o))
               -- Decoded frame straight to the planner.
               let dreq = DRSetAttributeValue (SessionId (fromIntegral h))
                     (ExternalHandle (fromIntegral o)) entries
