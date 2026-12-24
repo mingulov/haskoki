@@ -167,6 +167,7 @@ spec = testGroup "objects and attributes"
   , testCase "get-object-size: reported defaults excluded" caseObjectSizeDefaultsExcluded
   , testCase "get-object-size: invisible object refuses" caseObjectSizeInvisibleRefused
   , testCase "set-attributes: label change and token promotion" caseSetAttrFlow
+  , testCase "set: a key's subject may change" caseSetKeySubject
   , testCase "set-attributes: ratchets and atomicity" caseSetAttrRatchets
   , testCase "copy: COPYABLE=false prohibits" caseCopyableGate
   , testCase "destroy: DESTROYABLE=false prohibits" caseDestroyableGate
@@ -3166,6 +3167,28 @@ caseSetAttrFlow = do
   case resolveHandle m3 h of
     Nothing -> assertFailure "handle lost after refused promotion"
     Just ost -> assertEqual "still a session object" (Just sid) (osOwner ost)
+
+-- | CKA_SUBJECT of a public or private key may change after creation
+-- (PKCS#11 v3.2 Tables 27 and 29, footnote 8). NSS sets it on the
+-- private key it unwraps from a PKCS#12 file.
+caseSetKeySubject :: IO ()
+caseSetKeySubject = do
+  (sid, m0) <- openSession seeded
+  for_ (map mustClassId ["CKO_PUBLIC_KEY", "CKO_PRIVATE_KEY"]) $ \cls -> do
+    (pc, m1) <- runCommit m0 (createReq sid $
+      [ (AttrClass, ValULong cls), (AttrKeyType, ValULong (mustKeyTypeId "CKK_DH"))
+      , (AttrPrivate, ValBool False), (AttrPrime, ValBytes (BS.replicate 256 0xc1))
+      , (AttrBase, ValBytes (BS.singleton 2)), (AttrValue, ValBytes (BS.replicate 32 0x11)) ])
+    h <- commitHandle pc
+    (_, m2) <- runCommit m1 (setReq sid h [(AttrSubject, ValBytes "CN=x")])
+    case resolveHandle m2 h of
+      Nothing -> assertFailure "handle lost after setattr"
+      Just ost -> assertEqual "subject changed"
+        (Just (ValBytes "CN=x")) (Map.lookup AttrSubject (osAttrs ost))
+  (pc, m1) <- runCommit m0 (createReq sid [classData, label "d"])
+  h <- commitHandle pc
+  (code, _) <- runReject m1 (setReq sid h [(AttrSubject, ValBytes "CN=x")])
+  assertEqual "not a key" CKR_ATTRIBUTE_READ_ONLY code
 
 caseSetAttrRatchets :: IO ()
 caseSetAttrRatchets = do
