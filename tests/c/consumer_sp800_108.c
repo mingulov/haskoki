@@ -10,6 +10,10 @@
  * The expected bytes come from a separate Python construction; its
  * feedback form agrees with the KBKDF of the openssl command.
  *
+ * The keys of issue #86 (want_issue, want_48*, want_fb48) were made with
+ * Python hmac and hashlib: one HMAC-SHA256 per segment, each key cut from
+ * the start of its own segments.
+ *
  * Standalone C consumer (non-Haskell executable): dlopen()s the built
  * libhaskoki shared module and drives it through the pinned 3.2 headers.
  * This TU deliberately includes ONLY the pinned vendor headers; it never
@@ -171,6 +175,35 @@ int main(int argc, char **argv) {
     0x91, 0x51, 0x92, 0xf0, 0x06, 0x61, 0x06, 0xfd, 0x64, 0x2d,
     0xc1, 0x64, 0xdf, 0xf7, 0xd3, 0x75, 0xff, 0xd1, 0xa8, 0xd1,
     0x1e, 0xba, 0xb3, 0x5c, 0xf9, 0x6a, 0x41, 0xdf, 0x89, 0x9e };
+  static const CK_BYTE want_issue[] = {
+    0x30, 0x37, 0x90, 0xcf, 0xe3, 0x63, 0xab, 0xe9, 0x68, 0x2d,
+    0xbf, 0xff, 0x59, 0x41, 0xf2, 0x3b, 0x8c, 0x8d, 0x65, 0x50,
+    0x41, 0x4c, 0x40, 0x60, 0xac, 0x98, 0x31, 0x20, 0x08, 0xdf,
+    0x50, 0x90 };
+  static const CK_BYTE want_48keys[] = {
+    0xa9, 0x67, 0x42, 0xda, 0xb6, 0x29, 0x38, 0x5c, 0x2f, 0xda,
+    0x3a, 0xb3, 0x1f, 0xf8, 0x0a, 0xe5, 0xab, 0x8f, 0x18, 0xd6,
+    0x1a, 0x90, 0x3f, 0x75, 0xd4, 0xcb, 0x97, 0x42, 0x2e, 0x3b,
+    0x95, 0x86, 0x4f, 0x65, 0x03, 0x29, 0xd5, 0x58, 0xa4, 0x92,
+    0x70, 0x7f, 0xde, 0x74, 0x67, 0x25, 0x06, 0x78, 0x92, 0xb5,
+    0x90, 0xfe, 0x0a, 0xa2, 0x31, 0xee, 0x45, 0x88, 0x0d, 0x55,
+    0x69, 0x0a, 0x77, 0x9e };
+  static const CK_BYTE want_48segs[] = {
+    0x71, 0xa9, 0x16, 0x7c, 0xf4, 0xed, 0x4f, 0xfe, 0x52, 0xf1,
+    0xae, 0x73, 0xfd, 0x4b, 0x94, 0xc7, 0x84, 0x5e, 0xf2, 0xf8,
+    0xe3, 0xa7, 0x57, 0x2b, 0x3e, 0xfa, 0x6b, 0xcc, 0x4f, 0xc0,
+    0x42, 0xdd, 0x3b, 0x13, 0x6f, 0x63, 0x73, 0x7c, 0x58, 0xb4,
+    0x80, 0xd6, 0x39, 0x5b, 0x3c, 0x08, 0xc9, 0xd7, 0x47, 0x56,
+    0x68, 0x8c, 0x19, 0x34, 0x5e, 0x8b, 0x19, 0x1b, 0x4d, 0xd9,
+    0x12, 0xd2, 0x82, 0x30 };
+  static const CK_BYTE want_fb48[] = {
+    0xbe, 0xb5, 0xb7, 0x8b, 0x0a, 0xb0, 0xa8, 0x18, 0x3e, 0xf9,
+    0xe7, 0x0a, 0x67, 0xe1, 0xfb, 0xa6, 0xf3, 0xd1, 0xea, 0x55,
+    0x76, 0x46, 0xfe, 0x6c, 0x82, 0xc5, 0xde, 0xa6, 0x5a, 0xde,
+    0xc9, 0x2d, 0x61, 0x3b, 0x1b, 0x45, 0xc0, 0xf3, 0xb2, 0x62,
+    0xe7, 0x59, 0xd0, 0x0c, 0x76, 0xf0, 0xd5, 0x9a, 0x00, 0x62,
+    0x7e, 0xb9, 0xdc, 0x0d, 0x3a, 0x6c, 0xab, 0x97, 0xf6, 0x4f,
+    0xd2, 0x8d, 0x78, 0xbd };
   CK_RV rv;
   CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
@@ -265,6 +298,70 @@ int main(int argc, char **argv) {
            want_fb, "feedback with a counter");
     expect(sess, CKM_SP800_108_DOUBLE_PIPELINE_KDF, base, dp, COUNT(dp),
            &len40, 1, want_dp, "double pipeline with a counter");
+  }
+  {
+    /* Issue #86: every key starts a new segment, 48 and 16 bytes of
+     * SHA-256 take three (PKCS #11 3.2 section 6.42.6). */
+    CK_BYTE shortLabel[] = "label", shortCtx[] = "context", iv[16];
+    CK_ULONG two[] = { 16, 16 }, ex[] = { 48, 16 };
+#define SHORT BYTES(shortLabel, 5), BYTES(&zero, 1), BYTES(shortCtx, 7)
+    CK_PRF_DATA_PARAM keys[] = { ITER(be32), SHORT, DKMLEN(keys32) };
+    CK_PRF_DATA_PARAM segs[] = { ITER(be32), SHORT, DKMLEN(segs32) };
+    CK_PRF_DATA_PARAM fb[] = { ITER_NONE, SHORT, DKMLEN(segs32) };
+    CK_SP800_108_FEEDBACK_KDF_PARAMS fp = {
+      CKM_SHA256_HMAC, COUNT(fb), fb, sizeof(iv), iv, 1, NULL_PTR };
+    CK_MECHANISM m = { CKM_SP800_108_FEEDBACK_KDF, &fp, sizeof(fp) };
+    CK_ATTRIBUTE t[] = {
+      { CKA_CLASS, &seccls, sizeof(seccls) },
+      { CKA_KEY_TYPE, &genkt, sizeof(genkt) },
+      { CKA_VALUE_LEN, &ex[0], sizeof(ex[0]) },
+      { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+      { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+    };
+    CK_ATTRIBUTE t2[5];
+    CK_OBJECT_HANDLE first = 0, second = 0;
+    CK_DERIVED_KEY dk = { t2, 5, &second };
+    CK_BYTE got[64];
+    CK_ATTRIBUTE g = { CKA_VALUE, got, sizeof(got) };
+
+    expect(sess, CKM_SP800_108_COUNTER_KDF, base, keys, COUNT(keys), two, 2,
+           want_issue, "two 16-byte keys");
+    expect(sess, CKM_SP800_108_COUNTER_KDF, base, keys, COUNT(keys), ex, 2,
+           want_48keys, "48 and 16 bytes, length of the keys");
+    expect(sess, CKM_SP800_108_COUNTER_KDF, base, segs, COUNT(segs), ex, 2,
+           want_48segs, "48 and 16 bytes, length of the segments");
+
+    /* expect() has no IV, so the feedback case is spelled out. */
+    for (i = 0; i < sizeof(iv); i++) {
+      iv[i] = (CK_BYTE)i;
+    }
+    memcpy(t2, t, sizeof(t));
+    t2[2].pValue = &ex[1];
+    fp.pAdditionalDerivedKeys = &dk;
+    rv = f->C_DeriveKey(sess, &m, base, t, 5, &first);
+    CHECK(rv == CKR_OK, "feedback 48 and 16 derives (rv=0x%lx)",
+          (unsigned long)rv);
+    rv = f->C_GetAttributeValue(sess, first, &g, 1);
+    CHECK(rv == CKR_OK && g.ulValueLen == 48 && !memcmp(got, want_fb48, 48),
+          "feedback first key has the expected bytes");
+    g.ulValueLen = sizeof(got);
+    rv = f->C_GetAttributeValue(sess, second, &g, 1);
+    CHECK(rv == CKR_OK && g.ulValueLen == 16 &&
+          !memcmp(got, want_fb48 + 48, 16),
+          "feedback second key has the expected bytes");
+    CHECK(f->C_DestroyObject(sess, first) == CKR_OK &&
+          f->C_DestroyObject(sess, second) == CKR_OK, "feedback keys destroyed");
+  }
+  {
+    CK_SP800_108_DKM_LENGTH_FORMAT unknown = { 3, CK_FALSE, 32 };
+    CK_OBJECT_HANDLE otherKey = base;
+    CK_PRF_DATA_PARAM method[] = { ITER(be32), FIXED, DKMLEN(unknown) };
+    CK_PRF_DATA_PARAM handle[] = {
+      ITER(be32), { CK_SP800_108_KEY_HANDLE, &otherKey, sizeof(otherKey) } };
+    refuse(sess, CKM_SP800_108_COUNTER_KDF, base, method, COUNT(method),
+           "an unknown length method");
+    refuse(sess, CKM_SP800_108_COUNTER_KDF, base, handle, COUNT(handle),
+           "a key handle in the input");
   }
   {
     CK_PRF_DATA_PARAM none[] = { FIXED, DKMLEN(keys32) };
