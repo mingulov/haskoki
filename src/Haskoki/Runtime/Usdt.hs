@@ -6,8 +6,7 @@ Two providers: Latchset-compatible @crypto_auditing@ records (one per
 delivered public-key operation) and the private @haskoki@ namespace
 (operation outcomes, policy rejects, job lifecycle). All probe
 arguments are scalars; key material, PINs, and message bodies never
-cross this module (attribute lengths and metadata only, mirroring the
-JSONL 'TraceSecret' discipline).
+cross this module (attribute lengths and metadata only).
 
 Op ids are process-wide 'UsdtOpId' values with a constant low
 word (@0x48534B30@, never 0, -1, or a PID), unique within any

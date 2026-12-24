@@ -1984,18 +1984,11 @@ caseReasonShape = do
     -- remedy is the only byte-varying input under test).
     causeRow reason = TraceEvent
       { teFunction = "C_Initialize"
-      , teInterface = "3.2"
-      , teMechanism = Nothing
-      , teSession = Nothing
-      , teObject = Nothing
+      , teMode = "sync"
       , teJob = Nothing
-      , teInputLen = 0
-      , teOutputLen = 0
       , teCkr = 5
       , teDisposition = "rejected"
       , teReason = reason
-      , teMode = "sync"
-      , teSecret = Nothing
       }
 
 -- ---------------------------------------------------------------------------

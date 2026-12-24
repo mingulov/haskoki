@@ -1,9 +1,8 @@
 {- | JSONL trace contract.
 
 Every event carries schema, time, process number, sequence,
-function, interface, mechanism, logical IDs, lengths, CKR,
-disposition, reason and mode. PINs, key material and message bodies
-are redacted by default (lengths survive; secrets never render).
+function, mode, job, CKR, disposition and reason. No PIN, key
+material or message body goes into an event.
 
 The queue is bounded with a dropped counter; a trace-sink failure
 never changes an already computed CKR ('emitTrace' returns its input
@@ -12,7 +11,6 @@ code unconditionally); a test mode treats drops as a harness failure
 -}
 module Haskoki.Runtime.Trace
   ( TraceStamp (..)
-  , TraceSecret (..)
   , TraceEvent (..)
   , renderJSONL
   , AsyncTableId (..)
@@ -85,7 +83,7 @@ import Haskoki.Outcome (Rejection (rejCause))
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.Runtime.Attach (AsyncTableId (..))
 import Haskoki.Runtime.Config (TraceCfg (..))
-import Haskoki.Types (JobId (..), ReturnCode (..), redactShown)
+import Haskoki.Types (JobId (..), ReturnCode (..))
 
 -- ---------------------------------------------------------------------------
 -- Events
@@ -103,57 +101,17 @@ stampNow = do
   pid <- getProcessID
   pure (TraceStamp (formatTime defaultTimeLocale "%Y-%m-%dT%H:%M:%S%3QZ" now) (fromIntegral pid))
 
--- | Secret payload classes. The renderer emits only the class +
--- length, never the bytes.
-data TraceSecret
-  = TracePin !String
-  | TraceKeyMaterial !String
-  | TraceBody !String
-  deriving (Eq)
-
--- | 'Show' redacts secrets exactly like the renderer:
--- class plus length only ('redactShown'), so a diagnostic over an
--- event value cannot bypass the JSONL discipline. Explicit
--- inspection pattern-matches the exported constructors.
-instance Show TraceSecret where
-  show (TracePin p) = "TracePin " ++ redactShown "pin" (length p)
-  show (TraceKeyMaterial m) =
-    "TraceKeyMaterial " ++ redactShown "key" (length m)
-  show (TraceBody b) = "TraceBody " ++ redactShown "body" (length b)
-
 -- | One traced call.
 data TraceEvent = TraceEvent
   { teFunction :: !String
-  , teInterface :: !String
-  , teMechanism :: !(Maybe String)
-  , teSession :: !(Maybe String)
-  , teObject :: !(Maybe String)
+  , teMode :: !String
+    -- ^ "sync", or "async" for the end of an asynchronous job.
   , teJob :: !(Maybe String)
-  , teInputLen :: !Int
-  , teOutputLen :: !Int
+    -- ^ That job.
   , teCkr :: !Word32
   , teDisposition :: !String
   , teReason :: !String
-  , teMode :: !String
-  , teSecret :: !(Maybe TraceSecret)
-  } deriving (Eq)
-
--- | 'Show' renders every event field; the secret renders through
--- its redacted instance above (never the payload bytes).
-instance Show TraceEvent where
-  show ev = "TraceEvent {teFunction = " ++ show (teFunction ev)
-    ++ ", teInterface = " ++ show (teInterface ev)
-    ++ ", teMechanism = " ++ show (teMechanism ev)
-    ++ ", teSession = " ++ show (teSession ev)
-    ++ ", teObject = " ++ show (teObject ev)
-    ++ ", teJob = " ++ show (teJob ev)
-    ++ ", teInputLen = " ++ show (teInputLen ev)
-    ++ ", teOutputLen = " ++ show (teOutputLen ev)
-    ++ ", teCkr = " ++ show (teCkr ev)
-    ++ ", teDisposition = " ++ show (teDisposition ev)
-    ++ ", teReason = " ++ show (teReason ev)
-    ++ ", teMode = " ++ show (teMode ev)
-    ++ ", teSecret = " ++ show (teSecret ev) ++ "}"
+  } deriving (Eq, Show)
 
 -- | Escape a JSON string body (quotes, backslash, controls).
 escapeJson :: String -> String
@@ -190,22 +148,14 @@ tellUser why = do
 initRefusal :: String -> String -> TraceEvent
 initRefusal tag why = TraceEvent
   { teFunction = "C_Initialize"
-  , teInterface = "3.2"
-  , teMechanism = Nothing
-  , teSession = Nothing
-  , teObject = Nothing
+  , teMode = "sync"
   , teJob = Nothing
-  , teInputLen = 0
-  , teOutputLen = 0
   , teCkr = returnCodeToRV CKR_GENERAL_ERROR
   , teDisposition = "rejected"
   , teReason = tag ++ ": " ++ why
-  , teMode = "sync"
-  , teSecret = Nothing
   }
 
 -- | Render one JSONL line (no trailing newline; the sink frames).
--- Secrets render as @{"redacted":true,"kind":...,"length":N}@.
 renderJSONL :: TraceStamp -> Word64 -> TraceEvent -> ByteString
 renderJSONL stamp seqNo ev = BC8.pack line
   where
@@ -216,18 +166,11 @@ renderJSONL stamp seqNo ev = BC8.pack line
       , numField "pid" (tsPid stamp)
       , numField "seq" (fromIntegral seqNo :: Integer)
       , strField "function" (teFunction ev)
-      , strField "interface" (teInterface ev)
-      , maybeField "mechanism" (teMechanism ev)
-      , maybeField "session" (teSession ev)
-      , maybeField "object" (teObject ev)
+      , strField "mode" (teMode ev)
       , maybeField "job" (teJob ev)
-      , numField "input_len" (fromIntegral (teInputLen ev) :: Integer)
-      , numField "output_len" (fromIntegral (teOutputLen ev) :: Integer)
       , numField "ckr" (fromIntegral (teCkr ev) :: Integer)
       , strField "disposition" (teDisposition ev)
       , strField "reason" (teReason ev)
-      , strField "mode" (teMode ev)
-      , secretField (teSecret ev)
       ]
     concatWith _ [] = ""
     concatWith _ [x] = x
@@ -235,14 +178,6 @@ renderJSONL stamp seqNo ev = BC8.pack line
     strField k v = "\"" ++ k ++ "\":\"" ++ escapeJson v ++ "\""
     numField :: Show n => String -> n -> String
     numField k n = "\"" ++ k ++ "\":" ++ show n
-    secretField Nothing = "\"secret\":null"
-    secretField (Just s) =
-      "\"secret\":{\"redacted\":true,\"kind\":\"" ++ kind ++ "\",\"length\":" ++ show len ++ "}"
-      where
-        (kind, len) = case s of
-          TracePin p -> ("pin" :: String, length p)
-          TraceKeyMaterial m -> ("key", length m)
-          TraceBody b -> ("body", length b)
 
 -- | Optional string field (null when absent).
 maybeField :: String -> Maybe String -> String
@@ -861,18 +796,11 @@ emitKeptJobFailure tr (AsyncTableId t) (JobId n) cause = do
 causeEvent :: String -> Maybe String -> CryptoCause -> TraceEvent
 causeEvent mode job (CryptoCause fid err) = TraceEvent
   { teFunction = functionCName fid
-  , teInterface = "3.2"
-  , teMechanism = Nothing
-  , teSession = Nothing
-  , teObject = Nothing
+  , teMode = mode
   , teJob = job
-  , teInputLen = 0
-  , teOutputLen = 0
   , teCkr = returnCodeToRV CKR_GENERAL_ERROR
   , teDisposition = "rejected"
   , teReason = causeReason err
-  , teMode = mode
-  , teSecret = Nothing
   }
 
 -- | The typed constructor with its diagnostic fields. Whys are
