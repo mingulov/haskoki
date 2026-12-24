@@ -193,8 +193,8 @@ caseTemplate :: IO ()
 caseTemplate = guarded "template" $ do
   -- Tag order is the AttributeType enumerant order, pinned stable.
   let tags = [minBound .. maxBound] :: [AttributeType]
-  assertEqual "tag count" 64 (length tags)
-  assertEqual "tag order" [0 .. 63] (map fromEnum tags)
+  assertEqual "tag count" 65 (length tags)
+  assertEqual "tag order" [0 .. 64] (map fromEnum tags)
   assertEqual "class tag" 0 (fromEnum AttrClass)
   assertEqual "label tag" 3 (fromEnum AttrLabel)
   assertEqual "value tag" 5 (fromEnum AttrValue)

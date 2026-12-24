@@ -46,6 +46,7 @@ data GenArgs
   | GenMlDsa !Int
   | GenSlhDsa !Int
   | GenDhKeypair !ByteString
+  | GenDhKeypairSized !Int !ByteString
   | GenParityBytes !Int
   | GenTlsPremaster !Word8 !Word8
   | GenWtlsPremaster !Word8 !Int
@@ -83,6 +84,8 @@ encodeGenArgs args = case args of
   GenMlDsa ckp -> BS.singleton 8 <> u16be ckp
   GenSlhDsa ckp -> BS.singleton 9 <> u16be ckp
   GenDhKeypair der -> BS.singleton 10 <> u32be (BS.length der) <> der
+  GenDhKeypairSized bits der ->
+    BS.singleton 17 <> u16be bits <> u32be (BS.length der) <> der
   GenParityBytes n -> BS.singleton 11 <> BS.singleton (fromIntegral n)
   GenTlsPremaster major minor -> BS.singleton 12 <> BS.pack [major, minor]
   GenWtlsPremaster ver n -> BS.singleton 13 <> BS.pack [ver, fromIntegral n]
@@ -132,6 +135,14 @@ decodeGenArgs bs = case BS.uncons bs of
   Just (10, rest) -> case takeU32be rest of
     Just (n, der) | BS.length der == n && n > 0 -> Just (GenDhKeypair der)
     _ -> Nothing
+  Just (17, rest) -> do
+    let (w, framed) = BS.splitAt 2 rest
+    bits <- case BS.unpack w of
+      [hi, lo] -> Just (fromIntegral hi * 256 + fromIntegral lo)
+      _ -> Nothing
+    case takeU32be framed of
+      Just (n, der) | BS.length der == n && n > 0 -> Just (GenDhKeypairSized bits der)
+      _ -> Nothing
   Just (11, rest) -> case BS.unpack rest of
     [n] -> Just (GenParityBytes (fromIntegral n))
     _ -> Nothing

@@ -10,6 +10,7 @@ module Haskoki.Operation.KeyManagement.Keygen
   , planGenerateKey
   ) where
 
+import Data.Bits (countLeadingZeros, finiteBitSize)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
@@ -404,6 +405,27 @@ dsaDomainOf pubA privA = do
     bound AttrSubprime = 64
     bound _ = 512
 
+-- | Take @CKA_VALUE_BITS@ out of a DH private template: it steers
+-- generation and no object stores it (reads derive it from the
+-- key).
+takeValueBits
+  :: [(AttributeType, AttributeValue)]
+  -> Either KeyDeny (Maybe Word64, [(AttributeType, AttributeValue)])
+takeValueBits tmpl =
+  case [v | (AttrValueBits, v) <- tmpl] of
+    [] -> Right (Nothing, tmpl)
+    ValULong n : more | all (== ValULong n) more ->
+      Right (Just n, filter ((/= AttrValueBits) . fst) tmpl)
+    _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      "CKA_VALUE_BITS is one number")
+
+-- | The length in bits of a big-endian integer.
+bitWidth :: ByteString -> Integer
+bitWidth bs = case BS.uncons (BS.dropWhile (== 0) bs) of
+  Nothing -> 0
+  Just (top, rest) ->
+    8 * toInteger (BS.length rest) + toInteger (finiteBitSize top - countLeadingZeros top)
+
 -- | DH domain parameters from keypair templates: @CKA_PRIME@ and
 -- @CKA_BASE@ always, @CKA_SUBPRIME@ exactly for X9.42
 -- (@wantQ@). Missing parameters are incomplete; malformed,
@@ -716,10 +738,18 @@ planGenerateKeyPair rules model st mech pubT privT =
           withPair st mech ckkDsa pubT privT $ \pubA privA -> do
             der <- dsaDomainOf pubA privA
             pure (GenDsaKeypair der, pubA, privA)
-      | mech == dhKeyPairGenMech =
-          withPair st mech ckkDh pubT privT $ \pubA privA -> do
+      | mech == dhKeyPairGenMech = do
+          (bits, privRest) <- takeValueBits privT
+          withPair st mech ckkDh pubT privRest $ \pubA privA -> do
             der <- dhDomainOf False pubA privA
-            pure (GenDhKeypair der, pubA, privA)
+            args <- case bits of
+              Nothing -> Right (GenDhKeypair der)
+              Just n -> case Map.lookup AttrPrime pubA of
+                Just (ValBytes p) | n >= 1, toInteger n < bitWidth p ->
+                  Right (GenDhKeypairSized (fromIntegral n) der)
+                _ -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+                  "CKA_VALUE_BITS does not fit below the DH prime")
+            pure (args, pubA, privA)
       | mech == x9_42DhKeyPairGenMech =
           withPair st mech ckkX9_42Dh pubT privT $ \pubA privA -> do
             der <- dhDomainOf True pubA privA

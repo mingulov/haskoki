@@ -864,6 +864,9 @@ data KeyGenSpec
   | GenDHKeypair { genDhParams :: !ByteString }
     -- ^ DH keypair from DER domain parameters (PKCS#3 or X9.42);
     -- answers the PKCS#8/SPKI DER halves.
+  | GenDHKeypairSized { genDhPrivBits :: !Int, genDhParams :: !ByteString }
+    -- ^ The same with a private value of exactly that many bits
+    -- (CKA_VALUE_BITS).
   | GenEdDSAKeypair { genEdwardsName :: !ByteString }
     -- ^ Edwards keypair from the engine curve name; answers the
     -- PKCS#8/SPKI DER halves.

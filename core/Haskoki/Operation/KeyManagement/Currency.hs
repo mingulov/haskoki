@@ -198,6 +198,7 @@ keyPairCompatible (PwGeneratePair _ _) (FxGenerateKey _ _ input) =
     Just (GenMlKem _) -> True
     Just (GenDsaKeypair _) -> True
     Just (GenDhKeypair _) -> True
+    Just (GenDhKeypairSized _ _) -> True
     Just (GenEdwardsKeypair _) -> True
     Just (GenMontgomeryKeypair _) -> True
     Just (GenMlDsa _) -> True

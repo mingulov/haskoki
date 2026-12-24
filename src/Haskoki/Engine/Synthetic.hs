@@ -499,6 +499,8 @@ instance CryptoBackend Synthetic where
         pure (B.EngineOk (genPair seed ctr))
       GenDHKeypair {} ->
         pure (B.EngineOk (genPair seed ctr))
+      GenDHKeypairSized {} ->
+        pure (B.EngineOk (genPair seed ctr))
       GenEdDSAKeypair {} ->
         pure (B.EngineOk (genPair seed ctr))
       GenXDHKeypair {} ->
@@ -885,6 +887,7 @@ genSupported _ spec = case spec of
     | (p, q) `elem` [(1024, 160), (2048, 224), (2048, 256), (3072, 256)] -> Nothing
   GenDSAKeypair {} -> Nothing
   GenDHKeypair {} -> Nothing
+  GenDHKeypairSized {} -> Nothing
   GenEdDSAKeypair name | BC8.unpack name `elem` edwardsCurveNames -> Nothing
   GenXDHKeypair name | BC8.unpack name `elem` montgomeryCurveNames -> Nothing
   GenMLDSA alg | alg `elem` [ML_DSA_44, ML_DSA_65, ML_DSA_87] -> Nothing
