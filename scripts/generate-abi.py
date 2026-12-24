@@ -438,7 +438,7 @@ def main():
             " * then call the implementation. Included only by cbits/exports.c.",
             " */"]
     slotless = list(by_hand)  # no slot or session to tell the token
-    long_output = []
+    outputs = []
     for name in n320:
         if name in never + by_hand:
             continue
@@ -452,23 +452,17 @@ def main():
         # Bytes out: one CK_BYTE buffer followed by its length word.
         outs = [i for i in range(len(types) - 1)
                 if types[i] == "CK_BYTE *" and types[i + 1] == "CK_ULONG *"]
+        call = f"g_inner.{name}({args})"
         if outs:
             if len(outs) != 1:
                 fail(f"{name}: more than one output buffer")
-            long_output.append(name)
-            live.append(f"static CK_DECLARE_FUNCTION(CK_RV, live_{name})\n"
-                        f"{sig} {{\n"
-                        f"  CK_ULONG more = 0;\n"
-                        f"  CK_RV rv = live_enter(\"{name}\", {where}, &more);\n"
-                        f"  if (rv != CKR_OK) return rv;\n"
-                        f"  return live_long(g_inner.{name}({args}), "
-                        f"p{outs[0]}, p{outs[0] + 1}, more);\n"
-                        f"}}\n")
-            continue
+            outputs.append(name)
+            call = f"live_output(&e, {call}, p{outs[0]}, p{outs[0] + 1})"
         live.append(f"static CK_DECLARE_FUNCTION(CK_RV, live_{name})\n"
                     f"{sig} {{\n"
-                    f"  CK_RV rv = live_enter(\"{name}\", {where}, NULL);\n"
-                    f"  return rv != CKR_OK ? rv : g_inner.{name}({args});\n"
+                    f"  live_effect e;\n"
+                    f"  CK_RV rv = live_enter(\"{name}\", {where}, &e);\n"
+                    f"  return rv != CKR_OK ? rv : live_report(&e, {call});\n"
                     f"}}\n")
     for title, names in (("HASKOKI_LIVE_240(T)", n240),
                          ("HASKOKI_LIVE_300_NEW(T)", n300[68:]),
@@ -484,15 +478,15 @@ def main():
           "module Haskoki.Runtime.Live.Functions",
           "  ( liveFunctions",
           "  , slotlessFunctions",
-          "  , longOutputFunctions",
+          "  , outputFunctions",
           "  ) where"]
     for title, note, names in (
             ("liveFunctions", None, [n for n in n320 if n not in never]),
             ("slotlessFunctions", "Those that name no slot and no session.",
              slotless),
-            ("longOutputFunctions",
+            ("outputFunctions",
              "Those with one output buffer of bytes and its length.",
-             long_output)):
+             outputs)):
         hs += [""] + ([f"-- | {note}"] if note else [])
         hs += [f"{title} :: [String]", f"{title} ="]
         hs += [f"  {'[' if i == 0 else ','} \"{n}\""

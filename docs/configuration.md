@@ -77,6 +77,47 @@ a comma. A setting or a section that is there twice is an error.
 Not configurable: a template has at most 64 attributes of at most 4 MiB each,
 and one call takes at most 16 MiB of input.
 
+## Rules of the control file
+
+The lists `fail`, `report`, `output`, `crash` and `delay_ms` of the
+[control file](live-control.md) hold rules:
+
+```toml
+fail = ["C_Sign*:3-5:CKR_DEVICE_ERROR", "C_Login:1:0x80000001"]
+report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]   # does the work, then says this
+output = ["C_Sign:longer:8", "C_Digest:length:0", "C_Encrypt:flip"]
+crash = ["C_Decrypt:2"]                          # the process ends here
+delay_ms = ["*:20"]
+```
+
+- **Function**: a name, the beginning of names with a `*` at the end
+  (`C_Sign*`), or `*` alone for all. A `*` never includes `C_Initialize`, so a
+  client can still start: write that name in full. `C_Finalize`,
+  `C_GetFunctionList`, `C_GetInterface` and `C_GetInterfaceList` always work: a
+  `*` does not include them and a rule cannot name them.
+- **Calls**: `3` is the third call, `3-` the third and all after it, `3-5` the
+  third to the fifth, `*` every call. `output` and `delay_ms` take no number
+  and hold for every call.
+- **What counts as a call**: each time the client calls a function that the
+  rule names, from the moment this version of the file was read, in this
+  process. Calls that fail or only ask for a length count too. `C_Sign*:3`
+  counts `C_SignInit`, `C_Sign` and the others together.
+- **Code**: a name like `CKR_DEVICE_ERROR`, or a number like `0x80000001` for a
+  vendor code. `fail` does not take `CKR_OK`, `report` does.
+- **Which rule wins**: in one list, the first that fits. Between the lists, the
+  delay comes first. Then `crash` wins over `fail`, and `fail` over `report`
+  and `output`, which can both change the same call.
+- **`output`** changes only a call that succeeds and gives out bytes. A length
+  query (NULL buffer) and a buffer that is too small are answered as without
+  the rule. Nothing is ever written behind the bytes that the call itself wrote.
+- **`report`** replaces whatever the call answered, also for a length query.
+  `report = ["C_Initialize:*:CKR_CRYPTOKI_ALREADY_INITIALIZED"]` starts the
+  module.
+
+A rule that cannot be meant, such as an unknown function, the calls `5-3` or
+`output` for a function that gives out no bytes, is an error, and the file is
+ignored.
+
 ## No longer used
 
 Files for 0.7 and 0.8 still load. These settings of theirs do nothing, and

@@ -543,6 +543,8 @@ import Haskoki.Runtime.Live
   ( AttrAnswer (..)
   , LiveSettings (..)
   , News (..)
+  , Effect (..)
+  , Output (..)
   , Watch
   , attributeAnswer
   , checkFile
@@ -2062,19 +2064,19 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
--- the call must fail with (or OK) and writes the delay in milliseconds
--- and the bytes to add to the length it reports. The call names the
--- module (0), a slot (1) or a session (2).
+-- the call must fail with (or OK) and writes the rest of its effect, the
+-- words of @live_effect@ in cbits/exports.c. The call names the module
+-- (0), a slot (1) or a session (2).
 -- A call that must fail ends its operation, as any error does.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
-haskokiStdLiveEnter ctx pName kind (CULong handle) pDelay pMore = do
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> IO CULong
+haskokiStdLiveEnter ctx pName kind (CULong handle) pEffect = do
   r <- try enter
   pure $ case r of
     Right rv -> rv
@@ -2098,10 +2100,17 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pDelay pMore = do
                   1 -> Just (fromIntegral handle)
                   2 -> unSlotId . ssSlot <$> lookupSession m (SessionId (fromIntegral handle))
                   _ -> Nothing
-            (rv, delay, more) <- countCall watch slot name
-            poke pDelay (fromIntegral delay)
-            poke pMore (fromIntegral more)
-            let code = CULong (fromIntegral rv)
+            effect <- countCall watch slot name
+            let code = CULong (maybe 0 fromIntegral (efFail effect))
+                (output, amount) = case efOutput effect of
+                  Nothing -> (0, 0)
+                  Just (Longer n) -> (1, n)
+                  Just (Length n) -> (2, n)
+                  Just Flip -> (3, 0)
+            pokeArray pEffect
+              [ fromIntegral (efDelay effect), if efCrash effect then 1 else 0
+              , maybe 0 (const 1) (efReport effect), maybe 0 fromIntegral (efReport effect)
+              , output, fromIntegral amount ]
             when (kind == 2 && code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
               endAfterError inst (SessionId (fromIntegral handle)) name
             pure code

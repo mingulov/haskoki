@@ -605,8 +605,9 @@ static CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
   }
 acquisition_ready:
   atomic_store(&g_initialized, 1);
+  hv = (CK_RV)haskoki_live_started();
   pthread_mutex_unlock(&g_init_lock);
-  return CKR_OK;
+  return hv;
 }
 
 static CK_RV on_Finalize(CK_VOID_PTR pReserved) {
