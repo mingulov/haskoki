@@ -15,6 +15,7 @@ Bug fixes. Detail in
 - An error from a `fail` rule of the control file ends the operation, so the client
   can start again.
 - Private and secret keys answer `CKA_WRAP_WITH_TRUSTED` (always false).
+- The ARM image is compressed again, a much smaller download.
 
 ## [0.8.0.0] - 2026-12-24
 
