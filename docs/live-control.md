@@ -53,9 +53,12 @@ curl https://localhost:8443/                # works
 
 haskoki-ctl live --config $HASKOKI_CONFIG set drop_sessions 1
 curl https://localhost:8443/                # a good client logs in again
+# OpenSSL with pkcs11-provider does not: restart that server.
 
-haskoki-ctl live --config $HASKOKI_CONFIG set fail C_Sign:1:CKR_DEVICE_ERROR
-curl https://localhost:8443/                # one error, then normal service
+# A server with OpenSSL signs with C_SignUpdate and C_SignFinal, not C_Sign.
+haskoki-ctl live --config $HASKOKI_CONFIG set fail C_SignFinal:1:CKR_DEVICE_ERROR
+curl https://localhost:8443/                # one error
+curl https://localhost:8443/                # normal service again
 
 haskoki-ctl live --config $HASKOKI_CONFIG clear
 ```
