@@ -77,7 +77,7 @@ spec envLock = testGroup "Notifications"
     , testCase "caseNotifyDigestIsolation" (bounded caseNotifyDigestIsolation)
     ]
   , testGroup "T-N05"
-    [ testCase "caseServingFinalizeOrder" (bounded caseServingFinalizeOrder)
+    [ testCase "caseServingFinalizeOrder" (withFinalizeProbe (bounded . caseServingFinalizeOrder))
     , testCase "caseServingMaskedHandoff" (bounded caseServingMaskedHandoff)
     ]
   ]
@@ -738,8 +738,8 @@ schedule number label = putStrLn ("T-N05 schedule " ++ show number ++ " " ++ lab
 -- Catches queued-tail delivery, revocation of an owned decision, migration to
 -- a reopened interval, and freeing a captured cell. The native subprobe below
 -- also executes the real C Finalize state-lock refusal and teardown ordering.
-caseServingFinalizeOrder :: Assertion
-caseServingFinalizeOrder = do
+caseServingFinalizeOrder :: Assertion -> Assertion
+caseServingFinalizeOrder runFinalizeProbe = do
   retrySeen <- newTQueueIO
   emptyClosed <- newEmptyMVar
   let emptyHook point = case point of
@@ -897,8 +897,11 @@ caseServingMaskedHandoff = do
 -- bytes are used by the separately recorded run-finalize.sh red/green probe.
 foreign import ccall safe "system" nativeSystem :: CString -> IO CInt
 
-runFinalizeProbe :: Assertion
-runFinalizeProbe = withPrivateDir $ \tmp -> do
+-- | Compiles the probe, then hands over the action that runs it. The caller
+-- puts its time limit around that action only: how long the compiler needs
+-- says nothing about the notifications code.
+withFinalizeProbe :: (Assertion -> Assertion) -> Assertion
+withFinalizeProbe use = withPrivateDir $ \tmp -> do
   let src = tmp ++ "/finalize-probe.c"
       bin = tmp ++ "/finalize-probe"
   writeFile src finalizeProbeSource
@@ -924,7 +927,7 @@ runFinalizeProbe = withPrivateDir $ \tmp -> do
   hClose handle
   writeFile (artifact ++ ".c") finalizeProbeSource
   putStrLn ("T-N05 native artifact=" ++ artifact)
-  child "run" [bin]
+  use (child "run" [bin])
 
 finalizeProbeSource :: String
 finalizeProbeSource = unlines
