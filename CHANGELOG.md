@@ -9,8 +9,9 @@ Bug fixes. Detail in
 
 - `CKM_AES_KEY_WRAP` wraps and unwraps keys of any length from 9 bytes, private keys
   included (#87).
-- The TLS key and MAC derivations take a template with the length of the keys, as
-  NSS sends it.
+- TLS 1.2 through NSS with the key in the token: the TLS key and MAC derivations take
+  a template with the length of the keys, and the plain HMAC mechanisms the length of
+  the MAC as a parameter.
 - An error from a `fail` rule of the control file ends the operation, so the client
   can start again.
 - Private and secret keys answer `CKA_WRAP_WITH_TRUSTED` (always false).
