@@ -44,7 +44,8 @@ and the variables are one step, on x86-64 and ARM Linux:
 
 The inputs are `version` (default: the version of the action that you name) and
 `labels`, a token name on each line (default: one token, `haskoki-demo`).
-`haskoki-ctl` is on `PATH` afterwards.
+Only the first token receives the seed keys and certificates. The other tokens
+start empty. `haskoki-ctl` is on `PATH` afterwards.
 
 In a shell, `. /tmp/token/env.sh` sets the same variables, `docker run
 --env-file /tmp/token/token.env` in a container that has the same paths, and
@@ -103,6 +104,9 @@ absolute paths.
 | `--import FILE.pem ...` | Unencrypted RSA, EC, EdDSA or XDH private keys and X.509 certificates, one of each per file at most. |
 | `--slots N` | N tokens: `NAME`, `NAME-2`, and so on; the objects are on the first. |
 | `--blank N` | N more slots, each with a [blank token](configuration.md#a-blank-token) for a client that calls `C_InitToken` itself. |
+
+With repeated `--label` options or `--slots`, only the first token receives
+seeded and imported objects.
 
 An imported object is labelled with its file name without the extension, and
 its `CKA_ID` is that label. A certificate gets the label and ID of the key it

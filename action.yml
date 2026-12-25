@@ -9,7 +9,7 @@ inputs:
     description: Release to use, such as 0.9.0.0. Default, the version of this action.
     default: ''
   labels:
-    description: Token names, one on each line, a token each. Default, one token "haskoki-demo".
+    description: Token names, one per line. Only the first gets keys and certificates. Default, one token "haskoki-demo".
     default: ''
 runs:
   using: composite
