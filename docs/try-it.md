@@ -38,23 +38,24 @@ docker run --rm -it --network none --user "$(id -u):$(id -g)" \
 ```
 
 Paste these **inside that shell**. The user PIN is `1234`, the security
-officer PIN `5678`.
+officer PIN `5678`. The example uses key ID `01`. If you resume an old
+session, list its objects first and use an unused ID in all three commands.
 
 ```sh
 # See the token, then create one EC key pair for signing.
 pkcs11-tool --module "$HASKOKI_MODULE" --list-slots
 pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
-  --keypairgen --key-type EC:prime256v1 --label my-key --usage-sign
+  --keypairgen --key-type EC:prime256v1 --label my-key --id 01 --usage-sign
 
 # Sign a message with the private key.
 printf 'hello from Haskoki' > message.txt
 pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
-  --sign --mechanism ECDSA-SHA256 --label my-key --type privkey \
+  --sign --mechanism ECDSA-SHA256 --id 01 --type privkey \
   --input-file message.txt --output-file signature.bin
 
 # Check the signature with the public key.
 pkcs11-tool --module "$HASKOKI_MODULE" --login --pin 1234 \
-  --verify --mechanism ECDSA-SHA256 --label my-key --type pubkey \
+  --verify --mechanism ECDSA-SHA256 --id 01 --type pubkey \
   --input-file message.txt --signature-file signature.bin
 ```
 
