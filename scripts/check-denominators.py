@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Denominator gate: headers <-> JSON byte-exact verification.
 
-Verifies, against the byte-locked SELECTED headers (never the
-rejected set):
+Verifies the selected header plus the separate draft mechanism map:
   * every header CKM/CKA/CKO/CKK name is catalogued in
     spec/mechanisms.json / spec/attributes.json with a byte-exact
     numeric ID (no missing names, no invented names, no ID drift);
@@ -249,8 +248,8 @@ def main():
         for f in failures:
             print(f"  {f}", file=sys.stderr)
         return 1
-    print("denominators: OK (481 CKM / 160 CKA / 13 CKO / 69 CKK; "
-          "headers byte-exact; generators idempotent)")
+    print("denominators: OK (480 header CKM + 1 draft / 160 CKA / "
+          "13 CKO / 69 CKK; generators idempotent)")
     return 0
 
 

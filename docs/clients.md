@@ -59,16 +59,24 @@ ciphertext alone, and the tag goes through the structure. The IV can be the call
 without `CKA_KEY_TYPE` makes a generic secret key.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
-`CKM_ML_DSA_EXTERNAL_MU` (0x403c) signs and verifies a 64-byte mu that the caller
-computed, in one part. Only the number is final: the text is a draft of PKCS#11 3.3.
+## Experimental external mu
+
+`CKM_ML_DSA_EXTERNAL_MU` signs and verifies a caller-supplied 64-byte μ in one
+part. The OASIS PKCS 11 TC [allocated `0x403C`](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/identifier_db/raw_ids.db#L530-L531)
+for this mechanism. The [working text for v3.3](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/doc/spec/ml_dsa.md#L364-L406)
+may change. The mechanism is outside the published v3.2 specification.
 It takes the parameter of `CKM_ML_DSA` to pick the hedge, with an empty context,
 because the context is already in mu. `CKM_ML_DSA_EXTERNAL_MU_GEN` is not served.
 
 ## Profiles
 
-Each token has read-only `CKO_PROFILE` objects for the profiles that it fulfils:
-baseline provider, extended provider, authentication token, and public
-certificates token. NSS looks for the last one, and then `certutil -L` and
+A token advertises Baseline Provider, Extended Provider and Authentication
+Token through read-only `CKO_PROFILE` objects. It also advertises Public
+Certificates Token when the certificate and key visibility rules below
+allow it. See [PKCS #11 Profiles Version 3.2, sections 5 and 6](https://docs.oasis-open.org/pkcs11/pkcs11-profiles/v3.2/os/pkcs11-profiles-v3.2-os.html)
+for the requirements behind each claim.
+
+NSS looks for the Public Certificates Token profile, and then `certutil -L` and
 `cmsutil -E` ask for no PIN. That object is absent while the token holds a
 certificate with `CKA_PRIVATE` true, or a certificate whose private key cannot be
 found without a login (neither the private nor the public key with the same

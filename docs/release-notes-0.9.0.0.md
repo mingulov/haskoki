@@ -62,8 +62,9 @@ See [live control](live-control.md).
   with pkcs11-provider 1.3.0 when only the private key is on the token.
 - Data, certificate and trust objects take the attributes of PKCS#11 3.2 that clients use.
 - Stream ciphers give out every byte in `C_EncryptUpdate` and `C_DecryptUpdate`.
-- `CKM_ML_DSA_EXTERNAL_MU` signs a 64-byte mu made outside the token. Only its number is
-  final; the text is a draft of PKCS#11 3.3.
+- The [experimental external μ mechanism](clients.md#experimental-external-mu)
+  signs and verifies a caller-supplied 64-byte μ. The OASIS PKCS 11 TC allocated
+  `0x403C` in its working materials for v3.3.
 
 ### Inside
 

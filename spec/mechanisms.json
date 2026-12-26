@@ -36898,7 +36898,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "ML-DSA over a 64-byte mu that the caller computed (core/Haskoki/Recipe/MlDsa.hs), sign and verify, single part. Only the number 0x403c is final: the text is a draft of PKCS#11 3.3. The parameter of pure ML-DSA is optional and picks the hedge; its context must be empty, the context is part of mu.",
+      "notes": "ML-DSA over a 64-byte mu that the caller computed (core/Haskoki/Recipe/MlDsa.hs), sign and verify, single part. The OASIS PKCS 11 TC allocated 0x403c in the working materials for v3.3. This experimental mechanism is outside the 3.2 header. The parameter of pure ML-DSA is optional and picks the hedge; its context must be empty, the context is part of mu.",
       "numeric_id": "0x0000403c",
       "routes": [
         {
@@ -36928,8 +36928,8 @@
       ],
       "source_refs": [
         {
-          "section": "draft-3.3:CKM_ML_DSA_EXTERNAL_MU (number only, not in pkcs11.h)",
-          "source_id": "S-PD-32"
+          "section": "raw_ids.db:CKM_ML_DSA_EXTERNAL_MU",
+          "source_id": "S-TC-33-WORKING"
         }
       ],
       "support": {
