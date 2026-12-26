@@ -135,7 +135,7 @@ def catalog_tables():
     dicts, one per canonical entry, sorted by (value, name):
       {name, value, aliases}
     and provenance maps name -> {value, alias_of} for EVERY header
-    name (canonical or alias) for denominator verification.
+    name (canonical or alias) and each separately listed draft entry.
     Canonical choice is deterministic and source-derived:
       * alias-style defines resolve to their target (the target must
         be value-defined);
@@ -196,8 +196,10 @@ def catalog_tables():
                 entries[canon]["aliases"].add(alias)
         if prefix == "CKM_":
             for name, val in DRAFT_MECHANISMS.items():
-                if name in pvals:
+                if name in pvals or name in palias:
                     fail(f"{name}: the header has it now; drop the draft entry")
+                if val in pvals.values():
+                    fail(f"{name}: draft ID {val:#x} conflicts with the pinned header")
                 entries[name] = {"value": val, "aliases": set()}
         table = []
         for canon in sorted(entries, key=lambda c: (entries[c]["value"], c)):

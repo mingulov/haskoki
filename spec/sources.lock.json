@@ -11,6 +11,11 @@
       "id": "S-PD-32",
       "title": "Latchset public-domain PKCS #11 v3.2 header (the single interface source)",
       "url": "https://github.com/latchset/pkcs11-headers/tree/c5e61990c5621a9b955fc208644fe8145ac0a75d/public-domain/3.2"
+    },
+    {
+      "id": "S-TC-33-WORKING",
+      "title": "PKCS 11 TC working identifier allocation for external mu (citation only, no ABI input)",
+      "url": "https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/identifier_db/raw_ids.db#L530-L531"
     }
   ],
   "files": [
@@ -19,7 +24,7 @@
       "publication_or_commit": "latchset/pkcs11-headers commit c5e61990c5621a9b955fc208644fe8145ac0a75d (2025-09-15); file header: This file is in the Public Domain",
       "relative_path": "spec/vendor/pkcs11.h",
       "sha256": "61e0b3f996fa9f095859d7d3b8e361d0b982de69fc8b6a4bf10291afbe7e24d8",
-      "license_notice": "Public domain (latchset/pkcs11-headers public-domain rewrite; no upstream IPR encumbrance).",
+      "license_notice": "The pinned latchset header states that it is in the public domain.",
       "interface": "3.2",
       "role": "selected"
     }
