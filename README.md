@@ -116,11 +116,32 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | See a hybrid key exchange (X25519 and ML-KEM) | [examples/hybrid-kex](examples/hybrid-kex/hybrid-kex.c) |
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/dev/toolchain.md) |
 
-Haskoki exposes PKCS#11 2.40-3.2 interfaces, with 329 behavior-tested
-mechanisms out of 465 catalog entries. The offline part of
-[pkcs11-check](https://github.com/mingulov/pkcs11-check) 0.3.5, about 12,250
-tests, reports no findings.
-That does not establish conformance or certification. See the [results and
-limits](docs/release-results.md) before choosing it for an integration.
+Haskoki exposes PKCS #11 interfaces for 2.40, 3.0, 3.1 and 3.2.
+The [coverage report](docs/coverage.md) records behavior tests for 328
+entries from the 3.2 header and one experimental mechanism.
+
+The [offline runs](docs/release-results.md)
+with [pkcs11-check](https://github.com/mingulov/pkcs11-check) 0.3.5 reported
+no findings. About half the cases were skipped and several hundred were
+expected failures. These runs do not establish conformance or certification.
+
+## Standards
+
+The token advertises [profiles](docs/clients.md#profiles) through
+`CKO_PROFILE` objects. These declarations tell a client what the token
+claims to support. Individual test results cover specific operations.
+
+OASIS Open approved
+[PKCS #11 Specification Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-spec/v3.2/os/pkcs11-spec-v3.2-os.html) and
+[PKCS #11 Profiles Version 3.2](https://docs.oasis-open.org/pkcs11/pkcs11-profiles/v3.2/os/pkcs11-profiles-v3.2-os.html)
+on 3 June 2026.
+
+## Experimental features proposed for PKCS #11 v3.3
+
+Haskoki can sign and verify a caller-supplied 64-byte μ in a single part
+with `CKM_ML_DSA_EXTERNAL_MU` (`0x403C`). The [TC working text](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/doc/spec/ml_dsa.md#L364-L406)
+also describes `CKM_ML_DSA_EXTERNAL_MU_GEN`, which Haskoki does not provide.
+This experiment uses existing entry points. Haskoki exposes no v3.3
+function table.
 
 [Apache-2.0](LICENSE) | [Report a problem](https://github.com/mingulov/haskoki/issues/new?template=bug_report.md)
