@@ -30,6 +30,8 @@ spec = testGroup "Live control"
   , testCase "sessions dropped again and again" caseDrop
   , testCase "the watch: absent, new, bad and removed files" caseWatch
   , testCase "control.file is off by default and never empty" caseConfig
+  , testCase "one-shot limit read for open and check" caseReadLimits
+  , testCase "a file over 64 KiB is ignored, at the limit it counts" caseSizeLimit
   ]
 
 example :: String
@@ -204,6 +206,17 @@ calls text cs = do
     NewSettings _ _ -> mapM (\(slot, f) -> countCall watch slot f Nothing) cs <* removeFile path
     other -> assertFailure (text ++ ": " ++ show other)
 
+caseReadLimits :: Assertion
+caseReadLimits = do
+  path <- absentPath
+  replace path "max_sessions = 2\nmax_objects = 10\n"
+  readLiveLimits path [0] >>= assertEqual "limits read" (Just 2, Just 10)
+  removeFile path
+  readLiveLimits path [0] >>= assertEqual "absent file" (Nothing, Nothing)
+  replace path "max_objects = bogus\n"
+  readLiveLimits path [0] >>= assertEqual "bad file" (Nothing, Nothing)
+  removeFile path
+
 times :: Int -> String -> [(Maybe Int, String)]
 times n f = replicate n (Nothing, f)
 
@@ -235,10 +248,10 @@ caseWinners = do
     [ "delay_ms = [\"C_Sign:7\"]", "crash = [\"C_Sign:1\"]", "fail = [\"C_Sign:1-2:CKR_DEVICE_ERROR\"]"
     , "report = [\"C_Sign:*:CKR_OK\"]", "output = [\"C_Sign:flip\"]" ]) (times 3 "C_Sign")
   assertEqual "between the lists: the crash, the failure, then the others together"
-    [ Effect 7 True Nothing Nothing Nothing ["delay_ms C_Sign:7, call 1", "crash C_Sign:1, call 1"]
-    , Effect 7 False (Just 0x30) Nothing Nothing
+    [ Effect 7 True Nothing Nothing Nothing False ["delay_ms C_Sign:7, call 1", "crash C_Sign:1, call 1"]
+    , Effect 7 False (Just 0x30) Nothing Nothing False
         ["delay_ms C_Sign:7, call 2", "fail C_Sign:1-2:CKR_DEVICE_ERROR, call 2"]
-    , Effect 7 False Nothing (Just (Flip, "output C_Sign:flip, call 3")) (Just 0)
+    , Effect 7 False Nothing (Just (Flip, "output C_Sign:flip, call 3")) (Just 0) False
         ["delay_ms C_Sign:7, call 3", "report C_Sign:*:CKR_OK, call 3"] ] each
   patterns <- calls "fail = [\"C_Sign*:2:CKR_DEVICE_ERROR\"]\ndelay_ms = [\"C_Digest:0\"]\nmechanisms = []"
     (times 1 "C_SignInit" ++ times 1 "C_Digest" ++ times 1 "C_Sign")
@@ -284,6 +297,8 @@ caseAnswers = do
   removeFile path
   assertEqual "a call with another mechanism; fail wins, report replaces it"
     [Nothing, Just 0x70, Just 0x30, Just 0, Nothing] (map efFail got)
+  assertEqual "refused, whatever the code says (a fail wins over the refusal)"
+    [False, True, False, True, False] (map efRefused got)
   assertEqual "and the trace says why"
     [ [], ["mechanisms without CKM_ECDSA_SHA1, call 2"], ["fail C_SignInit:3:CKR_DEVICE_ERROR, call 3"]
     , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ] (map efFired got)
@@ -379,6 +394,42 @@ absentPath = do
 
 replace :: FilePath -> String -> IO ()
 replace path text = writeFile (path ++ ".new") text >> renameFile (path ++ ".new") path
+
+-- | The file-size contract (#104): a file over 64 KiB is ignored,
+-- for a client that has settings and for a fresh one, and a file of
+-- exactly 64 KiB counts. A comment pads a valid file to the byte.
+caseSizeLimit :: Assertion
+caseSizeLimit = do
+  path <- absentPath
+  let padded n = "token_present = false  # " ++ replicate n 'x' ++ "\n"
+  assertEqual "65510 pads to the limit" 65536 (length (padded 65510))
+  assertEqual "65511 pads one over" 65537 (length (padded 65511))
+  watch <- newWatch path [0]
+  _ <- checkFile watch
+  replace path "fail = [\"C_Sign:*:CKR_DEVICE_ERROR\"]\n"
+  news <- checkFile watch
+  case news of
+    NewSettings _ _ -> pure ()
+    other -> assertFailure ("settings: " ++ show other)
+  replace path (padded 65511)
+  tooBig <- BS.length <$> BS.readFile path
+  assertEqual "one byte over on disk" 65537 tooBig
+  over <- checkFile watch
+  assertEqual "ignored, and the trace says why" (BadFile "larger than 64 KiB") over
+  stayed <- countCall watch Nothing "C_Sign" Nothing
+  assertEqual "the old settings stay" (Just 0x30) (efFail stayed)
+  fresh <- newWatch path [0]
+  newsFresh <- checkFile fresh
+  assertEqual "ignored for a fresh client too" (BadFile "larger than 64 KiB") newsFresh
+  currentSettings fresh Nothing >>= assertEqual "no effects" noEffects
+  replace path (padded 65510)
+  fit <- BS.length <$> BS.readFile path
+  assertEqual "exactly 64 KiB on disk" 65536 fit
+  ok <- checkFile fresh
+  case ok of
+    NewSettings _ now -> assertEqual "token_present" (Just False) (lsTokenPresent now)
+    other -> assertFailure ("at the limit: " ++ show other)
+  removeFile path
 
 caseConfig :: Assertion
 caseConfig = do

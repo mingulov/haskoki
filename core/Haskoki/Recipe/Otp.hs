@@ -44,11 +44,14 @@ module Haskoki.Recipe.Otp
   , hotpTruncate
   , hotpKeygenMinBytes
   , hotpKeygenMaxBytes
+  , encodeOtpSignatureInfo
   ) where
 
 import Data.Bits ((.&.), shiftL, shiftR, (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.ByteString.Builder (toLazyByteString, word64LE)
+import qualified Data.ByteString.Lazy as BL
 import Data.Word (Word64, Word8)
 
 import Haskoki.Bytes (foldBE)
@@ -139,6 +142,20 @@ hotpRecipes :: [OtpRecipe]
 hotpRecipes =
   [ OtpRecipe "CKM_HOTP" "CKK_HOTP"
   ]
+
+-- | Lay out a @CK_OTP_SIGNATURE_INFO@ with one @CK_OTP_VALUE@
+-- entry for the digits: the 16-byte struct, the 24-byte entry,
+-- then the digits (LP64, little-endian). The two pointers hold
+-- relative offsets (16 and 40); the FFI rebases them onto the
+-- caller's buffer after the copy (#94).
+encodeOtpSignatureInfo :: ByteString -> ByteString
+encodeOtpSignatureInfo digits = BL.toStrict (toLazyByteString
+  (word64LE 16 -- pParams: offset of the entry
+    <> word64LE 1 -- ulCount
+    <> word64LE 0 -- CK_OTP_VALUE
+    <> word64LE 40 -- pValue: offset of the digits
+    <> word64LE (fromIntegral (BS.length digits)))) -- ulValueLen
+  <> digits
 
 -- | Resolve a mechanism id to its HOTP recipe, if covered.
 hotpRecipeFor :: MechanismId -> Maybe OtpRecipe

@@ -401,8 +401,10 @@ data StagedOutput = StagedOutput
 
 -- | The call that produced a staged output: its input and the operation
 -- as it was before. The staged bytes are the answer to that input only.
--- Final calls have no input and record nothing. Not in saved states: a
--- restored output answers the next call, whatever its input.
+-- Final calls have no input and record nothing. Not in saved states:
+-- saving a staged answer to a recorded input refuses with
+-- CKR_STATE_UNSAVEABLE, since a restored output would otherwise answer
+-- the next call, whatever its input (#98).
 data StagedCall = StagedCall
   { sgInput :: !ByteString
   , sgBefore :: !ActiveOp

@@ -23,6 +23,7 @@ import Haskoki.Model
   , addToken
   , emptyModel
   , lookupSession
+  , noSwitches
   )
 import Haskoki.Object (decodeHandle, encodeTemplate)
 import Haskoki.Operation.Effect (CryptoResult (GotBytes))
@@ -63,6 +64,7 @@ import Haskoki.Runtime.Lifecycle
   , restoreStoreState
   , rulesFromConfig
   , seatToken
+  , setSwitches
   , snapshotModel
   )
 import Haskoki.Runtime.Storage (ObjectRecord (..), TokenRecord (..))
@@ -100,6 +102,7 @@ spec = testGroup "admission bounds"
   , testCase "seating: reseat is idempotent" caseReseat
   , testCase "restore: over-bound reload refused atomically" caseRestoreBound
   , testCase "restore: over-cap objects refused atomically" caseRestoreObjectsBound
+  , testCase "restore: live max-objects override admits over-base stores" caseRestoreObjectsBoundOverride
   , testCase "rulesFromConfig: small limits track enforcement" caseTracksConfig
   , testCase "rulesFromConfig defaultConfig == defaultRules" caseDefaultEquality
   , testCase "defaults mirror the [limits] section-3 values" caseDefaultPins
@@ -408,6 +411,33 @@ caseRestoreObjectsBound = do
 
 rulesO :: Rules
 rulesO = defaultRules { rulesMaxObjects = 2 }
+
+-- | A live max-objects override admits an over-base store on reload,
+-- exactly like admission (#118); without it the refusal from
+-- 'caseRestoreObjectsBound' stands.
+caseRestoreObjectsBoundOverride :: IO ()
+caseRestoreObjectsBoundOverride = do
+  env <- newEnv rulesO
+  setSwitches env (noSwitches { swMaxObjects = Just 3 }) Map.empty
+  eFit <- restoreStoreState env
+    [ ( TokenRecord (TokenId 1) (SlotId 0) (Generation 0) "t1" tokenAuthNew
+      , [mkObj 1, mkObj 2, mkObj 3]
+      )
+    ]
+  assertEqual "override admits over-base reload" (Right ()) eFit
+  m2 <- snapshotModel env
+  assertEqual "three objects restored" 3 (Map.size (mObjects m2))
+  where
+    mkObj n = ObjectRecord
+      { orId = ObjectId n
+      , orToken = TokenId 1
+      , orClass = 0
+      , orKeyType = Nothing
+      , orAttrs = Map.fromList [(AttrClass, ValULong 0)]
+      , orMaterialEncoding = "none"
+      , orMaterial = Nothing
+      , orRevision = Revision 1
+      }
 
 caseTracksConfig :: IO ()
 caseTracksConfig = do

@@ -202,6 +202,7 @@ typedef struct {
   uint64_t report;
   uint64_t output; /* what happens to the bytes given out, LIVE_... */
   uint64_t amount;
+  uint64_t refused; /* 1: the mechanism is refused: answer `report`, do no work */
   char fired[96]; /* the output rule, for the trace */
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };

@@ -287,6 +287,7 @@ data SaveError
   | SaveHoldsKey !SlotKind
   | SaveHoldsSignature
   | SaveIvCounter !SlotKind
+  | SaveStagedCall
   deriving (Eq, Show)
 
 -- | Source-defined return code for each save failure.
@@ -304,6 +305,7 @@ saveCode e = case e of
   SaveHoldsKey _ -> CKR_STATE_UNSAVEABLE
   SaveHoldsSignature -> CKR_STATE_UNSAVEABLE
   SaveIvCounter _ -> CKR_STATE_UNSAVEABLE
+  SaveStagedCall -> CKR_STATE_UNSAVEABLE
 
 -- | Save one slot's operation, or the dual operation, to portable bytes.
 -- The session supplies the token identity; the model resolves bound keys
@@ -704,14 +706,11 @@ encodeAuth a = case a of
   AuthPending -> 1
   AuthSatisfied -> 2
 
--- | Staged-output section.
+-- | Staged-output section: presence flag around the shared bare
+-- encoding, so single and dual sides refuse staged calls together.
 encodeStaged :: Maybe StagedOutput -> Either SaveError ByteString
 encodeStaged Nothing = Right (BS.singleton 0x00)
-encodeStaged (Just s) = do
-  name <- putLen (TE.encodeUtf8 (T.pack (stName s)))
-  out <- putLen (stBytes s)
-  lst <- encodeLiveness (stState s)
-  pure (BS.singleton 0x01 <> name <> out <> lst)
+encodeStaged (Just s) = (BS.singleton 0x01 <>) <$> encodeStagedOutput s
 
 -- | One-shot liveness: live carries its consumption count, dead is bare.
 encodeLiveness :: OpState -> Either SaveError ByteString
@@ -838,12 +837,17 @@ encodeDualStaged (Just ds) = do
     flag False = BS.singleton 0x00
 
 -- | One staged output without the presence flag (dual sides are bare).
+-- A staged answer to a recorded input refuses: without the input and
+-- the prior operation a restored output would answer the next call,
+-- whatever its input (#98).
 encodeStagedOutput :: StagedOutput -> Either SaveError ByteString
-encodeStagedOutput s = do
-  name <- putLen (TE.encodeUtf8 (T.pack (stName s)))
-  out <- putLen (stBytes s)
-  lst <- encodeLiveness (stState s)
-  pure (name <> out <> lst)
+encodeStagedOutput s = case stCall s of
+  Just _ -> Left SaveStagedCall
+  Nothing -> do
+    name <- putLen (TE.encodeUtf8 (T.pack (stName s)))
+    out <- putLen (stBytes s)
+    lst <- encodeLiveness (stState s)
+    pure (name <> out <> lst)
 
 -- ---------------------------------------------------------------------------
 -- Decode

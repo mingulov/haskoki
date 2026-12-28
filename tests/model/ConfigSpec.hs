@@ -618,6 +618,7 @@ caseWords = mapM_ check
   , (["[tokens]", "user_pins = 58213946"], "tokens.user_pins must be a list of texts in quotes")
   , (["[tokens]", "user_pins = ['123']"], "tokens.user_pins: the PIN of \"haskoki-demo\" has 3 characters, it must have 4 to 32")
   , (["[tokens]", "labels = ['a', 'a']"], "tokens.labels has \"a\" twice")
+  , (["[tokens]", "labels = ['ci ', 'ci']"], "tokens.labels \"ci \" and \"ci\" are the same once padded to 32 spaces")
   , (["[tokens]", "labels = ['a', '']", "so_pins = ['5678', '5678']"], "a token with the label \"\" is blank: C_InitToken gives it its PINs, so write \"\" for it in tokens.so_pins and tokens.user_pins")
   , (["[tokens]", "labels = ['a', '']", "so_pins = ['', '']"], "tokens.so_pins: the PIN of \"a\" has 0 characters, it must have 4 to 32")
   ]

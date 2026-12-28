@@ -18,7 +18,7 @@ Without `control.file` nothing is looked at.
 | Setting | Effect |
 |---|---|
 | `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails. The call does no work and ends the active operation, as any error does: the client starts again with `C_SignInit`. See [good to know](#good-to-know). |
-| `report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]` | The call does its work and then answers this code: here the object is there, but the client is told that it failed. `C_Verify:*:CKR_OK` accepts every signature. |
+| `report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]` | The call does its work and then answers this code: here the object is there, but the client is told that it failed. `C_Verify:*:CKR_OK` accepts every signature. Over a mechanism that `mechanisms` refuses only the code is answered: the call does no work and ends the active operation, as the refusal would. |
 | `output = ["C_Sign:flip"]` | The call gives out something wrong, see [wrong answers](#wrong-answers). |
 | `crash = ["C_Sign:3"]` | The process that loaded the module ends at the third `C_Sign`, with `SIGABRT`. |
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |
@@ -121,6 +121,12 @@ the configuration file; the control file overrides the first two. That a PIN
 was changed is remembered by the running process only: after a restart the
 configured `pin_change_required` asks again.
 
+Reopening a store judges the object count against the same effective
+bound as admission: a store written under `max_objects` stays openable
+while the override stands, and `config check` agrees. Lowering the
+override below the stored count refuses the reopen without touching
+the store; raising the static `limits.objects` restores access.
+
 ## The limits of a real device
 
 [examples/devices](../examples/devices) has three control files, for Google Cloud KMS,
@@ -187,8 +193,10 @@ new one and rename it over the old one.
   (`C_EncryptMessageNext`, ...) ends that message only. A failed combined call
   (`C_DigestEncryptUpdate`, ...) ends the encryption or decryption; the digest,
   signature or verification got no data and goes on.
-- A file with a mistake is ignored: the previous state stays, and the
-  [trace](configuration.md) says why. `haskoki-ctl live show` says it too.
+- A file with a mistake, or one larger than 64 KiB, is ignored: the
+  previous state stays, and the [trace](configuration.md) says why.
+  `haskoki-ctl live show` says it too, and `live set` refuses to write
+  such a file.
 - `C_Finalize`, `C_GetFunctionList`, `C_GetInterface` and `C_GetInterfaceList`
   always work and cannot be named. `C_Initialize` takes only `*` as the call.
 - While a token is protected, wrong login PINs still count and can lock the

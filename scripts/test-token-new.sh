@@ -25,6 +25,7 @@ fi
 CTL=$(find dist-newstyle -path '*haskoki-ctl/haskoki-ctl' -type f | sort | head -1)
 [ -n "$CTL" ] || fail "haskoki-ctl binary not found (run: cabal build all)"
 CTL="$PWD/$CTL"
+SRC=$PWD
 OSSL=$(command -v openssl || echo /opt/openssl/bin/openssl)
 [ -x "$OSSL" ] || fail "no openssl command"
 unset HASKOKI_CONFIG HASKOKI_MODULE HASKOKI_TRACE
@@ -69,6 +70,33 @@ grep -v '^HASKOKI_MODULE=/' "$T/token.env" | cmp - want.env || fail "token.env d
   "$CTL" live clear && [ ! -e "$T/live.toml" ]
 ) || fail "live does not work after env.sh"
 
+# --- the PIN in openssl.cnf is the PIN (#115) -------------------------------
+# NCONF strips unquoted edge spaces and drops backquotes; each generated
+# file must round-trip through the system parser byte-exact, and agree
+# with env.sh.
+cc -std=c11 -O2 -g -Wall -Wextra -Werror -o pin-roundtrip \
+  "$SRC/tests/c/openssl_pin_roundtrip.c" -ldl || fail "cc openssl_pin_roundtrip"
+roundtrip() { # dir pin
+  "$CTL" token new --dir "$1" --user-pin "$2" > pin.out || fail "token new refused: $2"
+  [ -f "$1/openssl.cnf" ] || fail "missing openssl.cnf for: $2"
+  ./pin-roundtrip "$1/openssl.cnf" "$2" || fail "openssl.cnf loses bytes of: $2"
+  ( . "./$1/env.sh" && [ "$HASKOKI_USER_PIN" = "$2" ] ) || fail "env.sh disagrees for: $2"
+  echo "round-trip: $2"
+}
+roundtrip pin-issue ' 11111 '
+roundtrip pin-trail '1111 '
+roundtrip pin-lead ' 1111'
+roundtrip pin-inner '12 34'
+roundtrip pin-squote "it's 9 long"
+roundtrip pin-dquote "q\"q1"
+roundtrip pin-both "a\"b'c"
+roundtrip pin-digits 1234
+roundtrip pin-tick 'a`b1'
+roundtrip pin-special 'a#b$c\d'
+# A simple PIN stays unquoted, as before.
+grep -qF 'pkcs11-module-token-pin = 1234' pin-digits/openssl.cnf \
+  || fail "a simple PIN is quoted now"
+
 # --- a token for each --label -----------------------------------------------
 "$CTL" token new --dir named --label alpha --label "beta two" > named.out || fail "two labels refused"
 grep -qF 'labels = ["alpha", "beta two"]' named/haskoki.toml || fail "the labels are not in haskoki.toml"
@@ -97,6 +125,37 @@ refused "--blank must be 1..14" --dir r9 --label a --label b --blank 15
 for d in r1 r2 r3 r4 r5 r6 r7 r8 r9; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
+
+# --- a truncated import is refused whole, not published partial (#105) ---
+"$OSSL" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
+  -subj /CN=demo -keyout t105.key -out t105.crt 2>/dev/null || fail "req -x509"
+cat t105.crt t105.key > ok105.pem
+sed '$d' ok105.pem > short105.pem
+refused "incomplete or malformed PEM block" --dir t105a --import short105.pem
+cat t105.key t105.crt > ok105r.pem
+sed '$d' ok105r.pem > short105r.pem
+refused "incomplete or malformed PEM block" --dir t105b --import short105r.pem
+for d in t105a t105b; do
+  [ ! -e "$d" ] || fail "refusal left $d behind"
+done
+"$CTL" token new --dir t105ok --import ok105.pem > t105ok.out || fail "complete pair refused"
+for want in "private key +EC +ok105 " "certificate +X.509 +ok105 "; do
+  grep -Eq "$want" t105ok.out || fail "no object: $want"
+done
+"$CTL" token new --dir t105cert --import t105.crt > t105cert.out || fail "single certificate refused"
+grep -Eq "certificate +X.509 +t105 " t105cert.out || fail "no certificate object"
+{ cat ok105.pem; printf '\n  \n'; } > ws105.pem
+"$CTL" token new --dir t105ws --import ws105.pem > t105ws.out || fail "trailing whitespace refused"
+for want in "private key +EC +ws105 " "certificate +X.509 +ws105 "; do
+  grep -Eq "$want" t105ws.out || fail "no object: $want"
+done
+
+# --- labels that collide once padded are refused (#113) ---
+refused "padded to 32 spaces" --dir t113a --label 'ci ' --label ci
+[ ! -e t113a ] || fail "refusal left t113a behind"
+"$CTL" token new --dir t113ok --label 'a b' --label 'a c' > t113ok.out || fail "distinct labels refused"
+grep -qF 'labels = ["a b", "a c"]' t113ok/haskoki.toml || fail "the labels are not in haskoki.toml"
+"$CTL" token new --dir t113blank --label ci --blank 2 > t113blank.out || fail "blank slots refused"
 
 # --- more tokens, and a config whose labels are not those of the store -----
 "$CTL" token new --dir three --label ci --slots 3 > three.out || fail "token new --slots"
@@ -285,6 +344,23 @@ if command -v pkcs11-tool > /dev/null 2>&1; then
 else
   "$CTL" token reset --dir full || fail "token reset"
 fi
+# A damaged saved copy: reset refuses and the token stays as it is (#106).
+cp full/token.sqlite.pristine full/pristine.good
+: > full/token.sqlite.pristine
+"$CTL" token reset --dir full > reset.bad 2>&1
+RC=$?
+[ "$RC" -eq 1 ] || fail "want exit 1 for a zero-byte copy, got $RC"
+grep -qF "token.sqlite.pristine" reset.bad || { cat reset.bad; fail "reset does not name the saved copy"; }
+[ ! -e full/token.sqlite.reset ] || fail "a refused reset left a staged copy"
+"$CTL" token show --dir full > show.kept || fail "token show after a refused reset"
+cmp -s show.out show.kept || fail "a refused reset changed the token"
+"$CTL" config check --config full/haskoki.toml > check.kept 2>&1 \
+  || { cat check.kept; fail "config check after a refused reset"; }
+mv full/pristine.good full/token.sqlite.pristine
+"$CTL" token reset --dir full || fail "token reset after restoring the copy"
+"$CTL" token show --dir full > show.again || fail "token show after the second reset"
+cmp -s show.out show.again || fail "reset after restore differs"
+echo "token reset refuses a damaged copy: ok"
 
 # --- real clients ------------------------------------------------------------
 . "$WORK/full/env.sh"

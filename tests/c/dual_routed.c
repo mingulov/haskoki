@@ -28,7 +28,10 @@
  * and a concluded peer refuses the joint call before the cipher
  * side advances. Refusal legs pin the
  * joint contract: a missing peer refuses with no state change, and
- * malformed pointers terminate both sides.
+ * malformed pointers terminate both sides. Message-form legs pin
+ * that a message-only peer or cipher refuses like a missing one
+ * (issue #101): query, short and full output all refuse before
+ * sizing, writing, or advancing either side.
  *
  * Usage: dual_routed <module> [--version 2.40|3.0|3.1|3.2]
  *                          [--legs route|equiv|neg|all]
@@ -74,6 +77,14 @@ typedef struct {
   CK_C_DecryptDigestUpdate C_DecryptDigestUpdate;
   CK_C_SignEncryptUpdate C_SignEncryptUpdate;
   CK_C_DecryptVerifyUpdate C_DecryptVerifyUpdate;
+  CK_C_MessageEncryptInit C_MessageEncryptInit;
+  CK_C_MessageEncryptFinal C_MessageEncryptFinal;
+  CK_C_MessageDecryptInit C_MessageDecryptInit;
+  CK_C_MessageDecryptFinal C_MessageDecryptFinal;
+  CK_C_MessageSignInit C_MessageSignInit;
+  CK_C_MessageSignFinal C_MessageSignFinal;
+  CK_C_MessageVerifyInit C_MessageVerifyInit;
+  CK_C_MessageVerifyFinal C_MessageVerifyFinal;
 } DualApi;
 typedef struct { CK_SESSION_HANDLE session; CK_OBJECT_HANDLE aes, hmac; } Fixture;
 typedef struct { CK_BYTE bytes[80]; CK_ULONG length; } Output;
@@ -90,6 +101,11 @@ static void rv_note(const char *entry, const char *leg, CK_RV got) {
   printf("dual:%s/%s/%s rv=0x%lx noted\n",entry,leg,ver,(unsigned long)got);
 }
 static void reset_output(Output *o, CK_ULONG n) { memset(o->bytes,0xa5,sizeof(o->bytes)); o->length=n; }
+static int fill_intact(const Output *o, CK_ULONG n) {
+  CK_ULONG i;
+  for (i=0;i<n;++i) if (o->bytes[i]!=0xa5) return 0;
+  return 1;
+}
 static void hex_of(const char *entry, const char *leg, const char *tag, const CK_BYTE *p, CK_ULONG n) {
   printf("dual:%s/%s/%s %s=",entry,leg,ver,tag);
   for (CK_ULONG i=0;i<n;++i) printf("%02x",p[i]);
@@ -159,6 +175,14 @@ static DualApi read_legacy(CK_FUNCTION_LIST *table) {
   a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
   a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
   a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
+  a.C_MessageEncryptInit=NULL;
+  a.C_MessageEncryptFinal=NULL;
+  a.C_MessageDecryptInit=NULL;
+  a.C_MessageDecryptFinal=NULL;
+  a.C_MessageSignInit=NULL;
+  a.C_MessageSignFinal=NULL;
+  a.C_MessageVerifyInit=NULL;
+  a.C_MessageVerifyFinal=NULL;
   check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
   check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
   check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
@@ -194,10 +218,22 @@ static DualApi read_common(CK_FUNCTION_LIST_3_0 *table) {
   a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
   a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
   a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
+  a.C_MessageEncryptInit=table->C_MessageEncryptInit;
+  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;
+  a.C_MessageDecryptInit=table->C_MessageDecryptInit;
+  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;
+  a.C_MessageSignInit=table->C_MessageSignInit;
+  a.C_MessageSignFinal=table->C_MessageSignFinal;
+  a.C_MessageVerifyInit=table->C_MessageVerifyInit;
+  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
   check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
   check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
   check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
   check("C_DecryptVerifyUpdate","slot-present",a.C_DecryptVerifyUpdate != NULL);
+  check("C_MessageSignInit","slot-present",a.C_MessageSignInit != NULL);
+  check("C_MessageVerifyInit","slot-present",a.C_MessageVerifyInit != NULL);
+  check("C_MessageEncryptInit","slot-present",a.C_MessageEncryptInit != NULL);
+  check("C_MessageDecryptInit","slot-present",a.C_MessageDecryptInit != NULL);
   return a;
 }
 /* Route legs live after the newest reader; declared here so each
@@ -221,6 +257,10 @@ static void neg_digest_encrypt(DualApi *a);
 static void neg_decrypt_digest(DualApi *a);
 static void neg_sign_encrypt(DualApi *a);
 static void neg_decrypt_verify(DualApi *a);
+static void neg_sign_msgpeer(DualApi *a);
+static void neg_verify_msgpeer(DualApi *a);
+static void neg_sign_msgcipher(DualApi *a);
+static void neg_verify_msgcipher(DualApi *a);
 static DualApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
   DualApi a;
   a.C_Initialize=table->C_Initialize;
@@ -250,10 +290,22 @@ static DualApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
   a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
   a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
   a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
+  a.C_MessageEncryptInit=table->C_MessageEncryptInit;
+  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;
+  a.C_MessageDecryptInit=table->C_MessageDecryptInit;
+  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;
+  a.C_MessageSignInit=table->C_MessageSignInit;
+  a.C_MessageSignFinal=table->C_MessageSignFinal;
+  a.C_MessageVerifyInit=table->C_MessageVerifyInit;
+  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
   check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
   check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
   check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
   check("C_DecryptVerifyUpdate","slot-present",a.C_DecryptVerifyUpdate != NULL);
+  check("C_MessageSignInit","slot-present",a.C_MessageSignInit != NULL);
+  check("C_MessageVerifyInit","slot-present",a.C_MessageVerifyInit != NULL);
+  check("C_MessageEncryptInit","slot-present",a.C_MessageEncryptInit != NULL);
+  check("C_MessageDecryptInit","slot-present",a.C_MessageDecryptInit != NULL);
   return a;
 }
 /* Route legs: each dual entrypoint executes through the table (one
@@ -1413,6 +1465,232 @@ static void neg_decrypt_verify(DualApi *a) {
   check("C_DecryptVerifyUpdate","neg-null-part",good);
   close_fixture(a,f);
 }
+/* Message-form legs (issue #101, 3.2 only): a message-only
+ * peer or cipher occupies its slot but is not a classic
+ * multipart operation, so the joint call must refuse
+ * OPERATION_NOT_INITIALIZED before sizing, writing, or
+ * advancing either side -- exactly like a missing peer. Each
+ * matrix leg runs absent / message-only / valid-classic peers
+ * against query / short / full output; error paths pin the
+ * untouched cipher state byte-for-byte against a
+ * clean-control session's next update output, and pin the
+ * surviving peer with its message final. */
+static void neg_sign_msgpeer(DualApi *a) {
+  static const char *peers[3]={"absent","message","classic"};
+  static const char *shapes[3]={"query","short","full"};
+  int peer, shape;
+  for (peer=0;peer<3;++peer) for (shape=0;shape<3;++shape) {
+    Fixture f=fixture(a), g=fixture(a);
+    CK_MECHANISM hmac={CKM_SHA256_HMAC,NULL,0};
+    CK_MECHANISM cbc={CKM_AES_CBC,ivBytes,sizeof(ivBytes)};
+    Output u, n1, r1, r2;
+    CK_BYTE ref1[32], ref2[32];
+    CK_ULONG qlen=64;
+    CK_RV result, setup;
+    int good=1;
+    char leg[48];
+    snprintf(leg,sizeof(leg),"neg-msgpeer-%s-%s",peers[peer],shapes[shape]);
+    if (peer==1) { setup=a->C_MessageSignInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK; }
+    if (peer==2) { setup=a->C_SignInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK; }
+    setup=a->C_EncryptInit(f.session,&cbc,f.aes); good &= setup==CKR_OK;
+    setup=a->C_EncryptInit(g.session,&cbc,g.aes); good &= setup==CKR_OK;
+    reset_output(&r1,64);
+    setup=a->C_EncryptUpdate(g.session,(CK_BYTE_PTR)ptText,32,r1.bytes,&r1.length); good &= setup==CKR_OK;
+    reset_output(&r2,64);
+    setup=a->C_EncryptUpdate(g.session,(CK_BYTE_PTR)ptText,32,r2.bytes,&r2.length); good &= setup==CKR_OK;
+    good &= r1.length==32 && r2.length==32;
+    if (!good) { check("C_SignEncryptUpdate",leg,0); close_fixture(a,g); close_fixture(a,f); continue; }
+    memcpy(ref1,r1.bytes,32); memcpy(ref2,r2.bytes,32);
+    if (shape==0) {
+      result=a->C_SignEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,NULL,&qlen);
+      if (peer==2) {
+        rv("C_SignEncryptUpdate",leg,result,CKR_OK);
+        good &= result==CKR_OK && qlen==32;
+      } else {
+        rv("C_SignEncryptUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+        good &= result==CKR_OPERATION_NOT_INITIALIZED;
+      }
+    } else {
+      CK_ULONG cap=shape==1?(CK_ULONG)8:(CK_ULONG)64;
+      reset_output(&u,cap);
+      result=a->C_SignEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,u.bytes,&u.length);
+      if (peer==2 && shape==2) {
+        rv("C_SignEncryptUpdate",leg,result,CKR_OK);
+        good &= result==CKR_OK && u.length==32 && memcmp(u.bytes,ref1,32)==0;
+      } else if (peer==2) {
+        rv("C_SignEncryptUpdate",leg,result,CKR_BUFFER_TOO_SMALL);
+        good &= result==CKR_BUFFER_TOO_SMALL;
+      } else {
+        rv("C_SignEncryptUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+        good &= result==CKR_OPERATION_NOT_INITIALIZED && fill_intact(&u,cap);
+      }
+    }
+    reset_output(&n1,64);
+    result=a->C_EncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,n1.bytes,&n1.length);
+    if (peer==2 && shape==2) {
+      good &= result==CKR_OK && n1.length==32 && memcmp(n1.bytes,ref2,32)==0;
+    } else {
+      good &= result==CKR_OK && n1.length==32 && memcmp(n1.bytes,ref1,32)==0;
+    }
+    if (peer==1) {
+      result=a->C_MessageSignFinal(f.session);
+      rv("C_SignEncryptUpdate",leg,result,CKR_OK);
+      good &= result==CKR_OK;
+    }
+    check("C_SignEncryptUpdate",leg,good);
+    close_fixture(a,g);
+    close_fixture(a,f);
+  }
+}
+static void neg_verify_msgpeer(DualApi *a) {
+  static const char *peers[3]={"absent","message","classic"};
+  static const char *shapes[3]={"query","short","full"};
+  int peer, shape;
+  for (peer=0;peer<3;++peer) for (shape=0;shape<3;++shape) {
+    Fixture f=fixture(a), g=fixture(a);
+    CK_MECHANISM hmac={CKM_SHA256_HMAC,NULL,0};
+    CK_MECHANISM pad={CKM_AES_CBC_PAD,ivBytes,sizeof(ivBytes)};
+    Output u, n1, r1, r2, ce;
+    CK_BYTE ct[48], ref1[32], ref2[48];
+    CK_ULONG qlen=64;
+    CK_RV result, setup;
+    int good=1;
+    char leg[48];
+    snprintf(leg,sizeof(leg),"neg-msgpeer-%s-%s",peers[peer],shapes[shape]);
+    setup=a->C_EncryptInit(f.session,&pad,f.aes); good &= setup==CKR_OK;
+    reset_output(&ce,48);
+    setup=a->C_Encrypt(f.session,(CK_BYTE_PTR)ptText,32,ce.bytes,&ce.length); good &= setup==CKR_OK;
+    good &= ce.length==48;
+    if (!good) { check("C_DecryptVerifyUpdate",leg,0); close_fixture(a,g); close_fixture(a,f); continue; }
+    memcpy(ct,ce.bytes,48);
+    if (peer==1) { setup=a->C_MessageVerifyInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK; }
+    if (peer==2) { setup=a->C_VerifyInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK; }
+    setup=a->C_DecryptInit(f.session,&pad,f.aes); good &= setup==CKR_OK;
+    setup=a->C_DecryptInit(g.session,&pad,g.aes); good &= setup==CKR_OK;
+    reset_output(&r1,64);
+    setup=a->C_DecryptUpdate(g.session,ct,48,r1.bytes,&r1.length); good &= setup==CKR_OK;
+    reset_output(&r2,64);
+    setup=a->C_DecryptUpdate(g.session,ct,48,r2.bytes,&r2.length); good &= setup==CKR_OK;
+    good &= r1.length==32 && r2.length==48;
+    if (!good) { check("C_DecryptVerifyUpdate",leg,0); close_fixture(a,g); close_fixture(a,f); continue; }
+    memcpy(ref1,r1.bytes,32); memcpy(ref2,r2.bytes,48);
+    if (shape==0) {
+      result=a->C_DecryptVerifyUpdate(f.session,ct,48,NULL,&qlen);
+      if (peer==2) {
+        rv("C_DecryptVerifyUpdate",leg,result,CKR_OK);
+        good &= result==CKR_OK && qlen==32;
+      } else {
+        rv("C_DecryptVerifyUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+        good &= result==CKR_OPERATION_NOT_INITIALIZED;
+      }
+    } else {
+      CK_ULONG cap=shape==1?(CK_ULONG)8:(CK_ULONG)64;
+      reset_output(&u,cap);
+      result=a->C_DecryptVerifyUpdate(f.session,ct,48,u.bytes,&u.length);
+      if (peer==2 && shape==2) {
+        rv("C_DecryptVerifyUpdate",leg,result,CKR_OK);
+        good &= result==CKR_OK && u.length==32 && memcmp(u.bytes,ref1,32)==0;
+      } else if (peer==2) {
+        rv("C_DecryptVerifyUpdate",leg,result,CKR_BUFFER_TOO_SMALL);
+        good &= result==CKR_BUFFER_TOO_SMALL;
+      } else {
+        rv("C_DecryptVerifyUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+        good &= result==CKR_OPERATION_NOT_INITIALIZED && fill_intact(&u,cap);
+      }
+    }
+    reset_output(&n1,64);
+    result=a->C_DecryptUpdate(f.session,ct,48,n1.bytes,&n1.length);
+    if (peer==2 && shape==2) {
+      good &= result==CKR_OK && n1.length==48 && memcmp(n1.bytes,ref2,48)==0;
+    } else {
+      good &= result==CKR_OK && n1.length==32 && memcmp(n1.bytes,ref1,32)==0;
+    }
+    if (peer==1) {
+      result=a->C_MessageVerifyFinal(f.session);
+      rv("C_DecryptVerifyUpdate",leg,result,CKR_OK);
+      good &= result==CKR_OK;
+    }
+    check("C_DecryptVerifyUpdate",leg,good);
+    close_fixture(a,g);
+    close_fixture(a,f);
+  }
+}
+static void neg_sign_msgcipher(DualApi *a) {
+  static const char *shapes[3]={"query","short","full"};
+  int shape;
+  for (shape=0;shape<3;++shape) {
+    Fixture f=fixture(a);
+    CK_MECHANISM hmac={CKM_SHA256_HMAC,NULL,0};
+    CK_MECHANISM cbc={CKM_AES_CBC,ivBytes,sizeof(ivBytes)};
+    Output u;
+    CK_ULONG qlen=64;
+    CK_RV result, setup, follow;
+    int good=1;
+    char leg[48];
+    snprintf(leg,sizeof(leg),"neg-msgcipher-%s",shapes[shape]);
+    setup=a->C_MessageEncryptInit(f.session,&cbc,f.aes); good &= setup==CKR_OK;
+    setup=a->C_SignInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK;
+    if (!good) { check("C_SignEncryptUpdate",leg,0); close_fixture(a,f); continue; }
+    if (shape==0) {
+      result=a->C_SignEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,NULL,&qlen);
+    } else {
+      CK_ULONG cap=shape==1?(CK_ULONG)8:(CK_ULONG)64;
+      reset_output(&u,cap);
+      result=a->C_SignEncryptUpdate(f.session,(CK_BYTE_PTR)ptText,32,u.bytes,&u.length);
+      good &= fill_intact(&u,cap);
+    }
+    rv("C_SignEncryptUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+    good &= result==CKR_OPERATION_NOT_INITIALIZED;
+    follow=a->C_SignUpdate(f.session,(CK_BYTE_PTR)ptText,16);
+    good &= follow==CKR_OK;
+    follow=a->C_MessageEncryptFinal(f.session);
+    good &= follow==CKR_OK;
+    check("C_SignEncryptUpdate",leg,good);
+    close_fixture(a,f);
+  }
+}
+static void neg_verify_msgcipher(DualApi *a) {
+  static const char *shapes[3]={"query","short","full"};
+  int shape;
+  for (shape=0;shape<3;++shape) {
+    Fixture f=fixture(a);
+    CK_MECHANISM hmac={CKM_SHA256_HMAC,NULL,0};
+    CK_MECHANISM cbc={CKM_AES_CBC,ivBytes,sizeof(ivBytes)};
+    CK_MECHANISM pad={CKM_AES_CBC_PAD,ivBytes,sizeof(ivBytes)};
+    Output u, ce;
+    CK_BYTE ct[48];
+    CK_ULONG qlen=64;
+    CK_RV result, setup, follow;
+    int good=1;
+    char leg[48];
+    snprintf(leg,sizeof(leg),"neg-msgcipher-%s",shapes[shape]);
+    setup=a->C_EncryptInit(f.session,&pad,f.aes); good &= setup==CKR_OK;
+    reset_output(&ce,48);
+    setup=a->C_Encrypt(f.session,(CK_BYTE_PTR)ptText,32,ce.bytes,&ce.length); good &= setup==CKR_OK;
+    good &= ce.length==48;
+    if (!good) { check("C_DecryptVerifyUpdate",leg,0); close_fixture(a,f); continue; }
+    memcpy(ct,ce.bytes,48);
+    setup=a->C_MessageDecryptInit(f.session,&cbc,f.aes); good &= setup==CKR_OK;
+    setup=a->C_VerifyInit(f.session,&hmac,f.hmac); good &= setup==CKR_OK;
+    if (!good) { check("C_DecryptVerifyUpdate",leg,0); close_fixture(a,f); continue; }
+    if (shape==0) {
+      result=a->C_DecryptVerifyUpdate(f.session,ct,48,NULL,&qlen);
+    } else {
+      CK_ULONG cap=shape==1?(CK_ULONG)8:(CK_ULONG)64;
+      reset_output(&u,cap);
+      result=a->C_DecryptVerifyUpdate(f.session,ct,48,u.bytes,&u.length);
+      good &= fill_intact(&u,cap);
+    }
+    rv("C_DecryptVerifyUpdate",leg,result,CKR_OPERATION_NOT_INITIALIZED);
+    good &= result==CKR_OPERATION_NOT_INITIALIZED;
+    follow=a->C_VerifyUpdate(f.session,(CK_BYTE_PTR)ptText,16);
+    good &= follow==CKR_OK;
+    follow=a->C_MessageDecryptFinal(f.session);
+    good &= follow==CKR_OK;
+    check("C_DecryptVerifyUpdate",leg,good);
+    close_fixture(a,f);
+  }
+}
 static int want_legs(const char *which, const char *name) {
   return strcmp(which,"all")==0 || strcmp(which,name)==0;
 }
@@ -1449,6 +1727,10 @@ static void run_legs(DualApi *a, const char *which) {
       neg_decrypt_digest(a);
       neg_sign_encrypt(a);
       neg_decrypt_verify(a);
+      neg_sign_msgpeer(a);
+      neg_verify_msgpeer(a);
+      neg_sign_msgcipher(a);
+      neg_verify_msgcipher(a);
     } else {
       printf("dual:neg/%s legs=skip\n",ver);
     }

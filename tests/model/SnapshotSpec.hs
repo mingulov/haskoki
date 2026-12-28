@@ -62,6 +62,7 @@ import Haskoki.Operation
   , mkSlotCommon
   , msgFamilyKind
   , msgOperation
+  , noteStagedCall
   , retryStaged
   , setBuffered
   , setDual
@@ -135,6 +136,7 @@ spec = testGroup "operation snapshots"
   , testCase "save quota boundary: at quota OK, over rejected" caseSaveQuota
   , testCase "staged quota boundary on save and restore" caseStagedQuota
   , testCase "a verify that has its signature refuses to save" caseVerifySignatureUnsaveable
+  , testCase "a staged answer to a recorded input refuses to save" caseStagedCallUnsaveable
   , testCase "defaults admit buffer-bound states" caseBufferBound
   , testCase "fixtures carry no pointer or handle encodings" caseNoPointers
   , testCase "dual save/restore roundtrip preserves both sides" caseDualRoundtrip
@@ -732,6 +734,20 @@ caseVerifySignatureUnsaveable = do
       assertEqual "code" CKR_STATE_UNSAVEABLE (saveCode err)
     Right _ -> assertFailure "saved without the signature"
   either (assertFailure . ("plain verify: " ++) . show) (const (pure ())) (save plain)
+
+caseStagedCallUnsaveable :: IO ()
+caseStagedCallUnsaveable = do
+  stA <- stagedDigest
+  let ops = ssOps stA
+      save ops' = saveOperation testMac defaultQuotas emptyModel
+        (stA { ssOps = ops' }) Pkcs11_3_2 (SaveSlot SlotDigest)
+      recorded = noteStagedCall SlotDigest "hello" ops ops
+  case save recorded of
+    Left err -> do
+      assertEqual "error" SaveStagedCall err
+      assertEqual "code" CKR_STATE_UNSAVEABLE (saveCode err)
+    Right _ -> assertFailure "staged call saved"
+  either (assertFailure . ("call-free staged save: " ++) . show) (const (pure ())) (save ops)
 
 -- | A digest whose 40-byte final is staged behind a 2-byte buffer.
 stagedDigest :: IO SessionState

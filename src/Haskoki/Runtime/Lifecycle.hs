@@ -52,6 +52,7 @@ module Haskoki.Runtime.Lifecycle
   , withGate
   , gateBusy
   , publish
+  , applyOpenLimitOverrides
   , setSwitches
   , withHeldModel
   , publishPresence
@@ -94,6 +95,7 @@ import Haskoki.Model
   , Switches (..)
   , addToken
   , emptyModel
+  , liveRules
   , lookupSession
   , tokenSwitches
   )
@@ -106,6 +108,7 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Rules (Rules (..), defaultRules)
+import Haskoki.Runtime.Catalog (readConfigLiveLimits)
 import Haskoki.Runtime.Config
   ( Config (..)
   , Limits (..)
@@ -358,6 +361,19 @@ snapshotPresence :: Env -> SlotEvents -> IO (Model, [SlotSnapshot])
 snapshotPresence env slots = atomically $
   (,) <$> readTVar (envModel env) <*> snapshotSlotsSTM slots
 
+-- | Apply one-shot control-file limit overrides to a fresh env before
+-- reload, so 'restoreStoreState' judges with the live bound (#118).
+-- Assembly resets switches afterwards and the watch re-applies the
+-- file, so this affects the reload verdict only.
+applyOpenLimitOverrides :: Env -> Config -> IO ()
+applyOpenLimitOverrides env cfg = do
+  (mSess, mObj) <- readConfigLiveLimits cfg
+  m <- snapshotModel env
+  let cur = mSwitches m
+      pick file curV = case file of Just n -> Just n; Nothing -> curV
+  setSwitches env (cur { swMaxSessions = pick mSess (swMaxSessions cur)
+                       , swMaxObjects = pick mObj (swMaxObjects cur) }) (mSlotSwitches m)
+
 -- | Reload token metadata and token objects from the durable store
 -- into a fresh model (provider-reinit path). Each stored token
 -- seats its slot with its stored auth; each stored object lands
@@ -394,8 +410,11 @@ restoreStoreState env loaded = withGate (envGate env) $
         -- Bulk form of 'admitObjects': the would-be object count
         -- (exact: id collisions and unknown-token skips are already
         -- folded into the map) must fit the object bound, else
-        -- nothing is written.
-        in if Map.size (mObjects m2) > rulesMaxObjects (envRules env)
+        -- nothing is written. The bound is the live one, exactly as
+        -- at admission: a store written under an override stays
+        -- openable under it (#118). There is no token-count
+        -- override, so that bound stays put.
+        in if Map.size (mObjects m2) > rulesMaxObjects (liveRules m (envRules env))
           then pure (Left AdmitObjectsFull)
           else do
             writeTVar (envModel env)

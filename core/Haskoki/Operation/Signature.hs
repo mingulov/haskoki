@@ -93,6 +93,7 @@ import Haskoki.Recipe.MlDsa
   , decodeMldsaPrehashParams
   , mldsaRecipeFor
   )
+import Haskoki.Recipe.Otp (encodeOtpSignatureInfo, hotpRecipeFor)
 import Haskoki.Recipe.SlhDsa
   ( SlhdsaMode (..)
   , SlhdsaRecipe (..)
@@ -438,7 +439,13 @@ finishSign fid ops kind name result intent
           "signature already staged; use retry"))
         Nothing -> case result of
           GotBytes sig ->
-            let (staged, plan, freed) = stageBytes name sig intent
+            -- OTP answers carry the info struct, not the bare
+            -- digits; staged with relative offsets, rebased onto
+            -- the caller's buffer at copy-out (#94).
+            let out = case hotpRecipeFor (commonMech sc) of
+                  Just _ -> encodeOtpSignatureInfo sig
+                  Nothing -> sig
+                (staged, plan, freed) = stageBytes name out intent
             in if freed
               then (removeSingle SlotSign ops
                    , StepOutcome CKR_OK [] (Just plan) ["sign complete"] [] Nothing)

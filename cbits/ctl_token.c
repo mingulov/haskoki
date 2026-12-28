@@ -20,9 +20,11 @@
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
 #include <openssl/ec.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/objects.h>
 #include <openssl/pem.h>
+#include <openssl/pemerr.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
@@ -229,8 +231,18 @@ int hsk_tk_add_pem(hsk_tk *tk, const char *path, const char *label, char *err,
     char *name = NULL, *header = NULL;
     unsigned char *der = NULL;
     long len = 0;
-    if (PEM_read_bio(in, &name, &header, &der, &len) != 1)
+    if (PEM_read_bio(in, &name, &header, &der, &len) != 1) {
+      /* A truncated block fails differently from a clean end: only
+         "no start line" means there is simply nothing more (#105). */
+      int clean =
+          ERR_GET_REASON(ERR_peek_error()) == PEM_R_NO_START_LINE;
+      ERR_clear_error();
+      if (!clean) {
+        say(err, errlen, "%s: incomplete or malformed PEM block", path);
+        rc = -1;
+      }
       break;
+    }
     rc = add_block(tk, path, label, name, header, der, len, err, errlen);
     OPENSSL_free(name);
     OPENSSL_free(header);

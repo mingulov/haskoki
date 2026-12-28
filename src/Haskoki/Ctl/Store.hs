@@ -25,7 +25,7 @@ import System.IO (hFlush, stdout)
 import System.Posix.Files (fileAccess, fileExist)
 
 import Haskoki.Ctl.Args
-import Haskoki.Runtime.Catalog (demoCredentialIds, desiredTokens, renderDemoPinWarning)
+import Haskoki.Runtime.Catalog (demoCredentialIds, desiredTokens, readConfigLiveLimits, renderDemoPinWarning, tokenSerial)
 import Haskoki.Runtime.Config (Config (..), Limits (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage (DesiredToken (..), StoreError (..), renderIdentityRefusal)
 import Haskoki.Runtime.Storage.Preflight
@@ -33,6 +33,7 @@ import Haskoki.Runtime.Storage.SQLite
   ( OwnerState (..), StoreSnapshot (..), ownedDbMatches, readStoreSnapshotAllowCold, resolveStoreSpelling
   , resolveStoreSpellingTracked, sqliteSchemaVersion, unlockOwned, withOwnedStoreFile )
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
+import Haskoki.Types (TokenId)
 
 line :: (String, String) -> String
 line (tag, detail) = tag ++ ": " ++ detail ++ "\n"
@@ -160,6 +161,41 @@ demoGate cfg plan
       (_, []) -> Nothing
       (_, demo) -> Just (renderDemoPinRefusal demo)
 
+-- | The token ids the open would add to the store: an empty list
+-- means the open writes nothing (#121).
+pendingSeeds :: StoreOpenPlan -> [TokenId]
+pendingSeeds plan = case sopIdentity plan of
+  Right ids -> ids
+  Left _ -> []
+
+-- | Whether the pending seeds of a plan may be written: no seeds,
+-- or the store file and its directory both accept writes (SQLite
+-- journals beside the file). A read-only probe, like the fresh
+-- directory check, predicting what the open would hit.
+storeWritable :: FilePath -> StoreOpenPlan -> IO Bool
+storeWritable store plan
+  | null (pendingSeeds plan) = pure True
+  | otherwise = (&&) <$> fileAccess store False True False
+                     <*> fileAccess (takeDirectory store) False True False
+
+-- | The pending-write report for a plan whose seeds cannot be
+-- written: which tokens, and where to provision them.
+pendingWrite :: [TokenId] -> String
+pendingWrite ids =
+  "the open would add tokens " ++ unwords (map tokenSerial ids)
+  ++ " but the store cannot be written:"
+  ++ " finish provisioning on a writable copy before mounting it read-only"
+
+-- | The read-only-seeds note for @store check@: the store itself
+-- is fine and the verdict stays green, but the next open on this
+-- mount cannot add the pending tokens (#121).
+seedNote :: FilePath -> StoreOpenPlan -> IO String
+seedNote store plan = do
+  writable <- storeWritable store plan
+  pure $ case (writable, pendingSeeds plan) of
+    (False, ids@(_ : _)) -> "note: " ++ pendingWrite ids ++ "\n"
+    _ -> ""
+
 -- | For @config check@: why @C_Initialize@ would refuse the store of this
 -- configuration, or notes. It decides with the code of the open, but it
 -- changes nothing, and a store in use is fine.
@@ -192,12 +228,19 @@ storeProblem cfg = case (scKind (cfgStorage cfg), scPath (cfgStorage cfg)) of
         Right (Left (StoreJournalPresent _)) -> pure (Right (Right
           ["a program was stopped while it changed the store; the next one that opens it repairs that"]))
         Right (Left err) -> pure (Left err)
-        Right (Right snap) -> pure (Right (judge (planStoreOpen store OwnerAbsent cfg snap)))
-    judge plan
+        Right (Right snap) -> do
+          (_, mObj) <- readConfigLiveLimits cfg
+          let effMax = fromMaybe (limObjects (cfgLimits cfg)) mObj
+              plan = planStoreOpen store OwnerAbsent cfg snap
+          writable <- storeWritable store plan
+          pure (Right (judge effMax writable plan))
+    judge effMax writable plan
       | Just refusal <- demoGate cfg plan = Left refusal
-      | snapObjectCount (sopSnapshot plan) > limObjects (cfgLimits cfg) = Left tooManyObjects
+      | snapObjectCount (sopSnapshot plan) > effMax = Left tooManyObjects
       | otherwise = case planVerdict plan of
-          VerdictOpenable -> Right (sopLabelNotes plan)
+          VerdictOpenable
+            | writable -> Right (sopLabelNotes plan)
+            | otherwise -> Left ("store-not-writable", pendingWrite (pendingSeeds plan))
           VerdictMigrationRequired -> Left ("store-migration-required", "run haskoki-ctl store migrate")
           VerdictIdentityRefused r -> Left ("store-identity-refused", renderIdentityRefusal r)
 
@@ -210,14 +253,16 @@ checkSelected resolved raw cfgPath cfg = do
       | "no store file" `isPrefixOf` m -> pure (1, "", line ("store-missing", m))
     Right (Left cold@(StoreJournalCold _)) -> coldOkOrRefusal cold
     Right (Left se) -> pure (1, "", line (renderStoreRefusal se))
-    Right (Right plan) -> pure $ case demoGate cfg plan of
-      Just refusal -> (1, renderPlan plan, line refusal)
-      Nothing -> case planVerdict plan of
-        VerdictOpenable -> (0, renderPlan plan, "")
-        VerdictMigrationRequired -> (1, renderPlan plan, line ("store-migration-required",
-          "stop the store owner, then run " ++ hintCommand raw cfgPath))
-        VerdictIdentityRefused ir ->
-          (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
+    Right (Right plan) -> do
+      note <- seedNote resolved plan
+      pure $ case demoGate cfg plan of
+        Just refusal -> (1, renderPlan plan, line refusal)
+        Nothing -> case planVerdict plan of
+          VerdictOpenable -> (0, renderPlan plan ++ note, "")
+          VerdictMigrationRequired -> (1, renderPlan plan, line ("store-migration-required",
+            "stop the store owner, then run " ++ hintCommand raw cfgPath))
+          VerdictIdentityRefused ir ->
+            (1, renderPlan plan, line ("store-identity-refused", renderIdentityRefusal ir))
   where
     -- A cold journal whose plan is otherwise openable is not a
     -- refusal: preflight reports the store openable, subject to

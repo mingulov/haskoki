@@ -206,6 +206,24 @@ static void ike(void) {
   CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 20 &&
             memcmp(out, key, 20) == 0,
         "ike1 truncation: wrong key");
+  /* IKE PRF output is always one PRF output: an explicit length must
+   * match it, while IKEv1 PRF truncates (#93). */
+  len = 32;
+  CHECK_RV(f->C_DeriveKey(s, &mPrf, base, te, COUNT(te), &h), CKR_OK,
+           "ike prf explicit prf length");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 32,
+        "ike prf explicit length");
+  len = 16;
+  CHECK_RV(f->C_DeriveKey(s, &mPrf, base, te, COUNT(te), &h),
+           CKR_KEY_SIZE_RANGE, "ike prf short length refused");
+  len = 64;
+  CHECK_RV(f->C_DeriveKey(s, &mPrf, base, te, COUNT(te), &h),
+           CKR_KEY_SIZE_RANGE, "ike prf long length refused");
+  len = 16;
+  CHECK_RV(f->C_DeriveKey(s, &mPrf1, base, te, COUNT(te), &h), CKR_OK,
+           "ike1 prf short length truncates");
+  CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 16,
+        "ike1 prf truncated length");
 }
 
 /* A private key that leaves the token wrapped comes back usable, and

@@ -332,6 +332,84 @@ static void rules(void) {
   CHECK(g_api->C_CloseSession(h) == CKR_OK, "rules: close");
 }
 
+/* A `report` of success over a refused mechanism answers the code but
+ * does no work: no operation starts, no object is made (#102). */
+static void refused_report(void) {
+  CK_SESSION_HANDLE h;
+  CK_MECHANISM sha = {CKM_SHA256, NULL_PTR, 0};
+  CK_MECHANISM_TYPE type;
+  CK_ULONG n = 1;
+  CK_BYTE out[64];
+  CK_ULONG len;
+  CHECK(open_session(CKF_RW_SESSION, &h) == CKR_OK, "refused report: session");
+
+  /* The empty list alone: nothing to initialize with. */
+  live("mechanisms = []\n");
+  n = 1;
+  CHECK(g_api->C_GetMechanismList(g_slot, &type, &n) == CKR_OK && n == 0,
+        "refused report: no mechanisms");
+  CHECK(g_api->C_DigestInit(h, &sha) == CKR_MECHANISM_INVALID,
+        "refused report: DigestInit is refused");
+  len = sizeof(out);
+  CHECK(g_api->C_DigestFinal(h, out, &len) == CKR_OPERATION_NOT_INITIALIZED,
+        "refused report: nothing to finish");
+
+  /* The report alone: the call really runs. */
+  live("report = [\"C_DigestInit:*:CKR_OK\"]\n");
+  n = 0;
+  CHECK(g_api->C_GetMechanismList(g_slot, NULL_PTR, &n) == CKR_OK && n > 0,
+        "refused report: the mechanisms are back");
+  len = sizeof(out);
+  CHECK(g_api->C_DigestInit(h, &sha) == CKR_OK &&
+            g_api->C_DigestFinal(h, out, &len) == CKR_OK && len == 32,
+        "refused report: alone, the report runs the work");
+
+  /* Both lines: the answer, but no operation. */
+  live("mechanisms = []\nreport = [\"C_DigestInit:*:CKR_OK\"]\n");
+  n = 1;
+  CHECK(g_api->C_GetMechanismList(g_slot, &type, &n) == CKR_OK && n == 0,
+        "refused report: still no mechanisms");
+  CHECK(g_api->C_DigestInit(h, &sha) == CKR_OK, "refused report: DigestInit answers success");
+  len = sizeof(out);
+  CHECK(g_api->C_DigestFinal(h, out, &len) == CKR_OPERATION_NOT_INITIALIZED,
+        "refused report: but nothing was initialized");
+  CHECK(hit("C_DigestInit", "mechanisms without CKM_SHA256, call 1") &&
+            hit("C_DigestInit", "report C_DigestInit:*:CKR_OK, call 1"),
+        "trace: the refusal and the report");
+
+  /* A nonzero report over the refusal: the code, and no operation. */
+  live("mechanisms = []\nreport = [\"C_DigestInit:*:CKR_DEVICE_ERROR\"]\n");
+  CHECK(g_api->C_DigestInit(h, &sha) == CKR_DEVICE_ERROR,
+        "refused report: a nonzero report is answered");
+  len = sizeof(out);
+  CHECK(g_api->C_DigestFinal(h, out, &len) == CKR_OPERATION_NOT_INITIALIZED,
+        "refused report: and nothing was initialized");
+
+  /* Key generation answers but makes no key. */
+  {
+    CK_OBJECT_CLASS klass = CKO_SECRET_KEY;
+    CK_ATTRIBUTE only_keys = {CKA_CLASS, &klass, sizeof(klass)};
+    CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+    CK_ULONG klen = 16;
+    CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+    CK_ATTRIBUTE t[] = {{CKA_TOKEN, &no, sizeof(no)},
+                        {CKA_VALUE_LEN, &klen, sizeof(klen)},
+                        {CKA_ENCRYPT, &yes, sizeof(yes)},
+                        {CKA_DECRYPT, &yes, sizeof(yes)}};
+    CK_OBJECT_HANDLE k = 0;
+    CK_ULONG found = 99;
+    live("mechanisms = []\nreport = [\"C_GenerateKey:*:CKR_OK\"]\n");
+    CHECK(g_api->C_GenerateKey(h, &gen, t, 4, &k) == CKR_OK,
+          "refused report: GenerateKey answers success");
+    CHECK(g_api->C_FindObjectsInit(h, &only_keys, 1) == CKR_OK &&
+              g_api->C_FindObjects(h, &k, 1, &found) == CKR_OK && found == 0 &&
+              g_api->C_FindObjectsFinal(h) == CKR_OK,
+          "refused report: but no key was made");
+  }
+  live("");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "refused report: close");
+}
+
 /* A crash rule needs a process of its own: this program again, with a
  * second argument (crashing_client). */
 static char g_child_trace[64];
@@ -1452,6 +1530,7 @@ int main(int argc, char **argv) {
   no_file();
   failures();
   rules();
+  refused_report();
   if (!g_proxied) crashes(argv[1]);
   end_of_operation();
   delay();

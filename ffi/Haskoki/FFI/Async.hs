@@ -251,6 +251,7 @@ import Haskoki.Runtime.Detached
 import Haskoki.Runtime.Config (Config (cfgTrace), newConfigCell, resolveOnce)
 import Haskoki.Runtime.Lifecycle
   ( Env
+  , applyOpenLimitOverrides
   , defaultInitArgs
   , drainEnvTracer
   , emitEnvRejectionCause
@@ -2197,6 +2198,7 @@ openAsyncCtxOnWith acq cfg box
           case eLoaded of
             Left _ -> pure (Left AcquireRefused)
             Right loaded -> do
+              applyOpenLimitOverrides env cfg
               eRestored <- restoreStoreState env loaded
               case eRestored of
                 Left _ -> pure (Left AcquireRefused)

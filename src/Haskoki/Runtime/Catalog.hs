@@ -5,6 +5,7 @@ module Haskoki.Runtime.Catalog
   , demoCredentialIds
   , desiredTokens
   , effectiveCatalog
+  , readConfigLiveLimits
   , homeCatalogEntry
   , identityCatalog
   , isDemoCredential
@@ -17,7 +18,8 @@ import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 
-import Haskoki.Runtime.Config (Config (..), TokensCfg (..))
+import Haskoki.Runtime.Config (Config (..), ControlCfg (..), TokensCfg (..))
+import Haskoki.Runtime.Live (readLiveLimits)
 import Haskoki.Runtime.Storage (CredentialRecord (..), DesiredToken (..), encodeHex16)
 import Haskoki.Types (SlotId (..), TokenId (..))
 
@@ -31,6 +33,15 @@ homeCatalogEntry = ("haskoki-demo", "5678", "1234")
 asyncHomeEntry :: (String, String, String)
 asyncHomeEntry = ("haskoki-async", so, user)
   where (_, so, user) = homeCatalogEntry
+
+-- | One-shot read of the control file's global limit overrides for
+-- open and check paths, which run before any watch exists (#118).
+-- No control file, or an unreadable or unparseable one, means no
+-- overrides.
+readConfigLiveLimits :: Config -> IO (Maybe Int, Maybe Int)
+readConfigLiveLimits cfg = case ccFile (cfgControl cfg) of
+  Nothing -> pure (Nothing, Nothing)
+  Just path -> readLiveLimits path (map unSlotId (Map.keys (effectiveCatalog cfg)))
 
 -- | Declared catalog indices, or the home singleton when absent.
 effectiveCatalog :: Config -> Map SlotId (String, String, String)

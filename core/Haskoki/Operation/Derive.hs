@@ -560,7 +560,15 @@ planDerive rules model st mech baseH blob
                         -- this same model.
                         Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                           "IKE aux lost after resolution")
-                        Just mAuxAttrs -> finishMerged
+                        Just mAuxAttrs
+                          -- IKE PRF output is always one PRF output:
+                          -- an explicit length must match it (only
+                          -- IKEv1 PRF truncates). Malformed lengths
+                          -- fall through to the template check.
+                          | ikKind r == IkePrf, any (otherLen ceilingN) tmpls ->
+                              KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
+                                "IKE PRF output is always the PRF length")
+                          | otherwise -> finishMerged
                           (Right . stampDerived (osAttrs ost) mAuxAttrs) tmpls
                           (if truncates then BS.length mat else ceilingN)
                           "derived total exceeds the IKE ceiling"
@@ -576,6 +584,9 @@ planDerive rules model st mech baseH blob
                   prfWidth = maybe 0 id (kdfCodeDigest (fromIntegral prf) >>= kdfDigestWidth)
                   longerThan n tmpl = case lookup AttrValueLen tmpl of
                     Just (ValULong want) -> toInteger want > toInteger n
+                    _ -> False
+                  otherLen n tmpl = case lookup AttrValueLen tmpl of
+                    Just (ValULong want) -> fromIntegral want /= n
                     _ -> False
   | Just r <- byteOpsRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD

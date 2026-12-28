@@ -329,10 +329,11 @@ static void write_config(void) {
     prv = (T)->C_Digest(sess, (CK_BYTE_PTR) "abc", 3, out, &outLen);        \
     CHECKC(prv == CKR_BUFFER_TOO_SMALL && outLen == 32,                     \
           "%s: short one-shot reports 32", tag);                           \
-    /* the short one-shot left a staged digest, which saves */             \
+    /* the short one-shot left a staged answer to a recorded input, */   \
+    /* which cannot be saved faithfully (#98) */                          \
     prv = (T)->C_GetOperationState(sess, NULL_PTR, &stateLen);             \
-    CHECKC(prv == CKR_OK && stateLen > 0,                                   \
-          "%s: GetOperationState reports a length", tag);                  \
+    CHECKC(prv == CKR_STATE_UNSAVEABLE,                                    \
+          "%s: staged call save refused", tag);                           \
     /* routed provisioning precedence -- liveness -> args -> */ \
     /* behavior. Direct-only: the proxy shim interposes its own */ \
     /* forwarding behavior, so these pins assert our module's */ \

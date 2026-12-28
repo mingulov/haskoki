@@ -276,12 +276,12 @@ import Data.IORef (IORef, atomicModifyIORef', modifyIORef', newIORef, readIORef,
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Control.Applicative ((<|>))
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CULong (..))
-import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr, plusPtr)
+import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr, plusPtr, ptrToWordPtr)
 import Foreign.StablePtr
   ( StablePtr
   , castPtrToStablePtr
@@ -423,7 +423,9 @@ import Haskoki.Operation
   , StagedOutput (..)
   , activeCipher
   , activeDigest
+  , activeSign
   , activeSlots
+  , activeVerify
   , commonOf
   , dualLinkOf
   , emptySessionOps
@@ -463,6 +465,7 @@ import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsReci
 import Haskoki.Recipe.Ssl3 (Ssl3Kind (..), Ssl3Recipe (ssl3Kind), ssl3RecipeFor)
 import Haskoki.Recipe.TlsKeyMat (TlsKeyMatKind (..), TlsKeyMatRecipe (tkmKind), tlsKeyMatRecipeFor)
 import Haskoki.Recipe.Pbe (PbeRecipe (pbeKind), pbeIvLen, pbeRecipeFor)
+import Haskoki.Recipe.Otp (hotpRecipeFor)
 import Haskoki.Recipe.Ike (IkeKind (..), IkeRecipe (..), ikeRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
@@ -531,7 +534,10 @@ import Haskoki.Runtime.Async
   , JobSnapState (..), TerminalState (TermCanceled)
   , sessionJobs, snapshotJob, jobSnapshotState
   )
+import Haskoki.Runtime.Attach (Attachment (..), JobExecState (..))
 import Haskoki.Runtime.Detached (DetachCtx, detachSlot, openDetached, retireLiveTable)
+import Haskoki.Runtime.Detached.Context (dcStore, lookupAttachment)
+import Haskoki.Runtime.Detached.JoinComplete (markState)
 import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
@@ -559,6 +565,7 @@ import Haskoki.Runtime.Live
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
+  , applyOpenLimitOverrides
   , defaultInitArgs
   , drainEnvTracer
   , envTracer
@@ -631,6 +638,7 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
+  , padLabel32
   , redactShown
   )
 
@@ -762,6 +770,7 @@ data StdInstance = StdInstance
   , siDetach :: !(Maybe DetachCtx)
   , siAsyncViews :: !(IORef (Map SessionId (StablePtr AsyncCtx)))
   , siAsyncBindings :: !(IORef (Map (SessionId, JobFunction) StdAsyncBinding))
+  , siAsyncDetached :: !(IORef (Map (SessionId, JobFunction) [Word64]))
   , siNotify :: !(IORef (Map SessionId SessionNotify))
   , siNotifyInvoker :: !NotifyInvoker
   , siLedger :: !(Maybe (IORef [LedgerEvent]))
@@ -1093,6 +1102,7 @@ assembleStdInstance env be opened cfg slots release invoker = do
   dirty <- newIORef unbacked
   views <- newIORef Map.empty
   bindings <- newIORef Map.empty
+  detached <- newIORef Map.empty
   notify <- newIORef Map.empty
   usdtRetain <- newIORef Map.empty
   secret <- randomBytes be 32 >>= \case
@@ -1110,7 +1120,7 @@ assembleStdInstance env be opened cfg slots release invoker = do
       <$> newWatch path (map unSlotId (Map.keys (effectiveCatalog cfg)))
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots release table detach views bindings notify invoker Nothing usdtRetain secret live)
+    serving dirty slots release table detach views bindings detached notify invoker Nothing usdtRetain secret live)
 
 -- | With a store, session objects take their ids from a range that
 -- starts at a random place, so that one that becomes a token object
@@ -1373,6 +1383,7 @@ openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
                     storeClose store
                     pure (Left (StdStoreSQLite err))
                   Right loaded -> do
+                    applyOpenLimitOverrides env cfg
                     eRestored <- restoreStoreState env loaded
                     case eRestored of
                       Left deny -> do
@@ -1603,6 +1614,10 @@ cancelStdAsyncJobs inst sid = mask_ $ do
       pure ()
   atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
     (Map.filterWithKey (\(owner, _) _ -> owner /= sid) bindings, ())
+  -- Detached ids are forgotten, never resolved: closing must not
+  -- cancel durable records (#97).
+  atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+    (Map.filterWithKey (\(owner, _) _ -> owner /= sid) m, ())
 
 freeStdAsyncView :: StdInstance -> SessionId -> IO ()
 freeStdAsyncView inst sid = mask_ $ do
@@ -1918,6 +1933,61 @@ cancelStdAsyncBinding inst sid function = mask_ $ do
     pure ckrOk
   removeStdAsyncBinding inst sid function
 
+-- | Remember one GetID-issued persistent id under its detaching
+-- session, so a later matching C_SessionCancel can resolve the
+-- idle record (#97). Entries are consumed by cancel and dropped
+-- by close (which never resolves records itself).
+recordStdAsyncDetached :: StdInstance -> SessionId -> JobFunction -> Word64 -> IO ()
+recordStdAsyncDetached inst sid function pid =
+  atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+    (Map.insertWith (++) (sid, function) [pid] m, ())
+
+-- | Cancel a session's detached (GetID-issued, still idle) jobs
+-- (#97). Jobs already attached elsewhere stay intact, terminal
+-- records stay terminal; idle records resolve canceled, durably,
+-- so a later join reports CKR_FUNCTION_CANCELED instead of
+-- delivering. Answers CKR_OK when nothing needed canceling; a
+-- failed store write is reported so cancel never claims an effect
+-- it did not take.
+cancelStdAsyncDetached :: StdInstance -> SessionId -> JobFunction -> IO CULong
+cancelStdAsyncDetached inst sid function = mask_ $ do
+  -- Taken atomically: a GetID racing this cancel must land either
+  -- in this batch or in the next cancel, never in a dropped entry.
+  pids <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+    (Map.delete (sid, function) m, Map.findWithDefault [] (sid, function) m)
+  case (pids, siDetach inst) of
+    ([], _) -> pure ckrOk
+    (_, Nothing) -> pure ckrOk
+    (_, Just dc) -> jobRecordWritable inst sid (cancelRecords dc pids)
+  where
+    cancelRecords dc pids = do
+      eJobs <- storeLoadJobs (dcStore dc)
+      case eJobs of
+        Left _ -> do
+          requeue pids
+          pure ckrGeneralError
+        Right jobs -> do
+          failed <- fmap catMaybes $ forM pids $ \pid ->
+            case [r | r <- jobs, jrPersistentId r == pid] of
+              [] -> pure Nothing
+              (rec : _) -> case jrState rec of
+                JobQueued -> cancelIfIdle dc pid rec
+                JobReady -> cancelIfIdle dc pid rec
+                _ -> pure Nothing
+          unless (null failed) (requeue failed)
+          pure (if null failed then ckrOk else ckrGeneralError)
+    cancelIfIdle dc pid rec = do
+      mAtt <- lookupAttachment dc pid
+      case mAtt of
+        Just (AttActive _ _) -> pure Nothing
+        Just (AttTerminal _) -> pure Nothing
+        Just (AttClaim {}) -> pure Nothing
+        _ -> do
+          merr <- markState dc pid rec JobCanceled
+          pure (pid <$ merr)
+    requeue pids = atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+      (Map.insertWith (++) (sid, function) pids m, ())
+
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
 haskokiStdAsyncComplete ctx h name result =
@@ -1977,7 +2047,10 @@ haskokiStdAsyncGetId ctx h name pId =
         else do
           rv <- haskokiAsyncGetId view (sabHandle binding)
             (CULong (jobFunctionCode (sabFunction binding))) (castPtr pId)
-          when (rv == ckrOk) (removeStdAsyncBinding inst sid function)
+          when (rv == ckrOk) $ do
+            removeStdAsyncBinding inst sid function
+            pid <- peek pId
+            recordStdAsyncDetached inst sid function (fromIntegral pid)
           pure rv
 
 haskokiStdAsyncJoin
@@ -2078,7 +2151,9 @@ foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
 -- the call must fail with (or OK) and writes the rest of its effect, the
 -- words of @live_effect@ in cbits/exports.c. The call names the module
 -- (0), a slot (1) or a session (2), and the mechanism that it takes.
--- A call that must fail ends its operation, as any error does.
+-- A call that must fail ends its operation, as any error does. A call
+-- with a refused mechanism does no work even when the report says that
+-- it succeeded.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
@@ -2120,15 +2195,18 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
             pokeArray pEffect
               [ fromIntegral (efDelay effect), if efCrash effect then 1 else 0
               , maybe 0 (const 1) (efReport effect), maybe 0 fromIntegral (efReport effect)
-              , output, fromIntegral amount ]
-            -- live_effect.fired: 96 bytes after the six words.
+              , output, fromIntegral amount, if efRefused effect then 1 else 0 ]
+            -- live_effect.fired: 96 bytes after the seven words.
             forM_ (efOutput effect) $ \(_, text) ->
-              pokeArray (castPtr pEffect `plusPtr` 48)
+              pokeArray (castPtr pEffect `plusPtr` 56)
                 (map (fromIntegral . ord) (take 95 text ++ "\0") :: [Word8])
             forM_ (efFired effect) $ \text -> liveRow inst name
               (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
               "rule" text
-            when (kind == 2 && code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING]) $
+            -- A refusal ends the operation even when the report hides its
+            -- code: the state follows the refusal, only the code is replaced.
+            when (kind == 2 && (efRefused effect
+              || code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING])) $
               endAfterError inst (SessionId (fromIntegral handle)) name
             pure code
 
@@ -2340,6 +2418,8 @@ cancelPresenceSession inst sid = do
         ioError (userError ("presence cancellation retained a handle: " ++ show rv))
   atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
     (Map.filterWithKey (\(owner, _) _ -> owner /= sid) bindings, ())
+  atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+    (Map.filterWithKey (\(owner, _) _ -> owner /= sid) m, ())
   counts <- forM before $ \(jid, wasLive) -> do
     snapshot <- snapshotJob (siAsyncTable inst) jid
     pure (if wasLive && fmap jobSnapshotState snapshot == Just (SnapTerminal TermCanceled) then 1 else 0)
@@ -3205,21 +3285,29 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
           Nothing (encodeCancelInput (fromIntegral (flags .&. 0xFFFFFFFF))) []
     case planCall (envRules (siEnv inst)) m0 req of
       Immediate pc -> do
-        -- CKF_DIGEST is 0x400 in the pinned header.
-        when (pcCode pc == CKR_OK && flags .&. 0x400 /= 0) $
-          cancelStdAsyncBinding inst sid JobDigest
-        pr <- publishCommit inst pc
-        case pr of
-          Left fault -> pure (faultRv fault)
-          Right ()
-            | pcCode pc == CKR_OK -> do
-                -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
-                when (flags .&. 0x40 /= 0) $
-                  clearCursor inst sid
-                mPost <- snapshotModel (siEnv inst)
-                usdtFlushAbandoned inst m0 mPost sid
-                pure ckrOk
-            | otherwise -> pure (stdRvOf (pcCode pc))
+        -- CKF_DIGEST is 0x400 in the pinned header. Detached records
+        -- resolve before the live binding: a failed durable write
+        -- refuses the cancel with nothing else touched (#97).
+        dRv <- if pcCode pc == CKR_OK && flags .&. 0x400 /= 0
+          then cancelStdAsyncDetached inst sid JobDigest
+          else pure ckrOk
+        if dRv /= ckrOk
+          then pure dRv
+          else do
+            when (pcCode pc == CKR_OK && flags .&. 0x400 /= 0) $
+              cancelStdAsyncBinding inst sid JobDigest
+            pr <- publishCommit inst pc
+            case pr of
+              Left fault -> pure (faultRv fault)
+              Right ()
+                | pcCode pc == CKR_OK -> do
+                    -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
+                    when (flags .&. 0x40 /= 0) $
+                      clearCursor inst sid
+                    mPost <- snapshotModel (siEnv inst)
+                    usdtFlushAbandoned inst m0 mPost sid
+                    pure ckrOk
+                | otherwise -> pure (stdRvOf (pcCode pc))
       Reject rej -> do
         publishRejection inst rej
         pure (stdRvOf (rejCode rej))
@@ -3549,12 +3637,6 @@ haskokiStdTokenSerial ctx slot pOut =
         | otherwise -> do
             pokeArray pOut (map (fromIntegral . ord) (tokenSerial (slotTokenId inst sid)))
             pure ckrOk
-
--- | Blank-pad a catalog label to exactly 32 bytes (truncate past
--- 32; validation caps labels at 32 chars, ASCII in practice).
-padLabel32 :: String -> [Word8]
-padLabel32 label =
-  take 32 (map (fromIntegral . ord) label ++ repeat 0x20)
 
 -- | Token-required check for mechanism callers. Empty configured slots refuse
 -- TOKEN_NOT_PRESENT; only the slot-info adapter uses existence alone.
@@ -5242,6 +5324,28 @@ reportShortLength inst sid kind pLen = do
       pure ckrBufferTooSmall
 
 -- | Buffered one-shot/final dialogue for a classic slot.
+-- | Whether the session's sign slot holds an OTP operation: its
+-- staged bytes are an 'encodeOtpSignatureInfo' struct with relative
+-- offsets, rebased onto the caller's buffer after the copy (#94).
+isOtpSignOp :: Model -> SessionId -> Bool
+isOtpSignOp m sid = case lookupSession m sid of
+  Nothing -> False
+  Just st -> case lookupSingle (ssOps st) SlotSign of
+    Nothing -> False
+    Just active -> case hotpRecipeFor (commonMech (commonOf active)) of
+      Just _ -> True
+      Nothing -> False
+
+-- | Rebase an OTP info struct's relative offsets onto the buffer it
+-- was just copied to: pParams points 16 in, pValue 40 in (#94).
+-- Layout of 'encodeOtpSignatureInfo': 16-byte struct, 24-byte entry,
+-- then the digits.
+rebaseOtpPointers :: Ptr Word8 -> IO ()
+rebaseOtpPointers pOut = do
+  let base = fromIntegral (ptrToWordPtr pOut) :: Word64
+  poke (castPtr pOut :: Ptr Word64) (base + 16)
+  poke (castPtr (pOut `plusPtr` 24) :: Ptr Word64) (base + 40)
+
 runCryptoBuffered
   :: StdInstance -> SessionId -> SlotKind -> FunctionId -> ByteString -> String
   -> Ptr Word8 -> Ptr CULong -> Word64 -> IO CULong
@@ -5259,9 +5363,12 @@ runCryptoBuffered inst sid kind func input regionName pOut pLen cap = do
           reportShortLength inst sid kind pLen
       | otherwise -> usdtTerminalRV inst m sid kind func ModeSync
           PathReject Nothing rv
-    Right pc ->
-      encodeCryptoCommit inst sid kind func m EncodeTerminal Nothing
+    Right pc -> do
+      rv <- encodeCryptoCommit inst sid kind func m EncodeTerminal Nothing
         pOut pLen cap pc
+      when (rv == ckrOk && kind == SlotSign && isOtpSignOp m sid) $
+        rebaseOtpPointers pOut
+      pure rv
 
 -- | Size-query dialogue: run with the null intent so the
 -- finisher stages (even an empty output), then report the staged
@@ -7057,19 +7164,49 @@ runLinkedPeer inst sid cKind dKind dFunc bytes = do
         else pure ckrGeneralError
 
 -- | Whether the peer side of a dual update may take input: the
--- peer slot must be present and unstaged. A concluded (staged)
--- peer is not update-eligible; refusing here keeps the joint call
--- atomic -- the cipher side never advances ahead of a peer
--- refusal. Checked BEFORE either dialogue touches cipher state.
+-- peer slot must hold a classic multipart operation and be
+-- unstaged. A message-only (or otherwise foreign) occupant is
+-- not a classic peer, and a concluded (staged) peer is not
+-- update-eligible; refusing here keeps the joint call atomic --
+-- the cipher side never advances ahead of a peer refusal.
+-- Checked BEFORE either dialogue touches cipher state.
 dualPeerEligible :: SessionOps -> SlotKind -> Bool
 dualPeerEligible ops dKind = case lookupSingle ops dKind of
-  Just dActive -> isNothing (stagedOf (commonOf dActive))
+  Just dActive ->
+    isNothing (stagedOf (commonOf dActive)) && peerClassic dKind dActive
+  Nothing -> False
+  where
+    peerClassic SlotDigest a = isJust (activeDigest a)
+    peerClassic SlotSign a = isJust (activeSign a)
+    peerClassic SlotVerify a = isJust (activeVerify a)
+    peerClassic _ _ = False
+
+-- | Whether the cipher side of a dual update may run: the
+-- cipher slot must hold a classic cipher operation (its
+-- direction is fixed by the slot). A message-only occupant
+-- refuses like a missing cipher -- OPERATION_NOT_INITIALIZED
+-- with no state change -- instead of running the cipher plan
+-- into its foreign-operation denial. Checked BEFORE either
+-- dialogue runs, together with 'dualPeerEligible'.
+dualCipherEligible :: SessionOps -> SlotKind -> Bool
+dualCipherEligible ops cKind = case lookupSingle ops cKind of
+  Just cActive -> isJust (activeCipher cActive)
   Nothing -> False
 
--- | Dual-update dialogue: both slots must be active or the call
--- refuses OPERATION_NOT_INITIALIZED with no state change. The
--- peer must also be unstaged ('dualPeerEligible'): a concluded
--- peer refuses before the cipher side runs. The cipher side runs
+-- | Whether a dual update may run on this slot pair: both
+-- sides must hold classic multipart operations (and the peer
+-- must be unstaged). Checked BEFORE either dialogue runs, so
+-- a foreign occupant refuses exactly like a missing
+-- operation.
+dualPairEligible :: SessionOps -> SlotKind -> SlotKind -> Bool
+dualPairEligible ops cKind dKind =
+  dualCipherEligible ops cKind && dualPeerEligible ops dKind
+
+-- | Dual-update dialogue: both slots must hold classic multipart
+-- operations ('dualPairEligible') or the call refuses
+-- OPERATION_NOT_INITIALIZED with no state change. The peer must
+-- also be unstaged: a concluded peer refuses before the cipher
+-- side runs. The cipher side runs
 -- first (its short-buffer refusal changes no state, so the caller
 -- repeats the same part with room); its output encodes to the
 -- caller before the peer runs, so delivered bytes always match a
@@ -7090,7 +7227,7 @@ runDualUpdateBuffered inst sid cKind cFunc cRegion dKind dFunc isDecrypt input p
   case lookupSession m sid of
     Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
     Just st -> case (lookupSingle (ssOps st) cKind, lookupSingle (ssOps st) dKind) of
-      (Just _, Just _) | dualPeerEligible (ssOps st) dKind -> do
+      (Just _, Just _) | dualPairEligible (ssOps st) cKind dKind -> do
         let link = isDecrypt && dualLinkAuth (ssOps st) cKind dKind
             runPeer = if link then runLinkedPeer inst sid cKind dKind dFunc
                               else runDualPeer inst sid dFunc
@@ -7119,9 +7256,10 @@ runDualUpdateBuffered inst sid cKind cFunc cRegion dKind dFunc isDecrypt input p
       _ -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
         (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
 
--- | Dual size-query dialogue: the peer must be active and
--- unstaged ('dualPeerEligible' -- a query for a call that would
--- refuse is itself a refusal), then the cipher side dry-runs
+-- | Dual size-query dialogue: both sides must hold classic multipart
+-- operations with an unstaged peer ('dualPairEligible' -- a query
+-- for a call that would refuse is itself a refusal), then the
+-- cipher side dry-runs
 -- exactly as the separate update query (no commit, no peer
 -- append, no gate spend).
 runDualUpdateQuery
@@ -7133,7 +7271,7 @@ runDualUpdateQuery inst sid cKind cFunc cRegion dKind input pLen = do
     Nothing -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
       (stdRvOf CKR_SESSION_HANDLE_INVALID)
     Just st -> case (lookupSingle (ssOps st) cKind, lookupSingle (ssOps st) dKind) of
-      (Just _, Just _) | dualPeerEligible (ssOps st) dKind ->
+      (Just _, Just _) | dualPairEligible (ssOps st) cKind dKind ->
         runCryptoUpdateQuery inst sid cKind cFunc input cRegion pLen
       _ -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
         (stdRvOf CKR_OPERATION_NOT_INITIALIZED)

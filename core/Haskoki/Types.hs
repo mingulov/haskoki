@@ -29,9 +29,15 @@ module Haskoki.Types
   , redactShown
     -- * Retained-size accounting
   , retainedStringBytes
+    -- * Token label representation
+  , padLabel32
+  , paddedCollision
   ) where
 
-import Data.Word (Word32)
+import Data.Char (ord)
+import Data.List (tails)
+import Data.Maybe (listToMaybe)
+import Data.Word (Word32, Word8)
 
 -- Re-exported: the type lives generated in
 -- Haskoki.ReturnCode.Generated (single authority).
@@ -135,3 +141,18 @@ redactShown kind len =
 -- per record.
 retainedStringBytes :: String -> Int
 retainedStringBytes = (48 *) . length
+
+-- | Blank-pad a catalog label to exactly the 32 bytes of
+-- @CK_TOKEN_INFO.label@ (truncate past 32; validation caps labels
+-- at 32 ASCII chars). Lives here so setup checks compare the same
+-- representation the module reports (#113).
+padLabel32 :: String -> [Word8]
+padLabel32 label =
+  take 32 (map (fromIntegral . ord) label ++ repeat 0x20)
+
+-- | The first pair of labels that become identical once padded,
+-- if any: same padded bytes, different spellings, in input order.
+-- Exact duplicates stay with the caller's own check.
+paddedCollision :: [String] -> Maybe (String, String)
+paddedCollision xs = listToMaybe
+  [(a, b) | a : rest <- tails xs, b <- rest, b /= a, padLabel32 a == padLabel32 b]

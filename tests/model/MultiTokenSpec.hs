@@ -168,6 +168,7 @@ openManualInstance slots = do
   table <- newAsyncTable 8
   views <- newIORef Map.empty
   bindings <- newIORef Map.empty
+  detached <- newIORef Map.empty
   notify <- newIORef Map.empty
   hub <- newSlotEvents [SlotDefinition slot False | slot <- slots]
     >>= either (fail . show) pure
@@ -176,7 +177,7 @@ openManualInstance slots = do
   usdtRetain <- newIORef Map.empty
   newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
     serving dirty hub (closeBackend be) table Nothing views bindings
-    notify invokeNativeNotify Nothing usdtRetain mempty Nothing)
+    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing)
   where
     seatOne env slot = do
       eSeat <- seatToken env slot

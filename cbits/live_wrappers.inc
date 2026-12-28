@@ -110,684 +110,880 @@ static CK_DECLARE_FUNCTION(CK_RV, live_C_GetInfo)
 (CK_INFO * p0) {
   live_effect e;
   CK_RV rv = live_enter("C_GetInfo", LIVE_MODULE, 0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, on_GetInfo(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, on_GetInfo(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSlotList)
 (CK_BBOOL p0, CK_SLOT_ID * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetSlotList", LIVE_MODULE, 0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, on_GetSlotList(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, on_GetSlotList(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSlotInfo)
 (CK_SLOT_ID p0, CK_SLOT_INFO * p1) {
   live_effect e;
   CK_RV rv = live_enter("C_GetSlotInfo", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetSlotInfo(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetSlotInfo(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetTokenInfo)
 (CK_SLOT_ID p0, CK_TOKEN_INFO * p1) {
   live_effect e;
   CK_RV rv = live_enter("C_GetTokenInfo", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetTokenInfo(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetTokenInfo(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismList)
 (CK_SLOT_ID p0, CK_MECHANISM_TYPE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetMechanismList", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetMechanismList(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetMechanismList(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismInfo)
 (CK_SLOT_ID p0, CK_MECHANISM_TYPE p1, CK_MECHANISM_INFO * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetMechanismInfo", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetMechanismInfo(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetMechanismInfo(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_InitToken)
 (CK_SLOT_ID p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3) {
   live_effect e;
   CK_RV rv = live_enter("C_InitToken", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_InitToken(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_InitToken(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_InitPIN)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_InitPIN", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_InitPIN(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_InitPIN(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetPIN)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_SetPIN", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SetPIN(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SetPIN(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_OpenSession)
 (CK_SLOT_ID p0, CK_FLAGS p1, void * p2, CK_NOTIFY p3, CK_SESSION_HANDLE * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_OpenSession", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_OpenSession(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_OpenSession(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CloseSession)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_CloseSession", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_CloseSession(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_CloseSession(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CloseAllSessions)
 (CK_SLOT_ID p0) {
   live_effect e;
   CK_RV rv = live_enter("C_CloseAllSessions", LIVE_SLOT, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_CloseAllSessions(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_CloseAllSessions(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSessionInfo)
 (CK_SESSION_HANDLE p0, CK_SESSION_INFO * p1) {
   live_effect e;
   CK_RV rv = live_enter("C_GetSessionInfo", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetSessionInfo(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetSessionInfo(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetOperationState)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetOperationState", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_GetOperationState", &e, std_GetOperationState(p0, p1, p2), p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_GetOperationState", &e, std_GetOperationState(p0, p1, p2), p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetOperationState)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_OBJECT_HANDLE p3, CK_OBJECT_HANDLE p4) {
   live_effect e;
   CK_RV rv = live_enter("C_SetOperationState", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SetOperationState(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SetOperationState(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Login)
 (CK_SESSION_HANDLE p0, CK_USER_TYPE p1, CK_UTF8CHAR * p2, CK_ULONG p3) {
   live_effect e;
   CK_RV rv = live_enter("C_Login", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_Login(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_Login(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Logout)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_Logout", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_Logout(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_Logout(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CreateObject)
 (CK_SESSION_HANDLE p0, CK_ATTRIBUTE * p1, CK_ULONG p2, CK_OBJECT_HANDLE * p3) {
   live_effect e;
   CK_RV rv = live_enter("C_CreateObject", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_CreateObject(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_CreateObject(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CopyObject)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_OBJECT_HANDLE * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_CopyObject", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_CopyObject(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_CopyObject(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DestroyObject)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1) {
   live_effect e;
   CK_RV rv = live_enter("C_DestroyObject", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DestroyObject(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DestroyObject(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetObjectSize)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetObjectSize", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetObjectSize(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetObjectSize(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetAttributeValue)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3) {
   live_effect e;
   CK_RV rv = live_enter("C_GetAttributeValue", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetAttributeValue(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetAttributeValue(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetAttributeValue)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3) {
   live_effect e;
   CK_RV rv = live_enter("C_SetAttributeValue", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SetAttributeValue(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SetAttributeValue(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjectsInit)
 (CK_SESSION_HANDLE p0, CK_ATTRIBUTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_FindObjectsInit", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_FindObjectsInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_FindObjectsInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjects)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE * p1, CK_ULONG p2, CK_ULONG * p3) {
   live_effect e;
   CK_RV rv = live_enter("C_FindObjects", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_FindObjects(p0, p1, p2, p3));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_FindObjects(p0, p1, p2, p3));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_FindObjectsFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_FindObjectsFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_FindObjectsFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_FindObjectsFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_EncryptInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_EncryptInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Encrypt)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_Encrypt", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_Encrypt", &e, std_Encrypt(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_Encrypt", &e, std_Encrypt(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_EncryptUpdate", &e, std_EncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_EncryptUpdate", &e, std_EncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_EncryptFinal", &e, std_EncryptFinal(p0, p1, p2), p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_EncryptFinal", &e, std_EncryptFinal(p0, p1, p2), p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DecryptInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DecryptInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Decrypt)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_Decrypt", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_Decrypt", &e, std_Decrypt(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_Decrypt", &e, std_Decrypt(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptUpdate", &e, std_DecryptUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptUpdate", &e, std_DecryptUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptFinal", &e, std_DecryptFinal(p0, p1, p2), p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptFinal", &e, std_DecryptFinal(p0, p1, p2), p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1) {
   live_effect e;
   CK_RV rv = live_enter("C_DigestInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DigestInit(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DigestInit(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Digest)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_Digest", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_Digest", &e, std_Digest(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_Digest", &e, std_Digest(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_DigestUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DigestUpdate(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DigestUpdate(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestKey)
 (CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1) {
   live_effect e;
   CK_RV rv = live_enter("C_DigestKey", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DigestKey(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DigestKey(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_DigestFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DigestFinal", &e, std_DigestFinal(p0, p1, p2), p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DigestFinal", &e, std_DigestFinal(p0, p1, p2), p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SignInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SignInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SignInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Sign)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_Sign", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_Sign", &e, std_Sign(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_Sign", &e, std_Sign(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SignUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SignUpdate(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SignUpdate(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SignFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_SignFinal", &e, std_SignFinal(p0, p1, p2), p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_SignFinal", &e, std_SignFinal(p0, p1, p2), p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignRecoverInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SignRecoverInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SignRecoverInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SignRecoverInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignRecover)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_SignRecover", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_SignRecover", &e, std_SignRecover(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_SignRecover", &e, std_SignRecover(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_Verify)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_Verify", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_Verify(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_Verify(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyUpdate(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyUpdate(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyFinal)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyFinal(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyFinal(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyRecoverInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyRecoverInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyRecoverInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyRecoverInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyRecover)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyRecover", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_VerifyRecover", &e, std_VerifyRecover(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_VerifyRecover", &e, std_VerifyRecover(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DigestEncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_DigestEncryptUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DigestEncryptUpdate", &e, std_DigestEncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DigestEncryptUpdate", &e, std_DigestEncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptDigestUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptDigestUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptDigestUpdate", &e, std_DecryptDigestUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptDigestUpdate", &e, std_DecryptDigestUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignEncryptUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_SignEncryptUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_SignEncryptUpdate", &e, std_SignEncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_SignEncryptUpdate", &e, std_SignEncryptUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptVerifyUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptVerifyUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptVerifyUpdate", &e, std_DecryptVerifyUpdate(p0, p1, p2, p3, p4), p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptVerifyUpdate", &e, std_DecryptVerifyUpdate(p0, p1, p2, p3, p4), p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_OBJECT_HANDLE * p4) {
   live_effect e;
   CK_RV rv = live_enter("C_GenerateKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GenerateKey(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GenerateKey(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateKeyPair)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_ATTRIBUTE * p4, CK_ULONG p5, CK_OBJECT_HANDLE * p6, CK_OBJECT_HANDLE * p7) {
   live_effect e;
   CK_RV rv = live_enter("C_GenerateKeyPair", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GenerateKeyPair(p0, p1, p2, p3, p4, p5, p6, p7));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GenerateKeyPair(p0, p1, p2, p3, p4, p5, p6, p7));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_WrapKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_OBJECT_HANDLE p3, CK_BYTE * p4, CK_ULONG * p5) {
   live_effect e;
   CK_RV rv = live_enter("C_WrapKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_WrapKey", &e, std_WrapKey(p0, p1, p2, p3, p4, p5), p4, p5));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_WrapKey", &e, std_WrapKey(p0, p1, p2, p3, p4, p5), p4, p5));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_UnwrapKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4, CK_ATTRIBUTE * p5, CK_ULONG p6, CK_OBJECT_HANDLE * p7) {
   live_effect e;
   CK_RV rv = live_enter("C_UnwrapKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_UnwrapKey(p0, p1, p2, p3, p4, p5, p6, p7));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_UnwrapKey(p0, p1, p2, p3, p4, p5, p6, p7));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DeriveKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_OBJECT_HANDLE * p5) {
   live_effect e;
   CK_RV rv = live_enter("C_DeriveKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DeriveKey(p0, p1, p2, p3, p4, p5));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DeriveKey(p0, p1, p2, p3, p4, p5));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SeedRandom)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SeedRandom", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SeedRandom(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SeedRandom(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GenerateRandom)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GenerateRandom", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GenerateRandom(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GenerateRandom(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetFunctionStatus)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_GetFunctionStatus", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, stub_GetFunctionStatus(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, stub_GetFunctionStatus(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_CancelFunction)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_CancelFunction", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, stub_CancelFunction(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, stub_CancelFunction(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_LoginUser)
 (CK_SESSION_HANDLE p0, CK_USER_TYPE p1, CK_UTF8CHAR * p2, CK_ULONG p3, CK_UTF8CHAR * p4, CK_ULONG p5) {
   live_effect e;
   CK_RV rv = live_enter("C_LoginUser", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_LoginUser(p0, p1, p2, p3, p4, p5));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_LoginUser(p0, p1, p2, p3, p4, p5));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SessionCancel)
 (CK_SESSION_HANDLE p0, CK_FLAGS p1) {
   live_effect e;
   CK_RV rv = live_enter("C_SessionCancel", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SessionCancel(p0, p1));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SessionCancel(p0, p1));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageEncryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageEncryptInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageEncryptInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageEncryptInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG * p8) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptMessage", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_EncryptMessage", &e, std_EncryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8), p7, p8));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_EncryptMessage", &e, std_EncryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8), p7, p8));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptMessageBegin", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_EncryptMessageBegin(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_EncryptMessageBegin(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncryptMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_FLAGS p7) {
   live_effect e;
   CK_RV rv = live_enter("C_EncryptMessageNext", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_EncryptMessageNext", &e, std_EncryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_EncryptMessageNext", &e, std_EncryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageEncryptFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageEncryptFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageEncryptFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageEncryptFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageDecryptInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageDecryptInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageDecryptInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageDecryptInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG * p8) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptMessage", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptMessage", &e, std_DecryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8), p7, p8));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptMessage", &e, std_DecryptMessage(p0, p1, p2, p3, p4, p5, p6, p7, p8), p7, p8));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptMessageBegin", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DecryptMessageBegin(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DecryptMessageBegin(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecryptMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_FLAGS p7) {
   live_effect e;
   CK_RV rv = live_enter("C_DecryptMessageNext", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_DecryptMessageNext", &e, std_DecryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_DecryptMessageNext", &e, std_DecryptMessageNext(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageDecryptFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageDecryptFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageDecryptFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageDecryptFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageSignInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageSignInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageSignInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageSignInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6) {
   live_effect e;
   CK_RV rv = live_enter("C_SignMessage", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_SignMessage", &e, std_SignMessage(p0, p1, p2, p3, p4, p5, p6), p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_SignMessage", &e, std_SignMessage(p0, p1, p2, p3, p4, p5, p6), p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_SignMessageBegin", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_SignMessageBegin(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_SignMessageBegin(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SignMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6) {
   live_effect e;
   CK_RV rv = live_enter("C_SignMessageNext", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_SignMessageNext", &e, std_SignMessageNext(p0, p1, p2, p3, p4, p5, p6), p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_SignMessageNext", &e, std_SignMessageNext(p0, p1, p2, p3, p4, p5, p6), p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageSignFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageSignFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageSignFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageSignFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageVerifyInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageVerifyInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageVerifyInit(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageVerifyInit(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessage)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyMessage", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyMessage(p0, p1, p2, p3, p4, p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyMessage(p0, p1, p2, p3, p4, p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessageBegin)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyMessageBegin", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyMessageBegin(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyMessageBegin(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifyMessageNext)
 (CK_SESSION_HANDLE p0, void * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifyMessageNext", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifyMessageNext(p0, p1, p2, p3, p4, p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifyMessageNext(p0, p1, p2, p3, p4, p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_MessageVerifyFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_MessageVerifyFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_MessageVerifyFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_MessageVerifyFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_EncapsulateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG * p6, CK_OBJECT_HANDLE * p7) {
   live_effect e;
   CK_RV rv = live_enter("C_EncapsulateKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_EncapsulateKey", &e, std_EncapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_EncapsulateKey", &e, std_EncapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7), p5, p6));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_DecapsulateKey)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_ATTRIBUTE * p3, CK_ULONG p4, CK_BYTE * p5, CK_ULONG p6, CK_OBJECT_HANDLE * p7) {
   live_effect e;
   CK_RV rv = live_enter("C_DecapsulateKey", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_DecapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_DecapsulateKey(p0, p1, p2, p3, p4, p5, p6, p7));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureInit)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifySignatureInit", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifySignatureInit(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifySignatureInit(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignature)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifySignature", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifySignature(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifySignature(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureUpdate)
 (CK_SESSION_HANDLE p0, CK_BYTE * p1, CK_ULONG p2) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifySignatureUpdate", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifySignatureUpdate(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifySignatureUpdate(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_VerifySignatureFinal)
 (CK_SESSION_HANDLE p0) {
   live_effect e;
   CK_RV rv = live_enter("C_VerifySignatureFinal", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_VerifySignatureFinal(p0));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_VerifySignatureFinal(p0));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetSessionValidationFlags)
 (CK_SESSION_HANDLE p0, CK_SESSION_VALIDATION_FLAGS_TYPE p1, CK_FLAGS * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_GetSessionValidationFlags", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_GetSessionValidationFlags(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_GetSessionValidationFlags(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncComplete)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ASYNC_DATA * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_AsyncComplete", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_AsyncComplete(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_AsyncComplete(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncGetID)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG * p2) {
   live_effect e;
   CK_RV rv = live_enter("C_AsyncGetID", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_AsyncGetID(p0, p1, p2));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_AsyncGetID(p0, p1, p2));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_AsyncJoin)
 (CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_BYTE * p3, CK_ULONG p4) {
   live_effect e;
   CK_RV rv = live_enter("C_AsyncJoin", LIVE_SESSION, p0, NULL, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_AsyncJoin(p0, p1, p2, p3, p4));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_AsyncJoin(p0, p1, p2, p3, p4));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_WrapKeyAuthenticated)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_OBJECT_HANDLE p3, CK_BYTE * p4, CK_ULONG p5, CK_BYTE * p6, CK_ULONG * p7) {
   live_effect e;
   CK_RV rv = live_enter("C_WrapKeyAuthenticated", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, live_output("C_WrapKeyAuthenticated", &e, std_WrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7), p6, p7));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, live_output("C_WrapKeyAuthenticated", &e, std_WrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7), p6, p7));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_UnwrapKeyAuthenticated)
 (CK_SESSION_HANDLE p0, CK_MECHANISM * p1, CK_OBJECT_HANDLE p2, CK_BYTE * p3, CK_ULONG p4, CK_ATTRIBUTE * p5, CK_ULONG p6, CK_BYTE * p7, CK_ULONG p8, CK_OBJECT_HANDLE * p9) {
   live_effect e;
   CK_RV rv = live_enter("C_UnwrapKeyAuthenticated", LIVE_SESSION, p0, p1, &e);
-  return rv != CKR_OK ? rv : live_report(&e, std_UnwrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9));
+  if (rv != CKR_OK) return rv;
+  if (e.refused) return live_report(&e, CKR_OK);
+  return live_report(&e, std_UnwrapKeyAuthenticated(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9));
 }

@@ -186,6 +186,9 @@ spec = testGroup "operation lifecycles"
   , testCase "Digest updates stream without buffering" caseDigestStreamsNoBuffer
   , testCase "Digest final consumes the stream" caseDigestFinalConsumes
   , testCase "digest one-shot after update is rejected" caseOneShotAfterUpdate
+  , testCase "repeated rejected one-shots release every time" caseOneShotAfterUpdateRepeated
+  , testCase "oversize digest one-shot releases the stream" caseDigestOneShotBoundReleases
+  , testCase "gate-denied digest calls release the stream" caseDigestGateDenyReleases
   , testCase "digest final short buffer keeps the slot" caseDigestShortRetry
   , testCase "digest failure terminates the slot" caseDigestFailureTerminates
   , testCase "a held grant passes unmarked operations by" casePremature
@@ -964,6 +967,65 @@ caseOneShotAfterUpdate = do
   assertEqual "one-shot after update rejected" CKR_OPERATION_ACTIVE (soCode one)
   assertEqual "rejected one-shot plans nothing" [] (soEffects one)
   assertEqual "rejected one-shot terminates" [] (activeSlots ops2)
+  assertEqual "rejected one-shot releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases one)
+
+-- | #107: repeating the invalid sequence must release the streaming
+-- context every time, so no backend context stays outstanding.
+caseOneShotAfterUpdateRepeated :: IO ()
+caseOneShotAfterUpdateRepeated = do
+  rels <- mapM (const once) [1 .. 5 :: Int]
+  assertEqual "every round released its stream"
+    (replicate 5 [ReleaseEngineResource streamRid]) rels
+  where
+    once = do
+      let (ops0, _) = initOperation testEnv emptySessionOps testSession digestArgs
+      let (ops1, _, upd) = planDigestUpdate (withDigestStream ops0) testSession "part"
+      assertEqual "update ok" CKR_OK (soCode upd)
+      let (ops2, _, one) = planDigestOneShot ops1 testSession "digest" "whole"
+      assertEqual "one-shot after update rejected" CKR_OPERATION_ACTIVE (soCode one)
+      assertEqual "rejected one-shot terminates" [] (activeSlots ops2)
+      pure (soReleases one)
+
+-- | #107, same branch: an oversize one-shot input refuses and drops
+-- the allocated (unfed) stream with its release.
+caseDigestOneShotBoundReleases :: IO ()
+caseDigestOneShotBoundReleases = do
+  let (ops0, _) = initOperation testEnv emptySessionOps testSession digestArgs
+      big = BS.replicate (maxBuffered + 1) 0
+      (ops1, _, one) = planDigestOneShot (withDigestStream ops0) testSession "digest" big
+  assertEqual "oversize one-shot refused" CKR_ARGUMENTS_BAD (soCode one)
+  assertEqual "refusal terminates" [] (activeSlots ops1)
+  assertEqual "refusal releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases one)
+
+-- | #107, same branch: a gate-denied digest call drops the slot with
+-- its stream release on every entry point. White-box: digest init is
+-- unkeyed, so a pending slot is constructed directly.
+caseDigestGateDenyReleases :: IO ()
+caseDigestGateDenyReleases = do
+  let (ops0, _) = initOperation testEnv emptySessionOps testSession digestArgs
+      opsP = case lookupSingle (withDigestStream ops0) SlotDigest of
+        Just active -> case activeDigest active of
+          Just sc -> insertOp
+            (mkActiveDigest (setCommonAuth AuthPending sc)) (withDigestStream ops0)
+          Nothing -> error "caseDigestGateDenyReleases: no digest slot"
+        Nothing -> error "caseDigestGateDenyReleases: no digest slot"
+  let (opsU, _, upd) = planDigestUpdate opsP testSession "part"
+  assertEqual "update gate code" CKR_USER_NOT_LOGGED_IN (soCode upd)
+  assertEqual "update gate terminates" [] (activeSlots opsU)
+  assertEqual "update gate releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases upd)
+  let (opsO, _, one) = planDigestOneShot opsP testSession "digest" "whole"
+  assertEqual "one-shot gate code" CKR_USER_NOT_LOGGED_IN (soCode one)
+  assertEqual "one-shot gate terminates" [] (activeSlots opsO)
+  assertEqual "one-shot gate releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases one)
+  let (opsF, _, fin) = planDigestFinal opsP testSession "digest"
+  assertEqual "final gate code" CKR_USER_NOT_LOGGED_IN (soCode fin)
+  assertEqual "final gate terminates" [] (activeSlots opsF)
+  assertEqual "final gate releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases fin)
 
 caseDigestShortRetry :: IO ()
 caseDigestShortRetry = do

@@ -42,7 +42,7 @@ import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), ObjectPut (..), ObjectRecord (..), Store (..), StoreDelta (..), StoreError (..), TokenRecord (..), emptyDelta)
 import Haskoki.Runtime.Storage.SQLite (MigrationHooks (..), noMigrationHooks, openSQLiteStore)
-import Haskoki.Session (TokenAuth (..), tokenAuthNew)
+import Haskoki.Session (AdmitDeny (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Types (ObjectId (..), Revision (..), TokenId (..))
 
 import StoreFixtures
@@ -51,7 +51,10 @@ spec :: IO EnvScope -> TestTree
 spec mkScope = testGroup "Store commands"
   [ testCase "token show lists a token in use, without key values" caseTokenShow
   , testCase "token reset puts the new token back" caseTokenReset
+  , testCase "live max-objects override admits over-base stores on open and config check" caseLiveOverrideReopens
+  , testCase "config check refuses pending seeds on a read-only store" caseReadOnlySeeds
   , testCase "token reset refuses a store in use" caseTokenResetLive
+  , testCase "token reset refuses a damaged saved copy" caseTokenResetBadPristine
   , testCase "unlock refuses a live store" caseUnlockLive
   , testCase "unlock: usage errors exit 2" caseUnlockUsage
   , testCase "unlock: a missing store is refused, nothing created" caseUnlockMissing
@@ -228,6 +231,37 @@ caseTokenResetLive = withScratch "ctl-token" $ \dir -> do
   assertEqual "refused" 1 (ceCode r)
   assertBool ("says why: " ++ ceErr r) ("in use" `isInfixOf` ceErr r)
   assertBool "untouched" ("\"added\"" `isInfixOf` ceOut s)
+
+-- | A damaged saved copy refuses the reset and the live store stays
+-- byte-identical: zero-byte, truncated, and wrong-schema copies.
+caseTokenResetBadPristine :: IO ()
+caseTokenResetBadPristine = mapM_ runVariant
+  [ ("zero-byte", \copy -> BS.writeFile copy BS.empty)
+  , ("truncated", \copy -> BS.readFile copy >>= BS.writeFile copy . BS.take 100)
+  , ("wrong-schema", \copy -> bracket (S.open (T.pack copy)) S.close
+      (\db -> S.exec db "DROP TABLE tokens"))
+  ]
+  where
+    runVariant (name, spoil) = withScratch "ctl-token" $ \dir -> do
+      seedTokenDir dir
+      let db = dir </> "token.sqlite"
+          copy = db ++ ".pristine"
+      st <- openSQLiteStore db >>= either (assertFailure . show) pure
+      addKey st
+      storeClose st
+      before <- BS.readFile db
+      _ <- spoil copy
+      r <- runCtl ["token", "reset", "--dir", dir]
+      assertEqual (name ++ ": reset exits 1, stdout: " ++ ceOut r) 1 (ceCode r)
+      assertBool (name ++ ": names the saved copy: " ++ ceErr r)
+        ("token.sqlite.pristine" `isInfixOf` ceErr r)
+      s <- runCtl ["token", "show", "--dir", dir]
+      assertEqual (name ++ ": show still exits 0: " ++ ceErr s) 0 (ceCode s)
+      assertBool (name ++ ": the new key is still there") ("\"added\"" `isInfixOf` ceOut s)
+      after <- BS.readFile db
+      assertEqual (name ++ ": live store byte-identical") before after
+      staged <- doesFileExist (db ++ ".reset")
+      assertBool (name ++ ": no staged copy left behind") (not staged)
 
 -- | Unlock refuses a live store (the reset discipline): the
 -- held database is untouched.
@@ -523,6 +557,84 @@ caseCheckOk = withScratch "ctl-check" $ \dir -> do
   assertEqual "exit 0" 0 (ceCode r)
   assertBool "verdict ok" ("verdict: ok" `isInfixOf` ceOut r)
   assertEqual "quiet stderr" "" (ceErr r)
+
+-- | A store written under a live max-objects override stays openable
+-- under it, by the module and by config check; lowering the override
+-- refuses both without touching the store (#118).
+caseLiveOverrideReopens :: IO ()
+caseLiveOverrideReopens = withScratch "ctl-live-override" $ \dir -> do
+  seedTokenDir dir
+  let db = dir </> "token.sqlite"
+  eSt <- openSQLiteStore db
+  st <- either (assertFailure . show) pure eSt
+  addKey st
+  rCred <- storeCommit st emptyDelta
+    { sdPutCredentials = [CredentialRecord (TokenId 1) "58213946" (Just "12873465")]
+    }
+  storeClose st
+  assertEqual "credential commit" Committed rCred
+  let live = dir </> "live.ctl"
+  writeFile live "max_objects = 3\n"
+  cfgPath <- writeStoreConfig (dir </> "haskoki.toml") db ["haskoki-demo"] ["58213946"] ["12873465"]
+  appendFile cfgPath ("[limits]\nobjects = 1\n[control]\nfile = " ++ show live ++ "\n")
+  cfg <- loadConfigOrFail cfgPath
+  openReconciled db cfg >>= either (assertFailure . show) closeAcquired
+  cc <- runCtl ["config", "check", "--config", cfgPath]
+  assertEqual ("config check exits 0: " ++ ceErr cc) (0, "config-ok\n", "") (ceCode cc, ceOut cc, ceErr cc)
+  before <- captureState db
+  writeFile live "max_objects = 1\n"
+  eLow <- openReconciled db cfg
+  case eLow of
+    Left (StdStoreReload AdmitObjectsFull) -> pure ()
+    _ -> assertFailure "lowered open must refuse with reload-objects-full"
+  cc2 <- runCtl ["config", "check", "--config", cfgPath]
+  assertEqual "lowered config check exits 1" (1, "") (ceCode cc2, ceOut cc2)
+  assertBool ("lowered tag: " ++ ceErr cc2) ("store-reload-refused" `isInfixOf` ceErr cc2)
+  assertUnchanged "lowered" before db
+  removeFile live
+  cc3 <- runCtl ["config", "check", "--config", cfgPath]
+  assertEqual "absent control exits 1" (1, "") (ceCode cc3, ceOut cc3)
+
+-- | A read-only store that still needs token seeds: config check
+-- reports the pending write and fails without touching the store,
+-- store check stays green but points at a writable copy, and a
+-- complete read-only fixture still passes (#121).
+caseReadOnlySeeds :: IO ()
+caseReadOnlySeeds = withScratch "ctl-readonly-seeds" $ \dir -> do
+  seedTokenDir dir
+  let db = dir </> "token.sqlite"
+  eSt <- openSQLiteStore db
+  st <- either (assertFailure . show) pure eSt
+  rCred <- storeCommit st emptyDelta
+    { sdPutCredentials = [CredentialRecord (TokenId 1) "58213946" (Just "12873465")]
+    }
+  storeClose st
+  assertEqual "credential commit" Committed rCred
+  cfgPath <- writeStoreConfig (dir </> "haskoki.toml") db ["haskoki-demo", "backup"]
+    ["58213946", "69324057"] ["12873465", "23984576"]
+  cc <- runCtl ["config", "check", "--config", cfgPath]
+  assertEqual ("writable seeds ok: " ++ ceErr cc) (0, "config-ok\n", "") (ceCode cc, ceOut cc, ceErr cc)
+  euid <- getEffectiveUserID
+  if euid == 0
+    then putStrLn "skipped the read-only seeds: mode 0444 does not deny root"
+    else do
+      withFileMode db 0o444 $ do
+        before <- captureState db
+        cc2 <- runCtl ["config", "check", "--config", cfgPath]
+        assertEqual "read-only file exits 1" (1, "") (ceCode cc2, ceOut cc2)
+        assertBool ("pending-write tag: " ++ ceErr cc2)
+          ("store-not-writable" `isInfixOf` ceErr cc2 && "writable copy" `isInfixOf` ceErr cc2)
+        sc <- runCtl ["store", "check", "--path", db, "--config", cfgPath]
+        assertEqual "store check stays 0" (0, "") (ceCode sc, ceErr sc)
+        assertBool ("store check directs: " ++ ceOut sc) ("writable copy" `isInfixOf` ceOut sc)
+        assertUnchanged "read-only seeds" before db
+      withFileMode dir 0o555 $ do
+        cc3 <- runCtl ["config", "check", "--config", cfgPath]
+        assertEqual "read-only dir exits 1" 1 (ceCode cc3)
+      cfgFull <- writeStoreConfig (dir </> "full.toml") db ["haskoki-demo"] ["58213946"] ["12873465"]
+      withFileMode db 0o444 $ do
+        cc4 <- runCtl ["config", "check", "--config", cfgFull]
+        assertEqual ("complete ro fixture ok: " ++ ceErr cc4) 0 (ceCode cc4)
 
 caseCheckMigrationRequired :: IO ()
 caseCheckMigrationRequired = withScratch "ctl-check" $ \dir -> do

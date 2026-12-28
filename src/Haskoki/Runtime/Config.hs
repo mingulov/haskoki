@@ -70,7 +70,7 @@ import Haskoki.Session
   , policyPinMinLen
   )
 import Haskoki.Runtime.Toml (Toml (..), TomlKey, TomlVal (..), parseTomlText)
-import Haskoki.Types (TokenId (..), redactShown)
+import Haskoki.Types (TokenId (..), paddedCollision, redactShown)
 
 -- ---------------------------------------------------------------------------
 -- Types
@@ -551,6 +551,8 @@ parseTokenCatalog kvs labels soPins userPins
       ("tokens.labels: " ++ shown bad ++ " has more than 32 characters")
   | Just bad <- find (not . all isAscii) labels = wrong
       ("tokens.labels: " ++ shown bad ++ " has a non-ASCII character")
+  | Just (a, b) <- paddedCollision named = wrong
+      ("tokens.labels " ++ shown a ++ " and " ++ shown b ++ " are the same once padded to 32 spaces")
   | otherwise = do
       mapM_ checkEntry (zip3 labels soPins userPins)
       pure (zip3 labels soPins userPins)

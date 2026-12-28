@@ -1414,7 +1414,7 @@ caseAsyncReadyJoinCapacity envLock = do
         surfaceRV "first ready barrier" CKR_PENDING (haskokiAsyncPoll view (sabHandle binding) 2)
         surfaceRV "second ready barrier" CKR_OK (haskokiAsyncPoll view (sabHandle binding) 2)
       pid <- surfaceDetach ctx inst source
-      surfaceRV "post-detach cancel" CKR_OK (haskokiStdSessionCancel ctx source 0x7f40)
+      surfaceRV "post-detach zero-flag cancel" CKR_OK (haskokiStdSessionCancel ctx source 0)
       surfaceRV "post-detach close" CKR_OK (haskokiStdCloseSession ctx source)
       inspectAttachment dc (fromIntegral pid) >>= assertEqual "idle record survives source cleanup" (Just AvIdle)
       target <- surfaceOpen ctx 0 True
@@ -1446,6 +1446,22 @@ caseAsyncReadyJoinCapacity envLock = do
       surfaceRV "cancel after successful completion" CKR_OK (haskokiStdSessionCancel ctx target 0x7f40)
       surfaceRV "delivered cannot rejoin" CKR_ARGUMENTS_BAD (surfaceJoin ctx target pid out need)
       peekArray 32 out >>= assertEqual "cancel cannot undo joined bytes" (BS.unpack sha256Abc)
+      -- Matching cancel after detach resolves the idle record: no later
+      -- join may deliver (#97).
+      pokeArray old (replicate 64 0xa5)
+      source2 <- surfaceOpen ctx 0 True
+      surfaceStart ctx source2 old 64
+      pid2 <- surfaceDetach ctx inst source2
+      surfaceRV "matching post-detach cancel" CKR_OK (haskokiStdSessionCancel ctx source2 0x400)
+      surfaceRV "close after cancel" CKR_OK (haskokiStdCloseSession ctx source2)
+      inspectAttachment dc (fromIntegral pid2) >>= assertEqual "cancel resolves idle record" (Just (AvTerminal JobCanceled))
+      target2 <- surfaceOpen ctx 0 True
+      surfaceInit ctx target2
+      pokeArray out (replicate 64 0xa5)
+      surfaceRV "canceled id refuses join" CKR_FUNCTION_CANCELED (surfaceJoin ctx target2 pid2 out 64)
+      surfaceEmpty inst target2
+      surfaceCanary out 64
+      surfaceCanary old 64
 
   -- Finalize an attached job while leaving an idle durable record intact.
   saved <- newIORef Nothing

@@ -37,7 +37,7 @@ import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..), tokenBlank)
-import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, resolveStoreSpelling, withOwnedStoreFile)
+import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, readStoreSnapshotAllowCold, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (loadCredentials, loadTokens)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 import Haskoki.Types (SlotId (..))
@@ -80,14 +80,24 @@ tokenReset = Command
       if not same
         then refused "token-reset-failed" (store ++ " was replaced during the reset")
         else do
-          -- An interrupted write of the old contents must not be
-          -- rolled back into the new ones.
-          journal <- doesFileExist (store ++ "-journal")
-          if journal then removeFile (store ++ "-journal") else pure ()
           let temp = store ++ ".reset"
           copyFile copy temp
-          renameFile temp store `onException` removeFile temp
-          pure (0, "token reset: " ++ store ++ " is as token new left it\n", "")
+          -- The staged copy must read as a store before it may take
+          -- the live name: a zero-byte, truncated or wrong-schema
+          -- copy refuses, leaving the store and its journal alone.
+          usable <- readStoreSnapshotAllowCold temp
+          case usable of
+            Left err -> do
+              removeFile temp
+              let (_, why) = renderStoreRefusal err
+              refused "token-reset-refused" ("the saved copy " ++ copy ++ " is not a usable store: " ++ why)
+            Right _ -> do
+              -- An interrupted write of the old contents must not be
+              -- rolled back into the new ones.
+              journal <- doesFileExist (store ++ "-journal")
+              if journal then removeFile (store ++ "-journal") else pure ()
+              renameFile temp store `onException` removeFile temp
+              pure (0, "token reset: " ++ store ++ " is as token new left it\n", "")
 
 -- ---------------------------------------------------------------------------
 -- show

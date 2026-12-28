@@ -455,7 +455,9 @@ def main():
                     f"  live_effect e;\n"
                     f"  CK_RV rv = live_enter(\"{name}\", {where}, "
                     f"{(mechanism or ['NULL'])[0]}, &e);\n"
-                    f"  return rv != CKR_OK ? rv : live_report(&e, {call});\n"
+                    f"  if (rv != CKR_OK) return rv;\n"
+                    f"  if (e.refused) return live_report(&e, CKR_OK);\n"
+                    f"  return live_report(&e, {call});\n"
                     f"}}\n")
     (PKG / "cbits" / "live_wrappers.inc").write_text(
         "\n".join(live), encoding="utf-8")

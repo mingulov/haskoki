@@ -18,7 +18,7 @@ module Haskoki.Ctl.Token
 import Control.Exception (IOException, finally, try)
 import Control.Monad (unless, when)
 import Data.Char (isControl)
-import Data.List (nub, stripPrefix)
+import Data.List (isPrefixOf, isSuffixOf, nub, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Foreign (Ptr, allocaBytes, nullPtr)
 import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
@@ -51,6 +51,7 @@ import Haskoki.Ctl.Look (pristinePath)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Session (checkPinLength, effectivePolicy)
+import Haskoki.Types (paddedCollision)
 
 data Tk
 
@@ -109,7 +110,10 @@ plan a dir = do
           ++ (if slots > 1 then ", with room for the -N suffix of --slots" else ""))
   case [l | l <- nub labels, length (filter (== l) labels) > 1] of
     l : _ -> Left ("two tokens cannot have the name " ++ show l)
-    [] -> Right ()
+    [] -> case paddedCollision labels of
+      Just (first, second) -> Left ("two tokens cannot have the names " ++ show first
+        ++ " and " ++ show second ++ ": they are the same once padded to 32 spaces")
+      Nothing -> Right ()
   userPin <- pin "--user-pin" (fromMaybe "1234" (given "--user-pin" a))
   soPin <- pin "--so-pin" (fromMaybe "5678" (given "--so-pin" a))
   when (any isControl dir) $ Left "the directory name has control characters"
@@ -359,10 +363,19 @@ opensslText p modulePath = unlines
   , "activate = 1"
   , "[pkcs11_sect]"
   , "pkcs11-module-path = " ++ conf modulePath
-  , "pkcs11-module-token-pin = " ++ conf (pUserPin p)
+  , "pkcs11-module-token-pin = " ++ pinConf (pUserPin p)
   , "activate = 1"
   ]
-  where conf = concatMap (\c -> if c `elem` "\\$#\"'" then ['\\', c] else [c])
+  where
+    conf = concatMap (\c -> if c `elem` "\\$#\"'" then ['\\', c] else [c])
+    -- NCONF strips unquoted edge spaces and drops an unquoted
+    -- backquote, so a PIN with a leading or trailing space is
+    -- double-quoted; a backquote is escaped (#115).
+    pinConf s
+      | " " `isPrefixOf` s || " " `isSuffixOf` s = "\"" ++ concatMap quoted s ++ "\""
+      | otherwise = concatMap plain s
+    plain c = if c `elem` "\\$#\"'`" then ['\\', c] else [c]
+    quoted c = if c `elem` "\\\"" then ['\\', c] else [c]
 
 summary :: Plan -> FilePath -> String -> String
 summary p modulePath report = unlines $

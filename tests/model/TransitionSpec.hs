@@ -10,6 +10,7 @@ dependencies), so the same seed always yields the same cases.
 module TransitionSpec (spec) where
 
 import qualified Data.ByteString as BS
+import Data.ByteString (ByteString)
 import Data.Either (isRight)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -43,7 +44,8 @@ import Haskoki.Model
   , lookupTokenAuth
   )
 import Haskoki.Operation
-  ( CipherDir (..)
+  ( ActiveOp
+  , CipherDir (..)
   , CipherSpec (..)
   , CryptoCause (..)
   , CryptoEffect (..)
@@ -59,17 +61,26 @@ import Haskoki.Operation
   , RecoverSpec (..)
   , SessionOps
   , SlotKind (..)
+  , StagedOutput (..)
   , StepOutcome (..)
+  , activeSlots
+  , commonOf
   , emptySessionOps
   , initMessageOperation
   , initOperation
   , insertOp
+  , lookupSingle
   , mkActiveCipher
   , mkActiveRecover
   , mkActiveSign
   , mkActiveVerify
   , mkSlotCommon
+  , noteStagedCall
+  , setCommon
   , setSignature
+  , setStaged
+  , stageBytes
+  , stagedOf
   )
 import Haskoki.Operation.Cipher (planCipherFinal, planCipherOneShot, planCipherUpdate)
 import Haskoki.Operation.Digest (planDigestOneShot)
@@ -188,6 +199,9 @@ spec = testGroup "model transitions"
   , testCase "fixture constructor admits unstepped triples explicitly" caseFixtureConstructsUnstepped
   , testCase "outer family table is pinned" caseFamilyTablePinned
   , testCase "stale resource finish drains its release" caseStaleResourceReleases
+  , testCase "sign-recover cannot take staged ordinary output" caseRecoverCannotTakeOrdinaryStaged
+  , testCase "ordinary sign cannot take staged recover output" caseOrdinaryCannotTakeRecoverStaged
+  , testCase "staged output still retries on its own function" caseStagedRetriesOnOwnFunction
 #ifdef HASKOKI_MODEL_SUITE
   , testCase "durable recipes roundtrip exactly" caseRecipeRoundtrips
 #endif
@@ -1461,6 +1475,161 @@ caseStaleResourceReleases = do
   case finishEffect defaultRules oneSessionModel res (EngineOkBytes "x") of
     Left rej -> assertEqual "bytes stale releases nothing" [] (rejReleases rej)
     Right _ -> fail "stale reservation must not commit"
+
+-- ---------------------------------------------------------------------------
+-- Staged-output ownership (#103)
+-- ---------------------------------------------------------------------------
+
+-- | HMAC-SHA256 mechanism id for staged ordinary-sign fixtures.
+stagedHmacMech :: MechanismId
+stagedHmacMech = MechanismId 0x251
+
+-- | Recover-capable mechanism id for staged sign-recover fixtures.
+stagedRecMech :: MechanismId
+stagedRecMech = MechanismId 0x4711
+
+-- | An ordinary sign operation as it stands before its one-shot call.
+ordinarySignBefore :: ActiveOp
+ordinarySignBefore = mkActiveSign
+  (mkSlotCommon stagedHmacMech OpSign (Just (ObjectId 9)) mempty AuthNone)
+
+-- | A sign-recover operation as it stands before its one-shot call.
+recoverSignBefore :: ActiveOp
+recoverSignBefore = mkActiveRecover RoleSignRecover
+  (mkSlotCommon stagedRecMech OpSignRecover (Just (ObjectId 9)) mempty AuthNone)
+  (RecoverSpec 128 32)
+
+-- | Stage bytes over a before-operation through the real output
+-- planner, recording the producing input exactly as 'finishStep'
+-- does via 'noteStagedCall'.
+stageFixture :: SlotKind -> ActiveOp -> ByteString -> ByteString -> OutputIntent -> SessionOps
+stageFixture kind before input out intent =
+  let beforeOps = insertOp before emptySessionOps
+      sc0 = commonOf before
+      (mStaged, _plan, freed) = stageBytes "out" out intent
+  in case (mStaged, freed) of
+    (Just s, False) ->
+      noteStagedCall kind input beforeOps
+        (insertOp (setCommon before (setStaged (Just s) sc0)) emptySessionOps)
+    _ -> error "stageFixture: intent did not stage"
+
+-- | A session-scoped sign-family call with one byte output region.
+signCall :: FunctionId -> ByteString -> OutputIntent -> Request
+signCall fun input intent = Request
+  { reqVersion = Pkcs11_3_2
+  , reqFunction = fun
+  , reqSession = Just (SessionId 1)
+  , reqHandle = Nothing
+  , reqInput = input
+  , reqRegions = [RegionBytes "out" intent]
+  }
+
+-- | The one-session model holding the given operations.
+modelWithOps :: SessionOps -> Model
+modelWithOps ops = case Map.lookup (SessionId 1) (mSessions oneSessionModel) of
+  Nothing -> error "modelWithOps: session 1 missing"
+  Just st0 -> oneSessionModel
+    { mSessions = Map.singleton (SessionId 1) (st0 { ssOps = ops }) }
+
+-- | The call must reject with CKR_OPERATION_NOT_INITIALIZED and leave
+-- the model untouched, so the slot's staged bytes stay retryable on
+-- the correct function.
+assertRejectKeepsStaged :: String -> Model -> Request -> ByteString -> IO ()
+assertRejectKeepsStaged label model req wantBytes =
+  case planCall defaultRules model req of
+    Reject rej -> do
+      assertEqual (label ++ ": code") CKR_OPERATION_NOT_INITIALIZED (rejCode rej)
+      case publishDelta model (rejDelta rej) of
+        Left fault -> fail (label ++ ": delta should apply: " ++ show fault)
+        Right m' -> do
+          assertEqual (label ++ ": no mutation") model m'
+          case lookupSession m' (SessionId 1) of
+            Nothing -> fail (label ++ ": session lost")
+            Just st -> case lookupSingle (ssOps st) SlotSign of
+              Nothing -> fail (label ++ ": slot lost")
+              Just active -> case stagedOf (commonOf active) of
+                Nothing -> fail (label ++ ": staged output lost")
+                Just s -> assertEqual (label ++ ": staged bytes kept") wantBytes (stBytes s)
+    other -> fail (label ++ ": expected Reject, got: " ++ show other)
+
+-- | #103: a sign-recover call must not consume an ordinary staged
+-- sign result. Same and changed input, NULL and short output: every
+-- wrong-function call rejects and the ordinary retry stays intact.
+caseRecoverCannotTakeOrdinaryStaged :: IO ()
+caseRecoverCannotTakeOrdinaryStaged = do
+  let input = "0123456789abcdef"
+      other = "fedcba9876543210"
+      sig = BS.replicate 32 0x5a
+      -- Staged through a length query (NULL output).
+      modelNull = modelWithOps
+        (stageFixture SlotSign ordinarySignBefore input sig IntentNull)
+  assertRejectKeepsStaged "null/same" modelNull
+    (signCall F_SignRecover input (IntentBuffer 64)) sig
+  assertRejectKeepsStaged "null/changed" modelNull
+    (signCall F_SignRecover other (IntentBuffer 64)) sig
+  assertRejectKeepsStaged "null/query" modelNull
+    (signCall F_SignRecover input IntentNull) sig
+  -- Staged through a short buffer instead.
+  let modelShort = modelWithOps
+        (stageFixture SlotSign ordinarySignBefore input sig (IntentBuffer 8))
+  assertRejectKeepsStaged "short/same" modelShort
+    (signCall F_SignRecover input (IntentBuffer 64)) sig
+  assertRejectKeepsStaged "short/changed" modelShort
+    (signCall F_SignRecover other (IntentBuffer 64)) sig
+
+-- | #103, other direction: an ordinary sign call must not consume a
+-- staged sign-recover block.
+caseOrdinaryCannotTakeRecoverStaged :: IO ()
+caseOrdinaryCannotTakeRecoverStaged = do
+  let input = "0123456789abcdef"
+      other = "fedcba9876543210"
+      blk = input <> BS.replicate 32 0x5a
+      modelNull = modelWithOps
+        (stageFixture SlotSign recoverSignBefore input blk IntentNull)
+  assertRejectKeepsStaged "null/same" modelNull
+    (signCall F_Sign input (IntentBuffer 64)) blk
+  assertRejectKeepsStaged "null/changed" modelNull
+    (signCall F_Sign other (IntentBuffer 64)) blk
+  assertRejectKeepsStaged "null/query" modelNull
+    (signCall F_Sign input IntentNull) blk
+  let modelShort = modelWithOps
+        (stageFixture SlotSign recoverSignBefore input blk (IntentBuffer 8))
+  assertRejectKeepsStaged "short/same" modelShort
+    (signCall F_Sign input (IntentBuffer 64)) blk
+  assertRejectKeepsStaged "short/changed" modelShort
+    (signCall F_Sign other (IntentBuffer 64)) blk
+
+-- | #103: the correct function still retries staged output: the same
+-- input delivers, a changed input recomputes.
+caseStagedRetriesOnOwnFunction :: IO ()
+caseStagedRetriesOnOwnFunction = do
+  let input = "0123456789abcdef"
+      other = "fedcba9876543210"
+      sig = BS.replicate 32 0x5a
+      model = modelWithOps
+        (stageFixture SlotSign ordinarySignBefore input sig IntentNull)
+  -- Same input with a fitting buffer delivers the staged bytes.
+  case planCall defaultRules model (signCall F_Sign input (IntentBuffer 64)) of
+    Immediate pc -> do
+      assertEqual "retry code" CKR_OK (pcCode pc)
+      assertBool "retry has outputs" (not (null (pcOutputs pc)))
+      case publishDelta model (pcDelta pc) of
+        Left fault -> fail ("retry delta should apply: " ++ show fault)
+        Right m' -> case lookupSession m' (SessionId 1) of
+          Nothing -> fail "retry lost the session"
+          Just st -> assertEqual "retry frees the slot" [] (activeSlots (ssOps st))
+    otherPlan -> fail ("expected Immediate, got: " ++ show otherPlan)
+  -- Changed input on the correct function recomputes (reopens).
+  case planCall defaultRules model (signCall F_Sign other (IntentBuffer 64)) of
+    Execute _ _ -> pure ()
+    otherPlan -> fail ("expected Execute, got: " ++ show otherPlan)
+  -- The recover side retries on its own function too.
+  let blk = input <> sig
+      rmodel = modelWithOps
+        (stageFixture SlotSign recoverSignBefore input blk IntentNull)
+  case planCall defaultRules rmodel (signCall F_SignRecover input (IntentBuffer 128)) of
+    Immediate pc -> assertEqual "recover retry code" CKR_OK (pcCode pc)
+    otherPlan -> fail ("expected Immediate, got: " ++ show otherPlan)
 
 #ifdef HASKOKI_MODEL_SUITE
 -- | Every durable recipe shape roundtrips exactly through its

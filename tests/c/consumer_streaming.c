@@ -376,6 +376,13 @@ static void other_input_scenario(CK_FUNCTION_LIST_PTR f) {
         CHECKC(CALL(g_buf8 + 1, 40, got, &len) == CKR_BUFFER_TOO_SMALL,
                "other input: %s short buffer", names[op]);
       }
+      /* A staged answer to a recorded input cannot be saved faithfully. */
+      {
+        CK_ULONG need = 0;
+        CHECKC(f->C_GetOperationState(s, NULL_PTR, &need) ==
+                 CKR_STATE_UNSAVEABLE,
+               "other input: %s staged call unsaveable", names[op]);
+      }
       len = sizeof(got);
       CHECKC(CALL(g_buf8, 40, got, &len) == CKR_OK && len == wantLen &&
              memcmp(got, want, len) == 0,

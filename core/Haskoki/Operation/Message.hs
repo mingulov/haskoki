@@ -68,8 +68,10 @@ import Haskoki.Operation
   , denyOutcome
   , isAesStreamMech
   , isCtsMech
+  , isDesStreamMech
   , isRsaPkcsCipherMech
   , isUnframedCipher
+  , isXtsMech
   , mkDeny
   , gateDataCall
   , insertOp
@@ -306,12 +308,17 @@ checkMsgCipherParams mech params
 
 -- | Check the parameters a message starts with. An AEAD message gets its
 -- IV here, and the parameters that are kept name that IV. The new state
--- counts the IV as used, whatever becomes of the message.
+-- counts the IV as used, whatever becomes of the message. A non-AEAD
+-- message without parameters runs on the init parameters (the
+-- documented fallback); explicit parameters still win, and AEAD rows
+-- keep their per-message requirement (#120).
 openParams :: MsgState -> ByteString -> Either StepDeny (MsgState, ByteString)
 openParams ms params = do
   checkMsgCipherParams mech params
   case decodeAeadMessage mech params of
-    Nothing -> Right (ms, params)
+    Nothing
+      | isMessageAead mech -> Right (ms, params)
+      | otherwise -> Right (ms, nextParams (commonParams (msCommon ms)) params)
     Just msg -> case makeIv (msIv ms) msg of
       Left (IvBadRequest why) -> Left (mkDeny CKR_MECHANISM_PARAM_INVALID why)
       Left IvUsedUp -> Left (mkDeny CKR_FUNCTION_FAILED
@@ -476,9 +483,10 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
               (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
                 "message parameters exceed the buffer bound"))
           -- Present-but-invalid parameters (any block on the raw RSA
-          -- rows) refuse here; an empty block stays open so a later
-          -- part can supply them (the 'nextParams' override rule).
-          -- An AEAD message starts with its IV.
+          -- rows) refuse here; an empty block on a non-AEAD row
+          -- stores the init parameters, so the message runs on them
+          -- unless a later part supplies its own (the 'nextParams'
+          -- override rule, #120). An AEAD message starts with its IV.
           | Left d <- opened -> (ops, st, denyOutcome d)
           -- Pre-hash rows take no per-message parameters (their
           -- context rides the init): refuse here so stored bytes
@@ -502,7 +510,8 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
         where
           opened
             | BS.null (mbParams begin)
-            , not (isMessageAead (commonMech (msCommon ms))) = Right (ms, BS.empty)
+            , not (isMessageAead (commonMech (msCommon ms))) =
+                Right (ms, commonParams (msCommon ms))
             | otherwise = openParams ms (mbParams begin)
 
 -- ---------------------------------------------------------------------------
@@ -588,7 +597,8 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                     ["message end planned over "
                       ++ show (BS.length buf') ++ " bytes"] [] Nothing
                 )
-            | isAesStreamMech (commonMech (msCommon ms')) ->
+            | isAesStreamMech (commonMech (msCommon ms'))
+            || isDesStreamMech (commonMech (msCommon ms')) ->
                 ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
                 , s
                 , StepOutcome CKR_OK
@@ -603,6 +613,12 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "cts encrypt needs at least one block of input"))
+            | isXtsMech (commonMech (msCommon ms'))
+            , BS.length buf' < 16 ->
+                ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
+                , s
+                , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
+                    "xts encrypt needs at least 16 bytes of input"))
             | csPad spec -> case pkcs7Pad (csBlock spec) buf' of
                 Nothing ->
                   ( storeMessage o (abortMessage ms')
@@ -619,7 +635,8 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                         ++ show (BS.length buf') ++ " bytes"] [] Nothing
                   )
             | BS.length buf' `mod` csBlock spec /= 0
-            , not (isCtsMech (commonMech (msCommon ms'))) ->
+            , not (isCtsMech (commonMech (msCommon ms')))
+            , not (isXtsMech (commonMech (msCommon ms'))) ->
                 ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
@@ -847,9 +864,16 @@ encryptLengthDeny DirEncrypt ms input
   , BS.length input < csBlock spec =
       Just (mkDeny CKR_DATA_LEN_RANGE
         "cts encrypt needs at least one block of input")
+  | Just _ <- msCipher ms
+  , isXtsMech mech
+  , BS.length input < 16 =
+      Just (mkDeny CKR_DATA_LEN_RANGE
+        "xts encrypt needs at least 16 bytes of input")
   | Just spec <- msCipher ms
   , not (isUnframedCipher mech || isAesStreamMech mech)
   , not (isCtsMech mech)
+  , not (isDesStreamMech mech)
+  , not (isXtsMech mech)
   , not (csPad spec)
   , BS.length input `mod` csBlock spec /= 0 =
       Just (mkDeny CKR_DATA_LEN_RANGE
@@ -1026,12 +1050,20 @@ runFinishDecrypt fid ops ms name result intent = case stagedOf (msCommon ms) of
           -- rows stage any answer (length-preserving).
           | isUnframedCipher (commonMech (msCommon ms)) -> stagePlain raw
           | isAesStreamMech (commonMech (msCommon ms)) -> stagePlain raw
+          | isDesStreamMech (commonMech (msCommon ms)) -> stagePlain raw
           | isCtsMech (commonMech (msCommon ms))
           , BS.length raw >= csBlock spec -> stagePlain raw
           | isCtsMech (commonMech (msCommon ms)) ->
               ( storeMessage ops (abortMessage ms)
               , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
                   "cts decrypt answer is shorter than one block")
+              )
+          | isXtsMech (commonMech (msCommon ms))
+          , BS.length raw >= 16 -> stagePlain raw
+          | isXtsMech (commonMech (msCommon ms)) ->
+              ( storeMessage ops (abortMessage ms)
+              , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
+                  "xts decrypt answer is shorter than 16 bytes")
               )
           | csPad spec -> case pkcs7Unpad (csBlock spec) raw of
               Just plain -> stagePlain plain

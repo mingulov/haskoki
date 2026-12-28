@@ -30,6 +30,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "capabilities reports catalog + gaps" caseCapabilities
   , testCase "help never claims to reach into another process" caseHelpHonest
   , testCase "live edits the control file and refuses bad values" caseLive
+  , testCase "live refuses a control file over 64 KiB" caseLiveSize
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseUnlockQueryRefused
@@ -258,7 +259,7 @@ caseArguments = do
 -- it refuses: bad values leave the file alone, a file the module would
 -- ignore is an error until it is cleared.
 caseLive :: IO ()
-caseLive = bracket create removeDirectoryRecursive $ \dir -> do
+caseLive = bracket freshDir removeDirectoryRecursive $ \dir -> do
   let cfg = dir </> "haskoki.toml"
       file = dir </> "live.toml"
       live args = runCtl (["live", "--config", cfg] ++ args)
@@ -307,11 +308,60 @@ caseLive = bracket create removeDirectoryRecursive $ \dir -> do
   ok "clear twice" ["clear"] "# no effects"
   mapM_ (\args -> runCtl args >>= assertEqual (unwords args) 2 . ceCode)
     [["live"], ["live", "show"], ["live", "--config", cfg, "set", "--slot", "x", "fail", ""], ["live", "--config", cfg], ["live", "--config", "--x", "show"]]
-  where
-    create = do
-      base <- getTemporaryDirectory
-      unique <- hashUnique <$> newUnique
-      now <- getMonotonicTimeNSec
-      let dir = base </> ("haskoki-ctl-live-" ++ show now ++ "-" ++ show unique)
-      createDirectory dir
-      pure dir
+
+freshDir :: IO FilePath
+freshDir = do
+  base <- getTemporaryDirectory
+  unique <- hashUnique <$> newUnique
+  now <- getMonotonicTimeNSec
+  let dir = base </> ("haskoki-ctl-live-" ++ show now ++ "-" ++ show unique)
+  createDirectory dir
+  pure dir
+
+-- | The file-size contract (#104): the module ignores a control file
+-- over 64 KiB, so @live set@ refuses to write one and @live show@
+-- reports one it finds. Both boundaries, through the real command.
+caseLiveSize :: IO ()
+caseLiveSize = bracket freshDir removeDirectoryRecursive $ \dir -> do
+  let cfg = dir </> "haskoki.toml"
+      file = dir </> "live.toml"
+      live args = runCtl (["live", "--config", cfg] ++ args)
+      ok label args = do
+        r <- live args
+        assertEqual (label ++ ": " ++ ceErr r) 0 (ceCode r)
+      refused label args want = do
+        r <- live args
+        assertEqual label 1 (ceCode r)
+        assertBool (label ++ ": " ++ ceErr r) (want `isInfixOf` ceErr r)
+      huge n = "CKA_LABEL:value:" ++ replicate n '4'
+  writeFile cfg ("[control]\nfile = \"" ++ file ++ "\"\n")
+  -- `token_present = false` is 22 bytes with its newline; the
+  -- attributes line adds 34 plus the hex digits. 65480 digits land
+  -- exactly on 65536.
+  ok "one setting" ["set", "token_present", "false"]
+  ok "exactly 64 KiB" ["set", "attributes", huge 65480]
+  fit <- BS.readFile file
+  assertEqual "the file is 65536 bytes" 65536 (BS.length fit)
+  ok "show of a file at the limit" ["show"]
+  refused "two bytes over" ["set", "attributes", huge 65482] "64 KiB"
+  kept <- BS.readFile file
+  assertEqual "a refused set leaves the file alone" fit kept
+  -- `write_protected = true` is 23 bytes: 65480 digits land exactly
+  -- on 65537, one byte over.
+  ok "clear" ["clear"]
+  ok "one setting" ["set", "write_protected", "true"]
+  refused "one byte over" ["set", "attributes", huge 65480] "64 KiB"
+  small <- BS.readFile file
+  assertEqual "the good file stays" "write_protected = true\n" (BC8.unpack small)
+  -- An oversized file on disk: show reports it, set refuses it, clear
+  -- still removes it.
+  writeFile file ("token_present = false  # " ++ replicate 65511 'x' ++ "\n")
+  big <- BS.readFile file
+  assertEqual "the file is 65537 bytes" 65537 (BS.length big)
+  refused "show of an oversized file" ["show"] "64 KiB"
+  refused "set onto an oversized file" ["set", "write_protected", "true"] "64 KiB"
+  keptBig <- BS.readFile file
+  assertEqual "a refused set leaves the bad file alone" big keptBig
+  ok "clear removes it" ["clear"]
+  gone <- doesFileExist file
+  assertBool "clear removes the file" (not gone)

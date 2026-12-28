@@ -90,6 +90,23 @@ static int g_failures = 0;
 /* Topology-scoped checks: prefixed so the parity script excludes them
  * (handle-carrying calls legitimately diverge: the backend answers
  * from its direct path while the shim rejects unopened handles first). */
+/* A C_Sign answer for CKM_HOTP: CK_OTP_SIGNATURE_INFO with one
+ * CK_OTP_VALUE entry, pointers inside the buffer (#94). */
+static int otp_info_ok(const CK_BYTE *sig, CK_ULONG sigLen,
+                       const char *want, CK_ULONG wantLen) {
+  const CK_OTP_SIGNATURE_INFO *info = (const CK_OTP_SIGNATURE_INFO *)sig;
+  const CK_OTP_PARAM *param;
+  if (sigLen != 16 + 24 + wantLen)
+    return 0;
+  if (info->ulCount != 1 ||
+      info->pParams != (const CK_OTP_PARAM *)(sig + 16))
+    return 0;
+  param = info->pParams;
+  return param->type == CK_OTP_VALUE && param->ulValueLen == wantLen &&
+         param->pValue == (const void *)(sig + 40) &&
+         memcmp(param->pValue, want, wantLen) == 0;
+}
+
 #define CHECKC(cond, ...)                                                  \
   do {                                                                     \
     if (!(cond)) {                                                         \
@@ -1952,25 +1969,44 @@ int main(int argc, char **argv) {
       hotpm.pParameter = &hotpp;
       hotpm.ulParameterLen = sizeof(hotpp);
       if (!isProxy) {
+        CK_BYTE_PTR digits = NULL_PTR;
+        int otpOk = 0;
         rv = f->C_SignInit(ssess, &hotpm, hmkey);
         CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT,
                "HOTP SignInit with generic key refused");
         rv = f->C_SignInit(ssess, &hotpm, hotpk);
         CHECKC(rv == CKR_OK, "HOTP SignInit with HOTP key ok");
+        sigLen = 0;
+        rv = f->C_Sign(ssess, (CK_BYTE_PTR) "", 0, NULL_PTR, &sigLen);
+        CHECKC(rv == CKR_OK && sigLen == 46,
+               "HOTP size query is the info struct");
         sigLen = sizeof(sig);
         rv = f->C_Sign(ssess, (CK_BYTE_PTR) "", 0, sig, &sigLen);
-        CHECKC(rv == CKR_OK && sigLen == 6 && memcmp(sig, "755224", 6) == 0,
-               "HOTP counter 0 yields 755224");
+        otpOk = rv == CKR_OK && otp_info_ok(sig, sigLen, "755224", 6);
+        CHECKC(otpOk, "HOTP counter 0 yields 755224 in CK_OTP_SIGNATURE_INFO");
+        digits = otpOk ? ((CK_OTP_SIGNATURE_INFO *)sig)->pParams->pValue
+                       : NULL_PTR;
         rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
         CHECKC(rv == CKR_OK, "HOTP VerifyInit with HOTP key ok");
-        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, sig, sigLen);
+        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, digits, 6);
         CHECKC(rv == CKR_OK, "HOTP verify of its own digits ok");
         /* A code of another length than the asked one. */
         rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
         CHECKC(rv == CKR_OK, "HOTP VerifyInit again");
-        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, sig, sigLen - 1);
+        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, digits, 5);
         CHECKC(rv == CKR_SIGNATURE_LEN_RANGE, "HOTP code of 5 digits rv=0x%lx",
                (unsigned long)rv);
+        /* C_SignFinal answers the struct too. */
+        rv = f->C_SignInit(ssess, &hotpm, hotpk);
+        CHECKC(rv == CKR_OK, "HOTP SignInit for final ok");
+        sigLen = 0;
+        rv = f->C_SignFinal(ssess, NULL_PTR, &sigLen);
+        CHECKC(rv == CKR_OK && sigLen == 46,
+               "HOTP final size query is the info struct");
+        sigLen = sizeof(sig);
+        rv = f->C_SignFinal(ssess, sig, &sigLen);
+        CHECKC(rv == CKR_OK && otp_info_ok(sig, sigLen, "755224", 6),
+               "HOTP final yields the info struct");
         /* RFC 4226 vector 1 with an 8-digit output-length entry:
          * the 31-bit value 1094287082 gives "94287082". */
         hotpent[0].pValue = hotpctr1;
@@ -1979,7 +2015,7 @@ int main(int argc, char **argv) {
         CHECKC(rv == CKR_OK, "HOTP SignInit with counter 1 and 8 digits ok");
         sigLen = sizeof(sig);
         rv = f->C_Sign(ssess, (CK_BYTE_PTR) "", 0, sig, &sigLen);
-        CHECKC(rv == CKR_OK && sigLen == 8 && memcmp(sig, "94287082", 8) == 0,
+        CHECKC(rv == CKR_OK && otp_info_ok(sig, sigLen, "94287082", 8),
                "HOTP counter 1, 8 digits yields 94287082");
         /* Verify needs the counter (6.53.9.3): the counter-free array
          * (output length only) refuses, and so does sign, since this
@@ -2081,7 +2117,7 @@ int main(int argc, char **argv) {
           sigLen = sizeof(sig);
           if (rv == CKR_OK)
             rv = f->C_Sign(ssess, (CK_BYTE_PTR) "", 0, sig, &sigLen);
-          CHECKC(rv == CKR_OK && sigLen == 6 && memcmp(sig, "755224", 6) == 0,
+          CHECKC(rv == CKR_OK && otp_info_ok(sig, sigLen, "755224", 6),
                  "HOTP valid struct still signs after refusals rv=0x%lx", (unsigned long)rv);
         }
       } else {
@@ -7054,7 +7090,7 @@ int main(int argc, char **argv) {
              * 32..63, Ni 16x01, Nr 16x02); plus replay
              * determinism and typed refusals. */
             CK_BYTE ksec[32], kaux[32], kni[16], knr[16], kseed[32];
-            CK_BYTE kgot0[16], kgot1[16], kgot2[16], kgot3[16], kgot0b[16];
+            CK_BYTE kgot0[16], kgot1[32], kgot2[16], kgot3[16], kgot0b[16];
             CK_OBJECT_HANDLE kbase = 0, kauxh = 0, kd0 = 0, kd1 = 0, kd2 = 0, kd3 = 0, kd0b = 0;
             CK_IKE2_PRF_PLUS_DERIVE_PARAMS kplus;
             CK_IKE_PRF_DERIVE_PARAMS kprf;
@@ -7142,13 +7178,18 @@ int main(int argc, char **argv) {
             km1.mechanism = CKM_IKE_PRF_DERIVE;
             km1.pParameter = &kprf;
             km1.ulParameterLen = sizeof(kprf);
+            /* A short length refuses: IKE PRF output is one PRF output (#93). */
+            rv = f->C_DeriveKey(sess, &km1, kbase, kdtmpl, 6, &kd1);
+            CHECKC(rv == CKR_KEY_SIZE_RANGE, "IKE PRF short length refused");
+            kvlen = 32;
             rv = f->C_DeriveKey(sess, &km1, kbase, kdtmpl, 6, &kd1);
             CHECKC(rv == CKR_OK && kd1 != 0, "IKE PRF derive ok");
             kg1[0].ulValueLen = sizeof(kgot1);
             rv = f->C_GetAttributeValue(sess, kd1, kg1, 1);
-            CHECKC(rv == CKR_OK && kg1[0].ulValueLen == 16 &&
+            CHECKC(rv == CKR_OK && kg1[0].ulValueLen == 32 &&
                        memcmp(kgot1, kwant1, 16) == 0,
                    "IKE PRF matches KAT bytes");
+            kvlen = 16;
             /* The keygxy-carrying legs (IKEv1 PRF, extended)
              * run direct-only: the pinned proxy daemon
              * virtualizes object handles per client session

@@ -26,6 +26,7 @@ module Haskoki.Runtime.Live
   , liveKeyNames
   , setLiveKey
   , dropAgain
+  , maxLiveFileBytes
     -- * What one call gets
   , Effect (..)
   , noEffect
@@ -37,6 +38,7 @@ module Haskoki.Runtime.Live
     -- * Watching the file
   , Watch
   , newWatch
+  , readLiveLimits
   , News (..)
   , checkFile
   , countCall
@@ -509,11 +511,14 @@ data Effect = Effect
     -- ^ For a call that gives out bytes; the text is for the trace, once
     -- it has.
   , efReport :: !(Maybe Word32) -- ^ This code after the work.
+  , efRefused :: !Bool
+    -- ^ The mechanism is refused: answer the code, do no work, even
+    -- when the report says the call succeeded.
   , efFired :: ![String] -- ^ For the trace: the rules that this call hit.
   } deriving (Eq, Show)
 
 noEffect :: Effect
-noEffect = Effect 0 False Nothing Nothing Nothing []
+noEffect = Effect 0 False Nothing Nothing Nothing False []
 
 -- | A rule that fired, for the trace: its list, the rule as written, and
 -- the number of the call as the rule counts.
@@ -533,6 +538,7 @@ effectOf s numberOf name mech = Effect
   , efOutput = if works && isNothing refused && name `elem` outputFunctions
       then first "output" lsOutput always else Nothing
   , efReport = snd . fst <$> report
+  , efRefused = isJust refused
   , efFired = concat [text delay, text crash, text failure, maybe [] pure refused, text report]
   }
   where
@@ -574,6 +580,11 @@ mechanismHidden s code =
 -- | Whether a call with this mechanism is refused.
 mechanismRefused :: LiveSettings -> Word64 -> Bool
 mechanismRefused s code = maybe False (all ((/= code) . snd)) (lsMechanisms s)
+
+-- | The largest control file the module reads, in bytes. A larger
+-- file is ignored, and @haskoki-ctl live@ refuses to write one (#104).
+maxLiveFileBytes :: Int
+maxLiveFileBytes = 65536
 
 -- ---------------------------------------------------------------------------
 -- Watching the file
@@ -640,7 +651,7 @@ checkFile (Watch path slots ref) = do
       [toRational (modificationTimeHiRes st), toRational (statusChangeTimeHiRes st)]
     readSettings st
       | not (isRegularFile st) = pure (Left "not a regular file")
-      | fileSize st > 65536 = pure (Left "larger than 64 KiB")
+      | fileSize st > fromIntegral maxLiveFileBytes = pure (Left "larger than 64 KiB")
       | otherwise = do
           eBytes <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
           pure $ case eBytes of
@@ -648,6 +659,18 @@ checkFile (Watch path slots ref) = do
             Right bytes -> case TE.decodeUtf8' bytes of
               Left _ -> Left "not valid UTF-8"
               Right text -> parseLive slots (T.unpack text)
+
+-- | One-shot read of the global limit overrides for open and check
+-- paths, which run before any watch exists (#118). A missing,
+-- unreadable, or unparseable file means no overrides, exactly as a
+-- watch that never saw settings.
+readLiveLimits :: FilePath -> [Int] -> IO (Maybe Int, Maybe Int)
+readLiveLimits path slots = do
+  w <- newWatch path slots
+  news <- checkFile w
+  case news of
+    NewSettings _ now -> pure (lsMaxSessions now, lsMaxObjects now)
+    _ -> pure (Nothing, Nothing)
 
 -- | Count one call of a function and say what it gets. A rule in a slot
 -- table counts the calls to that slot, one above the tables counts all

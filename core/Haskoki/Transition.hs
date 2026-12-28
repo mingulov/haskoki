@@ -75,7 +75,9 @@ import Haskoki.Object
   , planSetAttributes
   )
 import Haskoki.Operation
-  ( CipherSpec
+  ( ActiveOp
+  , CipherDir (..)
+  , CipherSpec
   , CryptoEffect (..)
   , CryptoError (..)
   , CryptoResult (..)
@@ -86,11 +88,16 @@ import Haskoki.Operation
   , KeyPolicy (..)
   , MsgFamily (..)
   , OpEnv (..)
+  , RecoverRole (..)
   , RecoverSpec
   , SessionOps
   , SlotKind (..)
   , StepOutcome (..)
+  , activeCipher
   , activeDigest
+  , activeRecover
+  , activeSign
+  , activeVerify
   , cancelDropsPendingAuth
   , cancelOperation
   , cancelOps
@@ -1202,6 +1209,8 @@ planRetryable
 planRetryable req kind step retry st = case singleOutput req of
   Nothing -> rejectArgs "data calls need exactly one byte output region"
   Just (_, intent)
+    | stagedForAnother (reqFunction req) kind (ssOps st) ->
+        planData req kind step st
     | Just input <- retriedInput req
     , Just ops <- reopenStaged (messageCall req) kind input (ssOps st) ->
         planData req kind step st { ssOps = ops }
@@ -1209,6 +1218,68 @@ planRetryable req kind step retry st = case singleOutput req of
         let (ops', outcome) = retry (ssOps st) intent
         in packStep req st kind ops' st outcome
     | otherwise -> planData req kind step st
+
+-- | Whether the slot's staged output belongs to another classic
+-- operation family than the incoming call's: ordinary, recover and
+-- verify shapes never answer each other's staged output, so the call
+-- runs its normal step - which denies without mutation - instead of
+-- retrying or reopening. Message-involved pairs keep the legacy path,
+-- which already separates them ('reopenStaged', 'retryStaged').
+stagedForAnother :: FunctionId -> SlotKind -> SessionOps -> Bool
+stagedForAnother fun kind ops = case lookupSingle ops kind of
+  Just active
+    | isJust (stagedOf (commonOf active))
+    , Just want <- classicOwner fun
+    , Just have <- activeOwner active -> want /= have
+  _ -> False
+
+-- | The classic operation family a staged output belongs to: one
+-- bucket per retryable shape, so a one-shot and its final share
+-- while ordinary and recover never do.
+data StagedOwner
+  = OwnerSign
+  | OwnerSignRecover
+  | OwnerVerify
+  | OwnerVerifyRecover
+  | OwnerDigest
+  | OwnerEncrypt
+  | OwnerDecrypt
+  deriving (Eq)
+
+-- | The owning family of an incoming call, if it is a classic
+-- retryable shape ('Nothing' keeps the legacy path).
+classicOwner :: FunctionId -> Maybe StagedOwner
+classicOwner fun = case fun of
+  F_Sign -> Just OwnerSign
+  F_SignFinal -> Just OwnerSign
+  F_SignRecover -> Just OwnerSignRecover
+  F_Verify -> Just OwnerVerify
+  F_VerifyFinal -> Just OwnerVerify
+  F_VerifySignature -> Just OwnerVerify
+  F_VerifySignatureFinal -> Just OwnerVerify
+  F_VerifyRecover -> Just OwnerVerifyRecover
+  F_Digest -> Just OwnerDigest
+  F_DigestFinal -> Just OwnerDigest
+  F_Encrypt -> Just OwnerEncrypt
+  F_EncryptFinal -> Just OwnerEncrypt
+  F_Decrypt -> Just OwnerDecrypt
+  F_DecryptFinal -> Just OwnerDecrypt
+  _ -> Nothing
+
+-- | The owning family of the staged slot's operation, if it is a
+-- classic shape ('Nothing' keeps the legacy path).
+activeOwner :: ActiveOp -> Maybe StagedOwner
+activeOwner active
+  | isJust (activeSign active) = Just OwnerSign
+  | isJust (activeDigest active) = Just OwnerDigest
+  | isJust (activeVerify active) = Just OwnerVerify
+  | otherwise = case activeRecover active of
+      Just (RoleSignRecover, _, _) -> Just OwnerSignRecover
+      Just (RoleVerifyRecover, _, _) -> Just OwnerVerifyRecover
+      Nothing -> case activeCipher active of
+        Just (DirEncrypt, _, _) -> Just OwnerEncrypt
+        Just (DirDecrypt, _, _) -> Just OwnerDecrypt
+        Nothing -> Nothing
 
 -- | The input of a call whose output can be staged. Final calls have
 -- none: their input came with the updates.

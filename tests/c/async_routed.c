@@ -864,9 +864,8 @@ static void sqlite_join_matrix(void) {
   reset_output(&spare, 32);
   if (!submit(source, &old, 32, "sqlite-source")) goto done;
   CK_ULONG id = detach(source, &old, ID_SENTINEL, "sqlite-detach");
-  expect_rv("C_SessionCancel", "detached-source",
-            api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
-  /* Closing the source must not cancel the now idle durable record. */
+  /* Closing the source must not cancel the now idle durable record
+   * (cancel-after-detach is covered by detached_cancellation). */
   fixture_close(source);
   source = CK_INVALID_HANDLE;
   digest_init(observer, "join-observer");
@@ -986,6 +985,132 @@ static void joined_cancellation(void) {
     fixture_close(retry);
     fixture_close(target);
     fixture_close(source);
+  }
+}
+
+static void detached_cancellation(void) {
+  /* Matching cancel after GetID prevents later delivery. */
+  {
+    CK_SESSION_HANDLE source = fixture_session(1);
+    CK_SESSION_HANDLE target = fixture_session(1);
+    Output old, bound;
+    reset_output(&bound, 32);
+    if (submit(source, &old, 32, "cancel-source")) {
+      CK_ULONG id = detach(source, &old, ID_SENTINEL, "cancel-detach");
+      expect_rv("C_SessionCancel", "cancel-matching",
+                api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
+      fixture_close(source);
+      source = CK_INVALID_HANDLE;
+      digest_init(target, "cancel-target");
+      refuse_join(target, digest_name, id, bound.bytes, 32,
+                  CKR_FUNCTION_CANCELED, &bound, "cancel-refuses-join");
+      refuse_complete(target, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &bound, "cancel-installs-nothing");
+      clean_output("C_AsyncGetID", "cancel-old-untouched", &old, 32);
+    }
+    fixture_close(target);
+    if (source != CK_INVALID_HANDLE) fixture_close(source);
+  }
+  /* Zero flags change nothing: the detached job still delivers. */
+  {
+    CK_SESSION_HANDLE source = fixture_session(1);
+    CK_SESSION_HANDLE target = fixture_session(1);
+    Output old, bound;
+    Result result;
+    reset_output(&bound, 32);
+    if (submit(source, &old, 32, "zero-source")) {
+      CK_ULONG id = detach(source, &old, ID_SENTINEL, "zero-detach");
+      expect_rv("C_SessionCancel", "cancel-zero-flags",
+                api->C_SessionCancel(source, 0), CKR_OK);
+      fixture_close(source);
+      source = CK_INVALID_HANDLE;
+      digest_init(target, "zero-target");
+      join_ok(target, id, &bound, 32, "zero-still-joins");
+      reset_result(&result, NULL);
+      complete_pair(target, &bound, &result, "zero-still-delivers");
+      clean_output("C_AsyncGetID", "zero-old-untouched", &old, 32);
+    }
+    fixture_close(target);
+    if (source != CK_INVALID_HANDLE) fixture_close(source);
+  }
+  /* Unrelated flags change nothing: the detached job still delivers. */
+  {
+    CK_SESSION_HANDLE source = fixture_session(1);
+    CK_SESSION_HANDLE target = fixture_session(1);
+    Output old, bound;
+    Result result;
+    reset_output(&bound, 32);
+    if (submit(source, &old, 32, "unrelated-source")) {
+      CK_ULONG id = detach(source, &old, ID_SENTINEL, "unrelated-detach");
+      expect_rv("C_SessionCancel", "cancel-unrelated-flags",
+                api->C_SessionCancel(source, CKF_SIGN), CKR_OK);
+      fixture_close(source);
+      source = CK_INVALID_HANDLE;
+      digest_init(target, "unrelated-target");
+      join_ok(target, id, &bound, 32, "unrelated-still-joins");
+      reset_result(&result, NULL);
+      complete_pair(target, &bound, &result, "unrelated-still-delivers");
+      clean_output("C_AsyncGetID", "unrelated-old-untouched", &old, 32);
+    }
+    fixture_close(target);
+    if (source != CK_INVALID_HANDLE) fixture_close(source);
+  }
+  /* Cancel on one session leaves another session's detached job intact. */
+  {
+    CK_SESSION_HANDLE first = fixture_session(1);
+    CK_SESSION_HANDLE second = fixture_session(1);
+    CK_SESSION_HANDLE target = fixture_session(1);
+    Output old_first, old_second, bound;
+    Result result;
+    reset_output(&bound, 32);
+    if (submit(first, &old_first, 32, "intact-first") &&
+        submit(second, &old_second, 32, "intact-second")) {
+      CK_ULONG first_id = detach(first, &old_first, ID_SENTINEL, "intact-detach-first");
+      CK_ULONG second_id = detach(second, &old_second, ID_SENTINEL, "intact-detach-second");
+      expect_rv("C_SessionCancel", "intact-cancel-first",
+                api->C_SessionCancel(first, CKF_DIGEST), CKR_OK);
+      digest_init(target, "intact-target");
+      refuse_join(target, digest_name, first_id, bound.bytes, 32,
+                  CKR_FUNCTION_CANCELED, &bound, "intact-first-refused");
+      join_ok(target, second_id, &bound, 32, "intact-second-joins");
+      reset_result(&result, NULL);
+      complete_pair(target, &bound, &result, "intact-second-delivers");
+    }
+    fixture_close(target);
+    fixture_close(second);
+    fixture_close(first);
+  }
+  /* Cancellation survives finalize/reopen; an uncancelled job still delivers. */
+  {
+    CK_SESSION_HANDLE source = fixture_session(1);
+    CK_SESSION_HANDLE keeper = fixture_session(1);
+    Output old_cancelled, old_kept;
+    int both = submit(source, &old_cancelled, 32, "reopen-cancel-source") &&
+               submit(keeper, &old_kept, 32, "reopen-keep-source");
+    CK_ULONG cancelled = ID_SENTINEL, kept = ID_SENTINEL;
+    if (both) {
+      cancelled = detach(source, &old_cancelled, ID_SENTINEL, "reopen-detach-cancelled");
+      kept = detach(keeper, &old_kept, ID_SENTINEL, "reopen-detach-kept");
+      expect_rv("C_SessionCancel", "reopen-cancel",
+                api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
+    }
+    fixture_close(source);
+    fixture_close(keeper);
+    if (both) {
+      fixture_finalize("cancel-reopen");
+      fixture_initialize("cancel-reopen");
+      CK_SESSION_HANDLE target = fixture_session(1);
+      Output bound;
+      Result result;
+      reset_output(&bound, 32);
+      digest_init(target, "reopen-target");
+      refuse_join(target, digest_name, cancelled, bound.bytes, 32,
+                  CKR_FUNCTION_CANCELED, &bound, "reopen-cancel-sticks");
+      join_ok(target, kept, &bound, 32, "reopen-kept-joins");
+      reset_result(&result, NULL);
+      complete_pair(target, &bound, &result, "reopen-kept-delivers");
+      fixture_close(target);
+    }
   }
 }
 
@@ -1187,6 +1312,7 @@ static void sqlite_leg(void) {
   sqlite_join_matrix();
   conservative_capacity();
   joined_cancellation();
+  detached_cancellation();
   fixture_finalize("sqlite");
   lifecycle("sqlite-after-finalize");
 }

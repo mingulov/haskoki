@@ -1115,7 +1115,11 @@ buffer untouched. A pending record can require its original effective
 capacity (for example 64 bytes), while a ready SHA-256 record needs 32.
 Before joining a pending Digest, the target needs a matching
 `C_DigestInit` so the existing planner can replan the work. A selector
-of `C_Sign` does not substitute for `C_Digest`.
+of `C_Sign` does not substitute for `C_Digest`. A matching
+`C_SessionCancel` after GetID resolves the idle detached record as
+canceled, durably; a later Join reports `CKR_FUNCTION_CANCELED`.
+Cancel with other flags, and closing the source session, leave the
+record joinable.
 
 One async table of capacity `8` belongs to each standard instance;
 borrowed session views share its environment, backend, and table.

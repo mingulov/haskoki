@@ -113,7 +113,7 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
         | otherwise -> runStreamed o s sc p
     runStreamed o s sc p = case gateDataCall s sc of
       GateDeny d ->
-        (removeSingle SlotDigest o, s, denyOutcome d)
+        (removeSingle SlotDigest o, s, denyOutcomeR d (streamRelease sc))
       GateOk s' sc' -> case streamOf sc' of
         Nothing -> (removeSingle SlotDigest o, s', denyOutcome
           (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))
@@ -169,13 +169,13 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
         "digest is finalized; retry the staged output instead"))
       Nothing
         | streamFed (streamOf sc) || not (BS.null (bufferedOf sc)) || multipartActiveOf sc ->
-            (removeSingle SlotDigest o, s, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
-              "multipart input already fed; re-init to continue"))
+            (removeSingle SlotDigest o, s, denyOutcomeR (mkDeny CKR_OPERATION_ACTIVE
+              "multipart input already fed; re-init to continue") (streamRelease sc))
         | otherwise -> case gateDataCall s sc of
             GateDeny d ->
-              (removeSingle SlotDigest o, s, denyOutcome d)
+              (removeSingle SlotDigest o, s, denyOutcomeR d (streamRelease sc))
             GateOk s' sc' -> case appendBuffered sc' bytes of
-              Left d -> (removeSingle SlotDigest o, s', denyOutcome d)
+              Left d -> (removeSingle SlotDigest o, s', denyOutcomeR d (streamRelease sc'))
               Right sc'' ->
                 let sc0 = setBuffered BS.empty sc''
                 in ( insertOp (mkActiveDigest sc0) o
@@ -208,7 +208,7 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
         "digest is finalized; retry the staged output instead"))
       Nothing -> case gateDataCall s sc of
         GateDeny d ->
-          (removeSingle SlotDigest o, s, denyOutcome d)
+          (removeSingle SlotDigest o, s, denyOutcomeR d (streamRelease sc))
         GateOk s' sc' -> case streamOf sc' of
           Nothing -> (removeSingle SlotDigest o, s', denyOutcome
             (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))

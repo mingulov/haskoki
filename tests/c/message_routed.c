@@ -127,6 +127,23 @@ static Fixture fixture(MessageApi *a) {
   return f;
 }
 static void close_fixture(MessageApi *a, Fixture f) { rv("fixture","close",a->C_CloseSession(f.session),CKR_OK); }
+
+/* A C_Sign answer for CKM_HOTP: CK_OTP_SIGNATURE_INFO with one
+ * CK_OTP_VALUE entry, pointers inside the buffer (#94). */
+static int otp_info_ok(const CK_BYTE *sig, CK_ULONG sigLen,
+                       const char *want, CK_ULONG wantLen) {
+  const CK_OTP_SIGNATURE_INFO *info = (const CK_OTP_SIGNATURE_INFO *)sig;
+  const CK_OTP_PARAM *param;
+  if (sigLen != 16 + 24 + wantLen)
+    return 0;
+  if (info->ulCount != 1 ||
+      info->pParams != (const CK_OTP_PARAM *)(sig + 16))
+    return 0;
+  param = info->pParams;
+  return param->type == CK_OTP_VALUE && param->ulValueLen == wantLen &&
+         param->pValue == (const void *)(sig + 40) &&
+         memcmp(param->pValue, want, wantLen) == 0;
+}
 static void configure(void) {
   char path[]="/tmp/haskoki-message-config-XXXXXX";
   const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
@@ -281,6 +298,8 @@ static void sweep_legs(MessageApi *a);
 static void aead_legs(MessageApi *a);
 static void gmac_shape_legs(MessageApi *a);
 static void hotp_message_legs(MessageApi *a);
+static void partial_block_legs(MessageApi *a);
+static void init_iv_legs(MessageApi *a);
 
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
@@ -328,6 +347,8 @@ int main(int argc, char **argv) {
     aead_legs(&a);
     gmac_shape_legs(&a);
     hotp_message_legs(&a);
+    partial_block_legs(&a);
+    init_iv_legs(&a);
     if (!proxy) oversize_legs(&a);
     rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
     boundary_legs(&a,1,"post-finalize");
@@ -1582,6 +1603,166 @@ static void gmac_shape_legs(MessageApi *a) {
  * other classic-only rows (no message arm: CCM, ChaCha20-Poly1305,
  * the SSL3 MACs) refuse message init the same way, before any
  * parameter or key check. */
+/* Calls without a message parameter run on the init parameter (#120).
+ * Explicit per-message parameters still win; AEAD rows keep their
+ * own per-message requirement. */
+static void init_iv_legs(MessageApi *a) {
+  Fixture f=fixture(a);
+  Output o;
+  CK_BYTE otherIv[16]={9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9};
+  CK_MECHANISM cbcOther={CKM_AES_CBC,otherIv,sizeof(otherIv)};
+  CK_MECHANISM cfb8={CKM_AES_CFB8,iv,sizeof(iv)};
+  CK_BYTE pt17[17]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+  CK_BYTE classicCt[32];
+  CK_ULONG classicLen;
+  CK_BYTE part[32];
+  CK_ULONG partLen;
+  CK_RV result;
+  /* One-shot encrypt with the IV at init only. */
+  rv("init-iv","enc-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  reset_output(&o,66);
+  rv("init-iv","enc-oneshot",a->C_EncryptMessage(f.session,NULL,0,NULL,0,plain,16,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("init-iv","enc-oneshot-bytes",&o,cipher,16);
+  rv("init-iv","enc-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* One-shot decrypt with the IV at init only. */
+  rv("init-iv","dec-init",a->C_MessageDecryptInit(f.session,&cbc,f.aes),CKR_OK);
+  reset_output(&o,66);
+  rv("init-iv","dec-oneshot",a->C_DecryptMessage(f.session,NULL,0,NULL,0,cipher,16,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("init-iv","dec-oneshot-bytes",&o,plain,16);
+  rv("init-iv","dec-final",a->C_MessageDecryptFinal(f.session),CKR_OK);
+  /* Multipart encrypt: Begin, Next(7), Next(9, END), no IV anywhere. */
+  rv("init-iv","mp-enc-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  rv("init-iv","mp-enc-begin",a->C_EncryptMessageBegin(f.session,NULL,0,NULL,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("init-iv","mp-enc-next7",a->C_EncryptMessageNext(f.session,NULL,0,plain,7,part,&partLen,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("init-iv","mp-enc-next9",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,part,&partLen,CKF_END_OF_MESSAGE),CKR_OK);
+  check("init-iv","mp-enc-bytes",partLen==16 && memcmp(part,cipher,16)==0);
+  rv("init-iv","mp-enc-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* Multipart decrypt mirror. */
+  rv("init-iv","mp-dec-init",a->C_MessageDecryptInit(f.session,&cbc,f.aes),CKR_OK);
+  rv("init-iv","mp-dec-begin",a->C_DecryptMessageBegin(f.session,NULL,0,NULL,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("init-iv","mp-dec-next7",a->C_DecryptMessageNext(f.session,NULL,0,cipher,7,part,&partLen,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("init-iv","mp-dec-next9",a->C_DecryptMessageNext(f.session,NULL,0,cipher+7,9,part,&partLen,CKF_END_OF_MESSAGE),CKR_OK);
+  check("init-iv","mp-dec-bytes",partLen==16 && memcmp(part,plain,16)==0);
+  rv("init-iv","mp-dec-final",a->C_MessageDecryptFinal(f.session),CKR_OK);
+  /* An explicit per-message IV still overrides the init IV. */
+  classicLen=sizeof(classicCt);
+  rv("init-iv","classic-other-init",a->C_EncryptInit(f.session,&cbcOther,f.aes),CKR_OK);
+  rv("init-iv","classic-other",a->C_Encrypt(f.session,plain,16,classicCt,&classicLen),CKR_OK);
+  rv("init-iv","override-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  reset_output(&o,66);
+  rv("init-iv","override-oneshot",a->C_EncryptMessage(f.session,otherIv,16,NULL,0,plain,16,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("init-iv","override-bytes",&o,classicCt,16);
+  rv("init-iv","override-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* CFB8 with 17 bytes and the IV at init only. */
+  classicLen=sizeof(classicCt);
+  rv("init-iv","cfb8-classic-init",a->C_EncryptInit(f.session,&cfb8,f.aes),CKR_OK);
+  rv("init-iv","cfb8-classic",a->C_Encrypt(f.session,pt17,17,classicCt,&classicLen),CKR_OK);
+  rv("init-iv","cfb8-init",a->C_MessageEncryptInit(f.session,&cfb8,f.aes),CKR_OK);
+  reset_output(&o,66);
+  rv("init-iv","cfb8-oneshot",a->C_EncryptMessage(f.session,NULL,0,NULL,0,pt17,17,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("init-iv","cfb8-bytes",&o,classicCt,17);
+  rv("init-iv","cfb8-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* AEAD rows still demand their per-message parameters. */
+  {
+    CK_BYTE nonce[12]={1,2,3,4,5,6,7,8,9,10,11,12};
+    CK_GCM_PARAMS gcm={nonce,sizeof(nonce),96,NULL,0,128};
+    CK_MECHANISM mgcm={CKM_AES_GCM,(CK_VOID_PTR)&gcm,sizeof(gcm)};
+    rv("init-iv","aead-init",a->C_MessageEncryptInit(f.session,&mgcm,f.aes),CKR_OK);
+    reset_output(&o,66);
+    result=a->C_EncryptMessage(f.session,NULL,0,NULL,0,plain,16,o.bytes+1,&o.length);
+    check("init-iv","aead-keeps-requirement",result!=CKR_OK);
+    rv("init-iv","aead-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  }
+  close_fixture(a,f);
+}
+
+/* XTS and DES feedback rows accept partial blocks on classic calls;
+ * the message paths must match, keeping the XTS 16-byte floor (#119). */
+static void partial_block_legs(MessageApi *a) {
+  Fixture f=fixture(a);
+  Output o;
+  static CK_BYTE pt17[17]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+  static CK_BYTE key32[32]={7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8};
+  static CK_BYTE key8[8]={9,9,9,9,9,9,9,9};
+  CK_BYTE tweak[16]={2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+  CK_BYTE desIv[8]={1,2,3,4,5,6,7,8};
+  CK_MECHANISM xts={CKM_AES_XTS,tweak,sizeof(tweak)};
+  CK_MECHANISM_TYPE desMechs[3]={CKM_DES_CFB8,CKM_DES_CFB64,CKM_DES_OFB64};
+  CK_OBJECT_HANDLE xtsKey=make_key(a,f.session,CKK_AES_XTS,(CK_BYTE*)key32,32,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+  CK_OBJECT_HANDLE desKey=make_key(a,f.session,CKK_DES,(CK_BYTE*)key8,8,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+  CK_BYTE classicCt[32];
+  CK_ULONG classicLen;
+  CK_BYTE part[32];
+  CK_ULONG partLen;
+  int i;
+  /* XTS one-shot at 16 and 17 bytes, against the classic control. */
+  classicLen=sizeof(classicCt);
+  rv("xts-partial","classic-init",a->C_EncryptInit(f.session,&xts,xtsKey),CKR_OK);
+  rv("xts-partial","classic-encrypt",a->C_Encrypt(f.session,(CK_BYTE_PTR)pt17,17,classicCt,&classicLen),CKR_OK);
+  check("xts-partial","classic-length",classicLen==17);
+  rv("xts-partial","msg-init",a->C_MessageEncryptInit(f.session,&xts,xtsKey),CKR_OK);
+  reset_output(&o,66);
+  rv("xts-partial","msg-17",a->C_EncryptMessage(f.session,tweak,16,NULL,0,pt17,17,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("xts-partial","msg-17-bytes",&o,classicCt,17);
+  reset_output(&o,66);
+  rv("xts-partial","msg-16",a->C_EncryptMessage(f.session,tweak,16,NULL,0,pt17,16,o.bytes+1,&o.length),CKR_OK);
+  output_length("xts-partial","msg-16-length",&o,16);
+  rv("xts-partial","msg-short",a->C_EncryptMessage(f.session,tweak,16,NULL,0,pt17,15,o.bytes+1,&o.length),CKR_DATA_LEN_RANGE);
+  rv("xts-partial","msg-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* XTS multipart: 7 bytes, then 10 with the end flag. */
+  rv("xts-partial","mp-init",a->C_MessageEncryptInit(f.session,&xts,xtsKey),CKR_OK);
+  rv("xts-partial","mp-begin",a->C_EncryptMessageBegin(f.session,tweak,16,NULL,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("xts-partial","mp-next7",a->C_EncryptMessageNext(f.session,NULL,0,pt17,7,part,&partLen,0),CKR_OK);
+  check("xts-partial","mp-next7-buffered",partLen==0);
+  partLen=sizeof(part);
+  rv("xts-partial","mp-next10",a->C_EncryptMessageNext(f.session,NULL,0,pt17+7,10,part,&partLen,CKF_END_OF_MESSAGE),CKR_OK);
+  check("xts-partial","mp-bytes",partLen==17 && memcmp(part,classicCt,17)==0);
+  rv("xts-partial","mp-final",a->C_MessageEncryptFinal(f.session),CKR_OK);
+  /* XTS decrypt mirror, keyed off the classic ciphertext. */
+  rv("xts-partial","dec-init",a->C_MessageDecryptInit(f.session,&xts,xtsKey),CKR_OK);
+  reset_output(&o,66);
+  rv("xts-partial","dec-17",a->C_DecryptMessage(f.session,tweak,16,NULL,0,classicCt,17,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("xts-partial","dec-17-bytes",&o,pt17,17);
+  rv("xts-partial","dec-short",a->C_DecryptMessage(f.session,tweak,16,NULL,0,classicCt,15,o.bytes+1,&o.length),CKR_ENCRYPTED_DATA_LEN_RANGE);
+  rv("xts-partial","dec-final",a->C_MessageDecryptFinal(f.session),CKR_OK);
+  rv("xts-partial","dec-mp-init",a->C_MessageDecryptInit(f.session,&xts,xtsKey),CKR_OK);
+  rv("xts-partial","dec-mp-begin",a->C_DecryptMessageBegin(f.session,tweak,16,NULL,0),CKR_OK);
+  partLen=sizeof(part);
+  rv("xts-partial","dec-mp-next7",a->C_DecryptMessageNext(f.session,NULL,0,classicCt,7,part,&partLen,0),CKR_OK);
+  check("xts-partial","dec-mp-next7-buffered",partLen==0);
+  partLen=sizeof(part);
+  rv("xts-partial","dec-mp-next10",a->C_DecryptMessageNext(f.session,NULL,0,classicCt+7,10,part,&partLen,CKF_END_OF_MESSAGE),CKR_OK);
+  check("xts-partial","dec-mp-bytes",partLen==17 && memcmp(part,pt17,17)==0);
+  rv("xts-partial","dec-mp-final",a->C_MessageDecryptFinal(f.session),CKR_OK);
+  /* DES feedback rows, one-shot both directions. */
+  for (i=0;i<3;i++) {
+    char leg[64];
+    CK_MECHANISM dm={desMechs[i],desIv,sizeof(desIv)};
+    snprintf(leg,sizeof(leg),"des-%d-classic",i);
+    classicLen=sizeof(classicCt);
+    rv("xts-partial",leg,a->C_EncryptInit(f.session,&dm,desKey),CKR_OK);
+    rv("xts-partial",leg,a->C_Encrypt(f.session,(CK_BYTE_PTR)pt17,17,classicCt,&classicLen),CKR_OK);
+    snprintf(leg,sizeof(leg),"des-%d-msg",i);
+    rv("xts-partial",leg,a->C_MessageEncryptInit(f.session,&dm,desKey),CKR_OK);
+    reset_output(&o,66);
+    rv("xts-partial",leg,a->C_EncryptMessage(f.session,desIv,8,NULL,0,pt17,17,o.bytes+1,&o.length),CKR_OK);
+    output_bytes("xts-partial",leg,&o,classicCt,17);
+    rv("xts-partial",leg,a->C_MessageEncryptFinal(f.session),CKR_OK);
+    snprintf(leg,sizeof(leg),"des-%d-dec",i);
+    rv("xts-partial",leg,a->C_MessageDecryptInit(f.session,&dm,desKey),CKR_OK);
+    reset_output(&o,66);
+    rv("xts-partial",leg,a->C_DecryptMessage(f.session,desIv,8,NULL,0,classicCt,17,o.bytes+1,&o.length),CKR_OK);
+    output_bytes("xts-partial",leg,&o,pt17,17);
+    rv("xts-partial",leg,a->C_MessageDecryptFinal(f.session),CKR_OK);
+  }
+  close_fixture(a,f);
+}
+
 static void hotp_message_legs(MessageApi *a) {
   static CK_BYTE value[20] = {'1','2','3','4','5','6','7','8','9','0',
                               '1','2','3','4','5','6','7','8','9','0'};
@@ -1593,7 +1774,7 @@ static void hotp_message_legs(MessageApi *a) {
   CK_MECHANISM mOld = {CKM_HOTP, (CK_VOID_PTR)oldimg, sizeof(oldimg)};
   CK_SESSION_HANDLE s = 0;
   CK_OBJECT_HANDLE key = 0;
-  CK_BYTE code[16];
+  CK_BYTE code[64];
   CK_ULONG codeLen = sizeof(code);
   CK_RV result = a->C_OpenSession(tokenSlot,CKF_SERIAL_SESSION|CKF_RW_SESSION,NULL,NULL,&s);
   rv("hotp-message","open",result,CKR_OK);
@@ -1605,7 +1786,7 @@ static void hotp_message_legs(MessageApi *a) {
   rv("hotp-message","old-image-verify-init",a->C_MessageVerifyInit(s,&mOld,key),CKR_MECHANISM_INVALID);
   rv("hotp-message","classic-sign-init",a->C_SignInit(s,&mStd,key),CKR_OK);
   rv("hotp-message","classic-sign",a->C_Sign(s,(CK_BYTE_PTR)"",0,code,&codeLen),CKR_OK);
-  check("hotp-message","classic-code",codeLen == 6 && memcmp(code,"755224",6) == 0);
+  check("hotp-message","classic-code",otp_info_ok(code,codeLen,"755224",6));
   {
     CK_MECHANISM md5 = {CKM_SSL3_MD5_MAC, NULL, 0};
     CK_MECHANISM sha1 = {CKM_SSL3_SHA1_MAC, NULL, 0};
