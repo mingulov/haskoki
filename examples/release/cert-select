@@ -1,0 +1,253 @@
+#!/bin/sh
+# examples/release/cert-select -- pick the right certificate by ID, not subject.
+#
+# A reproducible client workload for certificate observation (#128): a fresh
+# token holds a currently valid certificate with its key, an expired
+# certificate with its own key, and a certificate whose private key is
+# absent. The valid and expired certificates share one subject with distinct
+# serials and IDs, so subject alone is ambiguous. The script mints all test
+# material locally with openssl, imports it through the existing PEM import,
+# lists the objects through OpenSC, reads their public metadata back from
+# exported DER independently, signs by an explicit key ID, verifies with the
+# corresponding certificate through openssl, and shows the unpaired
+# certificate has no signing key. Nothing here needs an observer, elevated
+# privileges, a CA, or the network; the module stores the objects while the
+# client evaluates validity and key association.
+#
+# Run (inside the demo image):
+#   docker run --rm -v "$PWD/out:/out" --entrypoint /bin/sh \
+#     haskoki-demo:0.10.0.0 /opt/haskoki/examples/release/cert-select
+#
+# Expected output: exit 0, the minted serials and validity windows, an
+# object inventory of 2 private keys + 2 public keys + 3 certificates, the
+# shared-subject ambiguity, "Verified OK" for the ID-selected signature, the
+# refused lone-key signature, the refused truncated-PEM import, a failed
+# inventory on a deliberately incomplete token, and "cert-select-ok" with
+# the run dir. (Key bytes and exact dates vary per run; subjects, serials,
+# IDs and validity relations are pinned.)
+#
+# Under p11scope (optional; needs the observer installed, see
+# docs/p11scope-trace.md): discover the module once, then run any
+# pkcs11-tool leg of this script through `p11scope run --module
+# "$HASKOKI_MODULE" --manifest /tmp/hsk/manifest.json -o
+# /tmp/hsk/report.json -- <that pkcs11-tool command>`. The script itself
+# runs unchanged without the observer.
+set -u
+
+fail() { echo "cert-select: FAIL: $1" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || fail "$1 missing"; }
+
+# Test seam: HASKOKI_DEMO_SO/HASKOKI_DEMO_CTL point at a dev build; the
+# image run discovers the single release bundle.
+if [ -n "${HASKOKI_DEMO_SO:-}" ]; then
+  SO="$HASKOKI_DEMO_SO"; CTL="${HASKOKI_DEMO_CTL:?set HASKOKI_DEMO_CTL with HASKOKI_DEMO_SO}"
+else
+  n=$(ls -d /opt/haskoki/dist-release/haskoki-* 2>/dev/null | wc -l)
+  [ "$n" -eq 1 ] || fail "want exactly one bundle, found $n"
+  BUNDLE=$(echo /opt/haskoki/dist-release/haskoki-*)
+  SO="$BUNDLE/lib/libhaskoki.so"; CTL="$BUNDLE/bin/haskoki-ctl"
+fi
+[ -f "$SO" ] || fail "module missing: $SO"
+[ -x "$CTL" ] || fail "haskoki-ctl missing: $CTL"
+need pkcs11-tool; need openssl; need od
+
+out="${HASKOKI_DEMO_OUT:-/out}"
+[ -d "$out" ] && [ -w "$out" ] || fail "output dir missing/unwritable: $out"
+run=$(mktemp -d "$out/cert-select-$(date -u +%Y%m%dT%H%M%SZ)-$$-XXXXXX") || fail "cannot create run dir"
+chmod 755 "$run" || fail "cannot chmod run dir"
+mat="$run/material"; mkdir -p "$mat" || fail "cannot create $mat"
+
+idhex() { printf '%s' "$1" | od -A n -t x1 | tr -d ' \n'; }
+CUR_HEX=$(idhex current); EXP_HEX=$(idhex expired); LONE_HEX=$(idhex lone)
+
+echo "--- mint disposable material ---"
+# Validity is relative to fixture creation with generous margins: the
+# current and lone certificates span yesterday to +3650 days, the expired
+# one -3650 days to yesterday. No sleeps, no clock changes.
+YB=$(date -u -d 'yesterday' +%Y%m%d%H%M%SZ)
+AGO=$(date -u -d '3650 days ago' +%Y%m%d%H%M%SZ)
+FWD=$(date -u -d '+3650 days' +%Y%m%d%H%M%SZ)
+# RSA-2048: PKCS#1 v1.5 signatures verify directly under openssl dgst,
+# while raw PKCS#11 ECDSA (R||S) would need a DER recoding first.
+for k in current expired lone; do
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+    -out "$mat/key-$k.pem" 2>"$run/gen-$k.err" \
+    || fail "keygen $k: $(cat "$run/gen-$k.err")"
+done
+openssl req -new -key "$mat/key-current.pem" -subj "/CN=select-test" \
+  -out "$mat/c-current.csr" 2>/dev/null || fail "csr current"
+openssl req -new -key "$mat/key-expired.pem" -subj "/CN=select-test" \
+  -out "$mat/c-expired.csr" 2>/dev/null || fail "csr expired"
+openssl req -new -key "$mat/key-lone.pem" -subj "/CN=select-test-lone" \
+  -out "$mat/c-lone.csr" 2>/dev/null || fail "csr lone"
+openssl x509 -req -in "$mat/c-current.csr" -signkey "$mat/key-current.pem" \
+  -set_serial 4097 -not_before "$YB" -not_after "$FWD" \
+  -out "$mat/current-cert.pem" 2>/dev/null || fail "cert current"
+openssl x509 -req -in "$mat/c-expired.csr" -signkey "$mat/key-expired.pem" \
+  -set_serial 4098 -not_before "$AGO" -not_after "$YB" \
+  -out "$mat/expired-cert.pem" 2>/dev/null || fail "cert expired"
+openssl x509 -req -in "$mat/c-lone.csr" -signkey "$mat/key-lone.pem" \
+  -set_serial 4099 -not_before "$YB" -not_after "$FWD" \
+  -out "$mat/lone-cert.pem" 2>/dev/null || fail "cert lone"
+# The import names the objects after the file basenames; the linker gives
+# each certificate its key's label and ID by comparing public keys, so the
+# pairs land as current/current and expired/expired while lone stays alone.
+cp "$mat/key-current.pem" "$mat/current.pem" || fail "stage current key"
+cp "$mat/key-expired.pem" "$mat/expired.pem" || fail "stage expired key"
+cp "$mat/lone-cert.pem" "$mat/lone.pem" || fail "stage lone cert"
+echo "minted: serials 1001/1002/1003, windows $AGO..$YB..$FWD"
+
+echo "--- a truncated PEM cannot seed a token ---"
+head -c 100 "$mat/current.pem" > "$mat/truncated.pem" || fail "truncate"
+if "$CTL" token new --dir "$run/bad-token" --label bad \
+    --import "$mat/truncated.pem" >"$run/truncated.out" 2>&1; then
+  fail "truncated PEM import accepted"
+fi
+grep -q 'incomplete or malformed' "$run/truncated.out" \
+  || fail "truncated PEM refused without the #105 reason"
+echo "truncated PEM refused: incomplete or malformed PEM block"
+
+echo "--- make the token ---"
+"$CTL" token new --dir "$run/token" --label certsel \
+  --import "$mat/current.pem" --import "$mat/current-cert.pem" \
+  --import "$mat/expired.pem" --import "$mat/expired-cert.pem" \
+  --import "$mat/lone.pem" >"$run/token-new.out" 2>&1 \
+  || fail "token new: $(cat "$run/token-new.out")"
+# shellcheck disable=SC1091
+. "$run/token/env.sh" || fail "cannot source token env"
+export HASKOKI_CONFIG HASKOKI_MODULE="$SO"
+PIN="${HASKOKI_USER_PIN:?token env has no user PIN}"
+echo "token ready: $run/token"
+
+# The expected inventory of public facts, checked against OpenSC output
+# and independently read DER. Fails closed: any missing or mismatched
+# object fails the run. Uses $SO/$PIN/$run plus TAG for file names.
+inventory() {
+  TAG="$1"
+  pkcs11-tool --module "$SO" -O --token-label certsel -l --pin "$PIN" \
+    >"$run/objects-$TAG.out" 2>"$run/objects-$TAG.err" \
+    || { echo "object listing failed"; return 1; }
+  [ "$(grep -c '^Private Key Object' "$run/objects-$TAG.out")" -eq 2 ] \
+    || { echo "want 2 private keys"; return 1; }
+  [ "$(grep -c '^Public Key Object' "$run/objects-$TAG.out")" -eq 2 ] \
+    || { echo "want 2 public keys"; return 1; }
+  [ "$(grep -c '^Certificate Object' "$run/objects-$TAG.out")" -eq 3 ] \
+    || { echo "want 3 certificates"; return 1; }
+  [ "$(grep -c 'label:  *current$' "$run/objects-$TAG.out")" -eq 3 ] \
+    || { echo "want current key pair + certificate"; return 1; }
+  [ "$(grep -c 'label:  *expired$' "$run/objects-$TAG.out")" -eq 3 ] \
+    || { echo "want expired key pair + certificate"; return 1; }
+  [ "$(grep -c 'label:  *lone$' "$run/objects-$TAG.out")" -eq 1 ] \
+    || { echo "want the lone certificate"; return 1; }
+  [ "$(grep -c "ID:  *$CUR_HEX\$" "$run/objects-$TAG.out")" -eq 3 ] \
+    || { echo "want current ID on its three objects"; return 1; }
+  [ "$(grep -c "ID:  *$EXP_HEX\$" "$run/objects-$TAG.out")" -eq 3 ] \
+    || { echo "want expired ID on its three objects"; return 1; }
+  [ "$(grep -c "ID:  *$LONE_HEX\$" "$run/objects-$TAG.out")" -eq 1 ] \
+    || { echo "want lone ID on one object"; return 1; }
+  # Subject alone is ambiguous: two certificates share it.
+  [ "$(grep -c 'subject:  *DN: CN=select-test$' "$run/objects-$TAG.out")" -eq 2 ] \
+    || { echo "want the shared subject twice"; return 1; }
+  [ "$(grep -c 'subject:  *DN: CN=select-test-lone$' "$run/objects-$TAG.out")" -eq 1 ] \
+    || { echo "want the lone subject once"; return 1; }
+  for serial in 1001 1002 1003; do
+    [ "$(grep -c "serial:  *$serial\$" "$run/objects-$TAG.out")" -eq 1 ] \
+      || { echo "want serial $serial once"; return 1; }
+  done
+  # No private key answers the lone ID.
+  if pkcs11-tool --module "$SO" --token-label certsel -l --pin "$PIN" \
+      --sign -m SHA256-RSA-PKCS --id "$LONE_HEX" \
+      --input-file "$run/msg.bin" --output-file "$run/sig-$TAG-lone.bin" \
+      >"$run/sign-$TAG-lone.out" 2>&1; then
+    echo "lone ID signed without a key"; return 1
+  fi
+  grep -q 'Private key not found' "$run/sign-$TAG-lone.out" \
+    || { echo "lone sign failed for the wrong reason"; return 1; }
+  # Independent public metadata from exported DER.
+  for cert in current expired lone; do
+    pkcs11-tool --module "$SO" --token-label certsel -l --pin "$PIN" \
+      --read-object --type cert --label "$cert" \
+      --output-file "$run/$cert-$TAG.der" >"$run/read-$TAG-$cert.out" 2>&1 \
+      || { echo "cannot export $cert DER"; return 1; }
+  done
+  [ "$(openssl x509 -in "$run/current-$TAG.der" -inform der -noout -subject)" = \
+      "subject=CN=select-test" ] || { echo "current subject"; return 1; }
+  [ "$(openssl x509 -in "$run/expired-$TAG.der" -inform der -noout -subject)" = \
+      "subject=CN=select-test" ] || { echo "expired subject"; return 1; }
+  [ "$(openssl x509 -in "$run/lone-$TAG.der" -inform der -noout -subject)" = \
+      "subject=CN=select-test-lone" ] || { echo "lone subject"; return 1; }
+  [ "$(openssl x509 -in "$run/current-$TAG.der" -inform der -noout -serial)" = \
+      "serial=1001" ] || { echo "current serial"; return 1; }
+  [ "$(openssl x509 -in "$run/expired-$TAG.der" -inform der -noout -serial)" = \
+      "serial=1002" ] || { echo "expired serial"; return 1; }
+  [ "$(openssl x509 -in "$run/lone-$TAG.der" -inform der -noout -serial)" = \
+      "serial=1003" ] || { echo "lone serial"; return 1; }
+  now=$(date -u +%s)
+  for cert in current lone; do
+    openssl x509 -in "$run/$cert-$TAG.der" -inform der -noout -checkend 0 \
+      || { echo "$cert reads expired"; return 1; }
+    nb=$(openssl x509 -in "$run/$cert-$TAG.der" -inform der -noout -startdate | cut -d= -f2)
+    [ "$(date -u -d "$nb" +%s)" -le "$now" ] || { echo "$cert not yet valid"; return 1; }
+  done
+  if openssl x509 -in "$run/expired-$TAG.der" -inform der -noout -checkend 0; then
+    echo "expired reads valid"; return 1
+  fi
+  # Verified key associations: each paired certificate carries its
+  # key's public half; the lone one carries neither key's.
+  openssl x509 -in "$run/current-$TAG.der" -inform der -pubkey -noout \
+    >"$run/current-$TAG-pub.pem" 2>/dev/null || { echo "current pubkey"; return 1; }
+  openssl x509 -in "$run/expired-$TAG.der" -inform der -pubkey -noout \
+    >"$run/expired-$TAG-pub.pem" 2>/dev/null || { echo "expired pubkey"; return 1; }
+  openssl x509 -in "$run/lone-$TAG.der" -inform der -pubkey -noout \
+    >"$run/lone-$TAG-pub.pem" 2>/dev/null || { echo "lone pubkey"; return 1; }
+  openssl pkey -in "$mat/key-current.pem" -pubout 2>/dev/null | diff -q - "$run/current-$TAG-pub.pem" \
+    || { echo "current key association"; return 1; }
+  openssl pkey -in "$mat/key-expired.pem" -pubout 2>/dev/null | diff -q - "$run/expired-$TAG-pub.pem" \
+    || { echo "expired key association"; return 1; }
+  if openssl pkey -in "$mat/key-current.pem" -pubout 2>/dev/null | diff -q - "$run/lone-$TAG-pub.pem"; then
+    echo "lone matches the current key"; return 1
+  fi
+  if openssl pkey -in "$mat/key-expired.pem" -pubout 2>/dev/null | diff -q - "$run/lone-$TAG-pub.pem"; then
+    echo "lone matches the expired key"; return 1
+  fi
+  return 0
+}
+
+printf 'a disposable message' > "$run/msg.bin" || fail "cannot write message"
+
+echo "--- inventory of public facts ---"
+inventory full >"$run/inventory.out" 2>&1 || fail "inventory: $(cat "$run/inventory.out")"
+cat <<EOF
+inventory (7 objects, no private material):
+  current: private+public key + X.509, subject CN=select-test, serial 1001, valid $YB..$FWD
+  expired: private+public key + X.509, subject CN=select-test, serial 1002, valid $AGO..$YB (expired)
+  lone:    X.509 alone, subject CN=select-test-lone, serial 1003, valid $YB..$FWD
+subject alone is ambiguous (CN=select-test twice); serial and ID select.
+EOF
+
+echo "--- sign by key ID, verify with the certificate ---"
+pkcs11-tool --module "$SO" --token-label certsel -l --pin "$PIN" \
+  --sign -m SHA256-RSA-PKCS --id "$CUR_HEX" \
+  --input-file "$run/msg.bin" --output-file "$run/sig.bin" \
+  >"$run/sign.out" 2>&1 || fail "sign by current ID failed"
+openssl dgst -sha256 -verify "$run/current-full-pub.pem" \
+  -signature "$run/sig.bin" "$run/msg.bin" >"$run/verify.out" 2>&1 \
+  || fail "openssl verify failed: $(cat "$run/verify.out")"
+grep -q 'Verified OK' "$run/verify.out" || fail "verify verdict missing"
+echo "signature by ID $CUR_HEX verifies against the current certificate"
+
+echo "--- an incomplete token cannot satisfy the inventory ---"
+"$CTL" token new --dir "$run/partial" --label certsel \
+  --import "$mat/current.pem" --import "$mat/current-cert.pem" \
+  --import "$mat/expired.pem" --import "$mat/expired-cert.pem" \
+  >"$run/partial-new.out" 2>&1 || fail "partial token new failed"
+(
+  # shellcheck disable=SC1091
+  . "$run/partial/env.sh" || exit 1
+  export HASKOKI_CONFIG HASKOKI_MODULE="$SO"
+  PIN="$HASKOKI_USER_PIN"
+  inventory partial >"$run/inventory-partial.out" 2>&1
+) && fail "partial token satisfied the inventory"
+echo "partial token fails the inventory: $(cat "$run/inventory-partial.out")"
+
+echo "cert-select-ok: ID-selected sign/verify over current/expired/lone ($run)"

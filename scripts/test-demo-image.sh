@@ -50,6 +50,7 @@ contracts() {
   for p in "${pids[@]}"; do wait "$p" || rc=1; done
   pids=()
   leg ex-uri        0 'uri-demo-ok' example pkcs11-uri-demo & pids+=($!)
+  leg ex-certselect 0 'cert-select-ok' example cert-select & pids+=($!)
   leg ex-proxy      0 'proxy-example-ok: 5/5 steps hold' example proxy-example & pids+=($!)
   leg ex-smoke      0 'findings: none' example check-smoke & pids+=($!)
   leg onboarding    0 'PASS: onboarding hands-on' sh scripts/test-demo-onboarding.sh "$IMAGE" "$OUT/onboarding" & pids+=($!)

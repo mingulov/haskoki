@@ -146,6 +146,37 @@ Session objects live only in the client's process and are not listed. After too
 many wrong PINs it says `locked`: `haskoki-ctl store unlock --dir /tmp/token`
 unlocks both PINs and keeps the objects.
 
+## Pick the certificate by ID
+
+A client can pass the seeded signing example while picking the wrong
+certificate from a larger catalog. `examples/release/cert-select` builds a
+reproducible three-certificate token from disposable local material: a valid
+certificate with its key, an expired one with its own key, and a certificate
+whose private key is absent. The valid and expired certificates share one
+subject with distinct serials and IDs, so subject alone is ambiguous.
+
+```sh
+mkdir -p out
+docker run --rm -v "$PWD/out:/out" --entrypoint /bin/sh \
+  ghcr.io/mingulov/haskoki-demo:0.10.0.0 /opt/haskoki/examples/release/cert-select
+```
+
+The script mints RSA keys and self-signed certificates with openssl (validity
+computed relative to the run, fixed serials 1001–1003), imports them through
+`--import`, lists the 7 objects through `pkcs11-tool -O`, reads subjects,
+serials, windows and key associations back from exported DER with openssl,
+signs by an explicit key ID, verifies with the certificate, and shows the
+unpaired certificate has no signing key. A truncated PEM import is refused
+and a deliberately incomplete token fails the inventory, so a failed import
+cannot silently satisfy it. Private material never enters the inventory.
+Exit 0 ends with `cert-select-ok` and the run directory.
+
+The provider stores the objects; the client evaluates validity and key
+association ([policy](certificate-objects.md#supplied-values-metadata-position)).
+To watch the sign leg under the observer, discover the module once and run
+that `pkcs11-tool --sign` through `p11scope run` ([form](p11scope-trace.md));
+the example itself needs no observer and no elevated privileges.
+
 ## Make calls fail
 
 The new token has a [control file](live-control.md), so a job can test how the
