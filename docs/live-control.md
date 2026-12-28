@@ -129,6 +129,19 @@ the store; raising the override above the stored count restores
 access, and clearing the override restores access only when the
 static `limits.objects` covers the stored count.
 
+## Async job pacing
+
+`async_pending_polls` (0 to 1000, default 1, top level or per slot)
+says how many valid `C_AsyncComplete` calls of a fresh attached
+digest answer `CKR_PENDING` before the job finishes: with 0 the
+first Complete delivers, with 3 the fourth does. The submission
+itself still returns `CKR_PENDING`. The value is read when the job
+is submitted, so changing it mid-run affects only later jobs;
+detached and joined jobs keep the budget they were admitted with.
+Normal sessions, size queries and short-buffer retries stay
+synchronous. Values outside 0 to 1000 are refused wherever the
+file is read or edited.
+
 ## The limits of a real device
 
 [examples/devices](../examples/devices) has three control files, for Google Cloud KMS,

@@ -288,6 +288,9 @@ caseLive = bracket freshDir removeDirectoryRecursive $ \dir -> do
   refused "an unknown key" ["set", "delays", "C_Sign:5"] "delays"
   after <- BC8.unpack <$> BS.readFile file
   assertEqual "a refused value leaves the file alone" text after
+  ok "set pending polls" ["set", "async_pending_polls", "3"] "async_pending_polls = 3"
+  refused "too many pending polls" ["set", "async_pending_polls", "1001"] "0 to 1000"
+  refused "negative pending polls" ["set", "async_pending_polls", "-1"] "needs a number"
   ok "set for one slot" ["set", "--slot", "0", "output", "C_Sign:longer:8"]
     "[slot.0]\noutput = [\"C_Sign:longer:8\"]"
   ok "drop sessions" ["drop-sessions"] "\ndrop_sessions = "

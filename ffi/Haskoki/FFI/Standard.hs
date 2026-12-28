@@ -6045,6 +6045,17 @@ withDigestSurrender inst sid synchronous = mask $ \restore -> do
     NotifyCancel -> refuse (stdRvOf CKR_FUNCTION_CANCELED)
     NotifyFailed -> refuse (stdRvOf CKR_FUNCTION_FAILED)
 
+-- | Pending polls for a fresh attached digest: the live
+-- @async_pending_polls@ for the session's slot, default 1 (#122).
+-- Read once at submission, so a later edit affects only later
+-- jobs; detached and joined jobs keep the budget they were
+-- admitted with.
+stdPendingPolls :: StdInstance -> SessionId -> IO Int
+stdPendingPolls inst sid = do
+  m <- snapshotModel (siEnv inst)
+  settings <- liveSettings inst (ssSlot <$> lookupSession m sid)
+  pure (fromMaybe 1 (lsAsyncPendingPolls settings))
+
 -- | The worker copies the decoded input. Mask the handle-to-binding handoff;
 -- if publication cannot finish, cancel through that same worker before unwind.
 startStdDigest
@@ -6053,8 +6064,9 @@ startStdDigest
 startStdDigest inst sid view input pOut cap = mask_ $
   BS.useAsCStringLen input $ \(pInput, inputLen) -> alloca $ \pHandle -> do
     poke pHandle (castPtrToStablePtr nullPtr)
+    polls <- stdPendingPolls inst sid
     rv <- haskokiAsyncStart view (CULong (fromIntegral (unSessionId sid))) 2
-      (castPtr pInput) (fromIntegral inputLen) (CULong cap) 2 pHandle
+      (castPtr pInput) (fromIntegral inputLen) (CULong cap) (fromIntegral polls + 1) pHandle
     handle <- peek pHandle
     c <- deRefStablePtr view
     live <- readIORef (acLive c)

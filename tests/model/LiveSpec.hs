@@ -45,6 +45,7 @@ example = unlines
   , "protected_auth = false"
   , "max_sessions = 2"
   , "max_objects = 10"
+  , "async_pending_polls = 3"
   , "attributes = [\"CKA_LABEL:missing\", \"0x102:stop\", \"CKA_ISSUER:length:0\", \"CKA_SUBJECT:value:00fF\"]"
   , "mechanisms = [\"CKM_AES_GCM\", \"CKM_ECDSA\"]"
   , "hide_mechanisms = [\"CKM_AES_GCM\", \"0x80000001\"]"
@@ -82,6 +83,7 @@ exampleSettings = LiveSettings
   , lsProtectedAuth = Just False
   , lsMaxSessions = Just 2
   , lsMaxObjects = Just 10
+  , lsAsyncPendingPolls = Just 3
   , lsAttributes = Just
       [ AttrRule "CKA_LABEL:missing" 3 AnswerMissing
       , AttrRule "0x102:stop" 0x102 AnswerStop
@@ -108,6 +110,10 @@ caseRoundTrip = do
   assertEqual "a list over several lines" (parse "fail = [\"C_Sign:3:CKR_DEVICE_ERROR\"]")
     (parse "fail = [\n  'C_Sign:3:CKR_DEVICE_ERROR', # the third\n]\n")
   assertEqual "nothing to render" "" (renderLive noEffects)
+  assertEqual "no pending poll" (Right (Just 0))
+    (lsAsyncPendingPolls <$> parse "async_pending_polls = 0\n")
+  assertEqual "a thousand pending polls" (Right (Just 1000))
+    (lsAsyncPendingPolls <$> parse "async_pending_polls = 1000\n")
 
 -- | Each file is understood, refuses functions and leaves mechanisms.
 caseDevices :: Assertion
@@ -157,6 +163,10 @@ caseRefused = mapM_ refused
   , ("delay_ms = [\"C_Sign:600001\"]", "600000")
   , ("delay_ms = [\"C_GetInterface:5\"]", "C_GetInterface")
   , ("drop_sessions = -1", "drop_sessions")
+  , ("async_pending_polls = -1", "0 to 1000")
+  , ("async_pending_polls = 1001", "0 to 1000")
+  , ("async_pending_polls = true", "wrong type")
+  , ("async_pending_polls = many", "needs a number")
   , ("attributes = [\"CKA_LABEL\"]", ":missing, :stop")
   , ("attributes = [\"CKA_LABLE:missing\"]", "CKA_LABLE")
   , ("attributes = [\"0x:missing\"]", "unknown attribute")
@@ -278,6 +288,9 @@ caseSlots = do
   assertEqual "taken over" [Just 3, Just 3, Just 3] (view lsDropSessions)
   assertEqual "module bounds" [Just 5, Just 5, Just 5] (view lsMaxSessions)
   assertEqual "an empty list replaces too" [1, 1, 0] (view (maybe 9 length . lsFail))
+  let paced = either error id (parse "async_pending_polls = 3\n[slot.1]\nasync_pending_polls = 0\n")
+      pace f = map (\slot -> f (forSlot slot paced)) [Nothing, Just 0, Just 1]
+  assertEqual "pending polls replace per slot" [Just 3, Just 3, Just 0] (pace lsAsyncPendingPolls)
 
 caseAnswers :: Assertion
 caseAnswers = do
@@ -314,6 +327,7 @@ caseSet = do
         . set "report" "C_Verify*:2-:CKR_OK, C_CreateObject:1:0x80000001"
       states = set "max_objects" "10" . set "max_sessions" "2"
         . set "protected_auth" "false" . set "pin_change_required" "true"
+        . set "async_pending_polls" "3"
       s = states $ set "drop_sessions" "1" (set "delay_ms" "C_Sign:500" (set "fail"
         "C_Sign:3:CKR_DEVICE_ERROR, C_GetSlotList:*:CKR_GENERAL_ERROR"
         (set "token_present" "false" (set "write_protected" "true" noEffects))))
@@ -329,7 +343,8 @@ caseSet = do
   mapM_ (refused (Just 1)) [("max_sessions", "3"), ("fail", "C_GetInfo:*:CKR_HOST_MEMORY")]
   refused (Just 2) ("write_protected", "true")
   mapM_ (refused Nothing)
-    [("nonsense", "1"), ("write_protected", "yes"), ("drop_sessions", "x"), ("fail", "C_Sign"), ("max_sessions", "0")]
+    [("nonsense", "1"), ("write_protected", "yes"), ("drop_sessions", "x"), ("fail", "C_Sign"), ("max_sessions", "0")
+    , ("async_pending_polls", "1001"), ("async_pending_polls", "-1"), ("async_pending_polls", "many")]
 
 -- | Each time another value for every slot that is meant, and the same for
 -- the others.

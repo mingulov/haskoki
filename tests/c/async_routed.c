@@ -100,6 +100,7 @@ static const CK_BYTE sha256_abc[32] = {
 };
 static CK_UTF8CHAR digest_name[] = "C_Digest";
 static CK_UTF8CHAR sign_name[] = "C_Sign";
+static CK_UTF8CHAR wrong_name[] = "C_Wrong";
 
 /* Fixture bodies intentionally follow every behavioral assertion. The first
  * recorded build is made with these declarations and no fixture definitions. */
@@ -289,6 +290,25 @@ static void complete_pair(CK_SESSION_HANDLE session, Output *output,
   expect_rv("C_AsyncComplete", leg,
             api->C_AsyncComplete(session, digest_name, &result->data), CKR_OK);
   delivered(leg, result, output, capacity);
+}
+
+static void complete_sequence(CK_SESSION_HANDLE session, Output *output,
+                              Result *result, unsigned pendings,
+                              const char *leg) {
+  for (unsigned i = 0; i < pendings; ++i) {
+    char step[192];
+    snprintf(step, sizeof(step), "%s-pending-%u", leg, i);
+    Result before = *result;
+    Output saved = *output;
+    expect_rv("C_AsyncComplete", step,
+              api->C_AsyncComplete(session, digest_name, &result->data),
+              CKR_PENDING);
+    same_result(step, result, &before);
+    same_output("C_AsyncComplete", step, output, &saved);
+  }
+  expect_rv("C_AsyncComplete", leg,
+            api->C_AsyncComplete(session, digest_name, &result->data), CKR_OK);
+  delivered(leg, result, output, 32);
 }
 
 static CK_ULONG detach(CK_SESSION_HANDLE session, Output *output,
@@ -1148,6 +1168,221 @@ static void failed_write_cancel_retries_write(void) {
   if (source != CK_INVALID_HANDLE) fixture_close(source);
 }
 
+static CK_SLOT_ID fixture_other_slot(void) {
+  CK_ULONG count = 0;
+  if (api->C_GetSlotList(CK_TRUE, NULL, &count) != CKR_OK || count < 2)
+    fixture_fail("other-slot-count");
+  CK_SLOT_ID *slots = calloc((size_t)count, sizeof(*slots));
+  if (!slots) fixture_fail("other-slot-allocation");
+  CK_ULONG capacity = count;
+  CK_RV code = api->C_GetSlotList(CK_TRUE, slots, &count);
+  CK_SLOT_ID other = home_slot;
+  if (code == CKR_OK) {
+    for (CK_ULONG i = 0; i < count; ++i)
+      if (slots[i] != home_slot) other = slots[i];
+  }
+  free(slots);
+  if (code != CKR_OK || count > capacity || other == home_slot)
+    fixture_fail("other-slot");
+  return other;
+}
+
+static CK_SESSION_HANDLE fixture_slot_session(CK_SLOT_ID slot, int async) {
+  CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
+  CK_FLAGS flags = CKF_SERIAL_SESSION | CKF_RW_SESSION;
+  if (async) flags |= CKF_ASYNC_SESSION;
+  if (!expect_rv("C_OpenSession", "other-slot",
+                 api->C_OpenSession(slot, flags, NULL, NULL, &session), CKR_OK))
+    fixture_fail("other-open-session");
+  return session;
+}
+
+/* The live async_pending_polls setting (#122): exact pending sequences
+ * for 0, 1 and 3 polls, budget snapshots, unconsumed refusals,
+ * cancellation, per-slot independence and detach/join preservation. */
+static void pending_polls_matrix(void) {
+  static const unsigned counts[] = {0, 1, 3};
+  for (size_t i = 0; i < ARRAY_COUNT(counts); ++i) {
+    char leg[64], setting[64];
+    snprintf(setting, sizeof(setting), "async_pending_polls = %u\n", counts[i]);
+    live_set(setting);
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    Result result;
+    snprintf(leg, sizeof(leg), "polls-%u-submit", counts[i]);
+    if (submit(session, &output, 32, leg)) {
+      reset_result(&result, NULL);
+      snprintf(leg, sizeof(leg), "polls-%u", counts[i]);
+      complete_sequence(session, &output, &result, counts[i], leg);
+    }
+    fixture_close(session);
+  }
+  /* A change between submissions affects only the later job. */
+  {
+    live_set("async_pending_polls = 3\n");
+    CK_SESSION_HANDLE first = fixture_session(1);
+    CK_SESSION_HANDLE second = fixture_session(1);
+    Output out_first, out_second;
+    Result res_first, res_second;
+    if (submit(first, &out_first, 32, "midway-first-submit")) {
+      live_set("async_pending_polls = 0\n");
+      if (submit(second, &out_second, 32, "midway-second-submit")) {
+        reset_result(&res_second, NULL);
+        complete_sequence(second, &out_second, &res_second, 0, "midway-second-fast");
+      }
+      reset_result(&res_first, NULL);
+      complete_sequence(first, &out_first, &res_first, 3, "midway-first-slow");
+    }
+    fixture_close(second);
+    fixture_close(first);
+  }
+  /* An invalid file is ignored: the previous state (0 polls) stays. */
+  {
+    live_set("async_pending_polls = 1001\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    Result result;
+    if (submit(session, &output, 32, "invalid-submit")) {
+      reset_result(&result, NULL);
+      complete_sequence(session, &output, &result, 0, "invalid-keeps-previous");
+    }
+    fixture_close(session);
+  }
+  /* Rejected selectors consume no poll. */
+  {
+    live_set("async_pending_polls = 3\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    Result result;
+    if (submit(session, &output, 32, "selector-submit")) {
+      refuse_complete(session, sign_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "polls-selector-idle");
+      refuse_complete(session, wrong_name, CKR_ARGUMENTS_BAD,
+                      &output, "polls-selector-unknown");
+      reset_result(&result, NULL);
+      complete_sequence(session, &output, &result, 3, "polls-after-selectors");
+    }
+    fixture_close(session);
+  }
+  /* An injected pre-call failure consumes no poll: short-buffer codes
+   * do not end the operation, so the full budget is still ahead. */
+  {
+    live_set("async_pending_polls = 3\n"
+             "fail = [\"C_AsyncComplete:1:CKR_BUFFER_TOO_SMALL\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    Result result;
+    if (submit(session, &output, 32, "injected-submit")) {
+      refuse_complete(session, digest_name, CKR_BUFFER_TOO_SMALL,
+                      &output, "polls-injected-first");
+      reset_result(&result, NULL);
+      complete_sequence(session, &output, &result, 3, "polls-after-injection");
+    }
+    fixture_close(session);
+  }
+  /* Cancel before the last poll: nothing delivers later. */
+  {
+    live_set("async_pending_polls = 3\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    Result result;
+    if (submit(session, &output, 32, "cancel-submit")) {
+      reset_result(&result, NULL);
+      for (unsigned i = 0; i < 2; ++i) {
+        char step[64];
+        snprintf(step, sizeof(step), "polls-cancel-pending-%u", i);
+        Result before = result;
+        Output saved = output;
+        expect_rv("C_AsyncComplete", step,
+                  api->C_AsyncComplete(session, digest_name, &result.data),
+                  CKR_PENDING);
+        same_result(step, &result, &before);
+        same_output("C_AsyncComplete", step, &output, &saved);
+      }
+      Output before = output;
+      expect_rv("C_SessionCancel", "polls-cancel-before-last",
+                api->C_SessionCancel(session, CKF_DIGEST), CKR_OK);
+      same_output("C_SessionCancel", "polls-cancel-before-last", &output, &before);
+      refuse_complete(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "polls-cancel-no-delivery");
+      refuse_id(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                &output, "polls-cancel-no-detach");
+      clean_output("C_AsyncComplete", "polls-cancel-untouched", &output, 32);
+    }
+    fixture_close(session);
+  }
+  /* A size query stays synchronous under a nonzero budget. */
+  {
+    live_set("async_pending_polls = 3\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_BYTE input[] = {'a', 'b', 'c'};
+    Output output;
+    reset_output(&output, 0xa5a5a5a5a5a5a5a5UL);
+    if (digest_init(session, "polls-query-init")) {
+      expect_rv("C_Digest", "polls-query-sync",
+                api->C_Digest(session, input, sizeof(input), NULL, &output.length),
+                CKR_OK);
+      check("C_Digest", "polls-query-sync", output.length == 32);
+      clean_output("C_Digest", "polls-query-sync", &output, 32);
+      refuse_complete(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "polls-query-no-job");
+    }
+    fixture_close(session);
+  }
+  /* Per-slot override: the other token finishes while home still pends. */
+  {
+    CK_SLOT_ID other = fixture_other_slot();
+    char setting[128];
+    snprintf(setting, sizeof(setting),
+             "async_pending_polls = 3\n[slot.%lu]\nasync_pending_polls = 0\n",
+             (unsigned long)other);
+    live_set(setting);
+    CK_SESSION_HANDLE home = fixture_session(1);
+    CK_SESSION_HANDLE away = fixture_slot_session(other, 1);
+    Output out_home, out_away;
+    Result res_home, res_away;
+    int home_started = submit(home, &out_home, 32, "slots-home-submit");
+    int away_started = submit(away, &out_away, 32, "slots-away-submit");
+    if (home_started && away_started) {
+      reset_result(&res_away, NULL);
+      complete_sequence(away, &out_away, &res_away, 0, "slots-away-fast");
+      reset_result(&res_home, NULL);
+      complete_sequence(home, &out_home, &res_home, 3, "slots-home-slow");
+    }
+    fixture_close(away);
+    fixture_close(home);
+  }
+  /* Detach preserves the remaining budget across the join. */
+  {
+    live_set("async_pending_polls = 3\n");
+    CK_SESSION_HANDLE source = fixture_session(1);
+    CK_SESSION_HANDLE target = fixture_session(1);
+    Output old, bound;
+    Result result;
+    reset_output(&bound, 32);
+    if (submit(source, &old, 32, "rejoin-submit")) {
+      reset_result(&result, NULL);
+      Result before = result;
+      Output saved = old;
+      expect_rv("C_AsyncComplete", "polls-rejoin-first",
+                api->C_AsyncComplete(source, digest_name, &result.data),
+                CKR_PENDING);
+      same_result("polls-rejoin-first", &result, &before);
+      same_output("C_AsyncComplete", "polls-rejoin-first", &old, &saved);
+      CK_ULONG id = detach(source, &old, ID_SENTINEL, "polls-rejoin-detach");
+      fixture_close(source);
+      source = CK_INVALID_HANDLE;
+      join_ok(target, id, &bound, 32, "polls-rejoin-join");
+      reset_result(&result, NULL);
+      complete_sequence(target, &bound, &result, 2, "polls-rejoin-remainder");
+      clean_output("C_AsyncGetID", "polls-rejoin-old-untouched", &old, 32);
+    }
+    fixture_close(target);
+    if (source != CK_INVALID_HANDLE) fixture_close(source);
+  }
+  live_set("");
+}
+
 static void sqlite_join_matrix(void) {
   CK_SESSION_HANDLE source = fixture_session(1);
   CK_SESSION_HANDLE target = fixture_session(1);
@@ -1626,6 +1861,7 @@ static void sqlite_leg(void) {
   fixture_initialize("sqlite");
   sqlite_join_matrix();
   actual_output_capacity();
+  pending_polls_matrix();
   joined_cancellation();
   detached_cancellation();
   cross_process_cancel_keeps_join();
@@ -1740,9 +1976,9 @@ static void fixture_configure(int sqlite) {
   int written = fprintf(file,
       "schema_version = 1\n"
       "[tokens]\n"
-      "labels = [\"haskoki-demo\"]\n"
-      "so_pins = [\"5678\"]\n"
-      "user_pins = [\"1234\"]\n"
+      "labels = [\"haskoki-demo\", \"haskoki-standby\"]\n"
+      "so_pins = [\"5678\", \"5678\"]\n"
+      "user_pins = [\"1234\", \"1234\"]\n"
       "[storage]\n"
       "kind = \"%s\"\n", sqlite ? "sqlite" : "memory");
   int path_written = 0;

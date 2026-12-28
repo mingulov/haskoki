@@ -1135,9 +1135,17 @@ the source session, leave the record joinable.
 
 One async table of capacity `8` belongs to each standard instance;
 borrowed session views share its environment, backend, and table.
-The adapter uses a fixed two-poll submission policy, with one existing
-poll per valid Complete and completion when ready. There are no new
-threads, timers, or settings.
+The live `async_pending_polls` setting (0 to 1000, default 1, top
+level or per slot) decides how many valid `C_AsyncComplete` calls of
+a fresh attached digest answer `CKR_PENDING`: with 0 the first one
+delivers, with 3 the fourth does. The slot's value is captured when
+the job is submitted; changing it later affects only later jobs.
+Detaching keeps the remaining budget, and rejoining resumes it; a
+rejected selector or an injected pre-call failure consumes no poll.
+Normal sessions, size queries and short-buffer retries stay
+synchronous. There are no new threads, timers, or workers.
+`examples/async-pending/async-pending.c` demonstrates completion and
+cancellation against the bundle through the public table only.
 
 Standard memory mode has no detached store: attached execution
 works, but GetID for a resolved live job reports

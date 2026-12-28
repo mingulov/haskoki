@@ -140,6 +140,7 @@ data LiveSettings = LiveSettings
   , lsProtectedAuth :: !(Maybe Bool)
   , lsMaxSessions :: !(Maybe Int)
   , lsMaxObjects :: !(Maybe Int)
+  , lsAsyncPendingPolls :: !(Maybe Int)
   , lsAttributes :: !(Maybe [AttrRule])
   , lsMechanisms :: !(Maybe [(String, Word64)])
     -- ^ Only these are there; all others are refused.
@@ -164,6 +165,7 @@ noEffects = LiveSettings
   , lsProtectedAuth = Nothing
   , lsMaxSessions = Nothing
   , lsMaxObjects = Nothing
+  , lsAsyncPendingPolls = Nothing
   , lsAttributes = Nothing
   , lsMechanisms = Nothing
   , lsHideMechanisms = Nothing
@@ -183,6 +185,8 @@ data Kind a where
   Flag :: Kind Bool
   Number :: !Int -> Kind Int
     -- ^ From this value to 1000000000.
+  Range :: !Int -> !Int -> Kind Int
+    -- ^ From the first value to the second.
   Entries :: !(String -> Either String a) -> !(a -> String) -> Kind [a]
     -- ^ How to read one entry, and how to write it.
 
@@ -202,6 +206,7 @@ liveKeys =
   , LiveKey "protected_auth" AnyTable Flag lsProtectedAuth (\v s -> s { lsProtectedAuth = v })
   , LiveKey "max_sessions" TopOnly (Number 1) lsMaxSessions (\v s -> s { lsMaxSessions = v })
   , LiveKey "max_objects" TopOnly (Number 1) lsMaxObjects (\v s -> s { lsMaxObjects = v })
+  , LiveKey "async_pending_polls" AnyTable (Range 0 1000) lsAsyncPendingPolls (\v s -> s { lsAsyncPendingPolls = v })
   , LiveKey "attributes" AnyTable (Entries attrRule (\(AttrRule text _ _) -> text)) lsAttributes (\v s -> s { lsAttributes = v })
   , LiveKey "mechanisms" AnyTable (Entries (mechanism "mechanisms") fst) lsMechanisms (\v s -> s { lsMechanisms = v })
   , LiveKey "hide_mechanisms" AnyTable (Entries (mechanism "hide_mechanisms") fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
@@ -276,6 +281,9 @@ setting key val s = do
       (Number low, TInt n)
         | n >= toInteger low && n <= 1000000000 -> Right (fromInteger n)
         | otherwise -> Left (key ++ " must be " ++ show low ++ " to 1000000000")
+      (Range low high, TInt n)
+        | n >= toInteger low && n <= toInteger high -> Right (fromInteger n)
+        | otherwise -> Left (key ++ " must be " ++ show low ++ " to " ++ show high)
       (Entries entry _, TArr texts) -> mapM entry texts
       _ -> Left (key ++ ": wrong type of value")
 
@@ -451,6 +459,7 @@ renderLive s = unlines (table s
     text kind v = case kind of
       Flag -> if v then "true" else "false"
       Number _ -> show v
+      Range _ _ -> show v
       Entries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
 
 -- | Replace one setting from command-line text, above the slot tables
@@ -475,6 +484,7 @@ setLiveKey slots slot key text s = do
     value kind = case kind of
       Entries _ _ -> Right (TArr (map trimmed (commas text)))
       Number _ -> maybe (Left (key ++ " needs a number")) (Right . TInt . toInteger) (number word)
+      Range _ _ -> maybe (Left (key ++ " needs a number")) (Right . TInt . toInteger) (number word)
       Flag -> case word of
         "true" -> Right (TBool True)
         "false" -> Right (TBool False)

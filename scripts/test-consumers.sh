@@ -216,6 +216,7 @@ done
 
 # The example that users are shown must work.
 run_scenario examples/hybrid-kex/hybrid-kex.c
+run_scenario examples/async-pending/async-pending.c
 
 # A program that links SQLite itself, as Node.js of Ubuntu does: its
 # library comes first in the name lookup, and must not get our handles.
