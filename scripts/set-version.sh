@@ -23,7 +23,7 @@ put docker/Dockerfile.demo 'haskoki-demo:'
 put docker/haskoki-demo '^VERSION="'
 put docs/demo-walkthrough.md '^HASKOKI_VERSION='
 put docs/p11scope-trace.md '^haskoki-' '/'
-put docs/release-results.md '^Haskoki '
+put docs/release-results.md 'With Haskoki '
 put docs/use-in-ci.md ' HASKOKI: '
 put docs/use-in-ci.md 'mingulov/haskoki@v'
 

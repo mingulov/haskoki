@@ -11,7 +11,7 @@ jobs:
   pkcs11:
     runs-on: ubuntu-latest
     env:
-      HASKOKI: 0.9.0.0
+      HASKOKI: 0.10.0.0
     steps:
       - name: Get Haskoki and make a token
         run: |
@@ -35,7 +35,7 @@ and the variables are one step, on x86-64 and ARM Linux:
 
 ```yaml
     steps:
-      - uses: mingulov/haskoki@v0.9.0.0
+      - uses: mingulov/haskoki@v0.10.0.0
       - run: |
           sudo apt-get update && sudo apt-get install -y opensc
           pkcs11-tool --module "$HASKOKI_MODULE" --login \

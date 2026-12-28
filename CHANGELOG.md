@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0.0] - unreleased
+
+Reliability and client release: every open 0.9 report answered, async and
+fixture features for client authors, and experimental PKCS#11 3.3 additions
+at a frozen working pin. Detail in
+[docs/release-notes-0.10.0.0.md](docs/release-notes-0.10.0.0.md).
+
 ## [0.9.0.0] - 2026-12-25
 
 The last release with new features for a long time. Detail in
