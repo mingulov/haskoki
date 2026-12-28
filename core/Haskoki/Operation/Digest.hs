@@ -14,6 +14,7 @@ module Haskoki.Operation.Digest
   ( planDigestUpdate
   , planDigestOneShot
   , planDigestFinal
+  , retryDigestFinal
   , finishDigestInit
   , finishDigestFeed
   , finishDigest
@@ -51,12 +52,15 @@ import Haskoki.Operation
   , activeDigest
   , bufferedOf
   , commonMech
+  , commonOf
   , dualLinkOf
   , mkActiveDigest
   , multipartActiveOf
   , setBuffered
   , setLive
   , setMultipartActive
+  , retryStaged
+  , stagedFromOneShot
   )
 import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Request (FunctionId (..), OutputIntent)
@@ -192,6 +196,19 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
 -- flows one-shot over the buffer instead; see
 -- 'dualBufferedMode'). The finisher stages the digest bytes and
 -- releases the context on every exit.
+-- | A digest-final-pinned staged retry ('planRetryable'): a final on
+-- one-shot-staged output refuses 'CKR_OPERATION_NOT_INITIALIZED'
+-- and, like every other erroring final, terminates the operation;
+-- every other slot retries through 'retryStaged' exactly as
+-- before. (The cipher/sign-final precedent; digests have no
+-- single-part-only rows.)
+retryDigestFinal :: SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
+retryDigestFinal ops intent = case lookupSingle ops SlotDigest of
+  Just active | stagedFromOneShot (commonOf active) ->
+    (removeSingle SlotDigest ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "digest final answers a multipart, not a staged one-shot"))
+  _ -> retryStaged ops SlotDigest intent
+
 planDigestFinal
   :: SessionOps -> SessionState -> String
   -> (SessionOps, SessionState, StepOutcome)

@@ -117,6 +117,9 @@ module Haskoki.FFI.Async
   , jobFunctionCode
   , codeJobFunction
   , decodeAsyncFunctionName
+  , readAsyncFunctionName
+  , matchAsyncFunctionFamily
+  , canonicalAsyncFunctionName
   , pokeCompletion
   , pokeNeed
   , haskokiAsyncOpen
@@ -363,20 +366,59 @@ codeJobFunction _ = Nothing
 
 -- | Decode an exact public byte-job selector, reading at most 32 bytes
 -- and stopping at the first NUL. Structural guards validate the pointer.
+-- Recognition accepts every single-function spelling of the async-capable
+-- families and selects its family; which jobs can be produced is decided
+-- separately by the binding lookup, so an idle name answers
+-- @CKR_OPERATION_NOT_INITIALIZED@, never @CKR_ARGUMENTS_BAD@.
 decodeAsyncFunctionName :: Ptr Word8 -> IO (Either ReturnCode JobFunction)
-decodeAsyncFunctionName ptr = go 0 []
+decodeAsyncFunctionName ptr = do
+  eName <- readAsyncFunctionName ptr
+  pure (eName >>= matchAsyncFunctionFamily)
+
+-- | Read one public byte-job selector: at most 32 bytes, stopping
+-- at the first NUL. Structural guards validate the pointer.
+readAsyncFunctionName :: Ptr Word8 -> IO (Either ReturnCode ByteString)
+readAsyncFunctionName ptr = go 0 []
   where
-    go :: Int -> [Word8] -> IO (Either ReturnCode JobFunction)
+    go :: Int -> [Word8] -> IO (Either ReturnCode ByteString)
     go offset bytes
       | offset >= 32 = pure (Left CKR_ARGUMENTS_BAD)
       | otherwise = do
           byte <- peekByteOff ptr offset
           if byte == 0
-            then pure $ case BS.pack (reverse bytes) of
-              "C_Sign" -> Right JobSign
-              "C_Digest" -> Right JobDigest
-              _ -> Left CKR_ARGUMENTS_BAD
+            then pure (Right (BS.pack (reverse bytes)))
             else go (offset + 1) (byte : bytes)
+
+-- | Match a selector to its async-capable family: every
+-- single-function spelling of the four families selects its
+-- family; anything else is not a function name.
+matchAsyncFunctionFamily :: ByteString -> Either ReturnCode JobFunction
+matchAsyncFunctionFamily name = case name of
+  "C_Sign" -> Right JobSign
+  "C_SignInit" -> Right JobSign
+  "C_SignUpdate" -> Right JobSign
+  "C_SignFinal" -> Right JobSign
+  "C_SignRecover" -> Right JobSign
+  "C_SignRecoverInit" -> Right JobSign
+  "C_Digest" -> Right JobDigest
+  "C_DigestInit" -> Right JobDigest
+  "C_DigestUpdate" -> Right JobDigest
+  "C_DigestFinal" -> Right JobDigest
+  "C_DigestKey" -> Right JobDigest
+  "C_GenerateKey" -> Right JobGenKey
+  "C_GenerateKeyPair" -> Right JobGenKeyPair
+  _ -> Left CKR_ARGUMENTS_BAD
+
+-- | The canonical spelling of a family: the one-shot call async
+-- bindings represent (multipart runs synchronously, joins inherit
+-- the one-shot job). Name-selected calls ('C_AsyncGetID',
+-- 'C_AsyncComplete') match it exactly; other spellings of the
+-- family are valid but idle (#111 follow-up).
+canonicalAsyncFunctionName :: JobFunction -> ByteString
+canonicalAsyncFunctionName JobSign = "C_Sign"
+canonicalAsyncFunctionName JobDigest = "C_Digest"
+canonicalAsyncFunctionName JobGenKey = "C_GenerateKey"
+canonicalAsyncFunctionName JobGenKeyPair = "C_GenerateKeyPair"
 
 -- | Live native-handle count (test inspection).
 asyncLiveHandles :: AsyncCtx -> IO Int
@@ -2209,8 +2251,9 @@ openAsyncCtxOnWith acq cfg box
 -- | Detach a live job (GetID): on success the persistent id lands in
 -- the out-pointer and the old native handle is retired (late use is
 -- stale); on failure the id out-pointer is zeroed and the live job
--- is preserved. A null id out-pointer refuses without detaching, as
--- does a context with no bound store.
+-- is preserved. A null id out-pointer refuses without detaching. A
+-- context with no bound store cannot keep the job, so it reports
+-- @CKR_STATE_UNSAVEABLE@.
 haskokiAsyncGetId
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
   -> Ptr Word64 -> IO CULong
@@ -2220,7 +2263,7 @@ haskokiAsyncGetId ctx h (CULong func) pIdOut = withCtx ctx $ \c ->
     else withLiveJob c h $ \jid -> case acDetach c of
       Nothing -> do
         poke pIdOut 0
-        pure (rvOf CKR_GENERAL_ERROR)
+        pure (rvOf CKR_STATE_UNSAVEABLE)
       Just dc -> case codeJobFunction func of
         Nothing -> do
           poke pIdOut 0

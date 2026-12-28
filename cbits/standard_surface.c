@@ -123,6 +123,8 @@ extern uint64_t haskoki_std_set_attribute_value(void *instance,
                                                 uint64_t frame_len);
 extern uint64_t haskoki_std_destroy_object(void *instance, uint64_t h_session,
                                            uint64_t h_object);
+extern uint64_t haskoki_std_check_get_attr(void *instance, uint64_t h_session,
+                                             uint64_t h_object);
 extern uint64_t haskoki_std_get_one_attr(void *instance, uint64_t h_session,
                                          uint64_t h_object, uint64_t cka_id,
                                          uint8_t *p_value, uint64_t *p_len);
@@ -1425,6 +1427,18 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
   if (inst == 0) {
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  /* Whole-call handle validation ahead of the list: an invalid
+   * session or object refuses independently of the attributes
+   * (this also covers the zero-count call, which never reaches
+   * the per-attribute entry). */
+  {
+    CK_RV pre = (CK_RV)haskoki_std_check_get_attr(
+        inst, (uint64_t)hSession, (uint64_t)hObject);
+    if (pre != CKR_OK) {
+      (void)haskoki_state_unlock();
+      return pre;
+    }
   }
   for (i = 0; i < ulCount; i++) {
     CK_RV r = (CK_RV)haskoki_std_get_one_attr(

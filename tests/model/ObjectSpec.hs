@@ -147,6 +147,7 @@ spec = testGroup "objects and attributes"
   , testCase "key defaults: find matches the effective protection" caseKeyEffectiveFind
   , testCase "key defaults: protection ratchets on legacy keys" caseKeyEffectiveRatchets
   , testCase "key defaults: data objects unchanged" caseDataUnchanged
+  , testCase "key defaults: data objects refuse key-usage attributes" caseDataRefusesKeyUsage
   , testCase "key defaults: public keys stay readable" casePublicKeysStayReadable
   , testCase "key defaults: CKA_DERIVE reads false where absent" caseDeriveDefaultReadFalse
   , testCase "key defaults: standard attributes read on every key" caseStandardAttributeDefaults
@@ -1583,6 +1584,48 @@ caseDataUnchanged = do
   (pcL, _) <- runCommit m1 (findReq sid [(AttrLabel, ValBytes "")])
   hits <- findHandles pcL
   assertEqual "data label default still matches" [h] hits
+
+-- | Data objects refuse key-usage attributes (issue #114): create,
+-- set and copy each refuse, refused changes leave the object
+-- unchanged, and the same SIGN search still finds an actual
+-- signing key alongside the data objects, including after a
+-- refused change.
+caseDataRefusesKeyUsage :: IO ()
+caseDataRefusesKeyUsage = do
+  (sid, m0) <- openSession seeded
+  -- Create with a usage flag refuses.
+  (codeC, m1) <- runReject m0
+    (createReq sid [classData, label "b", (AttrSign, ValBool True)])
+  assertEqual "create data with SIGN refuses" CKR_TEMPLATE_INCONSISTENT codeC
+  (codeE, m1b) <- runReject m1
+    (createReq sid [classData, label "e", (AttrEncrypt, ValBool True)])
+  assertEqual "create data with ENCRYPT refuses" CKR_TEMPLATE_INCONSISTENT codeE
+  -- A plain data object creates fine.
+  (pcA, m2) <- runCommit m1b (createReq sid [classData, label "a"])
+  h <- commitHandle pcA
+  -- Set refuses and stores nothing.
+  (codeS, m3) <- runReject m2 (setReq sid h [(AttrSign, ValBool True)])
+  assertEqual "set SIGN on data refuses" CKR_ATTRIBUTE_READ_ONLY codeS
+  (codeG, _) <- runReject m3 (getReq sid h [AttrSign])
+  assertEqual "refused set stores nothing" CKR_ATTRIBUTE_TYPE_INVALID codeG
+  -- Copy refuses and creates nothing.
+  let before = Map.size (mObjects m3)
+  (codeP, m4) <- runReject m3 (copyReq sid h [(AttrSign, ValBool True)])
+  assertEqual "copy data with SIGN refuses" CKR_ATTRIBUTE_READ_ONLY codeP
+  assertEqual "refused copy creates nothing" before (Map.size (mObjects m4))
+  -- The same search still finds a signing key, not the data objects.
+  (pcK, m5) <- runCommit m4
+    (createReq sid (secretAes (BS.replicate 16 7) ++ [(AttrSign, ValBool True)]))
+  k <- commitHandle pcK
+  (pcF, _) <- runCommit m5 (findReq sid [(AttrSign, ValBool True)])
+  hits <- findHandles pcF
+  assertEqual "SIGN search finds the key only" [k] hits
+  -- Including after a refused change.
+  (codeS2, m6) <- runReject m5 (setReq sid h [(AttrSign, ValBool True)])
+  assertEqual "second refused set" CKR_ATTRIBUTE_READ_ONLY codeS2
+  (pcF2, _) <- runCommit m6 (findReq sid [(AttrSign, ValBool True)])
+  hits2 <- findHandles pcF2
+  assertEqual "SIGN search still finds the key only" [k] hits2
 
 -- | Public key material never seals: a legacy public row (no
 -- protection flags stored) reads its value and reports the public

@@ -23,13 +23,16 @@ bad-handle = unknown key handle
 [cell]
 F_Sign.CryptoBadKey = CKR_FUNCTION_FAILED
 F_SignFinal.CryptoBadKey = CKR_FUNCTION_FAILED
+F_SignUpdate.CryptoBadKey = CKR_FUNCTION_FAILED
 F_SignRecover.CryptoBadKey = CKR_FUNCTION_FAILED
 F_SignMessage.CryptoBadKey = CKR_FUNCTION_FAILED
 F_SignMessageNext.CryptoBadKey = CKR_FUNCTION_FAILED
 F_Verify.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifyFinal.CryptoBadKey = CKR_FUNCTION_FAILED
+F_VerifyUpdate.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifySignature.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifySignatureFinal.CryptoBadKey = CKR_FUNCTION_FAILED
+F_VerifySignatureUpdate.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifyRecover.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifyMessage.CryptoBadKey = CKR_FUNCTION_FAILED
 F_VerifyMessageNext.CryptoBadKey = CKR_FUNCTION_FAILED

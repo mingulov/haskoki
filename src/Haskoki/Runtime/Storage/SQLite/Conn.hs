@@ -133,4 +133,6 @@ closeQuietFd fd = do
 lockUn :: CInt
 lockUn = 8 -- LOCK_UN
 
-foreign import ccall unsafe "sys/file.h flock" c_flock :: CInt -> CInt -> IO CInt
+-- `safe`: one caller (live-edit lock) blocks in LOCK_EX, and an `unsafe`
+-- blocking call wedges every thread on a single-capability runtime.
+foreign import ccall safe "sys/file.h flock" c_flock :: CInt -> CInt -> IO CInt

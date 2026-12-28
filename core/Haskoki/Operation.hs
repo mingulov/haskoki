@@ -75,6 +75,7 @@ module Haskoki.Operation
     -- * Buffer bound for the per-kind lifecycles
   , maxBuffered
   , validateOperationIn
+  , validateOperationInWith
   , appendBuffered
   ) where
 
@@ -907,23 +908,30 @@ maxBuffered = 16 * 1024 * 1024
 -- pair rejects WITHOUT building the concatenation (strict append
 -- copies the whole prefix, so concatenating first would allocate
 -- the oversized buffer only to discard it); the joined bytes are
--- built only on the admitted path. Denial code and reason match
--- the historic accumulation refusal, so every caller keeps its
--- disposition. The per-family lifecycles route their accumulating
--- entry points through this one monomorphic check
--- ('Haskoki.Operation.Cipher.validateCipherIn',
+-- built only on the admitted path. The refusal code rides as a
+-- parameter: the limit policy is shared, the error-code policy is
+-- the caller's (the HMAC streaming work names data and signature
+-- inputs with their own codes). The per-family lifecycles route
+-- their accumulating entry points through this one monomorphic
+-- check ('Haskoki.Operation.Cipher.validateCipherIn',
 -- 'Haskoki.Operation.Signature.validateSignatureIn',
 -- 'Haskoki.Operation.Message.validateMessageIn'); digest and dual
 -- accumulation inherit it through 'appendBuffered'.
-validateOperationIn :: ByteString -> ByteString -> Either StepDeny ByteString
-validateOperationIn current incoming
+validateOperationInWith :: ReturnCode -> ByteString -> ByteString -> Either StepDeny ByteString
+validateOperationInWith rv current incoming
   | curLen > maxBuffered = Left boundDeny
   | incLen > maxBuffered - curLen = Left boundDeny
   | otherwise = Right (current <> incoming)
   where
     curLen = BS.length current
     incLen = BS.length incoming
-    boundDeny = mkDeny CKR_ARGUMENTS_BAD "multipart input exceeds the buffer bound"
+    boundDeny = mkDeny rv "multipart input exceeds the buffer bound"
+
+-- | The historic accumulation refusal: 'validateOperationInWith'
+-- with the generic argument code. Unaffected families keep this
+-- wrapper, so their disposition never changes.
+validateOperationIn :: ByteString -> ByteString -> Either StepDeny ByteString
+validateOperationIn = validateOperationInWith CKR_ARGUMENTS_BAD
 
 -- | Append bytes to a slot's multipart accumulation, rejecting input
 -- past the buffer bound. Callers terminate the slot on denial.

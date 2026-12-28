@@ -97,6 +97,7 @@ spec = testGroup "Certificates"
     [ testCase "caseTrustObject" caseTrustObject
     , testCase "caseTrustedUnmodifiable" caseTrustedUnmodifiable
     , testCase "caseValidationGenericPinned" caseValidationGenericPinned
+    , testCase "caseTrustCopyValidatesMetadata" caseTrustCopyValidatesMetadata
     ]
   ]
 
@@ -920,6 +921,42 @@ caseTrustObject = do
   assertEqual "trust changes" CKR_OK (pcCode pcS)
   (codeS, _) <- runReject m2 (setReq sid hN [server 2])
   assertEqual "trust added without a hash" CKR_TEMPLATE_INCONSISTENT codeS
+
+-- | Copying a trust object validates the merged metadata like set
+-- does: granting trust without the certificate hash and name hash
+-- algorithm refuses, complete metadata and no override commit, and
+-- a rejected override leaves the source and the object count
+-- unchanged. Issue #99.
+caseTrustCopyValidatesMetadata :: IO ()
+caseTrustCopyValidatesMetadata = do
+  (sid, m0) <- openSession seeded
+  let clsT = (AttrClass, ValULong trustClass)
+      issT = (AttrIssuer, ValBytes "trust-issuer")
+      serT = (AttrSerialNumber, ValBytes "trust-serial")
+      server v = (AttrTrustServerAuth, ValULong v)
+      hashes = [(AttrHashOfCertificate, ValBytes "hash"), (AttrNameHashAlgorithm, ValULong 0x250)]
+  (pcN, m1) <- runCommit m0 (createReq sid [clsT, issT, serT, server 3])
+  hN <- commitHandle pcN
+  (pcF0, _) <- runCommit m1 (findReq sid [clsT])
+  before <- findHandles pcF0
+  (codeB, m2) <- runReject m1 (copyReq sid hN [server 2])
+  assertEqual "copy granting trust without a hash" CKR_TEMPLATE_INCONSISTENT codeB
+  (pcG, _) <- runCommit m2 (getReq sid hN [AttrTrustServerAuth])
+  assertEqual "source trust kept" (map encodeValue [ValULong 3])
+    [outBytes o | o <- pcOutputs pcG]
+  (pcF1, _) <- runCommit m2 (findReq sid [clsT])
+  after <- findHandles pcF1
+  assertEqual "no copy published" before after
+  (pcC, m3) <- runCommit m2 (copyReq sid hN ([server 2] ++ hashes))
+  hC <- commitHandle pcC
+  (pcG2, _) <- runCommit m3 (getReq sid hC [AttrTrustServerAuth, AttrHashOfCertificate])
+  assertEqual "copy trust and hash" (map encodeValue [ValULong 2, ValBytes "hash"])
+    [outBytes o | o <- pcOutputs pcG2]
+  (pcE, m4) <- runCommit m3 (copyReq sid hN [])
+  hE <- commitHandle pcE
+  (pcG3, _) <- runCommit m4 (getReq sid hE [AttrTrustServerAuth])
+  assertEqual "plain copy keeps trust" (map encodeValue [ValULong 3])
+    [outBytes o | o <- pcOutputs pcG3]
 
 -- | The security officer's trusted certificate stays as it is.
 caseTrustedUnmodifiable :: IO ()

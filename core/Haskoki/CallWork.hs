@@ -97,6 +97,10 @@ data CallEffectShape
   | ShapeDigestInit
   | ShapeDigestFeed
   | ShapeDigestConsume
+  | ShapeHmacStart
+  | ShapeHmacFeed
+  | ShapeHmacSign
+  | ShapeHmacVerify
   | ShapeCipher !CipherDir
   | ShapeSign
   | ShapeVerify
@@ -117,6 +121,10 @@ effectShape fx = case fx of
   FxDigestInit _ -> ShapeDigestInit
   FxDigestFeed _ _ -> ShapeDigestFeed
   FxDigestConsume _ -> ShapeDigestConsume
+  FxHmacStart {} -> ShapeHmacStart
+  FxHmacFeed _ _ -> ShapeHmacFeed
+  FxHmacSign _ -> ShapeHmacSign
+  FxHmacVerify {} -> ShapeHmacVerify
   FxCipher dir _ _ _ _ -> ShapeCipher dir
   FxSign {} -> ShapeSign
   FxVerify {} -> ShapeVerify
@@ -146,11 +154,14 @@ callFunctionSlot fid = case fid of
   F_DigestUpdate -> Just SlotDigest
   F_DigestFinal -> Just SlotDigest
   F_Sign -> Just SlotSign
+  F_SignUpdate -> Just SlotSign
   F_SignFinal -> Just SlotSign
   F_SignRecover -> Just SlotSign
   F_Verify -> Just SlotVerify
+  F_VerifyUpdate -> Just SlotVerify
   F_VerifyFinal -> Just SlotVerify
   F_VerifySignature -> Just SlotVerify
+  F_VerifySignatureUpdate -> Just SlotVerify
   F_VerifySignatureFinal -> Just SlotVerify
   F_VerifyRecover -> Just SlotVerify
   F_Encrypt -> Just SlotEncrypt
@@ -186,12 +197,9 @@ callFunctionSlot fid = case fid of
   F_GetAttributeValue -> Nothing
   F_GetObjectSize -> Nothing
   F_SetAttributeValue -> Nothing
-  F_SignUpdate -> Nothing
   F_VerifyInit -> Nothing
   F_VerifyRecoverInit -> Nothing
-  F_VerifyUpdate -> Nothing
   F_VerifySignatureInit -> Nothing
-  F_VerifySignatureUpdate -> Nothing
   F_EncryptInit -> Nothing
   F_DecryptInit -> Nothing
   F_MessageEncryptInit -> Nothing
@@ -244,12 +252,15 @@ callFunctionEffect fid fx =
     F_DigestUpdate -> shape == ShapeDigestFeed
     F_DigestFinal -> shape == ShapeDigest || shape == ShapeDigestConsume
     F_Sign -> shape == ShapeSign
-    F_SignFinal -> shape == ShapeSign
+    F_SignUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
+    F_SignFinal -> shape == ShapeSign || shape == ShapeHmacSign
     F_SignRecover -> shape == ShapeSignRecover
     F_Verify -> shape == ShapeVerify
-    F_VerifyFinal -> shape == ShapeVerify
+    F_VerifyUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
+    F_VerifyFinal -> shape == ShapeVerify || shape == ShapeHmacVerify
     F_VerifySignature -> shape == ShapeVerify
-    F_VerifySignatureFinal -> shape == ShapeVerify
+    F_VerifySignatureUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
+    F_VerifySignatureFinal -> shape == ShapeVerify || shape == ShapeHmacVerify
     F_VerifyRecover -> shape == ShapeVerifyRecover
     F_Encrypt -> shape == ShapeCipher DirEncrypt
     F_EncryptUpdate -> shape == ShapeCipher DirEncrypt
@@ -284,12 +295,9 @@ callFunctionEffect fid fx =
     F_GetAttributeValue -> False
     F_GetObjectSize -> False
     F_SetAttributeValue -> False
-    F_SignUpdate -> False
     F_VerifyInit -> False
     F_VerifyRecoverInit -> False
-    F_VerifyUpdate -> False
     F_VerifySignatureInit -> False
-    F_VerifySignatureUpdate -> False
     F_EncryptInit -> False
     F_DecryptInit -> False
     F_MessageEncryptInit -> False

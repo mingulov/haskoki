@@ -71,6 +71,8 @@ import Haskoki.Operation
   , maxBuffered
   , mkActiveCipher
   , mkActiveDigest
+  , mkActiveSign
+  , mkActiveVerify
   , mkSlotCommon
   , retryStaged
   , sdReason
@@ -78,8 +80,9 @@ import Haskoki.Operation
   , setCommon
   , setCommonAuth
   , setLive
+  , setHmacLive
   , setSignature
-  , streamOf
+  , liveResourceOf
   , slotAuth
   , validCipherSpec
   , validRecoverSpec
@@ -121,7 +124,8 @@ import Haskoki.Operation.Message
   , validateMessageIn
   )
 import Haskoki.Operation.Signature
-  ( finishSign
+  ( finishHmacUpdate
+  , finishSign
   , finishSignRecover
   , finishVerify
   , finishVerifyRecover
@@ -256,6 +260,12 @@ spec = testGroup "operation lifecycles"
   , testCase "rsa-pkcs cipher: one-shot plans, multipart refuses" caseRsaPkcsCipher
   , testCase "rsa-pkcs cipher: final retry refuses and terminates" caseRsaPkcsCipherFinalRetry
   , testCase "rsa-pkcs cipher: init enforces the public/private key roles" caseRsaPkcsCipherKeyRoles
+  , testCase "HMAC sign updates stream without buffering" caseHmacSignStreams
+  , testCase "HMAC verify updates stream without buffering" caseHmacVerifyStreams
+  , testCase "HMAC final without update one-shots over empty" caseHmacFinalWithoutUpdate
+  , testCase "past-bound DSA sign update is DATA_LEN_RANGE" caseHmacSignBound
+  , testCase "oversize DSA verify one-shot is DATA_LEN_RANGE" caseHmacVerifyBound
+  , testCase "oversize HMAC one-shot is DATA_LEN_RANGE" caseHmacOneShotBound
   ]
 
 -- ---------------------------------------------------------------------------
@@ -1877,6 +1887,9 @@ dsaVerifyArgs = InitArgs OpVerify dsaMech BS.empty (Just signKey) Nothing Nothin
 dsaSha256SignArgs :: InitArgs
 dsaSha256SignArgs = InitArgs OpSign dsaSha256Mech BS.empty (Just signKey) Nothing Nothing
 
+dsaSha256VerifyArgs :: InitArgs
+dsaSha256VerifyArgs = InitArgs OpVerify dsaSha256Mech BS.empty (Just signKey) Nothing Nothing
+
 eddsaSignEnv :: OpEnv
 eddsaSignEnv = testEnv
   { oeCaps = mkCapabilities
@@ -2115,10 +2128,6 @@ runSignEffect :: CryptoEffect -> CryptoResult
 runSignEffect (FxSign _ _ _ input) = GotBytes (toyTag input)
 runSignEffect fx = GotCryptoError (CryptoFailed ("unexpected effect: " ++ show fx))
 
-runVerifyEffect :: CryptoEffect -> CryptoResult
-runVerifyEffect (FxVerify _ _ _ input sig) = GotValid (toyTag input == sig)
-runVerifyEffect fx = GotCryptoError (CryptoFailed ("unexpected effect: " ++ show fx))
-
 -- | Toy recovery tag: fixed-width bytes derived from the input.
 toyRecTag :: Int -> ByteString -> ByteString
 toyRecTag tagLen bs = BS.take tagLen (BS.reverse bs <> BS.replicate tagLen 0)
@@ -2152,49 +2161,72 @@ caseSignRoundtrip :: IO ()
 caseSignRoundtrip = do
   let (ops0, i0) = initOperation signEnv emptySessionOps testSession signArgs
   assertEqual "sign init ok" CKR_OK (ioCode i0)
+  -- HMAC multipart streams: the first update starts the backend
+  -- context, the second feeds it, and the final consumes it.
   let (ops1, _, u1) = planSignUpdate ops0 testSession "hello, "
   assertEqual "sign update ok" CKR_OK (soCode u1)
-  assertEqual "update plans no crypto" [] (soEffects u1)
-  let (ops2, _, u2) = planSignUpdate ops1 testSession "world"
+  case soEffects u1 of
+    [FxHmacStart mech _ _ part] -> do
+      assertEqual "start mechanism" hmacMech mech
+      assertEqual "start part" "hello, " part
+    other -> assertFailure ("expected one HMAC start, got " ++ show other)
+  let (live1, f1) = finishHmacUpdate F_SignUpdate ops1 SlotSign "sign"
+        (GotResource streamRid) (IntentBuffer 0)
+  assertEqual "start recorded" CKR_OK (soCode f1)
+  let (ops2, _, u2) = planSignUpdate live1 testSession "world"
   assertEqual "sign update 2 ok" CKR_OK (soCode u2)
+  assertEqual "update 2 feeds the stream"
+    [FxHmacFeed streamRid "world"] (soEffects u2)
+  let (_, fu) = finishHmacUpdate F_SignUpdate ops2 SlotSign "sign"
+        (GotBytes BS.empty) (IntentBuffer 0)
+  assertEqual "feed ok" CKR_OK (soCode fu)
   let (ops3, _, fout) = planSignFinal ops2 testSession "signature"
   sig <- case soEffects fout of
-    [fx@(FxSign mech _ _ input)] -> do
-      assertEqual "effect mechanism" hmacMech mech
-      assertEqual "effect input concatenated" "hello, world" input
+    [FxHmacSign rid] -> do
+      assertEqual "final consumes the stream" streamRid rid
       let (ops4, fin) = finishSign F_SignFinal ops3 SlotSign "signature"
-            (runSignEffect fx) (IntentBuffer 64)
+            (GotBytes (toyTag "hello, world")) (IntentBuffer 64)
       assertEqual "sign ok" CKR_OK (soCode fin)
       assertEqual "sign frees" [] (activeSlots ops4)
       case stagedBytes fin of
         Just s -> pure s
         Nothing -> assertFailure "expected staged signature"
-    other -> assertFailure ("expected one sign effect, got " ++ show other)
+    other -> assertFailure ("expected one HMAC sign effect, got " ++ show other)
   assertEqual "toy tag width" 8 (BS.length sig)
   -- Verify the multipart message against the staged tag.
   let (ops5, i5) = initOperation signEnv emptySessionOps testSession verifyArgs
   assertEqual "verify init ok" CKR_OK (ioCode i5)
   let (ops6, _, v1) = planVerifyUpdate ops5 testSession "hello, "
   assertEqual "verify update ok" CKR_OK (soCode v1)
-  let (ops7, _, v2) = planVerifyUpdate ops6 testSession "world"
+  case soEffects v1 of
+    [FxHmacStart {}] -> pure ()
+    other -> assertFailure ("expected one HMAC start, got " ++ show other)
+  let (vlive, vf1) = finishHmacUpdate F_VerifyUpdate ops6 SlotVerify "verify"
+        (GotResource streamRid) (IntentBuffer 0)
+  assertEqual "verify start recorded" CKR_OK (soCode vf1)
+  let (ops7, _, v2) = planVerifyUpdate vlive testSession "world"
   assertEqual "verify update 2 ok" CKR_OK (soCode v2)
+  assertEqual "verify update 2 feeds the stream"
+    [FxHmacFeed streamRid "world"] (soEffects v2)
   let (ops8, _, f2) = planVerifyFinal ops7 testSession "verify" sig
   case soEffects f2 of
-    [fx@(FxVerify _ _ _ input wit)] -> do
-      assertEqual "verify input concatenated" "hello, world" input
+    [FxHmacVerify rid wit] -> do
+      assertEqual "verify consumes the stream" streamRid rid
       assertEqual "verify witness carried" sig wit
       let (ops9, fin) = finishVerify F_VerifyFinal ops8 SlotVerify "verify"
-            (runVerifyEffect fx) (IntentBuffer 0)
+            (GotValid True) (IntentBuffer 0)
       assertEqual "verify ok" CKR_OK (soCode fin)
       assertEqual "verify frees" [] (activeSlots ops9)
-    other -> assertFailure ("expected one verify effect, got " ++ show other)
+    other -> assertFailure ("expected one HMAC verify effect, got " ++ show other)
 
 -- | A verify that got its signature at init takes the
 -- C_VerifySignature* calls, any other the C_Verify* ones. The wrong
 -- form changes nothing; a one-shot after an update ends the operation.
+-- Runs over DSA-SHA256 (buffered, no raw floor): HMAC streams
+-- instead of accumulating.
 caseVerifyForms :: IO ()
 caseVerifyForms = do
-  let (classic, i0) = initOperation signEnv emptySessionOps testSession verifyArgs
+  let (classic, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaSha256VerifyArgs
       given = case lookupSingle classic SlotVerify of
         Just active -> insertOp
           (setCommon active (setSignature "tag" (commonOf active))) classic
@@ -2233,20 +2265,22 @@ caseVerifyForms = do
   ended "empty signature" CKR_SIGNATURE_LEN_RANGE
     (planVerifySignature empty testSession "data")
 
--- | No live stream on the slot: buffered operations never
--- allocate one.
+-- | No live backend context on the slot: buffered operations
+-- never allocate one (neither a digest stream nor an HMAC
+-- context).
 assertNoStream :: SessionOps -> SlotKind -> IO ()
 assertNoStream ops kind = case lookupSingle ops kind of
   Just active ->
-    assertEqual "no stream allocated" Nothing (streamOf (commonOf active))
+    assertEqual "no stream allocated" Nothing (liveResourceOf (commonOf active))
   Nothing -> assertFailure "slot missing"
 
--- | Guard: sign stays buffered - updates plan no effects,
+-- | Guard: non-HMAC sign stays buffered - updates plan no effects,
 -- accumulate in the buffer, and allocate no stream. (Verdict: the
--- backend signs/verifies one-shot only; see the walkthrough.)
+-- backend signs/verifies one-shot only, except HMAC which streams;
+-- see the walkthrough.)
 caseSignStaysBuffered :: IO ()
 caseSignStaysBuffered = do
-  let (ops0, i0) = initOperation signEnv emptySessionOps testSession signArgs
+  let (ops0, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaSha256SignArgs
   assertEqual "sign init ok" CKR_OK (ioCode i0)
   let (ops1, _, u1) = planSignUpdate ops0 testSession "hello, "
   assertEqual "update 1 ok" CKR_OK (soCode u1)
@@ -2259,12 +2293,13 @@ caseSignStaysBuffered = do
   assertEqual "update 2 buffered" (Just 12) (bufferedLength ops2 SlotSign)
   assertNoStream ops2 SlotSign
 
--- | Guard: verify stays buffered - updates plan no effects,
--- accumulate in the buffer, and allocate no stream. (Verdict: the
--- backend signs/verifies one-shot only; see the walkthrough.)
+-- | Guard: non-HMAC verify stays buffered - updates plan no
+-- effects, accumulate in the buffer, and allocate no stream.
+-- (Verdict: the backend signs/verifies one-shot only, except HMAC
+-- which streams; see the walkthrough.)
 caseVerifyStaysBuffered :: IO ()
 caseVerifyStaysBuffered = do
-  let (ops0, i0) = initOperation signEnv emptySessionOps testSession verifyArgs
+  let (ops0, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaSha256VerifyArgs
   assertEqual "verify init ok" CKR_OK (ioCode i0)
   let (ops1, _, u1) = planVerifyUpdate ops0 testSession "hello, "
   assertEqual "update 1 ok" CKR_OK (soCode u1)
@@ -2299,18 +2334,26 @@ caseVerifyOneShotAfterUpdate :: IO ()
 caseVerifyOneShotAfterUpdate = do
   let (ops0, _) = initOperation signEnv emptySessionOps testSession verifyArgs
   let (ops1, _, _) = planVerifyUpdate ops0 testSession "part"
+  let (live, _) = finishHmacUpdate F_VerifyUpdate ops1 SlotVerify "verify"
+        (GotResource streamRid) (IntentBuffer 0)
   let (ops2, _, one) =
-        planVerifyOneShot ops1 testSession "verify" "whole" "sig-witness"
+        planVerifyOneShot live testSession "verify" "whole" "sig-witness"
   assertEqual "one-shot after update" CKR_OPERATION_ACTIVE (soCode one)
   assertEqual "rejected one-shot terminates" [] (activeSlots ops2)
+  assertEqual "rejected one-shot releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases one)
 
 caseSignOneShotAfterUpdate :: IO ()
 caseSignOneShotAfterUpdate = do
   let (ops0, _) = initOperation signEnv emptySessionOps testSession signArgs
   let (ops1, _, _) = planSignUpdate ops0 testSession "part"
-  let (ops2, _, one) = planSignOneShot ops1 testSession "signature" "whole"
+  let (live, _) = finishHmacUpdate F_SignUpdate ops1 SlotSign "sign"
+        (GotResource streamRid) (IntentBuffer 0)
+  let (ops2, _, one) = planSignOneShot live testSession "signature" "whole"
   assertEqual "one-shot after update" CKR_OPERATION_ACTIVE (soCode one)
   assertEqual "rejected one-shot terminates" [] (activeSlots ops2)
+  assertEqual "rejected one-shot releases the stream"
+    [ReleaseEngineResource streamRid] (soReleases one)
 
 caseSignShortFail :: IO ()
 caseSignShortFail = do
@@ -2805,11 +2848,12 @@ casePreflightCipherOneShot = do
   assertEqual "oversize one-shot code" CKR_ARGUMENTS_BAD (soCode over)
   assertEqual "oversize one-shot terminates" [] (activeSlots ops5)
 
--- | Sign updates buffer exactly to the bound; the next byte
--- terminates the slot with the bound denial.
+-- | Non-HMAC sign updates buffer exactly to the bound; the next
+-- byte terminates the slot with the bound denial, which names the
+-- data. (HMAC streams instead; see Part E.)
 casePreflightSignUpdate :: IO ()
 casePreflightSignUpdate = do
-  let (ops0, i0) = initOperation signEnv emptySessionOps testSession signArgs
+  let (ops0, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaSha256SignArgs
   assertEqual "sign init ok" CKR_OK (ioCode i0)
   let (ops1, _, u1) = planSignUpdate ops0 testSession
         (BS.replicate maxBuffered 0x41)
@@ -2817,11 +2861,11 @@ casePreflightSignUpdate = do
   assertEqual "boundary fills the buffer"
     (Just maxBuffered) (bufferedLength ops1 SlotSign)
   let (ops2, _, u2) = planSignUpdate ops1 testSession (BS.singleton 0x42)
-  assertEqual "past-bound sign code" CKR_ARGUMENTS_BAD (soCode u2)
+  assertEqual "past-bound sign code" CKR_DATA_LEN_RANGE (soCode u2)
   assertEqual "past-bound sign terminates" [] (activeSlots ops2)
 
 -- | Verify one-shots admit exactly to the bound and terminate one
--- byte past it.
+-- byte past it with the bound denial, which names the data.
 casePreflightVerifyOneShot :: IO ()
 casePreflightVerifyOneShot = do
   let (ops0, i0) = initOperation signEnv emptySessionOps testSession verifyArgs
@@ -2833,7 +2877,7 @@ casePreflightVerifyOneShot = do
   let (ops2, _) = initOperation signEnv emptySessionOps testSession verifyArgs
       (ops3, _, over) = planVerifyOneShot ops2 testSession "verify"
         (BS.replicate (maxBuffered + 1) 0) "tag"
-  assertEqual "oversize verify code" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "oversize verify code" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "oversize verify terminates" [] (activeSlots ops3)
 
 -- | Message parts buffer exactly to the bound; the next byte aborts
@@ -3104,3 +3148,146 @@ caseRsaPkcsCipherKeyRoles = do
   assertEqual "x509 private encrypt proceeds" CKR_OK
     (runInit (InitArgs OpEncrypt x509RoleMech BS.empty
       (Just pkcsPrivKeyP) shape Nothing))
+
+-- ---------------------------------------------------------------------------
+-- Part E: HMAC streaming (#96)
+-- ---------------------------------------------------------------------------
+
+-- | Install a fake live HMAC context on a sign/verify slot.
+withHmacStream :: SlotKind -> SessionOps -> SessionOps
+withHmacStream kind ops = case lookupSingle ops kind of
+  Just active ->
+    let sc' = setHmacLive streamRid (commonOf active)
+        active' = case kind of
+          SlotSign -> mkActiveSign sc'
+          SlotVerify -> mkActiveVerify sc'
+          _ -> active
+    in insertOp active' ops
+  Nothing -> ops
+
+-- | HMAC sign multipart streams: the first update starts the backend
+-- context (allocation plus first feed in one effect) without
+-- buffering, later updates feed it, and the final consumes it.
+caseHmacSignStreams :: IO ()
+caseHmacSignStreams = do
+  let (ops0, i0) = initOperation signEnv emptySessionOps testSession signArgs
+  assertEqual "sign init ok" CKR_OK (ioCode i0)
+  let (ops1, _, u1) = planSignUpdate ops0 testSession "hello, "
+  assertEqual "update 1 ok" CKR_OK (soCode u1)
+  case soEffects u1 of
+    [FxHmacStart mech key params part] -> do
+      assertEqual "start mechanism" hmacMech mech
+      assertEqual "start key" (Just (ObjectId 9)) key
+      assertEqual "start params" BS.empty params
+      assertEqual "start part" "hello, " part
+    other -> assertFailure ("expected one HMAC start, got " ++ show other)
+  assertEqual "update 1 buffers nothing" (Just 0) (bufferedLength ops1 SlotSign)
+  let live = withHmacStream SlotSign ops1
+      (ops2, _, u2) = planSignUpdate live testSession "world"
+  assertEqual "update 2 ok" CKR_OK (soCode u2)
+  assertEqual "update 2 feeds the stream"
+    [FxHmacFeed streamRid "world"] (soEffects u2)
+  assertEqual "update 2 buffers nothing" (Just 0) (bufferedLength ops2 SlotSign)
+  let (ops3, _, finPlan) = planSignFinal ops2 testSession "signature"
+  assertEqual "final plans ok" CKR_OK (soCode finPlan)
+  case soEffects finPlan of
+    [FxHmacSign rid] -> do
+      assertEqual "final consumes the stream" streamRid rid
+      let (ops4, finOut) = finishSign F_SignFinal ops3 SlotSign "signature"
+            (GotBytes (toyTag "hello, world")) (IntentBuffer 64)
+      assertEqual "final ok" CKR_OK (soCode finOut)
+      assertEqual "final frees the slot" [] (activeSlots ops4)
+      assertEqual "consumed stream needs no release" [] (soReleases finOut)
+    other -> assertFailure ("expected one HMAC sign effect, got " ++ show other)
+
+-- | HMAC verify multipart streams like sign, and the final consumes
+-- the stream through a verdict effect.
+caseHmacVerifyStreams :: IO ()
+caseHmacVerifyStreams = do
+  let (ops0, i0) = initOperation signEnv emptySessionOps testSession verifyArgs
+  assertEqual "verify init ok" CKR_OK (ioCode i0)
+  let (ops1, _, u1) = planVerifyUpdate ops0 testSession "hello, "
+  assertEqual "update 1 ok" CKR_OK (soCode u1)
+  case soEffects u1 of
+    [FxHmacStart mech _ _ part] -> do
+      assertEqual "start mechanism" hmacMech mech
+      assertEqual "start part" "hello, " part
+    other -> assertFailure ("expected one HMAC start, got " ++ show other)
+  assertEqual "update 1 buffers nothing" (Just 0) (bufferedLength ops1 SlotVerify)
+  let live = withHmacStream SlotVerify ops1
+      (ops2, _, u2) = planVerifyUpdate live testSession "world"
+  assertEqual "update 2 ok" CKR_OK (soCode u2)
+  assertEqual "update 2 feeds the stream"
+    [FxHmacFeed streamRid "world"] (soEffects u2)
+  let (ops3, _, finPlan) = planVerifyFinal ops2 testSession "verify" "tag"
+  assertEqual "final plans ok" CKR_OK (soCode finPlan)
+  case soEffects finPlan of
+    [FxHmacVerify rid sig] -> do
+      assertEqual "final consumes the stream" streamRid rid
+      assertEqual "final carries the witness" "tag" sig
+      let (ops4, finOut) = finishVerify F_VerifyFinal ops3 SlotVerify "verify"
+            (GotValid True) (IntentBuffer 0)
+      assertEqual "final ok" CKR_OK (soCode finOut)
+      assertEqual "final frees the slot" [] (activeSlots ops4)
+    other -> assertFailure ("expected one HMAC verify effect, got " ++ show other)
+
+-- | A final without any update keeps the one-shot HMAC over the
+-- empty input: no stream is ever allocated.
+caseHmacFinalWithoutUpdate :: IO ()
+caseHmacFinalWithoutUpdate = do
+  let (ops0, _) = initOperation signEnv emptySessionOps testSession signArgs
+      (_, _, finPlan) = planSignFinal ops0 testSession "signature"
+  assertEqual "final plans ok" CKR_OK (soCode finPlan)
+  case soEffects finPlan of
+    [FxSign mech _ _ input] -> do
+      assertEqual "one-shot mechanism" hmacMech mech
+      assertEqual "one-shot over empty" BS.empty input
+    other -> assertFailure ("expected one sign effect, got " ++ show other)
+  let (ops1, _) = initOperation signEnv emptySessionOps testSession verifyArgs
+      (_, _, vPlan) = planVerifyFinal ops1 testSession "verify" "tag"
+  assertEqual "verify final plans ok" CKR_OK (soCode vPlan)
+  case soEffects vPlan of
+    [FxVerify mech _ _ input sig] -> do
+      assertEqual "one-shot mechanism" hmacMech mech
+      assertEqual "one-shot over empty" BS.empty input
+      assertEqual "witness carried" "tag" sig
+    other -> assertFailure ("expected one verify effect, got " ++ show other)
+
+-- | Non-HMAC sign multipart still buffers, and the byte past the
+-- bound terminates with the length code that names the data.
+caseHmacSignBound :: IO ()
+caseHmacSignBound = do
+  let (ops0, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaSignArgs
+  assertEqual "sign init ok" CKR_OK (ioCode i0)
+  let (ops1, _, u1) = planSignUpdate ops0 testSession
+        (BS.replicate maxBuffered 0x41)
+  assertEqual "boundary sign update ok" CKR_OK (soCode u1)
+  assertEqual "boundary sign plans no crypto" [] (soEffects u1)
+  let (ops2, _, u2) = planSignUpdate ops1 testSession (BS.singleton 0x42)
+  assertEqual "past-bound sign code" CKR_DATA_LEN_RANGE (soCode u2)
+  assertEqual "past-bound sign terminates" [] (activeSlots ops2)
+
+-- | An oversize verify one-shot terminates with the length code
+-- that names the data.
+caseHmacVerifyBound :: IO ()
+caseHmacVerifyBound = do
+  let (ops0, i0) = initOperation dsaSignEnv emptySessionOps testSession dsaVerifyArgs
+  assertEqual "verify init ok" CKR_OK (ioCode i0)
+  let (_, _, one) = planVerifyOneShot ops0 testSession "verify"
+        (BS.replicate maxBuffered 0x41) "tag"
+  assertEqual "boundary verify plans" CKR_OK (soCode one)
+  let (ops2, _) = initOperation dsaSignEnv emptySessionOps testSession dsaVerifyArgs
+      (ops3, _, over) = planVerifyOneShot ops2 testSession "verify"
+        (BS.replicate (maxBuffered + 1) 0) "tag"
+  assertEqual "oversize verify code" CKR_DATA_LEN_RANGE (soCode over)
+  assertEqual "oversize verify terminates" [] (activeSlots ops3)
+
+-- | An oversize HMAC one-shot input terminates with the length code
+-- that names the data (one-shots keep the per-call bound).
+caseHmacOneShotBound :: IO ()
+caseHmacOneShotBound = do
+  let (ops0, _) = initOperation signEnv emptySessionOps testSession signArgs
+      (ops1, _, over) = planSignOneShot ops0 testSession "signature"
+        (BS.replicate (maxBuffered + 1) 0)
+  assertEqual "oversize one-shot code" CKR_DATA_LEN_RANGE (soCode over)
+  assertEqual "oversize one-shot terminates" [] (activeSlots ops1)

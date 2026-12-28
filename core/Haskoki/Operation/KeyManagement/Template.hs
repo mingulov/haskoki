@@ -50,6 +50,7 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   , historyAttrs
+  , keyUsageAttrs
   , stampKeyDefaults
   )
 import Haskoki.Attribute.Generated
@@ -65,9 +66,13 @@ import Haskoki.Object
   , effectiveSensitive
   , findRule
   , isAsymmetricKeyType
+  , isKeyClass
   , mergedIsToken
   , stampUsageDefaults
   , validateTemplate
+  )
+import Haskoki.Object.PlanCerts
+  ( checkCertificateDates
   )
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -103,10 +108,13 @@ ensureTemplateClass wantClass tmpl
 -- | Check one key template against its expected class and key type:
 -- a history attribute refuses before any other check,
 -- contradictions reject, a missing class defaults to the
--- mechanism-implied class, a class that is present but wrong is
--- inconsistent, then the template rule for the @(class, key-type)@
--- context enforces required/forbidden presence, and a missing key
--- type defaults to the mechanism's key.
+-- mechanism-implied class, then a malformed key date refuses
+-- value-invalid (like creation: empty or 8 ASCII digits), a class
+-- that is present but wrong is inconsistent, a key-usage flag
+-- on a non-key class (domain parameters) is inconsistent, then
+-- the template rule for the @(class, key-type)@ context enforces
+-- required/forbidden presence, and a missing key type defaults
+-- to the mechanism's key.
 checkKeyTemplate
   :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
@@ -127,21 +135,28 @@ checkKeyTemplate wantClass wantKey tmpl
     ("undefined value for attribute: " ++ show t))
   Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "template is missing the class")
-  Right attrs -> case Map.lookup AttrClass attrs of
-    Just (ValULong c)
-      | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          ("template class " ++ show c ++ " is not " ++ show wantClass))
-      | otherwise -> case applyRules wantClass wantKey attrs of
-          Left deny -> Left deny
-          Right () -> case Map.lookup AttrKeyType attrs of
-            Nothing -> Right (Map.insert AttrKeyType (ValULong wantKey) attrs)
-            Just (ValULong k)
-              | k == wantKey -> Right attrs
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                  ("template key type " ++ show k ++ " is not " ++ show wantKey))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "template key type is malformed")
-    _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
+  Right attrs -> case checkCertificateDates attrs of
+    Left e -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+      ("key date: " ++ show e))
+    Right () -> case Map.lookup AttrClass attrs of
+      Just (ValULong c)
+        | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            ("template class " ++ show c ++ " is not " ++ show wantClass))
+        | not (isKeyClass attrs)
+        , Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
+            Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              ("key usage attribute does not apply to this object: " ++ show t))
+        | otherwise -> case applyRules wantClass wantKey attrs of
+            Left deny -> Left deny
+            Right () -> case Map.lookup AttrKeyType attrs of
+              Nothing -> Right (Map.insert AttrKeyType (ValULong wantKey) attrs)
+              Just (ValULong k)
+                | k == wantKey -> Right attrs
+                | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+                    ("template key type " ++ show k ++ " is not " ++ show wantKey))
+              Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+                "template key type is malformed")
+      _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
 
 -- | Check one key template against its expected class with any key
 -- type: a history attribute refuses before any other check,
@@ -372,6 +387,9 @@ checkDataTemplate wantData tmpl
           ("template class " ++ show c ++ " is not a data object"))
       | Map.member AttrKeyType attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           "data template must not carry CKA_KEY_TYPE")
+      | Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            ("key usage attribute does not apply to this object: " ++ show t))
       | otherwise -> Right attrs
     _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
 

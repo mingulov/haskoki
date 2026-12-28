@@ -248,6 +248,7 @@ testPersistReloadFresh openCurrent = do
         ]
       tmpl2 =
         [ (AttrClass, ValULong 4)
+        , (AttrKeyType, ValULong 16)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "second")
         , (AttrValue, ValBytes "payload-two")
@@ -1396,8 +1397,10 @@ seedTwoTokens store = do
         ]
       tmplA2 =
         [ (AttrClass, ValULong 4)
+        , (AttrKeyType, ValULong 16)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed2-a2")
+        , (AttrValue, ValBytes "seed2-bytes-a2")
         ]
       tmplB1 =
         [ (AttrClass, ValULong 3)
@@ -1407,8 +1410,10 @@ seedTwoTokens store = do
         ]
       tmplB2 =
         [ (AttrClass, ValULong 4)
+        , (AttrKeyType, ValULong 16)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed2-b2")
+        , (AttrValue, ValBytes "seed2-bytes-b2")
         ]
   mSeated <- expectRight "seed2 seat+open" (publishDelta (addToken emptyModel slotA)
     (StateDelta [DeltaOpenSession (SessionId 1) slotA False]))

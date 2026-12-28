@@ -63,7 +63,10 @@ module Haskoki.Operation.State
   , insertChecked
     -- * Slot phases (live and staged are mutually exclusive)
   , stagedOf
+  , stagedFromOneShot
   , streamOf
+  , hmacLiveOf
+  , liveResourceOf
   , setStaged
   , noteStagedCall
   , reopenStaged
@@ -109,6 +112,7 @@ module Haskoki.Operation.State
   , hasStreamed
   , phaseOf
   , setLive
+  , setHmacLive
   , resetToBuffered
     -- * Dual-operation access
   , dualOf
@@ -272,15 +276,19 @@ data DigestStream = DigestStream
   } deriving (Eq, Show)
 
 -- | The lifecycle phase of one slot: buffering multipart input,
--- streaming a live digest backend context, or holding a staged
--- final output. Live and staged are mutually exclusive by
--- construction: the phase is one field, so a slot can never be
--- both. The multipart buffer ('scBuffered') is retained across
--- staging - snapshot bytes carry it - and simply stays empty on
--- slots that never accumulate.
+-- streaming a live digest backend context, streaming a live HMAC
+-- backend context, or holding a staged final output. Live and
+-- staged are mutually exclusive by construction: the phase is one
+-- field, so a slot can never be both. The multipart buffer
+-- ('scBuffered') is retained across staging - snapshot bytes carry
+-- it - and simply stays empty on slots that never accumulate. A
+-- live HMAC slot likewise keeps its buffer empty: the stream starts
+-- lazily at the first update over an empty buffer, and every later
+-- update feeds the stream.
 data SlotPhase
   = PhaseBuffered
   | PhaseLive !DigestStream
+  | PhaseHmac !EngineResourceId
   | PhaseStaged !StagedOutput
   deriving (Eq, Show)
 
@@ -410,6 +418,13 @@ data StagedCall = StagedCall
   , sgBefore :: !ActiveOp
   } deriving (Eq, Show)
 
+-- | Whether staged output answers a one-shot call: one-shots record
+-- their call ('noteStagedCall'), finals record nothing.
+stagedFromOneShot :: SlotCommon -> Bool
+stagedFromOneShot sc = case stagedOf sc of
+  Just staged -> isJust (stCall staged)
+  Nothing -> False
+
 -- | Per-session operation state: the active singles by slot plus at
 -- most one dual operation. A dual occupies its digest slot and its
 -- cipher-direction slot: singles and duals conflict on either.
@@ -532,6 +547,7 @@ sessionOpsBytes ops =
     phaseBytes :: SlotPhase -> Int
     phaseBytes PhaseBuffered = 0
     phaseBytes (PhaseLive _) = 0
+    phaseBytes (PhaseHmac _) = 0
     phaseBytes (PhaseStaged so) = stagedBytes so
     stagedBytes :: StagedOutput -> Int
     stagedBytes so = retainedStringBytes (stName so) + BS.length (stBytes so)
@@ -714,13 +730,33 @@ stagedOf :: SlotCommon -> Maybe StagedOutput
 stagedOf sc = case scPhase sc of
   PhaseBuffered -> Nothing
   PhaseLive _ -> Nothing
+  PhaseHmac _ -> Nothing
   PhaseStaged s -> Just s
 
--- | The live digest stream a slot holds, if it is streaming.
+-- | The live digest stream a slot holds, if it is streaming one.
 streamOf :: SlotCommon -> Maybe DigestStream
 streamOf sc = case scPhase sc of
   PhaseBuffered -> Nothing
   PhaseLive ds -> Just ds
+  PhaseHmac _ -> Nothing
+  PhaseStaged _ -> Nothing
+
+-- | The live HMAC context a slot holds, if it is streaming one.
+hmacLiveOf :: SlotCommon -> Maybe EngineResourceId
+hmacLiveOf sc = case scPhase sc of
+  PhaseBuffered -> Nothing
+  PhaseLive _ -> Nothing
+  PhaseHmac rid -> Just rid
+  PhaseStaged _ -> Nothing
+
+-- | The live backend context a slot holds, digest or HMAC, if it is
+-- streaming one. Cleanup paths retire through this projector, so a
+-- new live phase drains everywhere without a new branch per site.
+liveResourceOf :: SlotCommon -> Maybe EngineResourceId
+liveResourceOf sc = case scPhase sc of
+  PhaseBuffered -> Nothing
+  PhaseLive ds -> Just (dsResource ds)
+  PhaseHmac rid -> Just rid
   PhaseStaged _ -> Nothing
 
 -- | Record the byte stager's 'Maybe' packaging on a slot.
@@ -759,8 +795,12 @@ reopenStaged message kind input ops = do
   call <- stCall =<< stagedOf now
   if sgInput call == input || isJust (activeMessage active) /= message then Nothing else
     let old = commonOf (sgBefore call)
+        -- The staged call consumed the recorded stream (digest or
+        -- HMAC), so the reopened slot starts buffered: the new
+        -- one-shot computes over its own input only.
         phase = case scPhase old of
           PhaseLive _ -> PhaseBuffered
+          PhaseHmac _ -> PhaseBuffered
           p -> p
     in Just (insertOp (setCommon (sgBefore call) old
          { scPhase = phase
@@ -904,14 +944,17 @@ setDualLink :: Maybe SlotKind -> SlotCommon -> SlotCommon
 setDualLink link sc = sc { scDualLink = link }
 
 -- | Whether a slot is byte-fresh: no buffered bytes, no chaining
--- value, no staged output, and no fed digest stream. The
--- combined-update path links only fresh pairs, so a broken link
--- never re-forms over bytes the peer missed.
+-- value, no staged output, no fed digest stream, and no live HMAC
+-- context (a live HMAC stream always holds fed bytes: the start
+-- combines allocation with the first feed). The combined-update
+-- path links only fresh pairs, so a broken link never re-forms
+-- over bytes the peer missed.
 slotLinkFresh :: SlotCommon -> Bool
 slotLinkFresh sc =
   BS.null (scBuffered sc)
     && isNothing (scChainIv sc)
     && isNothing (stagedOf sc)
+    && isNothing (hmacLiveOf sc)
     && case streamOf sc of
       Nothing -> True
       Just ds -> not (dsFed ds)
@@ -987,6 +1030,10 @@ phaseOf = scPhase
 -- | Move a slot to the live-streaming phase with the given stream.
 setLive :: DigestStream -> SlotCommon -> SlotCommon
 setLive ds sc = sc { scPhase = PhaseLive ds }
+
+-- | Move a slot to the live-HMAC phase with the given context.
+setHmacLive :: EngineResourceId -> SlotCommon -> SlotCommon
+setHmacLive rid sc = sc { scPhase = PhaseHmac rid }
 
 -- | Move a slot back to the buffered phase, keeping its bytes.
 resetToBuffered :: SlotCommon -> SlotCommon

@@ -37,6 +37,7 @@ spec = testGroup "openssl4 engine"
   , testCase "Digest multipart equals one-shot" caseSha384Multipart
   , testCase "hmac-sha256 known answer (RFC 4231)" caseHmacKat
   , testCase "HMAC KATs (RFC/hashlib)" caseHmacKats
+  , testCase "HMAC multipart equals one-shot" caseHmacMultipart
   , testCase "HMAC-GENERAL truncation (real)" caseHmacGeneral
   , testCase "hmac verify roundtrip and tamper" caseHmacVerify
   , testCase "aes-256-cbc known answer (SP 800-38A)" caseAesKat

@@ -71,12 +71,14 @@ import Haskoki.Operation
   , insertOp
   , lookupSingle
   , mkActiveCipher
+  , mkActiveDigest
   , mkActiveRecover
   , mkActiveSign
   , mkActiveVerify
   , mkSlotCommon
   , noteStagedCall
   , setCommon
+  , setHmacLive
   , setSignature
   , setStaged
   , stageBytes
@@ -202,6 +204,12 @@ spec = testGroup "model transitions"
   , testCase "sign-recover cannot take staged ordinary output" caseRecoverCannotTakeOrdinaryStaged
   , testCase "ordinary sign cannot take staged recover output" caseOrdinaryCannotTakeRecoverStaged
   , testCase "staged output still retries on its own function" caseStagedRetriesOnOwnFunction
+  , testCase "one-shot cannot take staged final output" caseOneShotCannotTakeFinalStaged
+  , testCase "final cannot take staged one-shot output" caseFinalCannotTakeOneShotStaged
+  , testCase "digest one-shot cannot take staged final output" caseDigestOneShotCannotTakeFinalStaged
+  , testCase "digest final cannot take staged one-shot output" caseDigestFinalCannotTakeOneShotStaged
+  , testCase "encrypt one-shot cannot take staged final output" caseEncryptOneShotCannotTakeFinalStaged
+  , testCase "encrypt final cannot take staged one-shot output" caseEncryptFinalCannotTakeOneShotStaged
 #ifdef HASKOKI_MODEL_SUITE
   , testCase "durable recipes roundtrip exactly" caseRecipeRoundtrips
 #endif
@@ -237,8 +245,10 @@ finisherJustSet =
   , F_Sign
   , F_DigestUpdate
   , F_DigestFinal
+  , F_SignUpdate
   , F_SignFinal
   , F_Verify
+  , F_VerifyUpdate
   , F_VerifyFinal
   , F_Encrypt
   , F_EncryptUpdate
@@ -257,6 +267,7 @@ finisherJustSet =
   , F_SignRecover
   , F_VerifyRecover
   , F_VerifySignature
+  , F_VerifySignatureUpdate
   , F_VerifySignatureFinal
   ]
 
@@ -481,7 +492,7 @@ caseSilentStepScope = do
 caseSilentStepRefuses :: IO ()
 caseSilentStepRefuses = do
   st <- silentState
-  case packStep (silentReq F_SignUpdate) st SlotSign
+  case packStep (silentReq F_Sign) st SlotSign
       emptySessionOps st silentOutcome of
     Reject rej -> assertEqual "refusal code" CKR_ARGUMENTS_BAD (rejCode rej)
     other -> fail ("foreign silent step must refuse: " ++ show other)
@@ -697,6 +708,12 @@ fxDigestInit = FxDigestInit sha256Mech
 fxDigestFeed = FxDigestFeed (EngineResourceId 3) "part"
 fxDigestConsume = FxDigestConsume (EngineResourceId 3)
 
+fxHmacStart, fxHmacFeed, fxHmacSign, fxHmacVerify :: CryptoEffect
+fxHmacStart = FxHmacStart hmacMech (Just h1KeyOid) mempty "hel"
+fxHmacFeed = FxHmacFeed (EngineResourceId 3) "part"
+fxHmacSign = FxHmacSign (EngineResourceId 3)
+fxHmacVerify = FxHmacVerify (EngineResourceId 3) "sig"
+
 fxCipherEnc, fxCipherDec :: CryptoEffect
 fxCipherEnc = FxCipher DirEncrypt aesCbcMech Nothing mempty "0123456789abcdef"
 fxCipherDec = FxCipher DirDecrypt aesCbcMech Nothing mempty "0123456789abcdef"
@@ -731,6 +748,7 @@ fxKemDec = FxKemDecaps aesCbcMech (Just h1KeyOid) mempty "ct"
 allReps :: [CryptoEffect]
 allReps =
   [ fxDigest, fxDigestInit, fxDigestFeed, fxDigestConsume
+  , fxHmacStart, fxHmacFeed, fxHmacSign, fxHmacVerify
   , fxCipherEnc, fxCipherDec
   , fxSign, fxVerify, fxSignRecover, fxVerifyRecover
   , fxMsgCipherEnc, fxMsgCipherDec, fxMsgSign, fxMsgVerify
@@ -748,9 +766,11 @@ acceptRows =
   , (F_Sign, SlotSign, [fxSign]) -- planSignOneShot
   , (F_DigestUpdate, SlotDigest, [fxDigestFeed]) -- planDigestUpdate
   , (F_DigestFinal, SlotDigest, [fxDigest, fxDigestConsume]) -- planDigestFinal
-  , (F_SignFinal, SlotSign, [fxSign]) -- planSignFinal
+  , (F_SignUpdate, SlotSign, [fxHmacStart, fxHmacFeed]) -- planSignUpdate
+  , (F_SignFinal, SlotSign, [fxSign, fxHmacSign]) -- planSignFinal
   , (F_Verify, SlotVerify, [fxVerify]) -- planVerifyOneShot
-  , (F_VerifyFinal, SlotVerify, [fxVerify]) -- planVerifyFinal
+  , (F_VerifyUpdate, SlotVerify, [fxHmacStart, fxHmacFeed]) -- planVerifyUpdate
+  , (F_VerifyFinal, SlotVerify, [fxVerify, fxHmacVerify]) -- planVerifyFinal
   , (F_Encrypt, SlotEncrypt, [fxCipherEnc]) -- planCipherOneShot
   , (F_EncryptUpdate, SlotEncrypt, [fxCipherEnc]) -- planCipherUpdate
   , (F_EncryptFinal, SlotEncrypt, [fxCipherEnc]) -- planCipherFinal
@@ -768,7 +788,8 @@ acceptRows =
   , (F_SignRecover, SlotSign, [fxSignRecover]) -- planSignRecoverOneShot
   , (F_VerifyRecover, SlotVerify, [fxVerifyRecover]) -- planVerifyRecoverOneShot
   , (F_VerifySignature, SlotVerify, [fxVerify]) -- planVerifySignature
-  , (F_VerifySignatureFinal, SlotVerify, [fxVerify]) -- planVerifySignatureFinal
+  , (F_VerifySignatureUpdate, SlotVerify, [fxHmacStart, fxHmacFeed]) -- planVerifySignatureUpdate
+  , (F_VerifySignatureFinal, SlotVerify, [fxVerify, fxHmacVerify]) -- planVerifySignatureFinal
   ]
 
 -- | The slot table agrees with the finisher legs in both directions:
@@ -1011,14 +1032,16 @@ assertEmission fid slot want outcome = do
     fxs -> fail ("expected one effect for " ++ show fid ++ ", got: " ++ show fxs)
 
 -- | Every classic planner emission checks under its finishing
--- function: sign/verify one-shots and finals, both recovery
--- one-shots, and cipher one-shots, updates, and finals in both
--- directions (cipher directions pin exactly: an encrypt emission
--- refuses under every decrypt function and vice versa).
+-- function: sign/verify one-shots, streaming updates, and finals
+-- (buffered and live), both recovery one-shots, and cipher
+-- one-shots, updates, and finals in both directions (cipher
+-- directions pin exactly: an encrypt emission refuses under every
+-- decrypt function and vice versa).
 caseCoherentEmissions :: IO ()
 caseCoherentEmissions = do
   let st = h1Session
       oid = Just h1KeyOid
+      hmacRid = EngineResourceId 11
       sCommon = mkSlotCommon hmacMech OpSign oid mempty AuthNone
       vCommon = mkSlotCommon hmacMech OpVerify oid mempty AuthNone
       cCommon = mkSlotCommon aesCbcMech OpEncrypt oid mempty AuthNone
@@ -1037,33 +1060,41 @@ caseCoherentEmissions = do
         (mkActiveRecover RoleVerifyRecover
           (mkSlotCommon hmacMech OpVerifyRecover oid mempty AuthNone) rSpec)
         emptySessionOps
-  -- Sign and verify verticals over seeded slots.
+  -- Sign and verify verticals over seeded slots: one-shots and
+  -- buffered finals emit the full-input effects, while updates on
+  -- the HMAC mechanism start the stream and finals on a live
+  -- stream consume it.
   let (_, _, s1) = planSignOneShot signOps st "" "hello"
   _ <- assertEmission F_Sign SlotSign
     (FxSign hmacMech oid mempty "hello") s1
-  let (opsSU, stSU, sU) = planSignUpdate signOps st "hel"
-  assertEqual "sign update buffers" [] (soEffects sU)
-  let (_, _, sF) = planSignFinal opsSU stSU ""
-  _ <- assertEmission F_SignFinal SlotSign
-    (FxSign hmacMech oid mempty "hel") sF
+  let (_, _, sU) = planSignUpdate signOps st "hel"
+  _ <- assertEmission F_SignUpdate SlotSign
+    (FxHmacStart hmacMech oid mempty "hel") sU
+  let liveSignOps = insertOp (mkActiveSign (setHmacLive hmacRid sCommon)) emptySessionOps
+      (_, _, sF) = planSignFinal liveSignOps st ""
+  _ <- assertEmission F_SignFinal SlotSign (FxHmacSign hmacRid) sF
   let (_, _, v1) = planVerifyOneShot verifyOps st "" "hello" "sig"
   _ <- assertEmission F_Verify SlotVerify
     (FxVerify hmacMech oid mempty "hello" "sig") v1
-  let (opsVU, stVU, vU) = planVerifyUpdate verifyOps st "hel"
-  assertEqual "verify update buffers" [] (soEffects vU)
-  let (_, _, vF) = planVerifyFinal opsVU stVU "" "lo"
-  _ <- assertEmission F_VerifyFinal SlotVerify
-    (FxVerify hmacMech oid mempty "hel" "lo") vF
+  let (_, _, vU) = planVerifyUpdate verifyOps st "hel"
+  _ <- assertEmission F_VerifyUpdate SlotVerify
+    (FxHmacStart hmacMech oid mempty "hel") vU
+  let liveVerifyOps = insertOp (mkActiveVerify (setHmacLive hmacRid vCommon)) emptySessionOps
+      (_, _, vF) = planVerifyFinal liveVerifyOps st "" "lo"
+  _ <- assertEmission F_VerifyFinal SlotVerify (FxHmacVerify hmacRid "lo") vF
   -- The same verify effects when the signature came at init.
   let sigOps = insertOp (mkActiveVerify (setSignature "sig" vCommon)) emptySessionOps
       (_, _, w1) = planVerifySignature sigOps st "hello"
   _ <- assertEmission F_VerifySignature SlotVerify
     (FxVerify hmacMech oid mempty "hello" "sig") w1
-  let (opsWU, stWU, wU) = planVerifySignatureUpdate sigOps st "hel"
-  assertEqual "verify-signature update buffers" [] (soEffects wU)
-  let (_, _, wF) = planVerifySignatureFinal opsWU stWU
+  let (_, _, wU) = planVerifySignatureUpdate sigOps st "hel"
+  _ <- assertEmission F_VerifySignatureUpdate SlotVerify
+    (FxHmacStart hmacMech oid mempty "hel") wU
+  let liveSigOps = insertOp
+        (mkActiveVerify (setHmacLive hmacRid (setSignature "sig" vCommon))) emptySessionOps
+      (_, _, wF) = planVerifySignatureFinal liveSigOps st
   _ <- assertEmission F_VerifySignatureFinal SlotVerify
-    (FxVerify hmacMech oid mempty "hel" "sig") wF
+    (FxHmacVerify hmacRid "sig") wF
   -- Recovery one-shots over seeded slots.
   let (_, _, sR) = planSignRecoverOneShot srOps st "" "hello"
   _ <- assertEmission F_SignRecover SlotSign
@@ -1598,6 +1629,122 @@ caseOrdinaryCannotTakeRecoverStaged = do
     (signCall F_Sign input (IntentBuffer 64)) blk
   assertRejectKeepsStaged "short/changed" modelShort
     (signCall F_Sign other (IntentBuffer 64)) blk
+
+-- | Stage a final's output: finals record no call ('stCall' stays
+-- 'Nothing'), unlike one-shots.
+stageFinalFixture :: SlotKind -> ActiveOp -> ByteString -> OutputIntent -> SessionOps
+stageFinalFixture _kind before out intent =
+  let sc0 = commonOf before
+      (mStaged, _plan, freed) = stageBytes "out" out intent
+  in case (mStaged, freed) of
+    (Just s, False) ->
+      insertOp (setCommon before (setStaged (Just s) sc0)) emptySessionOps
+    _ -> error "stageFinalFixture: intent did not stage"
+
+-- | #103 follow-up: a one-shot call must not consume a staged final
+-- result, even for the same input bytes; the erroring one-shot
+-- terminates the operation instead (PKCS#11: one-shots always
+-- terminate unless buffer-too-small or a successful length probe).
+caseOneShotCannotTakeFinalStaged :: IO ()
+caseOneShotCannotTakeFinalStaged = do
+  let input = "0123456789abcdef"
+      other = "fedcba9876543210"
+      sig = BS.replicate 32 0x5a
+      model = modelWithOps
+        (stageFinalFixture SlotSign ordinarySignBefore sig IntentNull)
+  assertRejectDropsSlot SlotSign "same" model
+    (signCall F_Sign input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+  assertRejectDropsSlot SlotSign "changed" model
+    (signCall F_Sign other (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+
+-- | A terminating refusal: the slot is gone after the delta
+-- applies, with no releases.
+assertRejectDropsSlot :: SlotKind -> String -> Model -> Request -> ReturnCode -> IO ()
+assertRejectDropsSlot kind label model req wantCode =
+  case planCall defaultRules model req of
+    Reject rej -> do
+      assertEqual (label ++ ": code") wantCode (rejCode rej)
+      assertEqual (label ++ ": no releases") [] (rejReleases rej)
+      case publishDelta model (rejDelta rej) of
+        Left fault -> fail (label ++ ": delta should apply: " ++ show fault)
+        Right m' -> case lookupSession m' (SessionId 1) of
+          Nothing -> fail (label ++ ": session lost")
+          Just st -> case lookupSingle (ssOps st) kind of
+            Nothing -> pure ()
+            Just _ -> fail (label ++ ": slot survived")
+    other -> fail (label ++ ": expected Reject, got: " ++ show other)
+
+-- | #103 follow-up, other direction: a final on one-shot-staged
+-- output is an erroring final, so it refuses and terminates the
+-- slot instead of delivering the staged bytes.
+caseFinalCannotTakeOneShotStaged :: IO ()
+caseFinalCannotTakeOneShotStaged = do
+  let input = "0123456789abcdef"
+      sig = BS.replicate 32 0x5a
+      model = modelWithOps
+        (stageFixture SlotSign ordinarySignBefore input sig IntentNull)
+  assertRejectDropsSlot SlotSign "final-takes-oneshot" model
+    (signCall F_SignFinal input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+
+-- | #103 follow-up: the one-shot/final split holds for digests too.
+caseDigestOneShotCannotTakeFinalStaged :: IO ()
+caseDigestOneShotCannotTakeFinalStaged = do
+  let input = "0123456789abcdef"
+      dig = BS.replicate 32 0x5a
+      before = mkActiveDigest
+        (mkSlotCommon sha256Mech OpDigest (Just (ObjectId 9)) mempty AuthNone)
+      model = modelWithOps
+        (stageFinalFixture SlotDigest before dig IntentNull)
+  assertRejectDropsSlot SlotDigest "same" model
+    (signCall F_Digest input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+
+-- | #103 follow-up: a digest final on one-shot-staged output
+-- refuses and terminates.
+caseDigestFinalCannotTakeOneShotStaged :: IO ()
+caseDigestFinalCannotTakeOneShotStaged = do
+  let input = "0123456789abcdef"
+      dig = BS.replicate 32 0x5a
+      before = mkActiveDigest
+        (mkSlotCommon sha256Mech OpDigest (Just (ObjectId 9)) mempty AuthNone)
+      model = modelWithOps
+        (stageFixture SlotDigest before input dig IntentNull)
+  assertRejectDropsSlot SlotDigest "final-takes-oneshot" model
+    (signCall F_DigestFinal input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+
+-- | #103 follow-up: the one-shot/final split holds for ciphers too.
+caseEncryptOneShotCannotTakeFinalStaged :: IO ()
+caseEncryptOneShotCannotTakeFinalStaged = do
+  let input = "0123456789abcdef0123456789abcdef"
+      cph = BS.replicate 32 0x5a
+      before = mkActiveCipher DirEncrypt
+        (mkSlotCommon aesCbcMech OpEncrypt (Just (ObjectId 9)) mempty AuthNone)
+        (CipherSpec 16 False)
+      model = modelWithOps
+        (stageFinalFixture SlotEncrypt before cph IntentNull)
+  assertRejectDropsSlot SlotEncrypt "same" model
+    (signCall F_Encrypt input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+
+-- | #103 follow-up: an encrypt final on one-shot-staged output
+-- refuses and terminates, with the mechanism row winning the code.
+caseEncryptFinalCannotTakeOneShotStaged :: IO ()
+caseEncryptFinalCannotTakeOneShotStaged = do
+  let input = "0123456789abcdef0123456789abcdef"
+      cph = BS.replicate 32 0x5a
+      before = mkActiveCipher DirEncrypt
+        (mkSlotCommon aesCbcMech OpEncrypt (Just (ObjectId 9)) mempty AuthNone)
+        (CipherSpec 16 False)
+      model = modelWithOps
+        (stageFixture SlotEncrypt before input cph IntentNull)
+  assertRejectDropsSlot SlotEncrypt "final-takes-oneshot" model
+    (signCall F_EncryptFinal input (IntentBuffer 64)) CKR_OPERATION_NOT_INITIALIZED
+  -- Single-part-only rows keep refusing MECHANISM_INVALID.
+  let rsaBefore = mkActiveCipher DirEncrypt
+        (mkSlotCommon (MechanismId 0x1) OpEncrypt (Just (ObjectId 9)) mempty AuthNone)
+        (CipherSpec 16 False)
+      rsaModel = modelWithOps
+        (stageFixture SlotEncrypt rsaBefore input cph IntentNull)
+  assertRejectDropsSlot SlotEncrypt "rsa-final-takes-oneshot" rsaModel
+    (signCall F_EncryptFinal input (IntentBuffer 64)) CKR_MECHANISM_INVALID
 
 -- | #103: the correct function still retries staged output: the same
 -- input delivers, a changed input recomputes.

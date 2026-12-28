@@ -741,9 +741,13 @@ static void encrypt_legs(MessageApi *a) {
   rv("C_EncryptMessageBegin","after-one-byte-refusal",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
   rv("C_EncryptMessageNext","unaligned-end",a->C_EncryptMessageNext(f.session,NULL,0,plain,1,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_DATA_LEN_RANGE);
   untouched("C_EncryptMessageNext","unaligned-end",&o,777);
+  /* The erroring end aborted the message: no repair continues it.
+   * Only a fresh begin works. */
+  rv("C_EncryptMessageNext","no-repair-after-abort",a->C_EncryptMessageNext(f.session,NULL,0,plain+1,15,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_EncryptMessageBegin","begin-after-abort",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
   reset_output(&o,16);
-  rv("C_EncryptMessageNext","repair-alignment",a->C_EncryptMessageNext(f.session,NULL,0,plain+1,15,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
-  output_bytes("C_EncryptMessageNext","repair-alignment",&o,cipher,16);
+  rv("C_EncryptMessageNext","fresh-end",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
+  output_bytes("C_EncryptMessageNext","fresh-end",&o,cipher,16);
   rv("C_EncryptMessageBegin","empty-parameter-aad",a->C_EncryptMessageBegin(f.session,NULL,0,NULL,0),CKR_OK);
   reset_output(&o,16);
   rv("C_EncryptMessageNext","supply-iv-at-end",a->C_EncryptMessageNext(f.session,iv,16,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
@@ -1147,9 +1151,9 @@ static void oversize_legs(MessageApi *a) {
   Fixture f=fixture(a);
   Output o;
   CK_ULONG limit=16UL*1024UL*1024UL;
-  CK_BYTE *large=malloc((size_t)limit);
+  CK_BYTE *large=malloc((size_t)limit+16);
   if (!large) exit(2);
-  memset(large,0x61,(size_t)limit);
+  memset(large,0x61,(size_t)limit+16);
   rv("C_MessageSignInit","direct-only-init",a->C_MessageSignInit(f.session,&hmac,f.mac),CKR_OK);
   rv("C_SignMessageBegin","direct-only-begin",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_SignMessageNext","direct-only-full-bound",a->C_SignMessageNext(f.session,NULL,0,large,limit,NULL,NULL),CKR_OK);
@@ -1158,10 +1162,59 @@ static void oversize_legs(MessageApi *a) {
   rv("C_SignMessageNext","direct-only-part",a->C_SignMessageNext(f.session,NULL,0,textBytes,3,NULL,NULL),CKR_OK);
   rv("C_SignMessageNext","direct-only-session-before-bound",a->C_SignMessageNext(~0UL,NULL,0,textBytes,limit+1,NULL,NULL),CKR_SESSION_HANDLE_INVALID);
   rv("C_SignMessageNext","direct-only-single-input-too-large",a->C_SignMessageNext(f.session,NULL,0,textBytes,limit+1,NULL,NULL),CKR_ARGUMENTS_BAD);
+  /* The over-bound part aborted the message: only a fresh begin works. */
+  rv("C_SignMessageNext","direct-only-no-part-after-abort",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,NULL,NULL),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_SignMessageBegin","direct-only-begin-after-oversize",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
   reset_output(&o,32);
-  rv("C_SignMessageNext","direct-only-open-message-preserved",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,o.bytes+1,&o.length),CKR_OK);
+  rv("C_SignMessageNext","direct-only-fresh-terminal",a->C_SignMessageNext(f.session,NULL,0,textBytes,8,o.bytes+1,&o.length),CKR_OK);
   output_bytes("C_SignMessageNext","direct-only-normal-hmac",&o,witness,32);
   rv("C_MessageSignFinal","direct-only-final",a->C_MessageSignFinal(f.session),CKR_OK);
+  /* A block-aligned 16 MiB + 16 final part aborts the cipher message
+   * instead of leaving it open: the refusal is size-only. */
+  rv("C_MessageEncryptInit","direct-only-cipher-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  rv("C_EncryptMessageBegin","direct-only-cipher-begin",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-cipher-oversize-end",a->C_EncryptMessageNext(f.session,NULL,0,large,limit+16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
+  rv("C_EncryptMessageNext","direct-only-cipher-no-part-after-abort",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_EncryptMessageBegin","direct-only-cipher-begin-after-abort",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  rv("C_EncryptMessageNext","direct-only-cipher-fresh-end",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
+  output_bytes("C_EncryptMessageNext","direct-only-cipher-fresh",&o,cipher,16);
+  /* An over-bound witness aborts with signature-length-range: a wide
+   * signature is a bad-length signature, like an empty one. */
+  rv("C_MessageVerifyInit","direct-only-verify-init",a->C_MessageVerifyInit(f.session,&hmac,f.mac),CKR_OK);
+  rv("C_VerifyMessageBegin","direct-only-verify-begin",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_VerifyMessageNext","direct-only-witness-oversize",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,large,limit+1),CKR_SIGNATURE_LEN_RANGE);
+  rv("C_VerifyMessageBegin","direct-only-verify-begin-after-witness",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  /* Over-bound refusals follow decode order: params, then part, then
+   * witness. A part failure masks the witness; a params failure masks
+   * both. Each aborts the message. */
+  rv("C_VerifyMessageNext","direct-only-part-before-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,limit+1,large,limit+1),CKR_ARGUMENTS_BAD);
+  rv("C_VerifyMessageBegin","direct-only-verify-begin-after-order",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_VerifyMessageNext","direct-only-params-before-witness",a->C_VerifyMessageNext(f.session,large,limit+1,textBytes,8,large,limit+1),CKR_ARGUMENTS_BAD);
+  rv("C_VerifyMessageBegin","direct-only-verify-begin-after-params",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_VerifyMessageNext","direct-only-verify-recovered",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,witness,32),CKR_OK);
+  rv("C_MessageVerifyFinal","direct-only-verify-final",a->C_MessageVerifyFinal(f.session),CKR_OK);
+  /* Over-bound sign parameters abort the message too. */
+  rv("C_MessageSignInit","direct-only-sign-init2",a->C_MessageSignInit(f.session,&hmac,f.mac),CKR_OK);
+  rv("C_SignMessageBegin","direct-only-sign-begin2",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_SignMessageNext","direct-only-sign-params-oversize",a->C_SignMessageNext(f.session,large,limit+1,textBytes,3,NULL,NULL),CKR_ARGUMENTS_BAD);
+  rv("C_SignMessageNext","direct-only-sign-no-part-after-params-abort",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,NULL,NULL),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_SignMessageBegin","direct-only-sign-begin-after-params",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
+  reset_output(&o,32);
+  rv("C_SignMessageNext","direct-only-sign-fresh-part",a->C_SignMessageNext(f.session,NULL,0,textBytes,8,o.bytes+1,&o.length),CKR_OK);
+  output_bytes("C_SignMessageNext","direct-only-sign-fresh2",&o,witness,32);
+  rv("C_MessageSignFinal","direct-only-sign-final2",a->C_MessageSignFinal(f.session),CKR_OK);
+  /* Over-bound cipher parameters (non-AEAD) abort the message too.
+   * The cipher slot survived the block above (a terminal Next ends
+   * the message, not the operation), so this message begins on it
+   * without a fresh init. */
+  rv("C_EncryptMessageBegin","direct-only-cipher-begin2",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-cipher-params-oversize",a->C_EncryptMessageNext(f.session,large,limit+1,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
+  rv("C_EncryptMessageNext","direct-only-cipher-no-part-after-params",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_EncryptMessageBegin","direct-only-cipher-begin-after-params",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  rv("C_EncryptMessageNext","direct-only-cipher-fresh-end2",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
+  output_bytes("C_EncryptMessageNext","direct-only-cipher-fresh2",&o,cipher,16);
   free(large);
   close_fixture(a,f);
   directProbe=0;

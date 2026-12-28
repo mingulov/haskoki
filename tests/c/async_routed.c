@@ -88,6 +88,7 @@ static unsigned failures, assertions;
 static int initialized;
 static void *module;
 static char fixture_dir[256];
+static const char *g_module_path = NULL;
 static int fixture_owns_dir;
 static pid_t fixture_child = -1;
 static volatile sig_atomic_t interrupted;
@@ -141,9 +142,11 @@ static const char *rv_name(CK_RV code) {
   case CKR_OPERATION_ACTIVE: return "CKR_OPERATION_ACTIVE";
   case CKR_BUFFER_TOO_SMALL: return "CKR_BUFFER_TOO_SMALL";
   case CKR_GENERAL_ERROR: return "CKR_GENERAL_ERROR";
+  case CKR_STATE_UNSAVEABLE: return "CKR_STATE_UNSAVEABLE";
   case CKR_SAVED_STATE_INVALID: return "CKR_SAVED_STATE_INVALID";
   case CKR_SESSION_ASYNC_NOT_SUPPORTED: return "CKR_SESSION_ASYNC_NOT_SUPPORTED";
   case CKR_FUNCTION_CANCELED: return "CKR_FUNCTION_CANCELED";
+  case CKR_TOKEN_WRITE_PROTECTED: return "CKR_TOKEN_WRITE_PROTECTED";
   case CKR_FUNCTION_NOT_SUPPORTED: return "CKR_FUNCTION_NOT_SUPPORTED";
   default: return "CKR_UNEXPECTED";
   }
@@ -439,8 +442,7 @@ static void guards_and_names(void) {
     {"numeric-digest", (CK_UTF8CHAR *)"2"},
     {"short-sign", (CK_UTF8CHAR *)"sign"},
     {"short-digest", (CK_UTF8CHAR *)"digest"},
-    {"unsupported-key", (CK_UTF8CHAR *)"C_GenerateKey"},
-    {"unsupported-key-pair", (CK_UTF8CHAR *)"C_GenerateKeyPair"},
+    {"misspelled", (CK_UTF8CHAR *)"C_Wrong"},
     {"unterminated-32", unterminated},
     {"terminator-at-32", last_nul}
   };
@@ -457,6 +459,55 @@ static void guards_and_names(void) {
     refuse_id(INVALID_SESSION, names[i].name, CKR_SESSION_HANDLE_INVALID,
               &output, leg);
     refuse_join(INVALID_SESSION, names[i].name, UNKNOWN_ID, spare.bytes, 0,
+                CKR_SESSION_HANDLE_INVALID, &spare, leg);
+  }
+  /* Valid spellings of idle operations: a different family while the
+   * digest is pending must not disturb it, and digest-family aliases
+   * select nothing, even on the live session: only the canonical
+   * spelling addresses the pending job. Join on memory has no store. */
+  struct {
+    const char *leg;
+    CK_UTF8CHAR *name;
+    int same_family;
+  } idle[] = {
+    {"sign-init", (CK_UTF8CHAR *)"C_SignInit", 0},
+    {"sign-update", (CK_UTF8CHAR *)"C_SignUpdate", 0},
+    {"sign-final", (CK_UTF8CHAR *)"C_SignFinal", 0},
+    {"sign-recover", (CK_UTF8CHAR *)"C_SignRecover", 0},
+    {"sign-recover-init", (CK_UTF8CHAR *)"C_SignRecoverInit", 0},
+    {"digest-init", (CK_UTF8CHAR *)"C_DigestInit", 1},
+    {"digest-update", (CK_UTF8CHAR *)"C_DigestUpdate", 1},
+    {"digest-final", (CK_UTF8CHAR *)"C_DigestFinal", 1},
+    {"digest-key", (CK_UTF8CHAR *)"C_DigestKey", 1},
+    {"generate-key", (CK_UTF8CHAR *)"C_GenerateKey", 0},
+    {"generate-key-pair", (CK_UTF8CHAR *)"C_GenerateKeyPair", 0}
+  };
+  for (size_t i = 0; i < ARRAY_COUNT(idle); ++i) {
+    char leg[128];
+    /* Same-family aliases would select session's live digest; probe
+     * them on the idle session instead. */
+    CK_SESSION_HANDLE target = idle[i].same_family ? other : session;
+    Output *guard = idle[i].same_family ? &spare : &output;
+    snprintf(leg, sizeof(leg), "idle-%s", idle[i].leg);
+    refuse_complete(target, idle[i].name, CKR_OPERATION_NOT_INITIALIZED,
+                    guard, leg);
+    refuse_id(target, idle[i].name, CKR_OPERATION_NOT_INITIALIZED,
+              guard, leg);
+    if (idle[i].same_family) {
+      snprintf(leg, sizeof(leg), "live-%s", idle[i].leg);
+      refuse_complete(session, idle[i].name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, leg);
+      refuse_id(session, idle[i].name, CKR_OPERATION_NOT_INITIALIZED,
+                &output, leg);
+    }
+    refuse_join(other, idle[i].name, UNKNOWN_ID, spare.bytes, 32,
+                CKR_GENERAL_ERROR, &spare, leg);
+    snprintf(leg, sizeof(leg), "session-before-idle-%s", idle[i].leg);
+    refuse_complete(INVALID_SESSION, idle[i].name, CKR_SESSION_HANDLE_INVALID,
+                    guard, leg);
+    refuse_id(INVALID_SESSION, idle[i].name, CKR_SESSION_HANDLE_INVALID,
+              guard, leg);
+    refuse_join(INVALID_SESSION, idle[i].name, UNKNOWN_ID, spare.bytes, 0,
                 CKR_SESSION_HANDLE_INVALID, &spare, leg);
   }
   refuse_complete(INVALID_SESSION, digest_name, CKR_SESSION_HANDLE_INVALID,
@@ -625,7 +676,7 @@ static void memory_no_store(void) {
   if (submit(session, &output, 32, "memory-no-store")) {
     CK_ULONG id = ID_SENTINEL;
     expect_rv("C_AsyncGetID", "memory-no-store",
-              api->C_AsyncGetID(session, digest_name, &id), CKR_GENERAL_ERROR);
+              api->C_AsyncGetID(session, digest_name, &id), CKR_STATE_UNSAVEABLE);
     check("C_AsyncGetID", "memory-id-zero", id == 0);
     clean_output("C_AsyncGetID", "memory-output-retained", &output, 32);
     digest_init(target, "memory-join-target");
@@ -831,7 +882,7 @@ static void selector_pages(void) {
   CK_UTF8CHAR *bounded_name = end - sizeof(digest_name);
   CK_ULONG id = ID_SENTINEL;
   expect_rv("C_AsyncGetID", "page-stop-at-nul",
-            api->C_AsyncGetID(session, bounded_name, &id), CKR_GENERAL_ERROR);
+            api->C_AsyncGetID(session, bounded_name, &id), CKR_STATE_UNSAVEABLE);
   check("C_AsyncGetID", "page-no-store-id-zero", id == 0);
   clean_output("C_AsyncGetID", "page-no-store-buffer", &output, 32);
   refuse_join(other, bounded_name, UNKNOWN_ID, spare.bytes, 32,
@@ -850,6 +901,251 @@ done:
   fixture_close(other);
   fixture_close(session);
   fixture_unmap(pages, page_size);
+}
+
+/* Cross-process cancel vs join, and cancel retries (#97 follow-up).
+ * The hold files live next to the restart handoff but never touch it. */
+static void hold_path(char *buf, size_t len, const char *name) {
+  snprintf(buf, len, "%s/%s", fixture_dir, name);
+}
+
+static void hold_write(const char *name, const char *text) {
+  char path[512];
+  hold_path(path, sizeof(path), name);
+  FILE *file = fopen(path, "w");
+  if (!file || fputs(text, file) < 0 || fclose(file) != 0)
+    fixture_fail("hold-write");
+}
+
+static int hold_read_line(const char *name, char *buf, size_t len) {
+  char path[512];
+  hold_path(path, sizeof(path), name);
+  FILE *file = fopen(path, "r");
+  if (!file) return 0;
+  int ok = fgets(buf, len, file) != NULL;
+  fclose(file);
+  return ok;
+}
+
+/* A bounded event wait: 10ms slices up to the timeout, fail-closed.
+ * It waits for an event that always comes, never asserts timing. */
+static int hold_wait(const char *name, int timeout_ms) {
+  char path[512];
+  hold_path(path, sizeof(path), name);
+  int waited = 0;
+  for (;;) {
+    struct stat info;
+    if (stat(path, &info) == 0) return 1;
+    if (waited >= timeout_ms) return 0;
+    const struct timespec pause = {0, 10000000};
+    nanosleep(&pause, NULL);
+    waited += 10;
+  }
+}
+
+static pid_t hold_spawn(void) {
+  if (g_module_path == NULL) fixture_fail("hold-no-module");
+  if (fflush(NULL) != 0) fixture_fail("child-flush");
+  pid_t child = fork();
+  if (child < 0) fixture_fail("child-fork");
+  if (child == 0) {
+    execl("/proc/self/exe", "async_routed", g_module_path, "hold-join",
+          fixture_dir, (char *)NULL);
+    _Exit(127);
+  }
+  return child;
+}
+
+/* Child mode: join the id from hold.pid, hold it until hold.go, then
+ * complete and report. A fresh process with a fresh module load. */
+static void hold_join(void) {
+  unsigned before = failures;
+  char line[64];
+  if (!hold_read_line("hold.pid", line, sizeof(line)))
+    fixture_fail("hold-pid");
+  CK_ULONG id = strtoul(line, NULL, 10);
+  fixture_initialize("hold-join");
+  CK_SESSION_HANDLE session = fixture_session(1);
+  Output bound;
+  Result result;
+  reset_output(&bound, 32);
+  int ok = digest_init(session, "hold-target");
+  if (ok)
+    ok = expect_rv("C_AsyncJoin", "hold-join",
+        api->C_AsyncJoin(session, digest_name, id, bound.bytes, 32),
+        CKR_OK);
+  hold_write("hold.ready", ok ? "join-ok\n" : "join-FAIL\n");
+  if (!ok) {
+    fixture_close(session);
+    fixture_finalize("hold-join");
+    return;
+  }
+  if (!hold_wait("hold.go", 60000)) {
+    hold_write("hold.verdict", "deliver-FAIL:go-timeout\n");
+    fixture_close(session);
+    fixture_finalize("hold-join");
+    return;
+  }
+  reset_result(&result, NULL);
+  int pending = expect_rv("C_AsyncComplete", "hold-pending",
+      api->C_AsyncComplete(session, digest_name, &result.data), CKR_PENDING);
+  int done = expect_rv("C_AsyncComplete", "hold-deliver",
+      api->C_AsyncComplete(session, digest_name, &result.data), CKR_OK);
+  if (pending && done) delivered("hold-deliver", &result, &bound, 32);
+  hold_write("hold.verdict",
+             pending && done && failures == before ? "deliver-ok\n"
+                                                    : "deliver-FAIL\n");
+  fixture_close(session);
+  fixture_finalize("hold-join");
+}
+
+/* A cancel in this process must not steal a job another process holds:
+ * while the other process holds it, a further join here refuses
+ * already-attached (never canceled), and the holder still delivers. */
+static void cross_process_cancel_keeps_join(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  reset_output(&bound, 32);
+  if (submit(source, &old, 32, "xproc-source")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "xproc-detach");
+    char text[64], stale[512];
+    snprintf(text, sizeof(text), "%lu\n", id);
+    hold_path(stale, sizeof(stale), "hold.ready");
+    unlink(stale);
+    hold_path(stale, sizeof(stale), "hold.go");
+    unlink(stale);
+    hold_path(stale, sizeof(stale), "hold.verdict");
+    unlink(stale);
+    hold_write("hold.pid", text);
+    pid_t child = hold_spawn();
+    int joined = hold_wait("hold.ready", 30000);
+    check("hold-join", "xproc-child-joined", joined);
+    char line[64] = {0};
+    if (joined) hold_read_line("hold.ready", line, sizeof(line));
+    check("hold-join", "xproc-join-ok", strcmp(line, "join-ok\n") == 0);
+    expect_rv("C_SessionCancel", "xproc-cancel-while-joined",
+              api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
+    digest_init(target, "xproc-target");
+    refuse_join(target, digest_name, id, bound.bytes, 32,
+                CKR_ARGUMENTS_BAD, &bound, "xproc-still-held");
+    hold_write("hold.go", "go\n");
+    int status = 0;
+    if (waitpid(child, &status, 0) != child) fixture_fail("child-wait");
+    check("hold-join", "xproc-child-clean",
+          WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    char verdict[64] = {0};
+    hold_read_line("hold.verdict", verdict, sizeof(verdict));
+    check("hold-join", "xproc-child-delivered",
+          strcmp(verdict, "deliver-ok\n") == 0);
+    clean_output("C_AsyncGetID", "xproc-old-untouched", &old, 32);
+  }
+  fixture_close(target);
+  fixture_close(source);
+}
+
+/* The way the live file is meant to be changed: new file, renamed over. */
+static void live_set(const char *text) {
+  char tmp[512], live[512];
+  hold_path(tmp, sizeof(tmp), "live.new");
+  hold_path(live, sizeof(live), "live.toml");
+  FILE *file = fopen(tmp, "w");
+  if (!file || fputs(text, file) < 0 || fclose(file) != 0)
+    fixture_fail("live-write");
+  if (rename(tmp, live) != 0) fixture_fail("live-rename");
+}
+
+/* A cancel refused for write protection stays refused on retry: the
+ * retry must not report OK with nothing canceled. */
+static void protected_cancel_retries_refusal(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  reset_output(&bound, 32);
+  if (submit(source, &old, 32, "prot-source")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "prot-detach");
+    live_set("write_protected = true\n");
+    expect_rv("C_SessionCancel", "prot-cancel-refused",
+              api->C_SessionCancel(source, CKF_DIGEST),
+              CKR_TOKEN_WRITE_PROTECTED);
+    expect_rv("C_SessionCancel", "prot-cancel-retry-refused",
+              api->C_SessionCancel(source, CKF_DIGEST),
+              CKR_TOKEN_WRITE_PROTECTED);
+    /* Join must record its claim, so a protected token refuses with
+     * the listed CKR_GENERAL_ERROR (#112) and consumes nothing: the
+     * record stays idle for the cancel below. */
+    refuse_join(target, digest_name, id, bound.bytes, 32,
+                CKR_GENERAL_ERROR, &bound, "prot-join-refused");
+    live_set("write_protected = false\n");
+    expect_rv("C_SessionCancel", "prot-cancel-after-clear",
+              api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
+    fixture_close(source);
+    source = CK_INVALID_HANDLE;
+    digest_init(target, "prot-target");
+    refuse_join(target, digest_name, id, bound.bytes, 32,
+                CKR_SAVED_STATE_INVALID, &bound, "prot-refuses-join");
+    clean_output("C_AsyncGetID", "prot-old-untouched", &old, 32);
+  }
+  live_set("write_protected = false\n");
+  fixture_close(target);
+  if (source != CK_INVALID_HANDLE) fixture_close(source);
+}
+
+/* A session-only cancel on a write-protected token succeeds: with no
+ * detached records the cancel touches memory only, so protection must
+ * not block it, and the live digest is gone afterwards. */
+static void protected_cancel_session_only(void) {
+  CK_SESSION_HANDLE session = fixture_session(1);
+  digest_init(session, "sessonly-init");
+  live_set("write_protected = true\n");
+  expect_rv("C_SessionCancel", "sessonly-cancel-ok",
+            api->C_SessionCancel(session, CKF_DIGEST), CKR_OK);
+  live_set("write_protected = false\n");
+  digest_init(session, "sessonly-reinit");
+  fixture_close(session);
+}
+
+/* A cancel whose durable write fails stays failed on retry: the retry
+ * re-drives the write instead of reporting OK. The file cap fails
+ * every store commit (a held descriptor outlives chmod); the window
+ * holds two calls only, and stdout stays a pipe. */
+static void failed_write_cancel_retries_write(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  struct rlimit saved;
+  int have_limit = getrlimit(RLIMIT_FSIZE, &saved) == 0;
+  reset_output(&bound, 32);
+  if (submit(source, &old, 32, "wr-source")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "wr-detach");
+    void (*sig_before)(int) = signal(SIGXFSZ, SIG_IGN);
+    int capped_ok = 0;
+    if (have_limit) {
+      struct rlimit capped;
+      capped.rlim_cur = 0;
+      capped.rlim_max = saved.rlim_max;
+      capped_ok = setrlimit(RLIMIT_FSIZE, &capped) == 0;
+    }
+    check("rlimit", "wr-capped", capped_ok);
+    expect_rv("C_SessionCancel", "wr-cancel-fails",
+              api->C_SessionCancel(source, CKF_DIGEST), CKR_GENERAL_ERROR);
+    expect_rv("C_SessionCancel", "wr-cancel-retry-fails",
+              api->C_SessionCancel(source, CKF_DIGEST), CKR_GENERAL_ERROR);
+    if (have_limit) setrlimit(RLIMIT_FSIZE, &saved);
+    signal(SIGXFSZ, sig_before);
+    expect_rv("C_SessionCancel", "wr-cancel-after-restore",
+              api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
+    fixture_close(source);
+    source = CK_INVALID_HANDLE;
+    digest_init(target, "wr-target");
+    refuse_join(target, digest_name, id, bound.bytes, 32,
+                CKR_SAVED_STATE_INVALID, &bound, "wr-refuses-join");
+    clean_output("C_AsyncGetID", "wr-old-untouched", &old, 32);
+  }
+  if (have_limit) setrlimit(RLIMIT_FSIZE, &saved);
+  signal(SIGXFSZ, SIG_DFL);
+  fixture_close(target);
+  if (source != CK_INVALID_HANDLE) fixture_close(source);
 }
 
 static void sqlite_join_matrix(void) {
@@ -879,10 +1175,9 @@ static void sqlite_join_matrix(void) {
   refuse_join(target, sign_name, id, bound.bytes, 32,
               CKR_ARGUMENTS_BAD, &bound, "idle-id-wrong-function");
   refuse_join(ordinary, digest_name, id, spare.bytes, 32,
-              CKR_SESSION_ASYNC_NOT_SUPPORTED, &spare, "ordinary-target");
-  refuse_join(target, digest_name, id, bound.bytes, 32,
-              CKR_OPERATION_NOT_INITIALIZED, &bound, "missing-digest-init");
-  digest_init(target, "join-fresh-matching-init");
+              CKR_ARGUMENTS_BAD, &spare, "ordinary-target");
+  /* No C_DigestInit on the target (#92): the mechanism belongs to the
+   * detached job. The shape refusals below run on the cold session. */
   refuse_join(target, digest_name, id, NULL, 32,
               CKR_ARGUMENTS_BAD, &bound, "null-nonzero-capacity");
   refuse_join(target, digest_name, id, NULL, 0,
@@ -893,13 +1188,13 @@ static void sqlite_join_matrix(void) {
               CKR_BUFFER_TOO_SMALL, &bound, "short-capacity-1");
   refuse_join(target, digest_name, id, bound.bytes, 31,
               CKR_BUFFER_TOO_SMALL, &bound, "short-capacity-31");
-  join_ok(target, id, &bound, 32, "retry-capacity-32");
+  join_ok(target, id, &bound, 32, "join-without-init-after-refusals");
   refuse_join(observer, digest_name, id, spare.bytes, 32,
-              CKR_OPERATION_ACTIVE, &spare, "attached-id");
+              CKR_ARGUMENTS_BAD, &spare, "attached-id");
   refuse_join(observer, sign_name, id, spare.bytes, 32,
-              CKR_OPERATION_ACTIVE, &spare, "active-id-before-sign");
+              CKR_ARGUMENTS_BAD, &spare, "active-id-before-sign");
   refuse_join(observer, digest_name, id, spare.bytes, 1,
-              CKR_OPERATION_ACTIVE, &spare, "active-id-before-short");
+              CKR_ARGUMENTS_BAD, &spare, "active-id-before-short");
   refuse_complete(observer, digest_name, CKR_OPERATION_NOT_INITIALIZED,
                   &spare, "join-refusals-install-nothing");
   refuse_id(observer, digest_name, CKR_OPERATION_NOT_INITIALIZED,
@@ -907,7 +1202,7 @@ static void sqlite_join_matrix(void) {
   if (submit(source_two, &old_two, 32, "occupied-target-source")) {
     CK_ULONG second_id = detach(source_two, &old_two, 0, "detach-zero-incoming-id");
     refuse_join(target, digest_name, second_id, spare.bytes, 32,
-                CKR_OPERATION_ACTIVE, &spare, "occupied-target");
+                CKR_ARGUMENTS_BAD, &spare, "occupied-target");
     clean_output("C_AsyncJoin", "occupied-original-binding", &bound, 32);
     join_ok(observer, second_id, &spare, 32, "occupied-refusal-retry");
     reset_result(&result, NULL);
@@ -931,21 +1226,39 @@ done:
   if (source != CK_INVALID_HANDLE) fixture_close(source);
 }
 
-static void conservative_capacity(void) {
+static void actual_output_capacity(void) {
   CK_SESSION_HANDLE source = fixture_session(1);
   CK_SESSION_HANDLE target = fixture_session(1);
   Output old, bound;
   Result result;
-  reset_output(&bound, 64);
+  /* Original 64 sizes against the 32-byte output (#100): 31 refuses
+   * without consumption, 32 joins and delivers exactly once. */
+  reset_output(&bound, 32);
   if (submit(source, &old, 64, "original-capacity-64")) {
     CK_ULONG id = detach(source, &old, ID_SENTINEL, "detach-capacity-64");
-    digest_init(target, "conservative-target");
-    refuse_join(target, digest_name, id, bound.bytes, 32,
-                CKR_BUFFER_TOO_SMALL, &bound, "pending-64-refuses-32");
-    join_ok(target, id, &bound, 64, "pending-64-retry-64");
+    digest_init(target, "actual-target");
+    refuse_join(target, digest_name, id, bound.bytes, 31,
+                CKR_BUFFER_TOO_SMALL, &bound, "pending-64-refuses-31");
+    join_ok(target, id, &bound, 32, "pending-64-joins-32");
     reset_result(&result, NULL);
-    complete_pair(target, &bound, &result, "capacity-64-eventual-length-32");
+    complete_pair(target, &bound, &result, "capacity-64-delivers-32");
+    refuse_complete(target, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                    &bound, "capacity-64-delivers-once");
     clean_output("C_AsyncGetID", "capacity-64-old-untouched", &old, 64);
+  }
+  fixture_close(target);
+  fixture_close(source);
+  /* A larger allocation still joins and keeps its tail. */
+  source = fixture_session(1);
+  target = fixture_session(1);
+  Output old_tail, bound_tail;
+  reset_output(&bound_tail, 64);
+  if (submit(source, &old_tail, 64, "original-capacity-64-tail")) {
+    CK_ULONG id = detach(source, &old_tail, ID_SENTINEL, "detach-capacity-64-tail");
+    join_ok(target, id, &bound_tail, 64, "pending-64-joins-64-without-init");
+    reset_result(&result, NULL);
+    complete_pair(target, &bound_tail, &result, "capacity-64-tail-preserved");
+    clean_output("C_AsyncGetID", "capacity-64-old-tail-untouched", &old_tail, 64);
   }
   fixture_close(target);
   fixture_close(source);
@@ -975,7 +1288,7 @@ static void joined_cancellation(void) {
       refuse_complete(target, digest_name, CKR_OPERATION_NOT_INITIALIZED, &bound, leg);
       refuse_id(target, digest_name, CKR_OPERATION_NOT_INITIALIZED, &bound, leg);
       refuse_join(retry, digest_name, id, spare.bytes, 32,
-                  completion_first ? CKR_ARGUMENTS_BAD : CKR_FUNCTION_CANCELED,
+                  completion_first ? CKR_ARGUMENTS_BAD : CKR_SAVED_STATE_INVALID,
                   &spare, leg);
       if (completion_first)
         digest_bytes("C_SessionCancel", "joined-delivery-cannot-be-undone", &bound);
@@ -1003,7 +1316,7 @@ static void detached_cancellation(void) {
       source = CK_INVALID_HANDLE;
       digest_init(target, "cancel-target");
       refuse_join(target, digest_name, id, bound.bytes, 32,
-                  CKR_FUNCTION_CANCELED, &bound, "cancel-refuses-join");
+                  CKR_SAVED_STATE_INVALID, &bound, "cancel-refuses-join");
       refuse_complete(target, digest_name, CKR_OPERATION_NOT_INITIALIZED,
                       &bound, "cancel-installs-nothing");
       clean_output("C_AsyncGetID", "cancel-old-untouched", &old, 32);
@@ -1071,7 +1384,7 @@ static void detached_cancellation(void) {
                 api->C_SessionCancel(first, CKF_DIGEST), CKR_OK);
       digest_init(target, "intact-target");
       refuse_join(target, digest_name, first_id, bound.bytes, 32,
-                  CKR_FUNCTION_CANCELED, &bound, "intact-first-refused");
+                  CKR_SAVED_STATE_INVALID, &bound, "intact-first-refused");
       join_ok(target, second_id, &bound, 32, "intact-second-joins");
       reset_result(&result, NULL);
       complete_pair(target, &bound, &result, "intact-second-delivers");
@@ -1105,7 +1418,7 @@ static void detached_cancellation(void) {
       reset_output(&bound, 32);
       digest_init(target, "reopen-target");
       refuse_join(target, digest_name, cancelled, bound.bytes, 32,
-                  CKR_FUNCTION_CANCELED, &bound, "reopen-cancel-sticks");
+                  CKR_SAVED_STATE_INVALID, &bound, "reopen-cancel-sticks");
       join_ok(target, kept, &bound, 32, "reopen-kept-joins");
       reset_result(&result, NULL);
       complete_pair(target, &bound, &result, "reopen-kept-delivers");
@@ -1179,9 +1492,11 @@ static void restart_write(void) {
   CK_SESSION_HANDLE source = fixture_session(1);
   CK_SESSION_HANDLE abandoned = fixture_session(1);
   Output old, pending;
-  reset_output(&old, 32);
+  reset_output(&old, 64);
   reset_output(&pending, 32);
-  if (submit(source, &old, 32, "restart-write-source")) {
+  /* The detached record keeps the original 64-byte allocation while
+   * the restart reader joins with exactly the 32-byte output (#100). */
+  if (submit(source, &old, 64, "restart-write-source")) {
     CK_ULONG id = detach(source, &old, ID_SENTINEL, "restart-write-detach");
     if (failures == before) fixture_write_id(id);
   }
@@ -1189,7 +1504,7 @@ static void restart_write(void) {
    * non-detached job, while the detached idle record survives the process. */
   submit(abandoned, &pending, 32, "restart-write-finalize-cancellation");
   fixture_finalize("restart-write");
-  clean_output("restart", "write-detached-not-delivered", &old, 32);
+  clean_output("restart", "write-detached-not-delivered", &old, 64);
   clean_output("restart", "write-attached-canceled-without-delivery", &pending, 32);
   check("restart", "write", failures == before);
 }
@@ -1310,14 +1625,19 @@ static void sqlite_leg(void) {
   lifecycle("sqlite-before-init");
   fixture_initialize("sqlite");
   sqlite_join_matrix();
-  conservative_capacity();
+  actual_output_capacity();
   joined_cancellation();
   detached_cancellation();
+  cross_process_cancel_keeps_join();
+  protected_cancel_retries_refusal();
+  protected_cancel_session_only();
+  failed_write_cancel_retries_write();
   fixture_finalize("sqlite");
   lifecycle("sqlite-after-finalize");
 }
 
 static int table_proofs(const char *path) {
+  g_module_path = path;
   const char *reroute = getenv("HASKOKI_ASYNC_REROUTE");
   int sqlite_first = reroute != NULL && strcmp(reroute, "1") == 0;
   fixture_configure(0);
@@ -1340,8 +1660,9 @@ int main(int argc, char **argv) {
   if (argc != 2 && (argc != 4 ||
       (strcmp(argv[2], "restart-write") != 0 &&
        strcmp(argv[2], "restart-read") != 0 &&
-       strcmp(argv[2], "restart-delivered") != 0))) {
-    fprintf(stderr, "usage: async_routed <module> [restart-write|restart-read|restart-delivered <directory>]\n");
+       strcmp(argv[2], "restart-delivered") != 0 &&
+       strcmp(argv[2], "hold-join") != 0))) {
+    fprintf(stderr, "usage: async_routed <module> [restart-write|restart-read|restart-delivered|hold-join <directory>]\n");
     return 2;
   }
   if (setvbuf(stdout, NULL, _IOLBF, 0) != 0) return 2;
@@ -1351,6 +1672,7 @@ int main(int argc, char **argv) {
     fixture_configure(1);
     if (!discovery(fixture_load(argv[1]))) return 1;
     if (strcmp(argv[2], "restart-write") == 0) restart_write();
+    else if (strcmp(argv[2], "hold-join") == 0) hold_join();
     else restart_read(strcmp(argv[2], "restart-delivered") == 0);
     fixture_cleanup();
     printf("async:summary/%s/3.2 assertions=%u failures=%u\n", argv[2], assertions, failures);
@@ -1425,11 +1747,15 @@ static void fixture_configure(int sqlite) {
       "kind = \"%s\"\n", sqlite ? "sqlite" : "memory");
   int path_written = 0;
   if (sqlite) path_written = fprintf(file, "path = \"%s/jobs.db\"\n", fixture_dir);
+  int control_written = fprintf(file,
+      "[control]\n"
+      "file = \"%s/live.toml\"\n", fixture_dir);
   int engine_written = fprintf(file,
       "[trace]\n"
       "enabled = false\n");
   int closed = fclose(file);
-  if (written < 0 || path_written < 0 || engine_written < 0 || closed != 0)
+  if (written < 0 || path_written < 0 || control_written < 0 ||
+      engine_written < 0 || closed != 0)
     fixture_fail("config-write");
   if (setenv("HASKOKI_CONFIG", path, 1) != 0) fixture_fail("config-environment");
 }
@@ -1654,7 +1980,9 @@ static void fixture_cleanup(void) {
   if (fixture_owns_dir && fixture_dir[0]) {
     static const char *const files[] = {
       "memory.toml", "sqlite.toml", "jobs.db", "jobs.db-wal",
-      "jobs.db-shm", "jobs.db-journal", "jobs.db.lock", "id"
+      "jobs.db-shm", "jobs.db-journal", "jobs.db.lock", "id",
+      "hold.pid", "hold.ready", "hold.go", "hold.verdict",
+      "live.toml", "live.new"
     };
     for (size_t i = 0; i < ARRAY_COUNT(files); ++i) {
       char path[512];

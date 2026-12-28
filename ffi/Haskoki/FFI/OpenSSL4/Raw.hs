@@ -14,6 +14,7 @@ module Haskoki.FFI.OpenSSL4.Raw
     OsslEnv
   , OsslLibCtx
   , DigestHandle
+  , HmacHandle
     -- * Error codes
   , errNative
   , errBadParam
@@ -45,6 +46,11 @@ module Haskoki.FFI.OpenSSL4.Raw
   , digestImport
   , hmac
   , hmacSized
+  , hmacInit
+  , hmacInitSized
+  , hmacUpdate
+  , hmacFinal
+  , hmacFree
   , poly1305
   , cipherCbc
   , cipherLegacy
@@ -138,6 +144,7 @@ import Foreign.Storable (peek, poke)
 data OsslEnv
 data OsslLibCtx
 data DigestHandle
+data HmacHandle
 #ifdef HSK_OSSL4_TEST_HOOKS
 -- | TEST-ONLY ownership gate (per-test fault/accounting object, owned
 -- by the test; defined only in the test configuration, HSK_OSSL4_TEST_HOOKS).
@@ -223,6 +230,21 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_sized"
   c_hmac_sized :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_init"
+  c_hmac_init :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> IO (Ptr HmacHandle)
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_init_sized"
+  c_hmac_init_sized :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> IO (Ptr HmacHandle)
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_update"
+  c_hmac_update :: Ptr HmacHandle -> Ptr CUChar -> CSize -> IO CInt
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_final"
+  c_hmac_final :: Ptr HmacHandle -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_free"
+  c_hmac_free :: Ptr HmacHandle -> IO ()
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_poly1305"
   c_poly1305 :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
@@ -516,17 +538,17 @@ withOutBy takeFn call = mask_ $ alloca $ \outp -> do
 withOut :: (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
 withOut = withOutBy takeOwned
 
--- | Run a handle-consuming call (digest final): destruction
+-- | Run a handle-consuming call (digest/hmac final): destruction
 -- transfers to C exactly at call entry (masked, and the safe call
 -- defers async delivery past entry, so the 'onException' below
 -- covers pre-entry failure only and frees then). After entry the
 -- handle is C's; post-call cleanup owns ONLY the output buffer -
 -- the handle is never freed again.
-withConsumingOutBy :: (Ptr CUChar -> Int -> IO ByteString) -> Ptr DigestHandle
-  -> (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
-withConsumingOutBy takeFn h call = mask_ $ alloca $ \outp -> do
+withConsumingOutBy :: (Ptr CUChar -> Int -> IO ByteString) -> (Ptr h -> IO ())
+  -> Ptr h -> (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
+withConsumingOutBy takeFn free h call = mask_ $ alloca $ \outp -> do
   poke outp nullPtr
-  rc <- call outp `onException` c_digest_free h
+  rc <- call outp `onException` free h
   if rc < 0
     then pure (Left (fromIntegral rc))
     else do
@@ -538,7 +560,12 @@ withConsumingOutBy takeFn h call = mask_ $ alloca $ \outp -> do
 -- | 'withConsumingOutBy' with the production take.
 withConsumingOut :: Ptr DigestHandle -> (Ptr (Ptr CUChar) -> IO CLong)
   -> IO (Either Int ByteString)
-withConsumingOut = withConsumingOutBy takeOwned
+withConsumingOut = withConsumingOutBy takeOwned c_digest_free
+
+-- | 'withConsumingOutBy' with the production take over HMAC handles.
+withConsumingOutHmac :: Ptr HmacHandle -> (Ptr (Ptr CUChar) -> IO CLong)
+  -> IO (Either Int ByteString)
+withConsumingOutHmac = withConsumingOutBy takeOwned c_hmac_free
 
 -- | Allocate + defensively initialize a keypair out-block.
 allocaPairOut :: (Ptr (Ptr CUChar) -> Ptr CSize -> Ptr (Ptr CUChar) -> Ptr CSize -> IO a) -> IO a
@@ -650,7 +677,7 @@ withOutGated gate = withOutBy (takeOwnedFor gate)
 -- | Gated 'withConsumingOut'.
 withConsumingOutGated :: Ptr TestGate -> Ptr DigestHandle
   -> (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
-withConsumingOutGated gate = withConsumingOutBy (takeOwnedFor gate)
+withConsumingOutGated gate = withConsumingOutBy (takeOwnedFor gate) c_digest_free
 
 -- | Gated 'collectPair'.
 collectPairGated :: Ptr TestGate -> Ptr (Ptr CUChar) -> Ptr CSize
@@ -827,6 +854,37 @@ hmacSized ctx mdname propq key msg outsize =
       withBytes key $ \(pkey, nkey) ->
         withBytes msg $ \(pmsg, nmsg) ->
           withOut (c_hmac_sized ctx cmd cpq pkey nkey pmsg nmsg (fromIntegral outsize))
+
+-- | Incremental HMAC init: binds the key, returns the live handle
+-- (NULL on any failure).
+hmacInit :: Ptr OsslLibCtx -> String -> String -> ByteString -> IO (Ptr HmacHandle)
+hmacInit ctx mdname propq key =
+  withCString mdname $ \cmd ->
+    withCString propq $ \cpq ->
+      withBytes key $ \(pkey, nkey) ->
+        c_hmac_init ctx cmd cpq pkey nkey
+
+-- | Incremental sized HMAC init (native nn parameterization).
+hmacInitSized :: Ptr OsslLibCtx -> String -> String -> ByteString -> Int -> IO (Ptr HmacHandle)
+hmacInitSized ctx mdname propq key outsize =
+  withCString mdname $ \cmd ->
+    withCString propq $ \cpq ->
+      withBytes key $ \(pkey, nkey) ->
+        c_hmac_init_sized ctx cmd cpq pkey nkey (fromIntegral outsize)
+
+-- | Feed one part to a live HMAC context.
+hmacUpdate :: Ptr HmacHandle -> ByteString -> IO Int
+hmacUpdate h msg =
+  withBytes msg $ \(pmsg, nmsg) ->
+    fromIntegral <$> c_hmac_update h pmsg nmsg
+
+-- | Emit the full-width tag, consuming the handle.
+hmacFinal :: Ptr HmacHandle -> IO (Either Int ByteString)
+hmacFinal h = withConsumingOutHmac h (c_hmac_final h)
+
+-- | Release a live HMAC context without finalizing it.
+hmacFree :: Ptr HmacHandle -> IO ()
+hmacFree = c_hmac_free
 
 -- | Poly1305 one-shot: 32-byte key, 16-byte tag (the provider
 -- refuses any other key length at init).

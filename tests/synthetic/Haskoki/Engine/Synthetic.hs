@@ -155,6 +155,7 @@ data SynthEnv = SynthEnv
   , seClosed :: !(MVar Bool)
   , seNextId :: !(MVar Word32)
   , seDigests :: !(MVar (Map Word32 (DigestAlg, ByteString)))
+  , seHmacs :: !(MVar (Map Word32 (MacSpec, ByteString, ByteString)))
   , seKeys :: !(MVar (Map Word32 SynthKey))
   , seGenCtr :: !(MVar Word64)
   }
@@ -185,6 +186,7 @@ instance CryptoBackend Synthetic where
         <*> newMVar 1
         <*> newMVar Map.empty
         <*> newMVar Map.empty
+        <*> newMVar Map.empty
         <*> newMVar 0
 
   closeBackend (SynthBackend env) =
@@ -193,6 +195,7 @@ instance CryptoBackend Synthetic where
         then pure (True, ())
         else do
           modifyMVar (seDigests env) $ \_ -> pure (Map.empty, ())
+          modifyMVar (seHmacs env) $ \_ -> pure (Map.empty, ())
           modifyMVar (seKeys env) $ \_ -> pure (Map.empty, ())
           pure (True, ())
 
@@ -248,6 +251,52 @@ instance CryptoBackend Synthetic where
           else if ctEq want tag
           then B.EngineOk True
           else B.EngineFail (BackendAuthFailed "macVerify"))
+
+  hmacInit be spec key = runGuarded be "hmacInit" (macSupported be spec) $ \env ->
+    case spec of
+      MacHMAC _ _ -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          B.EngineFail err -> pure (B.EngineFail err)
+          B.EngineOk kb -> do
+            rid <- allocId env
+            modifyMVar (seHmacs env) $ \m ->
+              pure (Map.insert (unEngineResourceId rid) (spec, kb, BS.empty) m, ())
+            pure (B.EngineOk rid)
+      _ -> pure (B.EngineFail (BackendUnsupported "hmacInit"
+        ("non-HMAC spec: " ++ show spec)))
+
+  hmacUpdate (SynthBackend env) rid msg = do
+    let n = unEngineResourceId rid
+    acc <- modifyMVar (seHmacs env) $ \m -> case Map.lookup n m of
+      Nothing -> pure (m, Nothing)
+      Just (spec, kb, prev) ->
+        pure (Map.insert n (spec, kb, prev <> msg) m, Just ())
+    case acc of
+      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacUpdate" rid))
+      Just () -> pure (B.EngineOk ())
+
+  hmacFinal (SynthBackend env) rid = do
+    let n = unEngineResourceId rid
+    acc <- modifyMVar (seHmacs env) $ \m ->
+      pure (Map.delete n m, Map.lookup n m)
+    case acc of
+      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacFinal" rid))
+      Just (spec, kb, prev) -> pure (B.EngineOk (classMac spec kb prev))
+
+  hmacVerify (SynthBackend env) rid tag = do
+    let n = unEngineResourceId rid
+    acc <- modifyMVar (seHmacs env) $ \m ->
+      pure (Map.delete n m, Map.lookup n m)
+    case acc of
+      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacVerify" rid))
+      Just (spec, kb, prev) ->
+        let want = classMac spec kb prev
+        in pure (if BS.length want /= BS.length tag
+          then B.EngineFail (B.BackendSigLenRange "hmacVerify")
+          else if ctEq want tag
+          then B.EngineOk True
+          else B.EngineFail (BackendAuthFailed "hmacVerify"))
 
   sign be spec key input = runGuarded be "sign" (sigSupported be spec) $ \env ->
     let msg = x931Message spec input
@@ -576,12 +625,15 @@ instance CryptoBackend Synthetic where
 
   snapshotResource (SynthBackend env) rid = do
     digests <- readMVar (seDigests env)
+    hmacs <- readMVar (seHmacs env)
     keys <- readMVar (seKeys env)
     let n = unEngineResourceId rid
-    pure $ case (Map.lookup n digests, Map.lookup n keys) of
-      (Just (alg, acc), _) -> Right (encodeDigestCtx alg acc)
-      (_, Just k) -> Right (encodeKeyCtx k)
-      (Nothing, Nothing) ->
+    pure $ case (Map.lookup n digests, Map.lookup n hmacs, Map.lookup n keys) of
+      (Just (alg, acc), _, _) -> Right (encodeDigestCtx alg acc)
+      (_, Just _, _) ->
+        Left "unsaveable: synthetic HMAC contexts hold key bytes"
+      (_, _, Just k) -> Right (encodeKeyCtx k)
+      (Nothing, Nothing, Nothing) ->
         Left ("unsaveable: unknown synthetic resource " ++ show n)
 
   restoreResource (SynthBackend env) bs = case decodeDigestCtx bs of
@@ -599,18 +651,23 @@ instance CryptoBackend Synthetic where
       Nothing -> pure (B.EngineFail
         (BackendBadParam "restoreResource" "bad synthetic resource context"))
 
-  releaseResource (SynthBackend env) rid =
+  releaseResource (SynthBackend env) rid = do
     modifyMVar (seDigests env) $ \m ->
+      pure (Map.delete (unEngineResourceId rid) m, ())
+    modifyMVar (seHmacs env) $ \m ->
       pure (Map.delete (unEngineResourceId rid) m, ())
 
   resourceSaveability (SynthBackend env) rid = do
     digests <- readMVar (seDigests env)
+    hmacs <- readMVar (seHmacs env)
     keys <- readMVar (seKeys env)
     let n = unEngineResourceId rid
-    pure $ case (Map.lookup n digests, Map.lookup n keys) of
-      (Just _, _) -> ResourceSaveable
-      (_, Just _) -> ResourceSaveable
-      (Nothing, Nothing) ->
+    pure $ case (Map.lookup n digests, Map.lookup n hmacs, Map.lookup n keys) of
+      (Just _, _, _) -> ResourceSaveable
+      (_, Just _, _) -> ResourceUnsaveable (UnsaveableNative
+        "synthetic HMAC contexts hold key bytes")
+      (_, _, Just _) -> ResourceSaveable
+      (Nothing, Nothing, Nothing) ->
         ResourceUnsaveable (UnsaveableGone rid)
 
 -- | Parse the explicit open seed: a decimal 'Word64', nothing else.

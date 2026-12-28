@@ -282,7 +282,7 @@ static void leg_cleanup(void) {
       CK_SESSION_HANDLE target = session(0, 1, NULL, NULL); if (failed) return;
       reset_output(&out, 32);
       RV(a.AsyncJoin(target, (CK_UTF8CHAR *)"C_Digest", joined_id, out.bytes, 32),
-         CKR_FUNCTION_CANCELED, "joined-removal-canceled");
+         CKR_SAVED_STATE_INVALID, "joined-removal-canceled");
       STEP(digest_init(target));
       RV(a.AsyncJoin(target, (CK_UTF8CHAR *)"C_Digest", idle_id, out.bytes, 32),
          CKR_OK, "idle-detached-rejoin");

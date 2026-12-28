@@ -1081,6 +1081,19 @@ class CryptoBackend b where
   -- tag surfaces as 'EngineFail (BackendAuthFailed ...)' so callers
   -- cannot confuse "no" with "broken".
 
+  -- HMAC multipart via resource id: the init binds the key (oversized
+  -- keys hash down per RFC 2104 section 2) and answers the context,
+  -- each update feeds one part, and the final consumes the context
+  -- and answers the tag (truncated per the init spec, exactly as
+  -- 'macSign' truncates). 'hmacVerify' consumes the context and
+  -- compares like 'macVerify'. Non-HMAC specs answer
+  -- 'BackendUnsupported'; unknown ids answer 'BackendResourceGone'.
+  -- Live HMAC contexts hold key bytes and are never saveable.
+  hmacInit :: BackendEnv b -> MacSpec -> KeyMaterial -> IO (EngineResult EngineResourceId)
+  hmacUpdate :: BackendEnv b -> EngineResourceId -> ByteString -> IO (EngineResult ())
+  hmacFinal :: BackendEnv b -> EngineResourceId -> IO (EngineResult ByteString)
+  hmacVerify :: BackendEnv b -> EngineResourceId -> ByteString -> IO (EngineResult Bool)
+
   -- Sign / verify with explicit spec (incl. PQC sign ops).
   sign :: BackendEnv b -> SigSpec -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)
   verify :: BackendEnv b -> SigSpec -> KeyMaterial -> ByteString -> ByteString -> IO (EngineResult ())

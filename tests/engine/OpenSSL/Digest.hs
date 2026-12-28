@@ -6,6 +6,7 @@ module OpenSSL.Digest
   , caseHmacGeneral
   , caseHmacKat
   , caseHmacKats
+  , caseHmacMultipart
   , caseHmacVerify
   , casePoly1305Vector
   , caseSha256Kat
@@ -17,13 +18,15 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
-  ( BackendError (..)
+  ( BackendEnv
+  , BackendError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
   , KeyMaterial (..)
   , MacSpec (..)
   )
+import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import OpenSSL.Fixtures
 
 expectNative :: Show a => String -> EngineResult a -> IO ()
@@ -175,6 +178,60 @@ caseHmacKats = withBackend $ \env -> do
     t <- expectOk (show alg ++ " hmac") =<< macSign env (MacHMAC alg Nothing) (KeyBytes hmacKey1) hmacMsg1
     assertEqual (show alg ++ " KAT " ++ src) want t
     assertEqual (show alg ++ " width") (BS.length want) (BS.length t)) hmacKats
+
+-- | HMAC multipart equals one-shot on every recipe row, including
+-- the native-sized BLAKE2 parameterizations (whose tags keep the
+-- native width). An over-block long key matches the RFC 4231 TC3
+-- oracle (container openssl CLI 4.1.1 'mac HMAC' plus python
+-- hashlib, agreeing), and GENERAL truncation applies at the
+-- final, like the one-shot.
+caseHmacMultipart :: IO ()
+caseHmacMultipart = withBackend $ \env -> do
+  let key = KeyBytes hmacKey1
+  checkRow env key D_SHA256 hmacOut1
+  mapM_ (\(alg, _src, want) -> checkRow env key alg want) hmacKats
+  -- Over-block long key (RFC 4231 TC3 shape).
+  let longKey = KeyBytes (BS.replicate 131 0xaa)
+      tc3Msg = BS.replicate 50 0xdd
+      tc3 = hex "124c7d2385aa1743aaad12204e3464f06305fd1a6d291250fa564dceffab0c8a"
+      sha256 = MacHMAC D_SHA256 Nothing
+  one <- expectOk "TC3 one-shot" =<< macSign env sha256 longKey tc3Msg
+  assertEqual "TC3 oracle" tc3 one
+  multi <- hmacStreamed env sha256 longKey (split3 tc3Msg)
+  assertEqual "TC3 streamed" one multi
+  -- GENERAL truncation applies at the final.
+  let gen16 = MacHMAC D_SHA256 (Just 16)
+  gone <- expectOk "general one-shot" =<< macSign env gen16 key hmacMsg1
+  gmulti <- hmacStreamed env gen16 key [BS.take 9 hmacMsg1, BS.drop 9 hmacMsg1]
+  assertEqual "general streamed" gone gmulti
+  assertEqual "general width" 16 (BS.length gmulti)
+  where
+    checkRow be kb alg want = do
+      multi <- hmacStreamed be (MacHMAC alg Nothing) kb
+        [BS.take 7 hmacMsg1, BS.drop 7 hmacMsg1]
+      assertEqual (show alg ++ " streamed") want multi
+      assertEqual (show alg ++ " streamed width") (BS.length want) (BS.length multi)
+    split3 bs = [BS.take 20 bs, BS.take 20 (BS.drop 20 bs), BS.drop 40 bs]
+
+-- | Run a multipart HMAC: init, one update per part, final.
+hmacStreamed
+  :: BackendEnv OpenSSL4 -> MacSpec -> KeyMaterial -> [ByteString] -> IO ByteString
+hmacStreamed env spec key parts = do
+  rid <- hmacInit env spec key >>= expectInit
+  mapM_ (feed rid) parts
+  hmacFinal env rid >>= expectTag
+  where
+    expectInit res = case res of
+      EngineOk got -> pure got
+      other -> assertFailure ("hmacInit: " ++ show other) >> undefined
+    feed rid part = do
+      r <- hmacUpdate env rid part
+      case r of
+        EngineOk () -> pure ()
+        other -> assertFailure ("hmacUpdate: " ++ show other)
+    expectTag res = case res of
+      EngineOk t -> pure t
+      other -> assertFailure ("hmacFinal: " ++ show other) >> undefined
 
 caseHmacGeneral :: IO ()
 caseHmacGeneral = withBackend $ \env -> do

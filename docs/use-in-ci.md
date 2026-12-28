@@ -158,7 +158,7 @@ subject with distinct serials and IDs, so subject alone is ambiguous.
 ```sh
 mkdir -p out
 docker run --rm -v "$PWD/out:/out" --entrypoint /bin/sh \
-  ghcr.io/mingulov/haskoki-demo:0.10.0.0 /opt/haskoki/examples/release/cert-select
+  ghcr.io/mingulov/haskoki-demo:v0.10.0.0 /opt/haskoki/examples/release/cert-select
 ```
 
 The script mints RSA keys and self-signed certificates with openssl (validity

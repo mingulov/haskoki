@@ -6,22 +6,26 @@ module Haskoki.Ctl.Live
   ( live
   ) where
 
-import Control.Exception (IOException, onException, try)
+import Control.Exception (IOException, bracket, onException, try)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Time.Clock.POSIX (getPOSIXTime)
+import Foreign.C.Error (eINTR, getErrno, throwErrno)
+import Foreign.C.Types (CInt (..))
 import System.Directory (removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName)
 import System.IO (hClose, openBinaryTempFileWithDefaultPermissions)
-import System.IO.Error (isDoesNotExistError)
+import System.IO.Error (isDoesNotExistError, tryIOError)
+import System.Posix.IO (OpenFileFlags (..), OpenMode (..), closeFd, defaultFileFlags, openFd)
 import Text.Read (readMaybe)
 
 import Haskoki.Ctl.Args
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..))
 import Haskoki.Runtime.Live (LiveSettings, dropAgain, liveKeyNames, maxLiveFileBytes, noEffects, parseLive, renderLive, setLiveKey)
+import Haskoki.Runtime.Storage.SQLite.Conn (c_flock)
 import Haskoki.Types (SlotId (..))
 
 live :: Command
@@ -53,7 +57,7 @@ run path slots slot command = case command of
   ["drop-sessions"] -> onSlot $ \only -> do
     now <- getPOSIXTime
     change (dropAgain slots only (floor (now * 1000)))
-  ["clear"] | Nothing <- slot -> attempt $ do
+  ["clear"] | Nothing <- slot -> attempt $ withEditLock path $ do
     gone <- try (removeFile path)
     case gone of
       Left e | not (isDoesNotExistError e) -> ioError e
@@ -64,10 +68,10 @@ run path slots slot command = case command of
     onSlot act = case slot of
       Nothing -> act Nothing
       Just s -> maybe (wrong ("--slot " ++ s ++ " is not a number")) (act . Just) (readMaybe s)
-    change edit = withCurrent $ \current ->
+    change edit = attempt $ withEditLock path $ withCurrent $ \current ->
       case edit current of
         Left why -> failed why
-        Right new -> attempt $ do
+        Right new -> do
           let bytes = TE.encodeUtf8 (T.pack (renderLive new))
           if BS.length bytes > maxLiveFileBytes
             then failed (path ++ ": the new file is larger than 64 KiB")
@@ -92,6 +96,40 @@ run path slots slot command = case command of
     attempt act = do
       r <- try act
       either (\e -> failed (show (e :: IOException))) pure r
+
+-- | Hold the control file alone for one edit: an exclusive, blocking
+-- kernel lock on a sidecar file spans the read, the change and the
+-- replacement, so two editors running at once cannot read the same
+-- old version and lose each other's setting (#117). Both commands
+-- succeed, one after the other; a reader never waits, because the
+-- replacement is still one rename. The lock is on a file of its own
+-- because the control file itself is replaced, not rewritten; the
+-- kernel frees it when the process dies, and the empty sidecar stays.
+withEditLock :: FilePath -> IO a -> IO a
+withEditLock path act = bracket acquire release (\_ -> act)
+  where
+    acquire = do
+      fd <- openFd (path ++ ".lock") ReadWrite defaultFileFlags { cloexec = True, creat = Just 0o644 }
+      exclusive fd `onException` closeQuiet fd
+      pure fd
+    exclusive fd = do
+      ok <- (== 0) <$> c_flock (fromIntegral fd) lockEx
+      if ok
+        then pure ()
+        else do
+          errno <- getErrno
+          if errno == eINTR
+            then exclusive fd
+            else throwErrno ("cannot lock " ++ path)
+    release = closeQuiet
+    closeQuiet fd = do
+      _ <- c_flock (fromIntegral fd) lockUn
+      _ <- tryIOError (closeFd fd)
+      pure ()
+
+lockEx, lockUn :: CInt
+lockEx = 2 -- LOCK_EX
+lockUn = 8 -- LOCK_UN
 
 -- | Replace the file in one step, so that no call ever reads half of it.
 replaceFile :: FilePath -> BS.ByteString -> IO ()

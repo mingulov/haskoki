@@ -150,6 +150,7 @@ import Haskoki.Operation.State
   , dualOf
   , hasDual
   , holdsKeyOf
+  , hmacLiveOf
   , signatureOf
   , insertChecked
   , kindOccupied
@@ -758,13 +759,26 @@ encodeActive mac model stream active
           stateBs <- putLen state
           pure (BS.singleton 6 <> scBs <> flagByte (dsFed ds)
             <> flagByte (multipartActiveOf sc) <> stateBs)
+      -- Unreachable (digest slots never stream HMAC), refused
+      -- closed: a live HMAC context holds key bytes and has no
+      -- serialized form.
+      PhaseHmac _ -> Left (SaveStreamLive SlotDigest)
       PhaseBuffered -> plain 0 sc
       PhaseStaged _ -> plain 0 sc
-  | Just sc <- activeSign active = plain 1 sc
+  -- A live HMAC context holds key bytes and has no serialized
+  -- form: buffered and staged sign slots save normally.
+  | Just sc <- activeSign active =
+      case hmacLiveOf sc of
+        Just _ -> Left (SaveStreamLive SlotSign)
+        Nothing -> plain 1 sc
   -- The format has no field for a signature given at init, and
   -- restoring without it would make a C_Verify operation of it.
+  -- A live HMAC context likewise refuses, like the sign slot.
   | Just sc <- activeVerify active =
-      if isJust (signatureOf sc) then Left SaveHoldsSignature else plain 2 sc
+      if isJust (signatureOf sc) then Left SaveHoldsSignature
+      else case hmacLiveOf sc of
+        Just _ -> Left (SaveStreamLive SlotVerify)
+        Nothing -> plain 2 sc
   | Just (role, sc, spec) <- activeRecover active = do
     scBs <- encodeCommon mac model sc
     let roleB = case role of

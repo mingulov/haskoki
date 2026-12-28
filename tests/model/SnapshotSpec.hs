@@ -58,6 +58,7 @@ import Haskoki.Operation
   , mkActiveDigest
   , mkActiveMessage
   , mkActiveRecover
+  , mkActiveSign
   , mkActiveVerify
   , mkSlotCommon
   , msgFamilyKind
@@ -66,6 +67,7 @@ import Haskoki.Operation
   , retryStaged
   , setBuffered
   , setDual
+  , setHmacLive
   , setLive
   , setSignature
   , slotAuth
@@ -136,6 +138,7 @@ spec = testGroup "operation snapshots"
   , testCase "save quota boundary: at quota OK, over rejected" caseSaveQuota
   , testCase "staged quota boundary on save and restore" caseStagedQuota
   , testCase "a verify that has its signature refuses to save" caseVerifySignatureUnsaveable
+  , testCase "a live HMAC context refuses to save" caseHmacLiveUnsaveable
   , testCase "a staged answer to a recorded input refuses to save" caseStagedCallUnsaveable
   , testCase "defaults admit buffer-bound states" caseBufferBound
   , testCase "fixtures carry no pointer or handle encodings" caseNoPointers
@@ -734,6 +737,33 @@ caseVerifySignatureUnsaveable = do
       assertEqual "code" CKR_STATE_UNSAVEABLE (saveCode err)
     Right _ -> assertFailure "saved without the signature"
   either (assertFailure . ("plain verify: " ++) . show) (const (pure ())) (save plain)
+
+-- | A live HMAC context holds key bytes and has no serialized
+-- form: sign and verify slots save only when buffered or staged.
+caseHmacLiveUnsaveable :: IO ()
+caseHmacLiveUnsaveable = do
+  let save kind sc = saveOperation testMac defaultQuotas emptyModel
+        ((mkSession (SessionId 1)) { ssOps = insertOp (wrap kind sc) emptySessionOps })
+        Pkcs11_3_2 (SaveSlot kind)
+      wrap SlotSign = mkActiveSign
+      wrap _ = mkActiveVerify
+      live op = setHmacLive (EngineResourceId 7)
+        (mkSlotCommon (MechanismId 0x251) op Nothing BS.empty AuthNone)
+      idle op = mkSlotCommon (MechanismId 0x251) op Nothing BS.empty AuthNone
+  case save SlotSign (live OpSign) of
+    Left err -> do
+      assertEqual "sign error" (SaveStreamLive SlotSign) err
+      assertEqual "sign code" CKR_STATE_UNSAVEABLE (saveCode err)
+    Right _ -> assertFailure "live HMAC sign saved"
+  case save SlotVerify (live OpVerify) of
+    Left err -> do
+      assertEqual "verify error" (SaveStreamLive SlotVerify) err
+      assertEqual "verify code" CKR_STATE_UNSAVEABLE (saveCode err)
+    Right _ -> assertFailure "live HMAC verify saved"
+  either (assertFailure . ("buffered sign: " ++) . show)
+    (const (pure ())) (save SlotSign (idle OpSign))
+  either (assertFailure . ("buffered verify: " ++) . show)
+    (const (pure ())) (save SlotVerify (idle OpVerify))
 
 caseStagedCallUnsaveable :: IO ()
 caseStagedCallUnsaveable = do

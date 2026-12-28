@@ -8,6 +8,7 @@ module Haskoki.Runtime.Detached.JoinComplete
   , retireLiveTable
   , retireLiveTableFor
   , markState
+  , markStateCancel
   , setTerminal
   , execStateOf
   ) where
@@ -329,23 +330,42 @@ retireMatching dc mTid = do
 -- | Write one durable terminal state and record it in memory. The
 -- in-memory mark lands even when the commit fails, so this context
 -- generation never rejoins a resolved job; the returned error tells
--- the caller the durable record lags.
+-- the caller the durable record lags. For jobs that ran to a
+-- terminal state; canceling a job that never ran uses
+-- 'markStateCancel' instead.
 markState :: DetachCtx -> Word64 -> JobRecord -> JobExecState -> IO (Maybe StoreError)
-markState dc pid rec st = do
+markState dc pid rec st = markStateWith dc pid rec st True
+
+-- | Cancel a job that never ran: the in-memory mark follows the
+-- durable write only. A failed write leaves no mark, so a retry
+-- re-drives the write instead of reading a terminal state the
+-- store never took (#97 follow-up).
+markStateCancel :: DetachCtx -> Word64 -> JobRecord -> JobExecState -> IO (Maybe StoreError)
+markStateCancel dc pid rec st = markStateWith dc pid rec st False
+
+markStateWith :: DetachCtx -> Word64 -> JobRecord -> JobExecState -> Bool -> IO (Maybe StoreError)
+markStateWith dc pid rec st keepStale = do
   let rec' = rec { jrState = st }
       delta = emptyDelta { sdPutJobs = [rec'] }
+      noteStale = if keepStale then setTerminal dc pid st else pure ()
   res <- storeCommit (dcStore dc) delta
-  setTerminal dc pid st
   case res of
-    Committed -> pure Nothing
-    NotCommitted err -> pure (Just err)
+    Committed -> do
+      setTerminal dc pid st
+      pure Nothing
+    NotCommitted err -> do
+      noteStale
+      pure (Just err)
     CommitUnknown err -> do
       _ <- storeReload (dcStore dc)
       eJobs <- storeLoadJobs (dcStore dc)
       case eJobs of
-        Right jobs | reconcileJobsReload delta jobs == ReconciledPresent ->
+        Right jobs | reconcileJobsReload delta jobs == ReconciledPresent -> do
+          setTerminal dc pid st
           pure Nothing
-        _ -> pure (Just err)
+        _ -> do
+          noteStale
+          pure (Just err)
 
 -- | Record a terminal attachment. The mark that kept other processes
 -- off the job goes too: from here its record answers them.

@@ -16,7 +16,7 @@
 #
 # Run (inside the demo image):
 #   docker run --rm -v "$PWD/out:/out" --entrypoint /bin/sh \
-#     haskoki-demo:0.10.0.0 /opt/haskoki/examples/release/cert-select
+#     haskoki-demo:v0.10.0.0 /opt/haskoki/examples/release/cert-select
 #
 # Expected output: exit 0, the minted serials and validity windows, an
 # object inventory of 2 private keys + 2 public keys + 3 certificates, the

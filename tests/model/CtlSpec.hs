@@ -9,7 +9,8 @@ module CtlSpec (spec) where
 
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.ByteString as BS
-import Control.Exception (bracket, finally)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (SomeException, bracket, finally, try)
 import Control.Monad (when)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Unique (hashUnique, newUnique)
@@ -31,6 +32,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "help never claims to reach into another process" caseHelpHonest
   , testCase "live edits the control file and refuses bad values" caseLive
   , testCase "live refuses a control file over 64 KiB" caseLiveSize
+  , testCase "concurrent live sets of distinct slots keep both" caseLiveConcurrent
   , testCase "openssl catalog serves CKM_SHA256" caseSha256Served
   , testCase "version prints complete cabal stdout" caseVersionExact
   , testCase "store inspect refuses query URIs" caseUnlockQueryRefused
@@ -257,7 +259,8 @@ caseArguments = do
 
 -- | The editor round trip on the file a configuration names, and what
 -- it refuses: bad values leave the file alone, a file the module would
--- ignore is an error until it is cleared.
+-- ignore is an error until it is cleared, and without the directory
+-- every edit refuses, clear too.
 caseLive :: IO ()
 caseLive = bracket freshDir removeDirectoryRecursive $ \dir -> do
   let cfg = dir </> "haskoki.toml"
@@ -306,6 +309,9 @@ caseLive = bracket freshDir removeDirectoryRecursive $ \dir -> do
   gone <- doesFileExist file
   assertBool "clear removes the file" (not gone)
   ok "clear twice" ["clear"] "# no effects"
+  writeFile cfg ("[control]\nfile = \"" ++ dir </> "gone" </> "live.toml" ++ "\"\n")
+  refused "a set where the directory is missing" ["set", "write_protected", "true"] "live.toml.lock"
+  refused "a clear where the directory is missing" ["clear"] "live.toml.lock"
   mapM_ (\args -> runCtl args >>= assertEqual (unwords args) 2 . ceCode)
     [["live"], ["live", "show"], ["live", "--config", cfg, "set", "--slot", "x", "fail", ""], ["live", "--config", cfg], ["live", "--config", "--x", "show"]]
 
@@ -365,3 +371,33 @@ caseLiveSize = bracket freshDir removeDirectoryRecursive $ \dir -> do
   ok "clear removes it" ["clear"]
   gone <- doesFileExist file
   assertBool "clear removes the file" (not gone)
+
+-- | Two editors at once (#117): each @live set@ writes its own slot
+-- table, both commands succeed, and both tables are in the file. No
+-- timing: the test only joins the two threads and reads the file.
+caseLiveConcurrent :: IO ()
+caseLiveConcurrent = bracket freshDir removeDirectoryRecursive $ \dir -> do
+  let cfg = dir </> "haskoki.toml"
+      file = dir </> "live.toml"
+      live args = runCtl (["live", "--config", cfg] ++ args)
+  writeFile cfg ("schema_version = 1\n[control]\nfile = \"" ++ file
+    ++ "\"\n[tokens]\nlabels = [\"app\", \"backup\"]\n")
+  mapM_ (\_ -> once live file) [1 .. rounds]
+  where
+    rounds = 20 :: Int
+    once live file = do
+      cleared <- live ["clear"]
+      assertEqual ("clear: " ++ ceErr cleared) 0 (ceCode cleared)
+      ma <- newEmptyMVar
+      mb <- newEmptyMVar
+      _ <- forkIO (try (live ["set", "--slot", "0", "token_present", "false"]) >>= putMVar ma)
+      _ <- forkIO (try (live ["set", "--slot", "1", "token_present", "false"]) >>= putMVar mb)
+      ea <- takeMVar ma
+      eb <- takeMVar mb
+      ra <- either (assertFailure . show) pure (ea :: Either SomeException CtlExit)
+      rb <- either (assertFailure . show) pure (eb :: Either SomeException CtlExit)
+      assertEqual ("slot 0: " ++ ceErr ra) 0 (ceCode ra)
+      assertEqual ("slot 1: " ++ ceErr rb) 0 (ceCode rb)
+      text <- BC8.unpack <$> BS.readFile file
+      assertBool ("both slots kept:\n" ++ text)
+        ("[slot.0]" `isInfixOf` text && "[slot.1]" `isInfixOf` text)

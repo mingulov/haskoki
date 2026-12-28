@@ -1104,22 +1104,34 @@ bound bytes untouched; successful delivery reports public version `0`
 and the bound pointer and length. A repeat Complete sees no operation.
 
 GetID takes an exact function name and a scalar id output; successful
-detach revokes the old output address. Join identifies the persistent
+detach revokes the old output address. Every single-function spelling
+of the sign, digest, and key-generation families is recognized and
+selects its family (so `C_DigestUpdate` addresses a pending `C_Digest`,
+while `C_Sign` does not); any other name is a bad argument. Join identifies the persistent
 id and target session/function, accepts byte capacity **by value**, and
 returns `CKR_OK` only after installing the new output binding. There is
 no need output and no successful length-query form. Null/zero and
 present/zero buffers for an otherwise joinable byte record return
 `CKR_ARGUMENTS_BAD`; a positive short capacity returns
 `CKR_BUFFER_TOO_SMALL`, preserves the record for retry, and leaves the
-buffer untouched. A pending record can require its original effective
-capacity (for example 64 bytes), while a ready SHA-256 record needs 32.
-Before joining a pending Digest, the target needs a matching
-`C_DigestInit` so the existing planner can replan the work. A selector
-of `C_Sign` does not substitute for `C_Digest`. A matching
-`C_SessionCancel` after GetID resolves the idle detached record as
-canceled, durably; a later Join reports `CKR_FUNCTION_CANCELED`.
-Cancel with other flags, and closing the source session, leave the
-record joinable.
+buffer untouched. A pending digest record needs its mechanism's fixed
+output width (32 bytes for SHA-256), not the original allocation; other
+shapes keep the conservative need, and a ready record needs its stored
+result length.
+A pending Digest joins without a `C_DigestInit` on the target:
+the mechanism belongs to the detached job. A matching init still
+joins; a mismatched one refuses `CKR_ARGUMENTS_BAD`.
+A selector of `C_Sign` does not substitute for `C_Digest`. An
+ordinary (non-async) target, an id already attached elsewhere, a
+second id into an occupied target, and a login-gated job from a
+public session all refuse `CKR_ARGUMENTS_BAD`; the first binding
+stays usable and the refused id stays retryable, and every refused
+buffer is untouched. A matching `C_SessionCancel` after GetID
+resolves the idle detached record as canceled, durably; a later
+Join reports `CKR_SAVED_STATE_INVALID`, since the canceled saved
+state can never be restored. A join on a write-protected token
+reports `CKR_GENERAL_ERROR`. Cancel with other flags, and closing
+the source session, leave the record joinable.
 
 One async table of capacity `8` belongs to each standard instance;
 borrowed session views share its environment, backend, and table.
@@ -1128,8 +1140,9 @@ poll per valid Complete and completion when ready. There are no new
 threads, timers, or settings.
 
 Standard memory mode has no detached store: attached execution
-works, but GetID for a resolved live job and Join on a view without a
-store retain `CKR_GENERAL_ERROR`. SQLite uses the existing store and
+works, but GetID for a resolved live job reports
+`CKR_STATE_UNSAVEABLE`, and Join on a view without a store retains
+`CKR_GENERAL_ERROR`. SQLite uses the existing store and
 one detached context for the home token. Non-home sessions have no
 detached context and retain the same no-store behavior; they must not
 detach under the home token's identity. The private proof API's owned

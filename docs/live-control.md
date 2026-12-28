@@ -125,7 +125,9 @@ Reopening a store judges the object count against the same effective
 bound as admission: a store written under `max_objects` stays openable
 while the override stands, and `config check` agrees. Lowering the
 override below the stored count refuses the reopen without touching
-the store; raising the static `limits.objects` restores access.
+the store; raising the override above the stored count restores
+access, and clearing the override restores access only when the
+static `limits.objects` covers the stored count.
 
 ## The limits of a real device
 
@@ -181,7 +183,9 @@ haskoki-ctl live clear
 `set KEY VALUE` changes one setting (separate list entries with commas; an empty
 value removes it), `set --slot 1 KEY VALUE` changes it for one token, `drop-sessions` closes the
 sessions of the clients each time it runs (with `--slot 1` those on one token),
-`show` prints the file, `clear` removes it. If you write the file yourself, write a
+`show` prints the file, `clear` removes it. Two edits of the same file at once wait
+for each other, so both succeed and neither is lost; the lock lives in a
+`live.toml.lock` file next to it. If you write the file yourself, write a
 new one and rename it over the old one.
 
 ## Good to know

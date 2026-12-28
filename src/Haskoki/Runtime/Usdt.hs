@@ -573,6 +573,10 @@ fxMechOf fx = case fx of
   FxDigestInit { fxMech = m } -> Just m
   FxDigestFeed {} -> Nothing
   FxDigestConsume {} -> Nothing
+  FxHmacStart { fxMech = m } -> Just m
+  FxHmacFeed {} -> Nothing
+  FxHmacSign {} -> Nothing
+  FxHmacVerify {} -> Nothing
   FxCipher { fxMech = m } -> Just m
   FxSign { fxMech = m } -> Just m
   FxVerify { fxMech = m } -> Just m

@@ -1,7 +1,8 @@
 {- | Streaming laws: digest init-feed*-final equals the one-shot
 over random chunkings on both backends, and illegal backend orders
 (feed/final without init, double final) reject with the pinned
-resource-gone failure.
+resource-gone failure. HMAC streams under the same laws, with the
+stream starting lazily at the first update.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module StreamProps (spec) where
@@ -19,6 +20,8 @@ import Haskoki.Engine.Backend
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
+  , KeyMaterial (..)
+  , MacSpec (..)
   )
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
@@ -29,14 +32,21 @@ import Haskoki.Operation
   , CryptoResult (..)
   )
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Types (EngineResourceId (..), ObjectId)
+import Haskoki.Types (EngineResourceId (..), ObjectId (..))
 
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
 
+hmacMech :: MechanismId
+hmacMech = MechanismId 0x251
+
 -- | Digests bind no key.
 noKeys :: ObjectId -> Maybe a
 noKeys _ = Nothing
+
+-- | HMAC binds a raw key: the resolver answers it for any handle.
+hmacKeys :: ByteString -> ObjectId -> Maybe KeyMaterial
+hmacKeys kb _ = Just (KeyBytes kb)
 
 openSynth :: IO (BackendEnv Synthetic)
 openSynth = do
@@ -68,6 +78,10 @@ spec count =
     , testCase "feed/final without init reject" caseUnknown
     , testCase "double final rejects" caseDoubleFinal
     , testCase "driver consume without init rejects" caseConsumeGhost
+    , testCase "HMAC streamed equals one-shot" (caseHmacStreamed count)
+    , testCase "HMAC feed/final/verify without init reject" caseHmacUnknown
+    , testCase "HMAC double final rejects" caseHmacDoubleFinal
+    , testCase "HMAC streamed verify decides" caseHmacVerify
     ]
 
 expectBytes :: String -> CryptoResult -> IO ByteString
@@ -190,3 +204,151 @@ caseConsumeGhost = withBackends $ \synth ossl -> do
         GotCryptoError (CryptoResourceGone _ gotRid) ->
           assertEqual "gone rid" ghostRid gotRid
         other -> assertFailure ("consume ghost: wanted CryptoResourceGone, got " ++ show other)
+
+-- ---------------------------------------------------------------------------
+-- HMAC streaming laws
+-- ---------------------------------------------------------------------------
+
+hmacKey :: ByteString
+hmacKey = "streaming-law-key"
+
+hmacSpec :: MacSpec
+hmacSpec = MacHMAC D_SHA256 Nothing
+
+-- | Stream one input through start-feed*-sign; the tag must equal
+-- the one-shot over the same input. The first chunk rides the
+-- start (allocation plus first feed in one effect).
+hmacStreamEqualsOneShot
+  :: CryptoBackend b => BackendEnv b -> ByteString -> [ByteString] -> IO ()
+hmacStreamEqualsOneShot _ _ [] =
+  assertFailure "hmacStreamEqualsOneShot: chunkings are never empty"
+hmacStreamEqualsOneShot be input (first : rest) = do
+  let keys = hmacKeys hmacKey
+      key = Just (ObjectId 1)
+  one <- runEffect be keys (FxSign hmacMech key BS.empty input)
+    >>= expectBytes "one-shot"
+  rid <- runEffect be keys (FxHmacStart hmacMech key BS.empty first)
+    >>= expectResource "start"
+  mapM_ (feed rid) rest
+  multi <- runEffect be keys (FxHmacSign rid) >>= expectBytes "sign"
+  assertEqual "streamed == one-shot" one multi
+  where
+    feed :: EngineResourceId -> ByteString -> IO ()
+    feed rid part = do
+      _ <- runEffect be (hmacKeys hmacKey) (FxHmacFeed rid part)
+        >>= expectUnit "feed"
+      pure ()
+
+-- | HMAC streamed equals one-shot over the same generated inputs
+-- and chunkings as the digest law, on both backends.
+caseHmacStreamed :: Int -> IO ()
+caseHmacStreamed count = withBackends $ \synth ossl ->
+  mapM_ (checkInput synth ossl) (edgeInputs ++ genInputs)
+  where
+    genInputs :: [(Word64, ByteString)]
+    genInputs =
+      [ (s, lcgBytes s (fromIntegral (s `mod` 129)))
+      | s <- [1 .. fromIntegral count]
+      ]
+    edgeInputs :: [(Word64, ByteString)]
+    edgeInputs = [(100001, BS.empty), (100002, BS.singleton 0x00)]
+    checkInput
+      :: BackendEnv Synthetic -> BackendEnv OpenSSL4 -> (Word64, ByteString) -> IO ()
+    checkInput synth ossl (seed, input) =
+      mapM_ (checkCount synth ossl seed input) [1 .. maxChunks]
+    checkCount
+      :: BackendEnv Synthetic
+      -> BackendEnv OpenSSL4
+      -> Word64
+      -> ByteString
+      -> Int
+      -> IO ()
+    checkCount synth ossl seed input j = do
+      let chunks = chunking seed j input
+      hmacStreamEqualsOneShot synth input chunks
+      hmacStreamEqualsOneShot ossl input chunks
+
+-- | Feed/final/verify on a never-allocated HMAC context reject on
+-- both backends.
+caseHmacUnknown :: IO ()
+caseHmacUnknown = withBackends $ \synth ossl -> do
+  hmacUpdate synth ghostRid "x" >>= assertGone "hmacUpdate"
+  hmacFinal synth ghostRid >>= assertGone "hmacFinal"
+  hmacVerify synth ghostRid "tag" >>= assertGone "hmacVerify"
+  hmacUpdate ossl ghostRid "x" >>= assertGone "hmacUpdate"
+  hmacFinal ossl ghostRid >>= assertGone "hmacFinal"
+  hmacVerify ossl ghostRid "tag" >>= assertGone "hmacVerify"
+
+-- | A second final - or a feed - on a consumed HMAC context
+-- rejects on both backends.
+caseHmacDoubleFinal :: IO ()
+caseHmacDoubleFinal = withBackends $ \synth ossl -> do
+  checkBackend synth
+  checkBackend ossl
+  where
+    checkBackend :: CryptoBackend b => BackendEnv b -> IO ()
+    checkBackend be = do
+      rid <- hmacInit be hmacSpec (KeyBytes hmacKey) >>= expectInit
+      _ <- hmacFinal be rid >>= expectFinal
+      hmacFinal be rid >>= assertGoneFinal "hmacFinal" rid
+      hmacUpdate be rid "x" >>= assertGoneUpdate rid
+    expectInit :: EngineResult EngineResourceId -> IO EngineResourceId
+    expectInit res = case res of
+      EngineOk rid -> pure rid
+      other -> assertFailure ("init: " ++ show other) >> undefined
+    expectFinal :: EngineResult ByteString -> IO ByteString
+    expectFinal res = case res of
+      EngineOk b -> pure b
+      other -> assertFailure ("final: " ++ show other) >> undefined
+    assertGoneFinal :: String -> EngineResourceId -> EngineResult ByteString -> IO ()
+    assertGoneFinal op rid res = case res of
+      EngineFail (BackendResourceGone gotOp gotRid) -> do
+        assertEqual "gone op" op gotOp
+        assertEqual "gone rid" rid gotRid
+      other -> assertFailure ("refinal: wanted ResourceGone, got " ++ show other)
+    assertGoneUpdate :: EngineResourceId -> EngineResult () -> IO ()
+    assertGoneUpdate rid res = case res of
+      EngineFail (BackendResourceGone gotOp gotRid) -> do
+        assertEqual "gone op" "hmacUpdate" gotOp
+        assertEqual "gone rid" rid gotRid
+      other -> assertFailure ("feed after final: wanted ResourceGone, got " ++ show other)
+
+-- | A streamed verify decides: the one-shot tag verifies, a
+-- tampered tag does not, and a wrong-width witness is a length
+-- error rather than a verdict.
+caseHmacVerify :: IO ()
+caseHmacVerify = withBackends $ \synth ossl -> do
+  checkBackend synth
+  checkBackend ossl
+  where
+    checkBackend :: CryptoBackend b => BackendEnv b -> IO ()
+    checkBackend be = do
+      let keys = hmacKeys hmacKey
+          key = Just (ObjectId 1)
+          input = "verify me in two parts"
+      tag <- runEffect be keys (FxSign hmacMech key BS.empty input)
+        >>= expectBytes "one-shot"
+      let streamVerify witness = do
+            rid <- runEffect be keys
+              (FxHmacStart hmacMech key BS.empty "verify me ")
+              >>= expectResource "start"
+            feed rid "in two parts"
+            runEffect be keys (FxHmacVerify rid witness)
+          feed rid part = do
+            _ <- runEffect be keys (FxHmacFeed rid part) >>= expectUnit "feed"
+            pure ()
+      streamVerify tag >>= expectValid True "tag"
+      streamVerify (tamper tag) >>= expectValid False "tampered"
+      streamVerify (BS.take 31 tag) >>= expectSigLenRange
+    expectValid :: Bool -> String -> CryptoResult -> IO ()
+    expectValid want label res = case res of
+      GotValid got -> assertEqual ("verify " ++ label) want got
+      other -> assertFailure ("verify " ++ label ++ ": wanted verdict, got " ++ show other)
+    expectSigLenRange :: CryptoResult -> IO ()
+    expectSigLenRange res = case res of
+      GotCryptoError (CryptoSigLenRange _) -> pure ()
+      other -> assertFailure ("short witness: wanted SigLenRange, got " ++ show other)
+    tamper :: ByteString -> ByteString
+    tamper bs = case BS.uncons bs of
+      Nothing -> BS.singleton 0xFF
+      Just (b, rest) -> BS.cons (b + 1) rest

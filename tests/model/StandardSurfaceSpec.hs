@@ -18,6 +18,7 @@ import Control.Exception (bracket)
 import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong (..))
@@ -48,6 +49,8 @@ import Haskoki.FFI.Standard
   , terminateSlotDelta
   , tokenScalars
   , StdInstance (..)
+  , StdStore (..)
+  , cancelStdAsyncDetached
   , openStdInstance
   , haskokiStdClose
   , haskokiStdAsyncComplete
@@ -102,11 +105,22 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Message (lookupMessage, messageBuffered)
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
+import FfiAsync.Fixtures (mkFfiDetached, mkFfiStoreWith)
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async (JobFunction (..))
 import Haskoki.Runtime.Config (defaultConfig)
 import Haskoki.Runtime.Lifecycle (snapshotModel)
+import Haskoki.Runtime.Storage
+  ( CommitResult (..)
+  , JobBody (..)
+  , JobExecState (..)
+  , JobRecord (..)
+  , Store (..)
+  , StoreDelta (..)
+  , emptyDelta
+  , noFaults
+  )
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
   ( Generation (..)
@@ -115,6 +129,7 @@ import Haskoki.Types
   , ReturnCode (..)
   , SessionId (..)
   , SlotId (..)
+  , TokenId (..)
   )
 
 spec :: TestTree
@@ -133,6 +148,7 @@ spec = testGroup "Standard surface"
   , testCase "PIN comparison is exact" casePins
   , testCase "caseAsyncFunctionNames" caseAsyncFunctionNames
   , testCase "caseAsyncBindingLookup" caseAsyncBindingLookup
+  , testCase "cancel takes the store write lock" caseCancelTakesWriteLock
   , testCase "caseAsyncSurfaceSessionOrder" caseAsyncSurfaceSessionOrder
   , testCase "message exports and session precedence" caseMessageExports
   , testCase "message cipher continuation query preserves snapshot" caseMessageContinuationQuery
@@ -144,14 +160,22 @@ spec = testGroup "Standard surface"
 
 caseAsyncFunctionNames :: IO ()
 caseAsyncFunctionNames = do
-  forM_ [("C_Sign", JobSign, 1), ("C_Digest", JobDigest, 2)] $
+  forM_
+    [ ("C_Sign", JobSign, 1), ("C_SignInit", JobSign, 1)
+    , ("C_SignUpdate", JobSign, 1), ("C_SignFinal", JobSign, 1)
+    , ("C_SignRecover", JobSign, 1), ("C_SignRecoverInit", JobSign, 1)
+    , ("C_Digest", JobDigest, 2), ("C_DigestInit", JobDigest, 2)
+    , ("C_DigestUpdate", JobDigest, 2), ("C_DigestFinal", JobDigest, 2)
+    , ("C_DigestKey", JobDigest, 2)
+    , ("C_GenerateKey", JobGenKey, 3), ("C_GenerateKeyPair", JobGenKeyPair, 4)
+    ] $
     \(name, function, code) -> do
       result <- decodeBytes (BS.snoc name 0)
       assertEqual (show name <> " identity") (Right function) result
       assertEqual (show name <> " code") (Right code) (jobFunctionCode <$> result)
   forM_
     [ "", "c_Digest", "C_DIGEST", "C_Digestx", "1", "2"
-    , "sign", "digest", "C_GenerateKey", "C_GenerateKeyPair"
+    , "sign", "digest", "C_Wrong"
     ] $ \name -> do
       result <- decodeBytes (BS.snoc name 0)
       assertEqual (show name <> " refused") (Left CKR_ARGUMENTS_BAD) result
@@ -182,7 +206,14 @@ caseAsyncSurfaceSessionOrder = bracket (openStdInstance defaultConfig) haskokiSt
     haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (stdRvOf CKR_OK)
     session <- peek pSession
     forM_ [("", CKR_ARGUMENTS_BAD), (BS.replicate 32 120, CKR_ARGUMENTS_BAD),
-           ("C_Digest", CKR_OPERATION_NOT_INITIALIZED), ("C_Sign", CKR_OPERATION_NOT_INITIALIZED)] $
+           ("C_Digest", CKR_OPERATION_NOT_INITIALIZED), ("C_Sign", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_SignInit", CKR_OPERATION_NOT_INITIALIZED), ("C_SignUpdate", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_SignFinal", CKR_OPERATION_NOT_INITIALIZED), ("C_SignRecover", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_SignRecoverInit", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_DigestInit", CKR_OPERATION_NOT_INITIALIZED), ("C_DigestUpdate", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_DigestFinal", CKR_OPERATION_NOT_INITIALIZED), ("C_DigestKey", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_GenerateKey", CKR_OPERATION_NOT_INITIALIZED), ("C_GenerateKeyPair", CKR_OPERATION_NOT_INITIALIZED),
+           ("C_Wrong", CKR_ARGUMENTS_BAD)] $
       \(name, expected) -> BS.useAsCString name $ \pName -> do
         pokeArray (castPtr pResult) (replicate 40 (0xa5 :: Word8))
         pokeArray pData (replicate 32 0xa5)
@@ -221,6 +252,52 @@ caseAsyncBindingLookup = do
     (lookupStdAsyncBinding (SessionId 1) JobGenKey bindings)
   assertEqual "empty bindings" Nothing
     (lookupStdAsyncBinding (SessionId 1) JobDigest (Map.empty :: Map.Map (SessionId, JobFunction) ByteString))
+
+-- | Detached cancel runs each id under the store's write lock,
+-- like join: one commit consumes the held transaction, so a
+-- batch-wide lock would leave every id after the first
+-- unprotected. A recording store sees one begin/end pair per
+-- canceled id, and both rows land canceled (#97 follow-up).
+caseCancelTakesWriteLock :: IO ()
+caseCancelTakesWriteLock =
+  bracket (openStdInstance defaultConfig) haskokiStdClose $ \ctx -> do
+    inst <- deRefStablePtr ctx
+    (_world, store0) <- mkFfiStoreWith noFaults
+    began <- newIORef (0 :: Int)
+    ended <- newIORef (0 :: Int)
+    let bump ref = atomicModifyIORef' ref (\n -> (n + 1, ()))
+        store = store0
+          { storeBeginWrite = bump began >> storeBeginWrite store0
+          , storeEndWrite = bump ended >> storeEndWrite store0
+          }
+        rec pid = JobRecord
+          { jrPersistentId = pid
+          , jrToken = TokenId 1
+          , jrTokenGeneration = Generation 0
+          , jrFunction = "digest"
+          , jrState = JobQueued
+          , jrBody = JobPending "haskoki-call/v1" "seed"
+          }
+    res <- storeCommit store emptyDelta { sdPutJobs = [rec 41, rec 42] }
+    case res of
+      Committed -> pure ()
+      other -> assertFailure ("seed commit failed: " ++ show other)
+    dc <- mkFfiDetached store
+    let inst' = inst
+          { siStore = Just (StdStore store (TokenId 1) Map.empty)
+          , siDetach = Just dc
+          }
+    writeIORef (siAsyncDetached inst') (Map.singleton (SessionId 1, JobDigest) [41, 42])
+    rv <- cancelStdAsyncDetached inst' (SessionId 1) JobDigest
+    assertEqual "cancel ok" (stdRvOf CKR_OK) rv
+    assertEqual "one begin per id" 2 =<< readIORef began
+    assertEqual "one end per id" 2 =<< readIORef ended
+    eJobs <- storeLoadJobs store
+    case eJobs of
+      Left err -> assertFailure ("reload failed: " ++ show err)
+      Right jobs -> assertEqual "rows canceled"
+        [JobCanceled, JobCanceled]
+        [jrState r | r <- jobs, jrPersistentId r `elem` [41, 42]]
 
 word :: Word64 -> ByteString
 word w = BS.pack

@@ -129,6 +129,7 @@ spec = testGroup "key import"
   , testCase "ML-KEM seed seals with the payload" caseMlkemSeedSeals
   , testCase "SLH-DSA seed seals with the payload" caseSlhdsaSeedSeals
   , testCase "Secret import refuses asymmetric key types" caseSecretRefusesAsymmetric
+  , testCase "typeless secret import is incomplete" caseSecretRequiresKeyType
   ]
 
 slot0 :: SlotId
@@ -2755,5 +2756,23 @@ caseSecretRefusesAsymmetric = do
     , ("SLH-DSA", ckkSlhDsa)
     ]
   _ <- doCreate m0 st (mkTmpl ckkAes)
+  pure ()
+
+-- | A secret key without CKA_KEY_TYPE refuses CKR_TEMPLATE_INCOMPLETE
+-- (PKCS#11 v3.2 common key attributes, footnote 1): the same template
+-- with the type commits. Issue #95.
+caseSecretRequiresKeyType :: IO ()
+caseSecretRequiresKeyType = do
+  m0 <- seedModel
+  st <- getSession m0
+  let tmpl =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrToken, ValBool False)
+        , (AttrSensitive, ValBool False)
+        , (AttrExtractable, ValBool True)
+        , (AttrValue, ValBytes (BS.pack [0 .. 15]))
+        ]
+  expectReject CKR_TEMPLATE_INCOMPLETE (planCreateObject m0 st tmpl)
+  _ <- doCreate m0 st (tmpl ++ [(AttrKeyType, ValULong ckkAes)])
   pure ()
 

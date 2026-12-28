@@ -91,6 +91,8 @@ import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
   , MsgOneShot (..)
+  , OversizeInput (..)
+  , abortMessageForOversize
   , finalizeMessage
   , finishMessage
   , lookupMessage
@@ -142,7 +144,8 @@ spec = testGroup "message operations"
   , testCase "invalid ordering rejected without mutation" caseMessageOrdering
   , testCase "message error keeps the outer context" caseMessageErrorKeepsOuter
   , testCase "oversize part aborts the message only" caseMessageOverflow
-  , testCase "unpadded lengths keep or skip the message" caseMessageLengths
+  , testCase "unpadded length errors abort the message" caseMessageLengths
+  , testCase "oversize abort idles the message, keeps staged" caseMessageAbortOversize
   , testCase "auth gate consumes at first begin" caseMessageAuth
   , testCase "aad bound into cipher effects, refused for sign" caseMessageAad
   , testCase "classic and message calls do not mix" caseClassicMessageMixing
@@ -584,7 +587,7 @@ caseMessageOverflow = do
   assertEqual "begin after overflow" CKR_OK (soCode b2)
 
 -- ---------------------------------------------------------------------------
--- Unpadded lengths: repairable end denies keep the message open
+-- Unpadded lengths: an erroring end aborts the message
 -- ---------------------------------------------------------------------------
 
 unpaddedArgs :: InitArgs
@@ -599,20 +602,22 @@ caseMessageLengths = do
       (ops1, st1, _) = planMessageBegin ops0 testSession MsgEncrypt beginA
       (ops2, st2, _) = planMessageNext ops1 st1 MsgEncrypt
         (MsgNextCipher BS.empty "abc" False)
-      -- 5 bytes against an 8-byte block: denied, message stays open.
+      -- 5 bytes against an 8-byte block: denied, and the erroring
+      -- end aborts the message (PKCS#11: an erroring Next with
+      -- END_OF_MESSAGE terminates the operation).
       (ops3, st3, ragged) = planMessageNext ops2 st2 MsgEncrypt
         (MsgNextCipher BS.empty "de" True)
   assertEqual "ragged end" CKR_DATA_LEN_RANGE (soCode ragged)
   assertEqual "ragged end plans nothing" [] (soEffects ragged)
-  assertEqual "message stays open" (Just 5) (messageBuffered ops3 SlotEncrypt)
-  -- Further parts repair the alignment and the message completes.
-  let (_ops4, _, nEnd) = planMessageNext ops3 st3 MsgEncrypt
+  assertEqual "message aborted" (Just MsgIdle) (innerOf (lookupMessage ops3 SlotEncrypt))
+  assertEqual "outer survives ragged end" [SlotEncrypt] (activeSlots ops3)
+  assertEqual "buffer dropped" (Just 0) (messageBuffered ops3 SlotEncrypt)
+  -- No message is open to continue: only a fresh begin works.
+  let (_, _, nEnd) = planMessageNext ops3 st3 MsgEncrypt
         (MsgNextCipher BS.empty "fgh" True)
-  assertEqual "repaired end ok" CKR_OK (soCode nEnd)
-  case soEffects nEnd of
-    [FxMessageCipher _ _ _ _ _ input] ->
-      assertEqual "aligned effect input" 8 (BS.length input)
-    other -> assertFailure ("expected one effect, got " ++ show other)
+  assertEqual "no repair after abort" CKR_OPERATION_NOT_INITIALIZED (soCode nEnd)
+  let (_, _, b2) = planMessageBegin ops3 st3 MsgEncrypt beginA
+  assertEqual "begin after ragged end" CKR_OK (soCode b2)
   -- A ragged one-shot denies on an idle context: no message opens.
   let (ops5, _) =
         initMessageOperation MsgEncrypt testEnv emptySessionOps testSession unpaddedArgs
@@ -622,6 +627,44 @@ caseMessageLengths = do
   assertEqual "no message opened" (Just 0) (messageBuffered ops6 SlotEncrypt)
   let (_, _, bAfter) = planMessageBegin ops6 st6 MsgEncrypt beginA
   assertEqual "begin after ragged one-shot" CKR_OK (soCode bAfter)
+
+caseMessageAbortOversize :: IO ()
+caseMessageAbortOversize = do
+  let beginA = MsgBegin { mbParams = BS.empty, mbAad = BS.empty }
+      (ops0, _) =
+        initMessageOperation MsgEncrypt testEnv emptySessionOps testSession encryptArgs
+      (ops1, st1, _) = planMessageBegin ops0 testSession MsgEncrypt beginA
+      (ops2, st2, _) = planMessageNext ops1 st1 MsgEncrypt
+        (MsgNextCipher BS.empty "abc" False)
+      -- An open message aborts: inner idles, outer survives.
+      (ops3, _, aborted) = abortMessageForOversize OversizePart MsgEncrypt ops2 st2
+  assertEqual "abort code" CKR_ARGUMENTS_BAD (soCode aborted)
+  assertEqual "abort reason" ["multipart input exceeds the buffer bound"]
+    (soReasons aborted)
+  assertEqual "message aborted" (Just MsgIdle) (innerOf (lookupMessage ops3 SlotEncrypt))
+  assertEqual "outer survives abort" [SlotEncrypt] (activeSlots ops3)
+  -- A witness refusal reports a bad-length signature, like an
+  -- empty witness, while still aborting the message.
+  let (opsW, _, witOut) = abortMessageForOversize OversizeWitness MsgEncrypt ops2 st2
+  assertEqual "witness code" CKR_SIGNATURE_LEN_RANGE (soCode witOut)
+  assertEqual "witness aborts" (Just MsgIdle) (innerOf (lookupMessage opsW SlotEncrypt))
+  -- An idle family reports the same with no state change.
+  let (ops4, _, idleOut) = abortMessageForOversize OversizePart MsgEncrypt ops0 testSession
+  assertEqual "idle code" CKR_ARGUMENTS_BAD (soCode idleOut)
+  assertEqual "idle unchanged" ops0 ops4
+  -- Staged output keeps its retry-first refusal, untouched.
+  let (opsS1, _, oS) = planMessageOneShot ops0 testSession MsgEncrypt "ctS"
+        (MsgOneShotCipher BS.empty BS.empty "second")
+  opsS2 <- case soEffects oS of
+    [fx] -> do
+      let (o, short) = finishMessage F_EncryptMessage MsgEncrypt opsS1 SlotEncrypt "ctS"
+            (runMessageEffect fx) (IntentBuffer 1)
+      assertEqual "short stages" CKR_BUFFER_TOO_SMALL (soCode short)
+      pure o
+    other -> assertFailure ("expected one effect, got " ++ show other)
+  let (opsS3, _, stagedOut) = abortMessageForOversize OversizePart MsgEncrypt opsS2 testSession
+  assertEqual "staged keeps retry-first" CKR_OPERATION_ACTIVE (soCode stagedOut)
+  assertEqual "staged untouched" opsS2 opsS3
 
 -- ---------------------------------------------------------------------------
 -- Auth gate: consumed at the first begin

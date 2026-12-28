@@ -6,6 +6,7 @@ module KeyManagement.Part2
   , caseDes3Keygen
   , caseBlake2b512Keygen
   , caseChacha20Keygen
+  , caseKeygenDateFormat
   ) where
 
 import qualified Data.ByteString as BS
@@ -20,11 +21,12 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState
   )
-import Haskoki.Object (resolveHandle)
+import Haskoki.Object (planCreateObject, resolveHandle)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
+  , aesKeyGenMech
   , blake2b512KeyGenMech
   , chacha20KeyGenMech
   , ckkAes
@@ -33,11 +35,15 @@ import Haskoki.Operation.KeyManagement
   , ckkDes3
   , ckoSecretKey
   , des3KeyGenMech
+  , ecKeyPairGenMech
   , keyBytesOf
   , planGenerateKey
+  , planGenerateKeyPair
   )
 import Haskoki.Outcome
-  ( PreparedCommit (..)
+  ( PlanResult (..)
+  , PreparedCommit (..)
+  , Rejection (..)
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Transition (publishDelta)
@@ -198,6 +204,90 @@ genChacha20Key answer m st tmpl = case planGenerateKey defaultRules m st chacha2
     m' <- expectRight (publishDelta m (pcDelta c))
     pure (m', h)
   other -> assertFailure ("keygen plan is not an effect: " ++ show other) >> undefined
+
+-- | Key dates are empty or exactly 8 ASCII digits on every birth
+-- path (#109): import and generation refuse wrong lengths and
+-- non-digits with VALUE_INVALID before anything publishes (a
+-- denial plans no effect, so no key lands), and both halves of
+-- a generated pair obey the same rule; empty and 8-digit dates
+-- import, generate, and store.
+caseKeygenDateFormat :: IO ()
+caseKeygenDateFormat = withSynth $ \answer -> do
+  mSeed <- seedModel
+  mLogin <- loginUser mSeed
+  st <- getSession mLogin
+  let badStart = (AttrStartDate, ValBytes "abc")
+      badEnd = (AttrEndDate, ValBytes "2025013")
+      badDigits = (AttrEndDate, ValBytes "2025-01-3")
+      goodStart = (AttrStartDate, ValBytes "")
+      goodEnd = (AttrEndDate, ValBytes "20250131")
+      importTmpl date =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkAes)
+        , (AttrValue, ValBytes (BS.replicate 16 0x61))
+        , (AttrToken, ValBool False)
+        , date
+        ]
+      denyCreate label tmpl = case planCreateObject mLogin st tmpl of
+        Reject rej -> assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
+        other -> assertFailure (label ++ " must refuse: " ++ show other)
+      denyGen label tmpl =
+        case planGenerateKey defaultRules mLogin st aesKeyGenMech BS.empty tmpl of
+          KeyDenied deny ->
+            assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
+          other -> assertFailure (label ++ " must refuse: " ++ show other)
+      denyPair label pubT privT =
+        case planGenerateKeyPair defaultRules mLogin st ecKeyPairGenMech pubT privT of
+          KeyDenied deny ->
+            assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
+          other -> assertFailure (label ++ " must refuse: " ++ show other)
+  denyCreate "import bad start" (importTmpl badStart)
+  denyCreate "import bad end" (importTmpl badEnd)
+  denyGen "generate bad start" (aesTmpl 16 ++ [badStart])
+  denyGen "generate bad end" (aesTmpl 16 ++ [badEnd])
+  denyGen "generate non-digit end" (aesTmpl 16 ++ [badDigits])
+  denyPair "pair bad start on public half" (ecPubTmpl ++ [badStart]) ecPrivTmpl
+  denyPair "pair bad end on private half" ecPubTmpl (ecPrivTmpl ++ [badEnd])
+  assertEqual "denials publish nothing" 0 (Map.size (mObjects mLogin))
+  -- Good dates import and store.
+  m1 <- case planCreateObject mLogin st (importTmpl goodStart ++ [goodEnd]) of
+    Immediate pc -> expectRight (publishDelta mLogin (pcDelta pc))
+    other -> assertFailure ("dated import must commit: " ++ show other)
+  let imported =
+        [ ost
+        | ost <- Map.elems (mObjects m1)
+        , Map.lookup AttrKeyType (osAttrs ost) == Just (ValULong ckkAes)
+        ]
+  case imported of
+    [ost] -> do
+      assertEqual "imported start stored"
+        (Just (ValBytes "")) (Map.lookup AttrStartDate (osAttrs ost))
+      assertEqual "imported end stored"
+        (Just (ValBytes "20250131")) (Map.lookup AttrEndDate (osAttrs ost))
+    _ -> assertFailure "dated import stored no single key"
+  -- Good dates generate and store.
+  (m2, h2) <- genAesKey answer m1 st (aesTmpl 16 ++ [goodStart, goodEnd])
+  Just ost2 <- pure (resolveHandle m2 h2)
+  assertEqual "generated start stored"
+    (Just (ValBytes "")) (Map.lookup AttrStartDate (osAttrs ost2))
+  assertEqual "generated end stored"
+    (Just (ValBytes "20250131")) (Map.lookup AttrEndDate (osAttrs ost2))
+  -- Good dates on both pair halves generate and store per half.
+  case planGenerateKeyPair defaultRules m2 st ecKeyPairGenMech
+      (ecPubTmpl ++ [goodStart]) (ecPrivTmpl ++ [goodEnd]) of
+    KeyEffect pw fx -> do
+      res <- answer m2 fx
+      c <- finishCommit m2 st pw res 2
+      pubH <- handleOf (pcOutputs c !! 0)
+      privH <- handleOf (pcOutputs c !! 1)
+      m3 <- expectRight (publishDelta m2 (pcDelta c))
+      Just pub <- pure (resolveHandle m3 pubH)
+      Just priv <- pure (resolveHandle m3 privH)
+      assertEqual "public-half start stored"
+        (Just (ValBytes "")) (Map.lookup AttrStartDate (osAttrs pub))
+      assertEqual "private-half end stored"
+        (Just (ValBytes "20250131")) (Map.lookup AttrEndDate (osAttrs priv))
+    other -> assertFailure ("dated pair must plan: " ++ show other)
 
 chacha20Tmpl :: Int -> [(AttributeType, AttributeValue)]
 chacha20Tmpl n =

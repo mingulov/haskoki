@@ -244,10 +244,10 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK, "re-init after NULL final ok (terminated)");
   }
   rv = f->C_SignUpdate(sess, (CK_BYTE_PTR) "a", 1);
-  CHECK(rv == CKR_OK, "sign update buffers");
+  CHECK(rv == CKR_OK, "sign update streams");
   len = sizeof(buf);
   rv = f->C_Sign(sess, (CK_BYTE_PTR) "abc", 3, buf, &len);
-  CHECK(rv == CKR_OPERATION_ACTIVE, "sign one-shot over buffered is ACTIVE");
+  CHECK(rv == CKR_OPERATION_ACTIVE, "sign one-shot over streamed is ACTIVE");
   len = sizeof(buf);
   rv = f->C_SignFinal(sess, buf, &len);
   CHECK(rv == CKR_OPERATION_NOT_INITIALIZED,
@@ -288,9 +288,9 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_OK, "re-init after NULL final ok (terminated)");
   }
     rv = f->C_VerifyUpdate(sess, (CK_BYTE_PTR) "a", 1);
-    CHECK(rv == CKR_OK, "verify update buffers");
+    CHECK(rv == CKR_OK, "verify update streams");
     rv = f->C_Verify(sess, (CK_BYTE_PTR) "abc", 3, sig, sigLen);
-    CHECK(rv == CKR_OPERATION_ACTIVE, "verify one-shot over buffered is ACTIVE");
+    CHECK(rv == CKR_OPERATION_ACTIVE, "verify one-shot over streamed is ACTIVE");
     rv = f->C_VerifyFinal(sess, sig, sigLen);
     CHECK(rv == CKR_OPERATION_NOT_INITIALIZED,
           "verify final after refused one-shot is NOT_INITIALIZED");

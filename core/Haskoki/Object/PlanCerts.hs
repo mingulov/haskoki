@@ -142,13 +142,14 @@ certModifiable attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrCertific
       | t == ckcWtls = [AttrIssuer]
       | otherwise = []
 
--- | Certificate date format over an already shape-validated
--- template: present START_DATE/END_DATE values must be empty (no
--- date, the default) or exactly 8 ASCII-digit bytes (the YYYYMMDD layout; month/day semantics are
--- NOT validated and no validity period is enforced). Violations are
--- 'TemplateWrongType'; absence is fine. The create
--- path runs this before 'checkCertificateTemplate' so malformedness
--- precedes incompleteness.
+-- | Key and certificate date format over an already
+-- shape-validated template: present START_DATE/END_DATE values
+-- must be empty (no date, the default) or exactly 8 ASCII-digit
+-- bytes (the YYYYMMDD layout; month/day semantics are NOT
+-- validated and no validity period is enforced). Violations are
+-- 'TemplateWrongType'; absence is fine. The create path runs
+-- this before 'checkCertificateTemplate' so malformedness
+-- precedes incompleteness; key generation runs it the same way.
 checkCertificateDates
   :: Map AttributeType AttributeValue -> Either TemplateError ()
 checkCertificateDates attrs = do

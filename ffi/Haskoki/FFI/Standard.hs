@@ -118,6 +118,7 @@ module Haskoki.FFI.Standard
   , haskokiStdAsyncComplete
   , haskokiStdAsyncGetId
   , haskokiStdAsyncJoin
+  , cancelStdAsyncDetached
   , haskokiStdTerminateSlot
   , terminateSlotDelta
     -- * slot list, sessions, session info, token liveness
@@ -151,6 +152,7 @@ module Haskoki.FFI.Standard
   , haskokiStdCopyObject
   , haskokiStdSetAttributeValue
   , haskokiStdDestroyObject
+  , haskokiStdCheckGetAttr
   , haskokiStdGetOneAttr
   , haskokiStdGetObjectSize
   , haskokiStdFindInit
@@ -333,7 +335,7 @@ import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , AsyncData
   , JobHandle
-  , decodeAsyncFunctionName
+  , canonicalAsyncFunctionName
   , haskokiAsyncCancel
   , haskokiAsyncComplete
   , haskokiAsyncGetId
@@ -341,10 +343,12 @@ import Haskoki.FFI.Async
   , haskokiAsyncPoll
   , haskokiAsyncStart
   , jobFunctionCode
+  , matchAsyncFunctionFamily
+  , readAsyncFunctionName
   , registerBorrowedCtx
   , releaseBorrowedView
   )
-import Haskoki.FFI.Decode (decodeInputBytes)
+import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.Encode
   ( BoundBuffer (..)
   , EncodeReport (..)
@@ -432,6 +436,7 @@ import Haskoki.Operation
   , hasAuthPendingOp
   , hasDual
   , insertOp
+  , liveResourceOf
   , lookupSingle
   , msgFamilyKind
   , removeSingle
@@ -537,7 +542,7 @@ import Haskoki.Runtime.Async
 import Haskoki.Runtime.Attach (Attachment (..), JobExecState (..))
 import Haskoki.Runtime.Detached (DetachCtx, detachSlot, openDetached, retireLiveTable)
 import Haskoki.Runtime.Detached.Context (dcStore, lookupAttachment)
-import Haskoki.Runtime.Detached.JoinComplete (markState)
+import Haskoki.Runtime.Detached.JoinComplete (markStateCancel)
 import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
@@ -627,7 +632,7 @@ import Haskoki.Session
   , effectivePolicy
   , locksAt
   )
-import Haskoki.Transition (finishEffect, planCall, planDecoded, planTerminate, publishDelta)
+import Haskoki.Transition (OversizeInput (..), finishEffect, planCall, planDecoded, planMessageAbort, planTerminate, publishDelta)
 import Haskoki.Types
   ( EngineResourceId
   , ExternalHandle (..)
@@ -1890,14 +1895,19 @@ foreign export ccall "haskoki_std_async_join" haskokiStdAsyncJoin
 
 -- The C state lock serializes these transactions. Resolve the authoritative
 -- session before reading the bounded selector; never infer a function from a
--- different binding or persistent record.
+-- different binding or persistent record. The raw selector travels with
+-- its family so name-selected calls can match it exactly.
 withStdAsyncFunction
   :: StablePtr StdInstance -> CULong -> Ptr Word8
-  -> (StdInstance -> SessionId -> JobFunction -> IO CULong) -> IO CULong
+  -> (StdInstance -> SessionId -> ByteString -> JobFunction -> IO CULong) -> IO CULong
 withStdAsyncFunction ctx h name action =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    decoded <- decodeAsyncFunctionName name
-    either (pure . stdRvOf) (action inst sid) decoded
+    eName <- readAsyncFunctionName name
+    case eName of
+      Left code -> pure (stdRvOf code)
+      Right nameBytes -> case matchAsyncFunctionFamily nameBytes of
+        Left code -> pure (stdRvOf code)
+        Right function -> action inst sid nameBytes function
 
 withStdAsyncBinding
   :: StdInstance -> SessionId -> JobFunction
@@ -1945,37 +1955,59 @@ recordStdAsyncDetached inst sid function pid =
 -- | Cancel a session's detached (GetID-issued, still idle) jobs
 -- (#97). Jobs already attached elsewhere stay intact, terminal
 -- records stay terminal; idle records resolve canceled, durably,
--- so a later join reports CKR_FUNCTION_CANCELED instead of
--- delivering. Answers CKR_OK when nothing needed canceling; a
+-- so a later join reports CKR_SAVED_STATE_INVALID instead of
+-- delivering (#112). Answers CKR_OK when nothing needed canceling; a
 -- failed store write is reported so cancel never claims an effect
--- it did not take.
+-- it did not take. Jobs another process holds are skipped
+-- without a write, and a refused cancel keeps the ids queued so
+-- the retry refuses again (#97 follow-up).
 cancelStdAsyncDetached :: StdInstance -> SessionId -> JobFunction -> IO CULong
 cancelStdAsyncDetached inst sid function = mask_ $ do
-  -- Taken atomically: a GetID racing this cancel must land either
-  -- in this batch or in the next cancel, never in a dropped entry.
-  pids <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
-    (Map.delete (sid, function) m, Map.findWithDefault [] (sid, function) m)
-  case (pids, siDetach inst) of
-    ([], _) -> pure ckrOk
-    (_, Nothing) -> pure ckrOk
-    (_, Just dc) -> jobRecordWritable inst sid (cancelRecords dc pids)
+  case siDetach inst of
+    -- No durable records exist: drop any tracked ids, as before.
+    Nothing -> do
+      _ <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+        (Map.delete (sid, function) m, ())
+      pure ckrOk
+    Just dc -> do
+      -- Taken before any writability check: a GetID racing this
+      -- cancel must land either in this batch or in the next cancel,
+      -- never in a dropped entry. A session-only cancel carries no
+      -- ids and touches memory only, so write protection must not
+      -- block it; a refused cancel requeues the ids instead, so the
+      -- retry refuses again instead of answering OK with nothing
+      -- canceled.
+      pids <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
+        (Map.delete (sid, function) m, Map.findWithDefault [] (sid, function) m)
+      case pids of
+        [] -> pure ckrOk
+        _ -> do
+          protected <- storeWriteProtected inst sid
+          if protected
+            then requeue pids >> pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
+            else cancelRecords dc pids
   where
     cancelRecords dc pids = do
+      -- Each id takes the store's write lock itself, like join: one
+      -- commit consumes the held transaction ('beginTxn'), so a
+      -- batch-wide lock would leave every id after the first
+      -- unprotected. A refused lock fails the id, which requeues
+      -- for the retry like any other failed write (#97 follow-up).
+      failed <- fmap catMaybes $ forM pids $ \pid ->
+        withWriteLock inst (const (Just pid)) (cancelOne dc pid)
+      unless (null failed) (requeue failed)
+      pure (if null failed then ckrOk else ckrGeneralError)
+    cancelOne dc pid = do
       eJobs <- storeLoadJobs (dcStore dc)
       case eJobs of
-        Left _ -> do
-          requeue pids
-          pure ckrGeneralError
-        Right jobs -> do
-          failed <- fmap catMaybes $ forM pids $ \pid ->
-            case [r | r <- jobs, jrPersistentId r == pid] of
-              [] -> pure Nothing
-              (rec : _) -> case jrState rec of
-                JobQueued -> cancelIfIdle dc pid rec
-                JobReady -> cancelIfIdle dc pid rec
-                _ -> pure Nothing
-          unless (null failed) (requeue failed)
-          pure (if null failed then ckrOk else ckrGeneralError)
+        Left _ -> pure (Just pid)
+        Right jobs ->
+          case [r | r <- jobs, jrPersistentId r == pid] of
+            [] -> pure Nothing
+            (rec : _) -> case jrState rec of
+              JobQueued -> cancelIfIdle dc pid rec
+              JobReady -> cancelIfIdle dc pid rec
+              _ -> pure Nothing
     cancelIfIdle dc pid rec = do
       mAtt <- lookupAttachment dc pid
       case mAtt of
@@ -1983,16 +2015,30 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
         Just (AttTerminal _) -> pure Nothing
         Just (AttClaim {}) -> pure Nothing
         _ -> do
-          merr <- markState dc pid rec JobCanceled
-          pure (pid <$ merr)
+          -- Idle here says nothing about other processes (the join
+          -- gate already says so): a job marked WorkingOn elsewhere
+          -- belongs to them, and canceling it would steal their
+          -- live job, so it is skipped without a write.
+          elsewhere <- storeMarkedElsewhere (dcStore dc) (WorkingOn pid)
+          if elsewhere
+            then pure Nothing
+            else do
+              merr <- markStateCancel dc pid rec JobCanceled
+              pure (pid <$ merr)
     requeue pids = atomicModifyIORef' (siAsyncDetached inst) $ \m ->
       (Map.insertWith (++) (sid, function) pids m, ())
 
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
 haskokiStdAsyncComplete ctx h name result =
-  withStdAsyncFunction ctx h name $ \inst sid function ->
-    withStdAsyncBinding inst sid function $ \view binding -> mask_ $
+  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
+    -- The name is the only selector: a valid spelling of another
+    -- entry point names no pending job, so it answers
+    -- not-initialized instead of completing the family's live job
+    -- (#111 follow-up).
+    if nameBytes /= canonicalAsyncFunctionName function
+      then pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+      else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       if result == nullPtr then pure ckrArgsBad else
       allocaBytesAligned 40 (alignment (undefined :: CULong)) $ \private -> do
         fillBytes private 0 40
@@ -2011,7 +2057,11 @@ haskokiStdAsyncComplete ctx h name result =
         if polled == stdRvOf CKR_PENDING then pure polled
         else if polled /= ckrOk then terminal polled
         else do
-          completed <- haskokiAsyncComplete view handle code private
+          -- Under the store's write lock, like join: the delivery
+          -- mark lands atomically against a racing cancel, which
+          -- then sees the terminal row and skips it (#97 follow-up).
+          completed <- withWriteLock inst id $
+            haskokiAsyncComplete view handle code private
           if completed == ckrOk then do
             -- Every public field is output-only. The private worker's version
             -- one is deliberately translated to the public ABI version zero.
@@ -2029,18 +2079,64 @@ haskokiStdAsyncComplete ctx h name result =
 
 -- | Detaching and joining a job keep its record in the token's store,
 -- so a write-protected stored token refuses both.
+-- | Whether the session's token refuses record writes.
+storeWriteProtected :: StdInstance -> SessionId -> IO Bool
+storeWriteProtected inst sid = do
+  m <- snapshotModel (siEnv inst)
+  pure (maybe False (tokenProtected m . ssSlot) (lookupSession m sid) && isJust (siStore inst))
+
 jobRecordWritable :: StdInstance -> SessionId -> IO CULong -> IO CULong
 jobRecordWritable inst sid action = do
-  m <- snapshotModel (siEnv inst)
-  if maybe False (tokenProtected m . ssSlot) (lookupSession m sid) && isJust (siStore inst)
+  protected <- storeWriteProtected inst sid
+  if protected
     then pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
     else action
+
+-- | Join's writability check. Join must record its claim in the
+-- store, so a write-protected stored token refuses; the published
+-- C_AsyncJoin list (v3.2 section 5.21.3) carries no
+-- CKR_TOKEN_WRITE_PROTECTED, so this answers the listed
+-- CKR_GENERAL_ERROR, like other durable-mark failures (#112).
+joinRecordWritable :: StdInstance -> SessionId -> IO CULong -> IO CULong
+joinRecordWritable inst sid action = do
+  protected <- storeWriteProtected inst sid
+  if protected
+    then pure ckrGeneralError
+    else action
+
+-- | Public 3.2 translation of internal join refusals (#112). The
+-- published C_AsyncJoin list (v3.2 section 5.21.3) carries neither
+-- CKR_SESSION_ASYNC_NOT_SUPPORTED (ordinary target),
+-- CKR_OPERATION_ACTIVE (competing join), CKR_USER_NOT_LOGGED_IN
+-- (login-gated job from a public session),
+-- CKR_OPERATION_NOT_INITIALIZED (recipe replay mismatch) nor
+-- CKR_FUNCTION_CANCELED (canceled record), and each arises on this
+-- path only from its named outcome. Retryable refusals answer the
+-- listed CKR_ARGUMENTS_BAD; a canceled record answers the listed
+-- CKR_SAVED_STATE_INVALID, since its saved state can never be
+-- restored. Every other internal code already belongs to the list
+-- and passes through.
+joinPublicCode :: CULong -> CULong
+joinPublicCode rv
+  | rv == stdRvOf CKR_SESSION_ASYNC_NOT_SUPPORTED = stdRvOf CKR_ARGUMENTS_BAD
+  | rv == stdRvOf CKR_OPERATION_ACTIVE = stdRvOf CKR_ARGUMENTS_BAD
+  | rv == stdRvOf CKR_USER_NOT_LOGGED_IN = stdRvOf CKR_ARGUMENTS_BAD
+  | rv == stdRvOf CKR_OPERATION_NOT_INITIALIZED = stdRvOf CKR_ARGUMENTS_BAD
+  | rv == stdRvOf CKR_FUNCTION_CANCELED = stdRvOf CKR_SAVED_STATE_INVALID
+  | otherwise = rv
 
 haskokiStdAsyncGetId
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdAsyncGetId ctx h name pId =
-  withStdAsyncFunction ctx h name $ \inst sid function -> jobRecordWritable inst sid $
-    withStdAsyncBinding inst sid function $ \view binding -> mask_ $
+  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
+    -- The name is the only selector: a valid spelling of another
+    -- entry point names no pending job, so it answers
+    -- not-initialized instead of detaching the family's live job
+    -- (#111 follow-up).
+    if nameBytes /= canonicalAsyncFunctionName function
+      then pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+      else jobRecordWritable inst sid $
+        withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       -- Supported ABI is LP64; never silently narrow a persistent scalar id.
       if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
         then pure ckrGeneralError
@@ -2057,11 +2153,15 @@ haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdAsyncJoin ctx h name pid output capacity =
-  withStdAsyncFunction ctx h name $ \inst sid function ->
-   jobRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
+  -- Join stays family-level: the id selects the job and the family
+  -- must agree ('JoinWrongFunction' refuses it), so a spelling
+  -- mismatch cannot detach or complete the wrong job the way it
+  -- could for the name-only GetID and Complete selectors.
+  withStdAsyncFunction ctx h name $ \inst sid _ function ->
+   joinRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
     case lookupStdAsyncBinding sid function bindings of
-      Just _ -> pure (stdRvOf CKR_OPERATION_ACTIVE)
+      Just _ -> pure (stdRvOf CKR_ARGUMENTS_BAD)
       Nothing -> do
         views <- readIORef (siAsyncViews inst)
         case Map.lookup sid views of
@@ -2075,7 +2175,7 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
             live <- readIORef (acLive c)
             let isLive = Set.member (castStablePtrToPtr handle) live
                 cancel = cancelStdAsyncHandle view handle
-            if rv /= stdRvOf CKR_PENDING then cancel >> pure rv
+            if rv /= stdRvOf CKR_PENDING then cancel >> pure (joinPublicCode rv)
             else if not isLive then pure ckrGeneralError
             else (do
               -- Reread after the worker: installation itself may fail. A
@@ -2912,6 +3012,21 @@ requireSession inst sid = do
     Nothing -> pure (Left (stdRvOf CKR_SESSION_HANDLE_INVALID))
     Just _ -> pure (Right ())
 
+-- | Resolve the session and object for an attribute read over a
+-- snapshot (pure): unknown sessions report
+-- @SESSION_HANDLE_INVALID@, unresolvable or invisible objects
+-- report @OBJECT_HANDLE_INVALID@ - exactly what planning the
+-- read would say. Shared by the whole-call precheck and the
+-- per-attribute unknown-type arm.
+checkGetAttrHandles :: Model -> SessionId -> ExternalHandle -> Either CULong ()
+checkGetAttrHandles m sid h = case lookupSession m sid of
+  Nothing -> Left (stdRvOf CKR_SESSION_HANDLE_INVALID)
+  Just st -> case resolveHandle m h of
+    Nothing -> Left (stdRvOf CKR_OBJECT_HANDLE_INVALID)
+    Just ost
+      | objectVisible st ost -> Right ()
+      | otherwise -> Left (stdRvOf CKR_OBJECT_HANDLE_INVALID)
+
 -- ---------------------------------------------------------------------------
 -- FFI-only CK_RV values (pinned by spec/vendor/pkcs11.h).
 -- Boundary CK_RV aliases over the generated mapping (the pure core
@@ -3474,8 +3589,13 @@ commitRestore
   -> IO CULong
 commitRestore inst sid m0 old new = do
   cancelStdAsyncBinding inst sid JobDigest
+  -- The restore replaces every slot: every live backend context
+  -- the old ops held, digest or HMAC, drains with the commit.
   let replaced =
-        lookupSingle (ssOps old) SlotDigest >>= activeDigest >>= streamOf
+        [ rid
+        | kind <- activeSlots (ssOps old)
+        , Just rid <- [lookupSingle (ssOps old) kind >>= liveResourceOf . commonOf]
+        ]
   published <- publishCommit inst PreparedCommit
     { pcCode = CKR_OK
     , pcDelta = StateDelta
@@ -3484,8 +3604,7 @@ commitRestore inst sid m0 old new = do
             | ssLogin new /= ssLogin old ])
     , pcPersist = []
     , pcOutputs = []
-    , pcReleases = [ ReleaseEngineResource (dsResource ds)
-                   | Just ds <- [replaced] ]
+    , pcReleases = [ReleaseEngineResource rid | rid <- replaced]
     , pcReasons = ["restored saved operation state"]
     }
   case published of
@@ -3703,6 +3822,8 @@ foreign export ccall "haskoki_std_set_attribute_value" haskokiStdSetAttributeVal
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> IO CULong
 foreign export ccall "haskoki_std_destroy_object" haskokiStdDestroyObject
+  :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+foreign export ccall "haskoki_std_check_get_attr" haskokiStdCheckGetAttr
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 foreign export ccall "haskoki_std_get_one_attr" haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
@@ -3985,6 +4106,18 @@ haskokiStdDestroyObject ctx (CULong h) (CULong o) =
             pure (stdRvOf (rejCode rej))
           Execute _ _ -> pure ckrGeneralError
 
+-- | Whole-call precheck for @C_GetAttributeValue@: validate the
+-- session and the object before the list runs (this also covers
+-- the zero-count call, which never reaches the per-attribute
+-- entry). Read-only: no commit, no rejection publish.
+haskokiStdCheckGetAttr :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+haskokiStdCheckGetAttr ctx (CULong h) (CULong o) =
+  withStdCtx ctx $ \inst -> do
+    m0 <- snapshotModel (siEnv inst)
+    pure (either id (const ckrOk)
+      (checkGetAttrHandles m0 (SessionId (fromIntegral h))
+        (ExternalHandle (fromIntegral o))))
+
 -- | Serve one attribute read: unknown type ids report
 -- @ATTRIBUTE_TYPE_INVALID@ with length @-1@; sensitive and
 -- object-missing attributes report their engine code with length
@@ -4013,7 +4146,11 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
           Nothing -> case rule of
             -- The object still has to be there.
             Just (AnswerValue _) -> readAttr inst m0 AttrClass
-            _ -> pure (Right (Left ckrAttrTypeInvalid))
+            -- Unknown ids never reach the planner, so the
+            -- handles validate here; whole-call failures leave
+            -- the length word untouched.
+            _ -> pure (either Left (const (Right (Left ckrAttrTypeInvalid)))
+              (checkGetAttrHandles m0 sid (ExternalHandle (fromIntegral o))))
         let changed = case (real, rule) of
               (Right (Left _), Just (AnswerLength _)) -> False
               (Right _, Just _) -> True
@@ -5323,7 +5460,6 @@ reportShortLength inst sid kind pLen = do
       _ <- encodeLength pLen n
       pure ckrBufferTooSmall
 
--- | Buffered one-shot/final dialogue for a classic slot.
 -- | Whether the session's sign slot holds an OTP operation: its
 -- staged bytes are an 'encodeOtpSignatureInfo' struct with relative
 -- offsets, rebased onto the caller's buffer after the copy (#94).
@@ -5346,6 +5482,7 @@ rebaseOtpPointers pOut = do
   poke (castPtr pOut :: Ptr Word64) (base + 16)
   poke (castPtr (pOut `plusPtr` 24) :: Ptr Word64) (base + 40)
 
+-- | Buffered one-shot/final dialogue for a classic slot.
 runCryptoBuffered
   :: StdInstance -> SessionId -> SlotKind -> FunctionId -> ByteString -> String
   -> Ptr Word8 -> Ptr CULong -> Word64 -> IO CULong
@@ -5588,18 +5725,36 @@ messageOneShot inst sid fam func p pn a an d dn out len = do
               (Right (MsgOneShotCipher (acParams call) aad (input <> tag)))
               out len EncodeTerminal
 
+-- | Abort one family's open message after an over-bound Next input:
+-- lengths alone prove the input exceeds every bound, so the planner
+-- aborts through 'planMessageAbort' without touching the caller's
+-- bytes. Reports the input's code with no USDT trace, like any FFI
+-- refusal.
+abortOversizeMessage :: OversizeInput -> StdInstance -> SessionId -> MsgFamily -> IO CULong
+abortOversizeMessage what inst sid fam = do
+  m <- snapshotModel (siEnv inst)
+  case lookupSession m sid of
+    Nothing -> pure ckrArgsBad
+    Just st -> do
+      epc <- runCryptoPlanOn inst m (planMessageAbort what fam st)
+      encodeSilent epc
+
 -- | @C_EncryptMessageNext@ and @C_DecryptMessageNext@.
 messageNext :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 messageNext inst sid fam func p pn d dn out len flags
   | flags /= 0 && flags /= 1 = pure ckrArgsBad
+  | dn > fromIntegral maxInputBytes = abortOversizeMessage OversizePart inst sid fam
   | otherwise = do
       mAead <- messageAeadMech inst sid fam
       case mAead of
-        Nothing -> do
-          frame <- decodeMessageCipherNextFrame fam p (fromIntegral pn) d (fromIntegral dn) end
-          case frame of
-            Left _ -> pure ckrArgsBad
-            Right input -> messageBytes inst sid fam func input out len mode
+        Nothing
+          | pn > fromIntegral maxInputBytes ->
+              abortOversizeMessage OversizeParams inst sid fam
+          | otherwise -> do
+              frame <- decodeMessageCipherNextFrame fam p (fromIntegral pn) d (fromIntegral dn) end
+              case frame of
+                Left _ -> pure ckrArgsBad
+                Right input -> messageBytes inst sid fam func input out len mode
         Just mech -> decodeInputBytes d (fromIntegral dn) >>= \ePart -> case ePart of
           Left _ -> pure ckrArgsBad
           Right part ->
@@ -5699,15 +5854,14 @@ terminateSlot inst sid kind = do
         usdtFlushAbandoned inst m mPost sid
         pure ()
 
--- | Publish 'terminateSlotDelta' and free the backend context a
--- dying digest still holds.
+-- | Publish 'terminateSlotDelta' and free the live backend
+-- context a dying slot still holds, digest or HMAC.
 publishTermination :: StdInstance -> SessionState -> SlotKind -> IO ()
 publishTermination inst st kind = do
   _ <- publishStd inst (terminateSlotDelta st kind)
   drainReleases (siBackend inst)
-    [ ReleaseEngineResource (dsResource ds)
-    | kind == SlotDigest
-    , Just ds <- [lookupSingle (ssOps st) kind >>= activeDigest >>= streamOf]
+    [ ReleaseEngineResource rid
+    | Just rid <- [lookupSingle (ssOps st) kind >>= liveResourceOf . commonOf]
     ]
 
 -- | Refuse a crypto data call with ARGS_BAD after terminating the
@@ -5717,6 +5871,23 @@ publishTermination inst st kind = do
 refuseArgsTerminate :: StdInstance -> SessionId -> SlotKind -> IO CULong
 refuseArgsTerminate inst sid kind =
   terminateSlot inst sid kind >> pure ckrArgsBad
+
+-- | The code for a decoded-input failure: an overlong input takes
+-- the caller-supplied length code (which names the input kind),
+-- while a null pointer with a nonzero length stays ARGS_BAD (a
+-- shape error, not a length error).
+decodeFailureRv :: ReturnCode -> DecodeError -> ReturnCode
+decodeFailureRv tooLarge err = case err of
+  DecodeTooLarge _ -> tooLarge
+  DecodeNullInput _ -> CKR_ARGUMENTS_BAD
+
+-- | 'refuseArgsTerminate' with the decoded-input code: the slot
+-- still terminates, but an overlong input reports the length code
+-- that names it.
+refuseDecodeTerminate
+  :: StdInstance -> SessionId -> SlotKind -> ReturnCode -> DecodeError -> IO CULong
+refuseDecodeTerminate inst sid kind tooLarge err =
+  terminateSlot inst sid kind >> pure (stdRvOf (decodeFailureRv tooLarge err))
 
 -- | Slot encoding shared with cbits/standard_surface.c
 -- (HSK_SLOT_*): 0 digest, 1 sign, 2 verify, 3 encrypt, 4 decrypt.
@@ -6331,7 +6502,7 @@ haskokiStdSign ctx h pData (CULong dataLen) pSig pLen =
       else do
         eInput <- decodeInputBytes pData dataLen
         case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotSign
+          Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
           Right input
             | pSig == nullPtr -> runCryptoQuery inst sid SlotSign F_Sign
                 input "sign" pLen
@@ -6347,7 +6518,7 @@ haskokiStdSignUpdate ctx h pData (CULong dataLen) =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eInput <- decodeInputBytes pData dataLen
     case eInput of
-      Left _ -> refuseArgsTerminate inst sid SlotSign
+      Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
       Right input -> do
         let req = Request Pkcs11_3_2 F_SignUpdate (Just sid) Nothing input []
         runCryptoSilent inst req
@@ -6386,11 +6557,11 @@ haskokiStdVerify ctx h pData (CULong dataLen) pSig (CULong sigLen) =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eData <- decodeInputBytes pData dataLen
     case eData of
-      Left _ -> refuseArgsTerminate inst sid SlotVerify
+      Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_DATA_LEN_RANGE err
       Right dat -> do
         eSig <- decodeInputBytes pSig sigLen
         case eSig of
-          Left _ -> refuseArgsTerminate inst sid SlotVerify
+          Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_SIGNATURE_LEN_RANGE err
           Right sig -> do
             let req = Request Pkcs11_3_2 F_Verify (Just sid) Nothing
                   (encodeVerifyInput dat sig)
@@ -6404,7 +6575,7 @@ haskokiStdVerifyUpdate ctx h pData (CULong dataLen) =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eInput <- decodeInputBytes pData dataLen
     case eInput of
-      Left _ -> refuseArgsTerminate inst sid SlotVerify
+      Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_DATA_LEN_RANGE err
       Right input -> do
         let req = Request Pkcs11_3_2 F_VerifyUpdate (Just sid) Nothing input []
         runCryptoSilent inst req
@@ -6417,7 +6588,7 @@ haskokiStdVerifyFinal ctx h pSig (CULong sigLen) =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eSig <- decodeInputBytes pSig sigLen
     case eSig of
-      Left _ -> refuseArgsTerminate inst sid SlotVerify
+      Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_SIGNATURE_LEN_RANGE err
       Right sig -> do
         let req = Request Pkcs11_3_2 F_VerifyFinal (Just sid) Nothing sig
               [RegionBytes "verify" (IntentBuffer 0)]
@@ -6481,7 +6652,7 @@ verifySignatureData ctx h pData (CULong dataLen) func regions =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eInput <- decodeInputBytes pData dataLen
     case eInput of
-      Left _ -> refuseArgsTerminate inst sid SlotVerify
+      Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_DATA_LEN_RANGE err
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 func (Just sid) Nothing input regions)
 
@@ -6602,7 +6773,7 @@ haskokiStdSignRecover ctx h pData (CULong dataLen) pSig pLen =
       else do
         eInput <- decodeInputBytes pData dataLen
         case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotSign
+          Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
           Right input
             | pSig == nullPtr -> runCryptoQuery inst sid SlotSign F_SignRecover
                 input "sign-recover" pLen
@@ -6632,7 +6803,7 @@ haskokiStdVerifyRecover ctx h pBlock (CULong blockLen) pData pLen =
       else do
         eInput <- decodeInputBytes pBlock blockLen
         case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotVerify
+          Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_SIGNATURE_LEN_RANGE err
           Right input
             | pData == nullPtr -> runCryptoQuery inst sid SlotVerify F_VerifyRecover
                 input "verify-recover" pLen
@@ -6767,14 +6938,20 @@ foreign export ccall "haskoki_std_message_sign_next" haskokiStdMessageSignNext
 haskokiStdMessageSignNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageSignNext ctx h p pn d dn out len =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageSignNextFrame p (fromIntegral pn) d (fromIntegral dn) (len /= nullPtr)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      Right input
-        | len == nullPtr -> runCryptoSilent inst
-            (Request Pkcs11_3_2 F_SignMessageNext (Just sid) Nothing input
-              [RegionBytes "message-sign" (IntentBuffer 0)])
-        | otherwise -> messageBytes inst sid MsgSign F_SignMessageNext input out len EncodeTerminal
+    -- Over-bound inputs abort through 'abortOversizeMessage' in
+    -- decode order instead of leaving the message open (#119
+    -- follow-up).
+    if pn > fromIntegral maxInputBytes then abortOversizeMessage OversizeParams inst sid MsgSign
+    else if dn > fromIntegral maxInputBytes then abortOversizeMessage OversizePart inst sid MsgSign
+    else do
+      frame <- decodeMessageSignNextFrame p (fromIntegral pn) d (fromIntegral dn) (len /= nullPtr)
+      case frame of
+        Left _ -> pure ckrArgsBad
+        Right input
+          | len == nullPtr -> runCryptoSilent inst
+              (Request Pkcs11_3_2 F_SignMessageNext (Just sid) Nothing input
+                [RegionBytes "message-sign" (IntentBuffer 0)])
+          | otherwise -> messageBytes inst sid MsgSign F_SignMessageNext input out len EncodeTerminal
 
 foreign export ccall "haskoki_std_message_sign_final" haskokiStdMessageSignFinal
   :: StablePtr StdInstance -> CULong -> IO CULong
@@ -6822,15 +6999,22 @@ foreign export ccall "haskoki_std_message_verify_next" haskokiStdMessageVerifyNe
 haskokiStdMessageVerifyNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerifyNext ctx h p pn d dn out wn =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageVerifyNextFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
-    case frame of
-      Left _ -> pure ckrArgsBad
-      -- A part carrying the candidate signature is the final part:
-      -- its verdict reports terminally, like a classic final.
-      Right input -> runCryptoSilentVerifyNext inst
-        (Request Pkcs11_3_2 F_VerifyMessageNext (Just sid) Nothing input
-          [RegionBytes "message-verify" (IntentBuffer 0)])
-        (out /= nullPtr)
+    -- Over-bound inputs abort through 'abortOversizeMessage' in
+    -- decode order instead of leaving the message open (#119
+    -- follow-up).
+    if pn > fromIntegral maxInputBytes then abortOversizeMessage OversizeParams inst sid MsgVerify
+    else if dn > fromIntegral maxInputBytes then abortOversizeMessage OversizePart inst sid MsgVerify
+    else if wn > fromIntegral maxInputBytes then abortOversizeMessage OversizeWitness inst sid MsgVerify
+    else do
+      frame <- decodeMessageVerifyNextFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
+      case frame of
+        Left _ -> pure ckrArgsBad
+        -- A part carrying the candidate signature is the final part:
+        -- its verdict reports terminally, like a classic final.
+        Right input -> runCryptoSilentVerifyNext inst
+          (Request Pkcs11_3_2 F_VerifyMessageNext (Just sid) Nothing input
+            [RegionBytes "message-verify" (IntentBuffer 0)])
+          (out /= nullPtr)
 
 foreign export ccall "haskoki_std_message_verify_final" haskokiStdMessageVerifyFinal
   :: StablePtr StdInstance -> CULong -> IO CULong
@@ -7090,6 +7274,16 @@ refuseDualArgsTerminate :: StdInstance -> SessionId -> SlotKind -> SlotKind -> I
 refuseDualArgsTerminate inst sid ka kb =
   terminateSlot inst sid ka >> terminateSlot inst sid kb >> pure ckrArgsBad
 
+-- | 'refuseDualArgsTerminate' with the decoded-input code: both
+-- sides still terminate, but an overlong input reports the length
+-- code that names it.
+refuseDualDecodeTerminate
+  :: StdInstance -> SessionId -> SlotKind -> SlotKind -> ReturnCode -> DecodeError
+  -> IO CULong
+refuseDualDecodeTerminate inst sid ka kb tooLarge err =
+  terminateSlot inst sid ka >> terminateSlot inst sid kb
+    >> pure (stdRvOf (decodeFailureRv tooLarge err))
+
 -- | The cipher output bytes of an update commit: exactly the one
 -- byte region updates emit (nothing buffered yields no regions).
 -- Anything else is an internal mismatch the caller reports loudly.
@@ -7287,7 +7481,8 @@ haskokiStdDualDigestEncrypt ctx h pPart (CULong partLen) pOut pLen =
       else do
         eInput <- decodeInputBytes pPart partLen
         case eInput of
-          Left _ -> refuseDualArgsTerminate inst sid SlotDigest SlotEncrypt
+          Left err -> refuseDualDecodeTerminate inst sid SlotDigest SlotEncrypt
+            CKR_DATA_LEN_RANGE err
           Right input
             | pOut == nullPtr -> runDualUpdateQuery inst sid SlotEncrypt
                 F_EncryptUpdate "encrypt" SlotDigest input pLen
@@ -7308,7 +7503,8 @@ haskokiStdDualDecryptDigest ctx h pPart (CULong partLen) pOut pLen =
       else do
         eInput <- decodeInputBytes pPart partLen
         case eInput of
-          Left _ -> refuseDualArgsTerminate inst sid SlotDigest SlotDecrypt
+          Left err -> refuseDualDecodeTerminate inst sid SlotDigest SlotDecrypt
+            CKR_ENCRYPTED_DATA_LEN_RANGE err
           Right input
             | pOut == nullPtr -> runDualUpdateQuery inst sid SlotDecrypt
                 F_DecryptUpdate "decrypt" SlotDigest input pLen
@@ -7328,7 +7524,8 @@ haskokiStdDualSignEncrypt ctx h pPart (CULong partLen) pOut pLen =
       else do
         eInput <- decodeInputBytes pPart partLen
         case eInput of
-          Left _ -> refuseDualArgsTerminate inst sid SlotSign SlotEncrypt
+          Left err -> refuseDualDecodeTerminate inst sid SlotSign SlotEncrypt
+            CKR_DATA_LEN_RANGE err
           Right input
             | pOut == nullPtr -> runDualUpdateQuery inst sid SlotEncrypt
                 F_EncryptUpdate "encrypt" SlotSign input pLen
@@ -7349,7 +7546,8 @@ haskokiStdDualDecryptVerify ctx h pPart (CULong partLen) pOut pLen =
       else do
         eInput <- decodeInputBytes pPart partLen
         case eInput of
-          Left _ -> refuseDualArgsTerminate inst sid SlotVerify SlotDecrypt
+          Left err -> refuseDualDecodeTerminate inst sid SlotVerify SlotDecrypt
+            CKR_ENCRYPTED_DATA_LEN_RANGE err
           Right input
             | pOut == nullPtr -> runDualUpdateQuery inst sid SlotDecrypt
                 F_DecryptUpdate "decrypt" SlotVerify input pLen

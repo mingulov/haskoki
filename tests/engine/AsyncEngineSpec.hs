@@ -523,9 +523,10 @@ caseCallMismatchEngine = withBackend $ \be -> do
 -- Pinned CK_RV values (0x50/0x205 pinned directly in caseRvPins;
 -- no attached-async FFI path emits them: cancel frees the handle, and the ctx
 -- session is async by construction).
-rvOK, rvBad, rvShort, rvSession, rvNotInit, rvPending, rvHostMem, rvGeneral, rvActive :: CULong
+rvOK, rvBad, rvShort, rvSession, rvNotInit, rvPending, rvHostMem, rvGeneral, rvActive, rvStateUnsaveable :: CULong
 rvOK = CULong 0x0
 rvGeneral = CULong 0x05
+rvStateUnsaveable = CULong 0x180
 rvBad = CULong 0x07
 rvHostMem = CULong 0x02
 rvNotInit = CULong 0x91
@@ -1234,7 +1235,7 @@ caseAsyncBorrowedOwnership envLock = do
       binding <- stdDigestBinding inst a
       alloca $ \pId -> do
         poke pId (0xA5 :: Word64)
-        haskokiAsyncGetId va (sabHandle binding) fnDigest pId >>= assertEqual "memory no-store error" rvGeneral
+        haskokiAsyncGetId va (sabHandle binding) fnDigest pId >>= assertEqual "memory no-store error" rvStateUnsaveable
         peek pId >>= assertEqual "private no-store worker zeros id" 0
       haskokiStdCloseSession ctx a >>= assertEqual "close one borrowed view" rvOK
       asyncLiveHandles ca >>= assertZero "live_handles" "closed view drained"
@@ -1588,7 +1589,7 @@ caseAsyncPublicCompletion envLock = do
       binding <- stdDigestBinding inst h
       alloca $ \pId -> do
         poke pId 0xa5a5a5a5a5a5a5a5
-        expectAsync "public no-store" CKR_GENERAL_ERROR (haskokiStdAsyncGetId ctx h name pId)
+        expectAsync "public no-store" CKR_STATE_UNSAVEABLE (haskokiStdAsyncGetId ctx h name pId)
         peek pId >>= assertEqual "worker refusal zeros scalar" 0
         asyncLiveHandles c >>= assertEqual "no-store keeps job" 1
       expectAsync "first Complete" CKR_PENDING (haskokiStdAsyncComplete ctx h name result)
@@ -1661,7 +1662,8 @@ caseAsyncEpochSurface :: MVar () -> IO ()
 caseAsyncEpochSurface envLock = do
   cfg <- stdAsyncConfig envLock "epochs" False
   withStdAsync cfg $ \ctx inst -> allocaBytes 32 $ \bound -> allocaBytes 40 $ \result ->
-    withAsyncName "C_Digest" $ \name -> withAsyncName "C_Sign" $ \signName -> do
+    withAsyncName "C_Digest" $ \name -> withAsyncName "C_Sign" $ \signName ->
+     withAsyncName "C_GenerateKey" $ \genName -> do
       h <- openStdAsyncSession ctx 0 True
       free <- openStdAsyncSession ctx 0 True
       pokeArray bound (replicate 32 0xa5)
@@ -1674,7 +1676,7 @@ caseAsyncEpochSurface envLock = do
       tableStats (siAsyncTable inst) >>= assertEqual "initial table" (1, 0, 1)
       alloca $ \pId -> do
         poke pId 0xa5a5a5a5a5a5a5a5
-        forM_ [(h, signName), (free, name)] $ \(s, selector) -> do
+        forM_ [(h, signName), (h, genName), (free, name)] $ \(s, selector) -> do
           expectAsync "different exact binding Complete" CKR_OPERATION_NOT_INITIALIZED (haskokiStdAsyncComplete ctx s selector result)
           expectAsync "different exact binding GetID" CKR_OPERATION_NOT_INITIALIZED (haskokiStdAsyncGetId ctx s selector pId)
         peek pId >>= assertEqual "missing binding id sentinel" 0xa5a5a5a5a5a5a5a5

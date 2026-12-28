@@ -20,7 +20,15 @@ import qualified Data.Map.Strict as Map
 import Data.Unique (newUnique)
 import Data.Word (Word64)
 import Haskoki.CallWork (checkedCallWork)
-import Haskoki.Model (Model, SessionState (..), lookupSession, lookupTokenAuth)
+import Haskoki.Model (Model (..), SessionState (..), lookupSession, lookupTokenAuth)
+import Haskoki.Operation
+  ( InitArgs (..)
+  , InitOutcome (..)
+  , OpEnv (..)
+  , SlotKind (..)
+  , initOperation
+  , kindOccupied
+  )
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
@@ -38,6 +46,8 @@ import Haskoki.Outcome
   , RevisionDep (..)
   )
 import Haskoki.Output (maxOutputBytes)
+import Haskoki.Recipe.Digest (digestRecipeFor, drOutLen)
+import Haskoki.Registry (Operation (..))
 import Haskoki.Request
   ( FunctionId (..)
   , OutputIntent (..)
@@ -64,7 +74,7 @@ import Haskoki.Runtime.Attach
   ( Attachment (..)
   )
 import Haskoki.Runtime.Lifecycle (Env, envRules, snapshotModel)
-import Haskoki.Rules (Rules)
+import Haskoki.Rules (Rules (..))
 import Haskoki.Session (SessionLogin (..), TokenAuth (..))
 import qualified Haskoki.Runtime.Storage as S
 import Haskoki.Runtime.Storage
@@ -358,7 +368,7 @@ joinRecipe
 joinRecipe dc env table req st recFunc recipe mSeed = do
   let need = case mSeed of
         Just result -> fromIntegral (BS.length result)
-        Nothing -> recipeCapacity recipe
+        Nothing -> pendingNeed recipe
       cap = jqCapacity req
   if cap == 0 || cap > maxOutputBytes
     then pure (JoinDenied StartBadCapacity)
@@ -466,8 +476,21 @@ joinClaimed dc env table req st recFunc recipe mSeed =
       _ <- cancelJob tbl jid
       pure ()
 
--- | A recipe's original attached capacity (the conservative pending
--- need: the replayed result may run up to its first bound).
+-- | A pending recipe's join need: digests size against the
+-- mechanism's fixed output width (a reconnecting caller needs room
+-- for the result, not for the original allocation); every other
+-- recipe keeps its conservative original capacity, as does a digest
+-- whose mechanism has no covered width.
+pendingNeed :: Recipe -> Word64
+pendingNeed r@(RecipeCall _ _ _ (FxDigest mech _)) =
+  case digestRecipeFor mech of
+    Just dr -> fromIntegral (drOutLen dr)
+    Nothing -> recipeCapacity r
+pendingNeed r = recipeCapacity r
+
+-- | A recipe's original attached capacity (the conservative need
+-- for non-digest recipes: the replayed result may run up to its
+-- first bound).
 recipeCapacity :: Recipe -> Word64
 recipeCapacity (RecipeCall _ _ cap _) = cap
 recipeCapacity (RecipeGenKey _ cap _ _ _) = cap
@@ -482,7 +505,9 @@ recipeTicks (RecipeGenKeyPair ticks _ _ _ _ _ _) = ticks
 -- | Replay a recipe against the current model: re-plan the original
 -- submission for a FRESH reservation and refuse anything that does
 -- not reproduce the detached effect exactly (mechanism, key,
--- params, input). Session-owned template objects remap to the
+-- params, input). A free digest slot is seeded from the recipe's
+-- own mechanism first, so a fresh session needs no prior
+-- C_DigestInit. Session-owned template objects remap to the
 -- joining session; old handles are never trusted.
 replanRecipe :: Rules -> Model -> SessionState -> JobFunction -> Recipe -> Either String AsyncWork
 replanRecipe rules m st recFunc recipe = case recipe of
@@ -525,23 +550,49 @@ replanRecipe rules m st recFunc recipe = case recipe of
     callInput (FxDigest _ input) = Just input
     callInput (FxSign _ _ _ input) = Just input
     callInput _ = Nothing
-    -- | Re-plan one call submission; the planned effect must equal
+    -- | Re-plan one call submission against the seeded model (a
+    -- free digest slot replays the recipe's own mechanism, so no
+    -- prior C_DigestInit is needed); the planned effect must equal
     -- the detached one exactly, and the re-planned pair must check
     -- as coherent call work (unreachable through the planner -
     -- every produced execution checks - so a mismatch here is an
     -- internal breach, refused loudly with no job submitted).
     replanCall :: FunctionId -> ByteString -> CryptoEffect -> Either String AsyncWork
-    replanCall fid input fx =
-      let req = Request Pkcs11_3_2 fid (Just sid) Nothing input
-            [RegionBytes "async-join" (IntentBuffer maxOutputBytes)]
-      in case planCall rules m req of
-        Execute res (EffectCrypto fx')
-          | fx' /= fx -> Left "session operation does not match the detached recipe"
-          | otherwise -> case checkedCallWork sid res (EffectCrypto fx') of
-              Left mm -> Left ("re-planned call work is incoherent: " ++ show mm)
-              Right cw -> Right (WorkCall cw)
-        Reject rej -> Left ("plan rejected: " ++ show (rejCode rej))
-        Immediate _ -> Left "plan is immediate (operation is not pending on this session)"
+    replanCall fid input fx = case seedJoinSlot fx of
+      Left reason -> Left reason
+      Right seeded ->
+        let req = Request Pkcs11_3_2 fid (Just sid) Nothing input
+              [RegionBytes "async-join" (IntentBuffer maxOutputBytes)]
+        in case planCall rules seeded req of
+          Execute res (EffectCrypto fx')
+            | fx' /= fx -> Left "session operation does not match the detached recipe"
+            | otherwise -> case checkedCallWork sid res (EffectCrypto fx') of
+                Left mm -> Left ("re-planned call work is incoherent: " ++ show mm)
+                Right cw -> Right (WorkCall cw)
+          Reject rej -> Left ("plan rejected: " ++ show (rejCode rej))
+          Immediate _ -> Left "plan is immediate (operation is not pending on this session)"
+    -- | Seed a free digest slot from the recipe's own mechanism so a
+    -- fresh eligible session rejoins without a prior C_DigestInit:
+    -- the mechanism belongs to the detached job, and the standard
+    -- asks for no init before C_AsyncJoin. The seed runs through
+    -- the same init validation a live C_DigestInit runs, and the
+    -- replayed effect must still equal the detached one exactly.
+    -- Only a free slot is seeded; an occupied slot replays against
+    -- the live state exactly as before, so a mismatched init still
+    -- refuses. Sign keeps its init: the recipe's logical key id is
+    -- not a session handle, so no eligible seed exists for it.
+    seedJoinSlot :: CryptoEffect -> Either String Model
+    seedJoinSlot fx = case fx of
+      FxDigest mech _
+        | not (kindOccupied (ssOps st) SlotDigest) ->
+            let oenv = OpEnv (rulesRegistry rules) (rulesCaps rules) m
+                args = InitArgs OpDigest mech BS.empty Nothing Nothing Nothing
+                (ops', outcome) = initOperation oenv (ssOps st) st args
+            in if ioCode outcome == CKR_OK
+                 then Right (m { mSessions =
+                   Map.insert sid (st { ssOps = ops' }) (mSessions m) })
+                 else Left ("join seed init denied: " ++ unwords (ioReasons outcome))
+      _ -> Right m
     -- | Remap a session-owned template object to the joining
     -- session; token objects keep no owner.
     joinOwner :: Bool -> Maybe SessionId

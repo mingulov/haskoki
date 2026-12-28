@@ -7,6 +7,7 @@ module KeyManagement.Part5
   , caseRealX942Paramgen
   , caseRealDhPkcsParamgen
   , caseRealDsaParamgen
+  , caseDsaParamgenRefusesUsage
   , caseRealDsaKeygen
   , caseRealDhKeygen
   , caseRealEcKeygen384
@@ -30,6 +31,7 @@ module KeyManagement.Part5
   , caseRealByteOpsVector
   , caseByteOpsProtection
   , caseKeyTemplatesRefuseHistory
+  , caseDeriveTemplateRefusesUniqueId
   , caseSsl3DerivePlans
   , caseRealSsl3Vector
   , caseKeyMatPlans
@@ -75,7 +77,7 @@ import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
   )
-import Haskoki.Object (planFindObjects, planGetAttributes, resolveHandle)
+import Haskoki.Object (encodeTemplate, planFindObjects, planGetAttributes, resolveHandle)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , encodeHkdfInfo
@@ -92,6 +94,7 @@ import Haskoki.Operation.Kem
   , planKemDecaps
   , planKemEncaps
   )
+import Haskoki.Operation.KeyManagement.KeyTemplate (withKeyTemplate)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
@@ -353,6 +356,18 @@ caseRealDsaParamgen = withRealEnv $ \env -> do
       assertEqual "subprime bits" (Just (ValULong 160))
         (Map.lookup AttrSubprimeBits (osAttrs ost))
     other -> assertFailure ("real params lack components: " ++ show other)
+
+caseDsaParamgenRefusesUsage :: IO ()
+caseDsaParamgenRefusesUsage = do
+  m0 <- seedModel
+  st <- getSession m0
+  -- Domain parameters are not keys: a usage flag in the template
+  -- refuses inconsistent, like create (#114 follow-up).
+  case planGenerateKey defaultRules m0 st dsaParameterGenMech BS.empty
+      ((AttrSign, ValBool True) : dsaParamsTmpl 1024) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "usage params code" CKR_TEMPLATE_INCONSISTENT code
+    other -> assertFailure ("usage params must deny, got: " ++ show other)
 
 caseRealDsaKeygen :: IO ()
 caseRealDsaKeygen = withRealEnv $ \env -> do
@@ -851,6 +866,13 @@ caseHkdfDataPlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "history data code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history data must deny, got: " ++ show other)
+  -- A key-usage attribute in a data-output template refuses
+  -- inconsistent, like create (#114 follow-up).
+  case planDerive defaultRules m2 st hkdfDataMech baseH
+      (encodeDeriveParams frame [dat ++ [(AttrSign, ValBool True)]]) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "usage data code" CKR_TEMPLATE_INCONSISTENT code
+    other -> assertFailure ("usage data must deny, got: " ++ show other)
 
 caseRealHkdfDataVector :: IO ()
 caseRealHkdfDataVector = withRealEnv $ \env -> do
@@ -2139,6 +2161,77 @@ caseKeyTemplatesRefuseHistory = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "history generate code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history generate must deny, got: " ++ show other)
+
+-- | A read-only CKA_UNIQUE_ID in the effective derive template
+-- refuses ATTRIBUTE_READ_ONLY, whether the caller supplies it
+-- directly or inherits it from the base key's CKA_DERIVE_TEMPLATE
+-- (issue #110): the merge runs the FFI composition
+-- ('withKeyTemplate' over 'planDerive'). A normal inherited label
+-- still lands on the child, a contradicting caller value still
+-- refuses inconsistent, and the ID stays a legitimate search
+-- predicate.
+caseDeriveTemplateRefusesUniqueId :: IO ()
+caseDeriveTemplateRefusesUniqueId = do
+  m0 <- seedModel
+  st <- getSession m0
+  let baseMat = BS.pack [1 .. 16]
+      baseTmpl extra =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrToken, ValBool False)
+        , (AttrDerive, ValBool True)
+        ] ++ extra
+      kid =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrValueLen, ValULong 16)
+        , (AttrToken, ValBool False)
+        ]
+      blob = encodeHkdfInfo 4 0x02 BS.empty "derive-info"
+      derive m baseH tmpl = withKeyTemplate AttrDeriveTemplate m st baseH [tmpl] $
+        planDerive defaultRules m st hkdfDeriveMech baseH . encodeDeriveParams blob
+  -- The inherited ID refuses and allocates nothing.
+  (m1, idBaseH) <- plantKey m0 st
+    (baseTmpl [(AttrDeriveTemplate, ValBytes (encodeTemplate [(AttrUniqueId, ValBytes "myID")]))])
+    baseMat
+  let before = Map.size (mObjects m1)
+      inheritedPlan = derive m1 idBaseH kid
+  mAfter <- expectRight (publishDelta m1 (denialDelta m1 inheritedPlan))
+  assertEqual "refused inherited-ID derive allocates nothing" before (Map.size (mObjects mAfter))
+  case inheritedPlan of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "inherited-ID derive code" CKR_ATTRIBUTE_READ_ONLY code
+    other -> assertFailure ("inherited-ID derive must deny, got: " ++ show other)
+  -- The direct ID refuses the same way.
+  (m2, plainH) <- plantKey m1 st (baseTmpl []) baseMat
+  case derive m2 plainH (kid ++ [(AttrUniqueId, ValBytes "myID")]) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "direct-ID derive code" CKR_ATTRIBUTE_READ_ONLY code
+    other -> assertFailure ("direct-ID derive must deny, got: " ++ show other)
+  -- A normal inherited label still lands on the child.
+  (m3, labelH) <- plantKey m2 st
+    (baseTmpl [(AttrDeriveTemplate, ValBytes (encodeTemplate [(AttrLabel, ValBytes "kid-label")]))])
+    baseMat
+  case derive m3 labelH kid of
+    KeyEffect (PwDerive (po : _) _) _ ->
+      assertEqual "inherited label lands"
+        (Just (ValBytes "kid-label")) (Map.lookup AttrLabel (poAttrs po))
+    other -> assertFailure ("label-inheriting derive must plan, got: " ++ show other)
+  -- A contradicting caller value still refuses inconsistent.
+  case derive m3 labelH (kid ++ [(AttrLabel, ValBytes "other")]) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "contradicting derive code" CKR_TEMPLATE_INCONSISTENT code
+    other -> assertFailure ("contradicting derive must deny, got: " ++ show other)
+  -- The ID stays a legitimate search predicate.
+  uid <- case planGetAttributes m3 st labelH [AttrUniqueId] of
+    Immediate pc -> case pcOutputs pc of
+      [o] -> pure (outBytes o)
+      outs -> assertFailure ("ID read outputs arity: " ++ show outs) >> undefined
+    other -> assertFailure ("ID read must commit, got: " ++ show other) >> undefined
+  hits <- case planFindObjects m3 st [(AttrUniqueId, ValBytes uid)] of
+    Immediate fc -> mapM handleOf (pcOutputs fc)
+    other -> assertFailure ("ID find must commit, got: " ++ show other) >> undefined
+  assertEqual "find by ID hits the base" [labelH] hits
 
 -- | The SSL3 master template: the oracle's shape (48-byte
 -- generic secret, protection matching the base).

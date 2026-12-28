@@ -11,6 +11,7 @@ module FfiAsync.Retirement
   , caseBlockWaitRejectsOtherReasons
   , caseStoreThrowInRetirementStillCloses
   , caseCommitThrowReportsOnlyUncommitted
+  , caseFailedCommitStillReleasesRetiredJob
   , caseNullClosesAreSilent
   , caseRepeatedCloseFreesOnce
   , caseFailedStoreCloseKeepsBoxSlot
@@ -697,6 +698,49 @@ caseCommitThrowReportsOnlyUncommitted = do
     assertEqual "first handle retired" Nothing mStale0
     mStale1 <- resolveJobHandle ctx h1
     assertEqual "second handle retired" Nothing mStale1
+
+-- | A full disk during retirement reports the error but still
+-- releases the job: with one active join and the commit path
+-- reporting full-disk, retirement carries the failure for the row,
+-- marks the attachment terminal in memory, and leaves the row
+-- durable-queued. A failed retire must not leave a dead attachment
+-- active (#97 follow-up).
+caseFailedCommitStillReleasesRetiredJob :: IO ()
+caseFailedCommitStillReleasesRetiredJob = do
+  armed <- newIORef False
+  let inj = noFaults
+        { fiFire = \p -> case p of
+            FaultFullDisk -> readIORef armed
+            _ -> pure False
+        }
+  (_world, store) <- mkFfiStoreWith inj
+  dc <- mkFfiDetached store
+  ctx <- mkFfiGen dc
+  j <- startFfiDigest ctx "abc" 32 1
+  eDet <- detachJob dc (acTable ctx) j JobDigest
+  pid <- case eDet of
+    DetachOk p -> pure p
+    other -> assertFailure ("detach failed: " ++ show other)
+  eJoin <- joinJob dc (acEnv ctx) (acTable ctx) JoinRequest
+    { jqPid = pid
+    , jqFunction = JobDigest
+    , jqSession = acSession ctx
+    , jqCapacity = 32
+    }
+  case eJoin of
+    JoinOk _ -> pure ()
+    other -> assertFailure ("join failed: " ++ show other)
+  writeIORef armed True
+  retired <- retireLiveTableFor dc (asyncTableId (acTable ctx))
+  writeIORef armed False
+  case retired of
+    [(p, Just (StoreFull _))] -> assertEqual "retired pid" pid p
+    other -> assertFailure ("expected one full-disk row, got " ++ show other)
+  av <- inspectAttachment dc pid
+  assertEqual "attachment terminal" (Just (AvTerminal JobCanceled)) av
+  jobs <- loadFfiJobs store
+  let stateOf q = [jrState r | r <- jobs, jrPersistentId r == q]
+  assertEqual "row still durable queued" [JobQueued] (stateOf pid)
 
 -- Standalone ownership: close accounting, slot state and fresh reopen
 

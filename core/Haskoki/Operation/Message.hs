@@ -41,6 +41,8 @@ module Haskoki.Operation.Message
   , retryMsgOneShotFor
   , finalizeMessage
   , endOpenMessage
+  , abortMessageForOversize
+  , OversizeInput (..)
   ) where
 
 import qualified Data.ByteString as BS
@@ -232,6 +234,45 @@ endOpenMessage fam ops = case withMessageSlot ops fam of
   Left _ -> ops
   Right ms -> storeMessage ops
     (abortMessage ms { msCommon = resetToBuffered (msCommon ms) })
+
+-- | Abort one family's open message after an over-bound part the
+-- FFI could not decode, mirroring the Next runners' order: staged
+-- output keeps its retry-first refusal, an idle family reports
+-- the input's code with no state change, the auth gate answers for
+-- its denials, and anything else idles the inner state without
+-- counting a delivery while the outer context survives.
+--
+-- Which over-bound Next input the FFI refused: the code and the
+-- reason travel together, so a witness reports a bad-length
+-- signature while parts and parameters report bad arguments.
+data OversizeInput = OversizeParams | OversizePart | OversizeWitness
+  deriving (Eq, Show)
+
+oversizeDeny :: OversizeInput -> StepDeny
+oversizeDeny OversizeParams = mkDeny CKR_ARGUMENTS_BAD
+  "multipart parameters exceed the buffer bound"
+oversizeDeny OversizePart = mkDeny CKR_ARGUMENTS_BAD
+  "multipart input exceeds the buffer bound"
+oversizeDeny OversizeWitness = mkDeny CKR_SIGNATURE_LEN_RANGE
+  "multipart witness exceeds the buffer bound"
+
+abortMessageForOversize
+  :: OversizeInput -> MsgFamily -> SessionOps -> SessionState
+  -> (SessionOps, SessionState, StepOutcome)
+abortMessageForOversize what fam ops st = case withMessageSlot ops fam of
+  Left _ -> (ops, st, denyOutcome (oversizeDeny what))
+  Right ms -> case stagedOf (msCommon ms) of
+    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
+      "message output staged; retry it before continuing"))
+    Nothing -> case msInner ms of
+      MsgIdle -> (ops, st, denyOutcome (oversizeDeny what))
+      MsgOpen _ _ _ -> case gateMessage ops st ms of
+        Left denied -> denied
+        Right (o, s, ms') ->
+          ( storeMessage o
+              (abortMessage ms' { msCommon = resetToBuffered (msCommon ms') })
+          , s
+          , denyOutcome (oversizeDeny what))
 
 -- | Conclude a fully delivered message: idle the inner state and
 -- count the delivery. Short-buffer staging does not conclude.
@@ -609,13 +650,13 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                 )
             | isCtsMech (commonMech (msCommon ms'))
             , BS.length buf' < csBlock spec ->
-                ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
+                ( storeMessage o (abortMessage ms')
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "cts encrypt needs at least one block of input"))
             | isXtsMech (commonMech (msCommon ms'))
             , BS.length buf' < 16 ->
-                ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
+                ( storeMessage o (abortMessage ms')
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "xts encrypt needs at least 16 bytes of input"))
@@ -637,7 +678,7 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
             | BS.length buf' `mod` csBlock spec /= 0
             , not (isCtsMech (commonMech (msCommon ms')))
             , not (isXtsMech (commonMech (msCommon ms'))) ->
-                ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
+                ( storeMessage o (abortMessage ms')
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "unpadded encrypt needs block-aligned input"))

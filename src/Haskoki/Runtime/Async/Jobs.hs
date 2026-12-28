@@ -129,11 +129,12 @@ data StartDeny
 -- the work/result compatibility rule. Every completion
 -- gates on bytes-like holdings (@isBytesLike@), so only
 -- bytes- and unit-producing effects hold; resource-producing
--- allocation ('FxDigestInit') and verdict-producing verification
--- ('FxVerify', 'FxMessageVerify') never can. Recovery effects
--- hold by their natural bytes shape (a driver that cannot run
--- them refuses loudly at drive time - defense in depth,
--- unchanged). @startJobChecked@ refuses unholdable work at submit.
+-- allocation ('FxDigestInit', 'FxHmacStart') and verdict-producing
+-- verification ('FxVerify', 'FxMessageVerify', 'FxHmacVerify')
+-- never can. Recovery effects hold by their natural bytes shape
+-- (a driver that cannot run them refuses loudly at drive time -
+-- defense in depth, unchanged). @startJobChecked@ refuses
+-- unholdable work at submit.
 effectHoldable :: CryptoEffect -> Bool
 -- Exhaustive, not fail-open - every constructor has an
 -- explicit arm (no wildcard). A new effect fails validation via
@@ -143,9 +144,13 @@ effectHoldable :: CryptoEffect -> Bool
 effectHoldable (FxDigestInit _) = False
 effectHoldable (FxVerify {}) = False
 effectHoldable (FxMessageVerify {}) = False
+effectHoldable (FxHmacStart {}) = False
+effectHoldable (FxHmacVerify {}) = False
 effectHoldable (FxDigest _ _) = True
 effectHoldable (FxDigestFeed _ _) = True
 effectHoldable (FxDigestConsume _) = True
+effectHoldable (FxHmacFeed _ _) = True
+effectHoldable (FxHmacSign _) = True
 effectHoldable (FxCipher {}) = True
 effectHoldable (FxSign {}) = True
 effectHoldable (FxSignRecover {}) = True

@@ -174,6 +174,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "routed hmac sign E2E, tag in commit" caseSignE2E
   , testCase "routed hmac verify E2E, verdict commits" caseVerifyE2E
   , testCase "Multipart digest feeds the backend" caseDigestStreamsFeeds
+  , testCase "rejected one-shots leave no backend digest contexts" caseRejectedOneShotsDrainBackend
   , testCase "gcm checked parameters drive the backend vector end to end" caseGcmCheckedVector
   , testCase "gcm traced overwrites fail closed" caseGcmTracedOverwrites
   ]
@@ -444,6 +445,10 @@ instance CryptoBackend Counting where
   digestXof (CountingEnv be _) alg msg n = digestXof be alg msg n
   macSign (CountingEnv be _) sp key msg = macSign be sp key msg
   macVerify (CountingEnv be _) sp key msg tag = macVerify be sp key msg tag
+  hmacInit (CountingEnv be _) sp key = hmacInit be sp key
+  hmacUpdate (CountingEnv be _) rid msg = hmacUpdate be rid msg
+  hmacFinal (CountingEnv be _) rid = hmacFinal be rid
+  hmacVerify (CountingEnv be _) rid tag = hmacVerify be rid tag
   sign (CountingEnv be _) sp key msg = sign be sp key msg
   verify (CountingEnv be _) sp key msg sig = verify be sp key msg sig
   cipherEncrypt (CountingEnv be _) sp key iv input =
@@ -560,6 +565,71 @@ caseDigestStreamsFeeds = do
     EngineOk one -> assertEqual "streamed == one-shot" one multi
     EngineFail err -> assertFailure ("one-shot failed: " ++ show err)
   closeBackend be
+
+-- | #107 follow-up: repeated Init/Update/rejected-one-shot rounds
+-- must not orphan backend digest contexts. Each rejection carries
+-- the stream release; after draining, every stream is gone.
+caseRejectedOneShotsDrainBackend :: IO ()
+caseRejectedOneShotsDrainBackend = do
+  eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
+  be <- case eBe of
+    EngineOk b -> pure b
+    EngineFail err -> assertFailure ("open failed: " ++ show err) >> undefined
+  (sid, m0) <- openModel
+  let rounds = 20
+      go m 0 rids = pure (m, rids)
+      go m n rids = do
+        (m', rid) <- roundFails be sid m
+        go m' (n - 1) (rid : rids)
+  (_, rids) <- go m0 rounds []
+  assertEqual "twenty streams created" rounds (length rids)
+  mapM_ (assertGone be) rids
+  closeBackend be
+  where
+    assertGone be rid = do
+      gone <- resourceSaveability be rid
+      assertEqual "stream drained" (ResourceUnsaveable (UnsaveableGone rid)) gone
+    roundFails be sid m = do
+      let iReq = (mkRequest F_DigestInit (Just sid))
+            { reqInput = encodeInitInput sha256Mech [] False BS.empty }
+      (m1, rid) <- case planCall defaultRules m iReq of
+        Execute res (EffectCrypto (FxDigestInit _)) -> do
+          crypto <- runEffect be resolver (FxDigestInit sha256Mech)
+          case finishEffect defaultRules m res (encodeResult crypto) of
+            Left rej -> assertFailure ("init rejected: " ++ show (rejCode rej))
+            Right pc -> case publishDelta m (pcDelta pc) of
+              Left fault -> assertFailure ("init fault: " ++ show fault)
+              Right m' -> case encodeResult crypto of
+                O.EngineOkResource r -> pure (m', r)
+                other -> assertFailure ("alloc answered: " ++ show other)
+        other -> assertFailure ("expected Execute alloc, got: " ++ show other)
+      let uReq = (mkRequest F_DigestUpdate (Just sid)) { reqInput = "abc" }
+      m2 <- case planCall defaultRules m1 uReq of
+        Execute res (EffectCrypto (FxDigestFeed rid' _)) -> do
+          assertEqual "feed names the stream" rid rid'
+          crypto <- runEffect be resolver (FxDigestFeed rid "abc")
+          case finishEffect defaultRules m1 res (encodeResult crypto) of
+            Left rej ->
+              assertFailure ("feed rejected: " ++ show (rejCode rej))
+            Right pc -> case publishDelta m1 (pcDelta pc) of
+              Left fault -> assertFailure ("feed fault: " ++ show fault)
+              Right m' -> pure m'
+        other -> assertFailure ("expected Execute feed, got: " ++ show other)
+      let oReq = (mkRequest F_Digest (Just sid))
+            { reqInput = "xyz"
+            , reqRegions = [RegionBytes "digest" (IntentBuffer 32)]
+            }
+      m3 <- case planCall defaultRules m2 oReq of
+        Reject rej -> do
+          assertEqual "one-shot refused" CKR_OPERATION_ACTIVE (rejCode rej)
+          assertEqual "rejection carries the stream release"
+            [ReleaseEngineResource rid] (rejReleases rej)
+          drainReleases be (rejReleases rej)
+          case publishDelta m2 (rejDelta rej) of
+            Left fault -> assertFailure ("reject fault: " ++ show fault)
+            Right m' -> pure m'
+        other -> assertFailure ("expected Reject, got: " ++ show other)
+      pure (m3, rid)
 
 caseDigestE2E :: IO ()
 caseDigestE2E = withBackend $ \env -> do

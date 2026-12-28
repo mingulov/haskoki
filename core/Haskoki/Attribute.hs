@@ -16,6 +16,7 @@ module Haskoki.Attribute
   , payloadSealed
   , sealedAttrs
   , historyAttrs
+  , keyUsageAttrs
   , stampKeyDefaults
   , encodeValue
   , decodeValue
@@ -233,6 +234,24 @@ historyAttrs =
   , AttrNeverExtractable
   , AttrLocal
   , AttrKeyGenMechanism
+  ]
+
+-- | The key-usage flags: only key objects own them, so a
+-- creation template naming one for another class is inconsistent
+-- and setting one on another object refuses read-only.
+keyUsageAttrs :: [AttributeType]
+keyUsageAttrs =
+  [ AttrEncrypt
+  , AttrDecrypt
+  , AttrSign
+  , AttrVerify
+  , AttrSignRecover
+  , AttrVerifyRecover
+  , AttrWrap
+  , AttrUnwrap
+  , AttrDerive
+  , AttrEncapsulate
+  , AttrDecapsulate
   ]
 
 -- | Stamp the caller-wins creation defaults for the protection

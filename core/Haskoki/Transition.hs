@@ -27,6 +27,10 @@ module Haskoki.Transition
   -- | Exposed for the finisher-coverage pin: the regression
   -- test asserts the exact Just-set over all 'FunctionId's.
   , runFinisher
+  -- | Exposed for the FFI: aborts an open message after an
+  -- over-bound part the FFI could not decode.
+  , planMessageAbort
+  , OversizeInput (..)
   ) where
 
 import qualified Data.ByteString as BS
@@ -81,7 +85,6 @@ import Haskoki.Operation
   , CryptoEffect (..)
   , CryptoError (..)
   , CryptoResult (..)
-  , DigestStream (..)
   , DualState (..)
   , InitArgs (..)
   , InitOutcome (..)
@@ -102,6 +105,7 @@ import Haskoki.Operation
   , cancelOperation
   , cancelOps
   , commonKey
+  , denyOutcome
   , commonOf
   , dualOf
   , hasAuthPendingOp
@@ -110,6 +114,7 @@ import Haskoki.Operation
   , initOperation
   , insertOp
   , keptCause
+  , liveResourceOf
   , lookupSingle
   , msgFamilyKind
   , msgFamilyOp
@@ -121,7 +126,7 @@ import Haskoki.Operation
   , setDual
   , setSignature
   , stagedOf
-  , streamOf
+  , stagedFromOneShot
   )
 import Haskoki.Operation.Cipher
   ( finishCipher
@@ -147,9 +152,15 @@ import Haskoki.Operation.Digest
   , planDigestFinal
   , planDigestOneShot
   , planDigestUpdate
+  , retryDigestFinal
+  )
+import Haskoki.Operation.Effect
+  ( mkDeny
   )
 import Haskoki.Operation.Message
-  ( finalizeMessage
+  ( OversizeInput (..)
+  , abortMessageForOversize
+  , finalizeMessage
   , finishMessage
   , planMessageBegin
   , planMessageNext
@@ -158,7 +169,8 @@ import Haskoki.Operation.Message
   , retryMsgOneShotFor
   )
 import Haskoki.Operation.Signature
-  ( finishSign
+  ( finishHmacUpdate
+  , finishSign
   , finishSignRecover
   , finishVerify
   , finishVerifyRecover
@@ -264,7 +276,7 @@ planCall configured model req = case reqFunction req of
     planDigestUpdate ops st (reqInput req)
   F_DigestFinal -> withSession $ planRetryable req SlotDigest
     (\ops st -> planDigestFinal ops st "")
-    (retryFor SlotDigest)
+    retryDigestFinal
   F_SignUpdate -> withSession $ planData req SlotSign $ \ops st ->
     planSignUpdate ops st (reqInput req)
   F_SignFinal -> withSession $ planRetryable req SlotSign
@@ -632,17 +644,16 @@ planOpenSession rules model req =
             , pcReasons = ["opened session " ++ show sid]
             }
 
--- | Releases for the session's live digest stream, if any
--- (closing a session mid-stream drains its backend context
--- instead of leaking it).
+-- | Releases for the session's live backend contexts, if any
+-- (closing a session mid-stream drains its contexts instead of
+-- leaking them).
 streamReleases :: SessionOps -> [ResourceRelease]
-streamReleases ops = case lookupSingle ops SlotDigest of
-  Just active -> case activeDigest active of
-    Just sc -> case streamOf sc of
-      Just ds -> [ReleaseEngineResource (dsResource ds)]
-      Nothing -> []
-    Nothing -> []
-  Nothing -> []
+streamReleases ops =
+  [ ReleaseEngineResource rid
+  | kind <- [minBound .. maxBound]
+  , Just active <- [lookupSingle ops kind]
+  , Just rid <- [liveResourceOf (commonOf active)]
+  ]
 
 -- | Plan CloseSession: remove the session and destroy its session
 -- objects (ownership, not visibility, decides destruction); when it
@@ -717,7 +728,7 @@ cancelCommit st after dropsGrant why =
     , pcDelta = StateDelta (delta ++ loginDelta)
     , pcPersist = []
     , pcOutputs = []
-    , pcReleases = [r | digestRetired before after, r <- streamReleases before]
+    , pcReleases = retiredReleases before after
     , pcReasons = [why]
     }
 
@@ -841,7 +852,7 @@ planLogout model st =
 -- | The full logout transition for a slot from an already-cleared
 -- token auth: public sessions, deleted private handles, destroyed
 -- private session objects, and retired private-key operations
--- (plus the digest-stream releases retirement strands). Shared by
+-- (plus the live-stream releases retirement strands). Shared by
 -- 'planLogout' and context-PIN lockout ('planLogin').
 logoutTransition :: Model -> SlotId -> TokenAuth -> ([DeltaOp], [ResourceRelease])
 logoutTransition model slot auth' =
@@ -859,11 +870,9 @@ logoutTransition model slot auth' =
            , objectPrivate ost
            , isJust (osOwner ost)
            ]
-      releases =
-        [ r
+      releases = concat
+        [ retiredReleases (ssOps s) (retired s)
         | s <- sessions
-        , digestRetired (ssOps s) (retired s)
-        , r <- streamReleases (ssOps s)
         ]
   in (ops, releases)
 
@@ -1132,13 +1141,19 @@ retirePrivateKeyOps model ops =
         Nothing -> True
       Nothing -> False
 
--- | Whether retirement dropped the classic digest single (a retired
--- live backend stream must drain with the commit, as in
--- 'planSessionCancel').
-digestRetired :: SessionOps -> SessionOps -> Bool
-digestRetired before after =
-  isJust (lookupSingle before SlotDigest)
-    && isNothing (lookupSingle after SlotDigest)
+-- | Releases for the live backend contexts retirement strands:
+-- every dropped slot holding a live digest or HMAC context drains
+-- with the commit, as the retired slot no longer references it
+-- ('planSessionCancel', logout). Slots that survive keep theirs:
+-- their finishers already released what they consumed.
+retiredReleases :: SessionOps -> SessionOps -> [ResourceRelease]
+retiredReleases before after =
+  [ ReleaseEngineResource rid
+  | kind <- [minBound .. maxBound]
+  , Just active <- [lookupSingle before kind]
+  , isNothing (lookupSingle after kind)
+  , Just rid <- [liveResourceOf (commonOf active)]
+  ]
 
 -- ---------------------------------------------------------------------------
 -- Operation routing
@@ -1209,6 +1224,11 @@ planRetryable
 planRetryable req kind step retry st = case singleOutput req of
   Nothing -> rejectArgs "data calls need exactly one byte output region"
   Just (_, intent)
+    | stagedOneShotOnFinal (reqFunction req) kind (ssOps st) ->
+        let ops' = removeSingle kind (ssOps st)
+            outcome = denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+              "one-shot answers its own init, not a staged final")
+        in packStep req st kind ops' st outcome
     | stagedForAnother (reqFunction req) kind (ssOps st) ->
         planData req kind step st
     | Just input <- retriedInput req
@@ -1220,22 +1240,55 @@ planRetryable req kind step retry st = case singleOutput req of
     | otherwise -> planData req kind step st
 
 -- | Whether the slot's staged output belongs to another classic
--- operation family than the incoming call's: ordinary, recover and
--- verify shapes never answer each other's staged output, so the call
--- runs its normal step - which denies without mutation - instead of
--- retrying or reopening. Message-involved pairs keep the legacy path,
--- which already separates them ('reopenStaged', 'retryStaged').
+-- operation family than the incoming call's: ordinary, recover
+-- and verify shapes never answer each other's staged output, so
+-- the call runs its normal step - which denies without mutation -
+-- instead of retrying or reopening. Finals on one-shot-staged
+-- output keep the family retry, which terminates with the
+-- family's own code ('retryCipherFinal', 'retrySignFinal',
+-- 'retryDigestFinal'). Message-involved pairs keep the legacy
+-- path, which already separates them ('reopenStaged',
+-- 'retryStaged').
 stagedForAnother :: FunctionId -> SlotKind -> SessionOps -> Bool
-stagedForAnother fun kind ops = case lookupSingle ops kind of
+stagedForAnother fun kind ops = case stagedOwners fun kind ops of
+  Just ((wantFam, _), (haveFam, _)) -> wantFam /= haveFam
+  _ -> False
+
+-- | Whether the incoming call is a same-family one-shot while the
+-- slot holds a final's staged output: a one-shot never takes a
+-- final's staged result, and an erroring one-shot terminates the
+-- active operation (PKCS#11: @C_Sign@, @C_Digest@, @C_Encrypt@ and
+-- @C_Decrypt@ always terminate unless buffer-too-small or a
+-- successful length probe), so the call refuses and retires the
+-- slot instead of retrying or reopening.
+stagedOneShotOnFinal :: FunctionId -> SlotKind -> SessionOps -> Bool
+stagedOneShotOnFinal fun kind ops = case stagedOwners fun kind ops of
+  Just ((wantFam, wantEntry), (haveFam, haveEntry)) ->
+    wantFam == haveFam &&
+      wantEntry == EntryOneShot && haveEntry == EntryFinal
+  _ -> False
+
+-- | The owning family and entry point of the incoming call and of
+-- the slot's staged output, when both are classic retryable
+-- shapes ('Nothing' keeps the legacy path).
+stagedOwners
+  :: FunctionId -> SlotKind -> SessionOps
+  -> Maybe ((StagedOwner, StagedEntry), (StagedOwner, StagedEntry))
+stagedOwners fun kind ops = case lookupSingle ops kind of
   Just active
     | isJust (stagedOf (commonOf active))
     , Just want <- classicOwner fun
-    , Just have <- activeOwner active -> want /= have
-  _ -> False
+    , Just have <- activeOwner active -> Just (want, have)
+  _ -> Nothing
 
 -- | The classic operation family a staged output belongs to: one
 -- bucket per retryable shape, so a one-shot and its final share
 -- while ordinary and recover never do.
+-- | Which entry point a staged output answers. One-shot calls record
+-- their input with it ('noteStagedCall'); final calls have no input
+-- and record nothing, so a recorded call means one-shot.
+data StagedEntry = EntryOneShot | EntryFinal deriving (Eq)
+
 data StagedOwner
   = OwnerSign
   | OwnerSignRecover
@@ -1246,40 +1299,45 @@ data StagedOwner
   | OwnerDecrypt
   deriving (Eq)
 
--- | The owning family of an incoming call, if it is a classic
--- retryable shape ('Nothing' keeps the legacy path).
-classicOwner :: FunctionId -> Maybe StagedOwner
+-- | The owning family and entry point of an incoming call, if it is a
+-- classic retryable shape ('Nothing' keeps the legacy path). Verify
+-- never stages - verdicts carry no bytes - but maps uniformly.
+classicOwner :: FunctionId -> Maybe (StagedOwner, StagedEntry)
 classicOwner fun = case fun of
-  F_Sign -> Just OwnerSign
-  F_SignFinal -> Just OwnerSign
-  F_SignRecover -> Just OwnerSignRecover
-  F_Verify -> Just OwnerVerify
-  F_VerifyFinal -> Just OwnerVerify
-  F_VerifySignature -> Just OwnerVerify
-  F_VerifySignatureFinal -> Just OwnerVerify
-  F_VerifyRecover -> Just OwnerVerifyRecover
-  F_Digest -> Just OwnerDigest
-  F_DigestFinal -> Just OwnerDigest
-  F_Encrypt -> Just OwnerEncrypt
-  F_EncryptFinal -> Just OwnerEncrypt
-  F_Decrypt -> Just OwnerDecrypt
-  F_DecryptFinal -> Just OwnerDecrypt
+  F_Sign -> Just (OwnerSign, EntryOneShot)
+  F_SignFinal -> Just (OwnerSign, EntryFinal)
+  F_SignRecover -> Just (OwnerSignRecover, EntryOneShot)
+  F_Verify -> Just (OwnerVerify, EntryOneShot)
+  F_VerifyFinal -> Just (OwnerVerify, EntryFinal)
+  F_VerifySignature -> Just (OwnerVerify, EntryOneShot)
+  F_VerifySignatureFinal -> Just (OwnerVerify, EntryFinal)
+  F_VerifyRecover -> Just (OwnerVerifyRecover, EntryOneShot)
+  F_Digest -> Just (OwnerDigest, EntryOneShot)
+  F_DigestFinal -> Just (OwnerDigest, EntryFinal)
+  F_Encrypt -> Just (OwnerEncrypt, EntryOneShot)
+  F_EncryptFinal -> Just (OwnerEncrypt, EntryFinal)
+  F_Decrypt -> Just (OwnerDecrypt, EntryOneShot)
+  F_DecryptFinal -> Just (OwnerDecrypt, EntryFinal)
   _ -> Nothing
 
--- | The owning family of the staged slot's operation, if it is a
--- classic shape ('Nothing' keeps the legacy path).
-activeOwner :: ActiveOp -> Maybe StagedOwner
+-- | The owning family and entry point of the staged slot's
+-- operation, if it is a classic shape ('Nothing' keeps the legacy
+-- path). The entry point is the recorded call's presence.
+activeOwner :: ActiveOp -> Maybe (StagedOwner, StagedEntry)
 activeOwner active
-  | isJust (activeSign active) = Just OwnerSign
-  | isJust (activeDigest active) = Just OwnerDigest
-  | isJust (activeVerify active) = Just OwnerVerify
+  | isJust (activeSign active) = Just (OwnerSign, entry)
+  | isJust (activeDigest active) = Just (OwnerDigest, entry)
+  | isJust (activeVerify active) = Just (OwnerVerify, entry)
   | otherwise = case activeRecover active of
-      Just (RoleSignRecover, _, _) -> Just OwnerSignRecover
-      Just (RoleVerifyRecover, _, _) -> Just OwnerVerifyRecover
+      Just (RoleSignRecover, _, _) -> Just (OwnerSignRecover, entry)
+      Just (RoleVerifyRecover, _, _) -> Just (OwnerVerifyRecover, entry)
       Nothing -> case activeCipher active of
-        Just (DirEncrypt, _, _) -> Just OwnerEncrypt
-        Just (DirDecrypt, _, _) -> Just OwnerDecrypt
+        Just (DirEncrypt, _, _) -> Just (OwnerEncrypt, entry)
+        Just (DirDecrypt, _, _) -> Just (OwnerDecrypt, entry)
         Nothing -> Nothing
+  where
+    entry =
+      if stagedFromOneShot (commonOf active) then EntryOneShot else EntryFinal
 
 -- | The input of a call whose output can be staged. Final calls have
 -- none: their input came with the updates.
@@ -1315,14 +1373,7 @@ packStep
   :: Request -> SessionState -> SlotKind -> SessionOps -> SessionState
   -> StepOutcome -> PlanResult
 packStep req st kind ops' st' outcome
-  | soCode outcome /= CKR_OK = Reject Rejection
-      { rejCode = soCode outcome
-      , rejOutputs = []
-      , rejDelta = StateDelta (opsDelta ++ loginDelta)
-      , rejReleases = soReleases outcome
-      , rejReasons = soReasons outcome
-      , rejCause = Nothing
-      }
+  | soCode outcome /= CKR_OK = denyStep st st' ops' outcome
   | otherwise = case soEffects outcome of
       [] -> case soPlan outcome of
         Just plan -> case planToOutputs plan of
@@ -1351,16 +1402,18 @@ packStep req st kind ops' st' outcome
           , pcReasons = soReasons outcome
           }
       [fx] -> case singleOutput req of
-        -- Silent steps (digest init/update) carry no output region:
-        -- the step pins a dummy intent and produces no bytes. The
-        -- silent path is SCOPED to the digest streaming shapes;
-        -- any other regionless single effect refuses
-        -- instead of silently executing, carrying the outcome's
-        -- releases (draining a phantom rid is a no-op; dropping a
-        -- real one would leak).
+        -- Silent steps (digest init/update, HMAC streaming
+        -- updates) carry no output region: the step pins a dummy
+        -- intent and produces no bytes. The silent path is SCOPED
+        -- to these streaming shapes; any other regionless single
+        -- effect refuses instead of silently executing, carrying
+        -- the outcome's releases (draining a phantom rid is a
+        -- no-op; dropping a real one would leak).
         Nothing
-          | reqFunction req == F_DigestInit
-              || reqFunction req == F_DigestUpdate -> Execute
+          | reqFunction req `elem`
+              [ F_DigestInit, F_DigestUpdate
+              , F_SignUpdate, F_VerifyUpdate, F_VerifySignatureUpdate
+              ] -> Execute
               (Reservation
                 { resOperation = opName (reqFunction req)
                 , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
@@ -1395,15 +1448,45 @@ packStep req st kind ops' st' outcome
         , rejCause = Nothing
         }
   where
-    opsDelta = [DeltaSetSessionOps (ssId st) ops' | ops' /= ssOps st]
-    loginDelta =
-      [DeltaSetSessionLogin (ssId st) (ssLogin st'') | ssLogin st'' /= ssLogin st]
-    -- A context grant whose operation is gone: the step terminated
-    -- (or freed) the granted slot without spending the grant, so the
-    -- session drops back to a plain user login instead of stranding
-    -- a spendable grant. Steps that keep a pending slot - including
-    -- premature denials - leave the grant alone.
+    opsDelta = stepOpsDelta st ops'
+    loginDelta = stepLoginDelta st st''
     st'' = invalidateStaleGrant ops' st'
+
+-- | Pack one denying step into a plan: the ops delta plus the
+-- stale-grant fixup, shared by 'packStep' and request-less aborts
+-- ('planMessageAbort').
+denyStep :: SessionState -> SessionState -> SessionOps -> StepOutcome -> PlanResult
+denyStep st st' ops' outcome = Reject Rejection
+  { rejCode = soCode outcome
+  , rejOutputs = []
+  , rejDelta = StateDelta (stepOpsDelta st ops' ++ stepLoginDelta st st'')
+  , rejReleases = soReleases outcome
+  , rejReasons = soReasons outcome
+  , rejCause = Nothing
+  }
+  where
+    st'' = invalidateStaleGrant ops' st'
+
+-- | The ops delta of one step: the whole slot map when it changed.
+stepOpsDelta :: SessionState -> SessionOps -> [DeltaOp]
+stepOpsDelta st ops' = [DeltaSetSessionOps (ssId st) ops' | ops' /= ssOps st]
+
+-- | The login delta of one step: the grant fixup when it changed.
+-- A context grant whose operation is gone (the step terminated or
+-- freed the granted slot without spending the grant) drops the
+-- session back to a plain user login instead of stranding a
+-- spendable grant. Steps that keep a pending slot - including
+-- premature denials - leave the grant alone.
+stepLoginDelta :: SessionState -> SessionState -> [DeltaOp]
+stepLoginDelta st st'' =
+  [DeltaSetSessionLogin (ssId st) (ssLogin st'') | ssLogin st'' /= ssLogin st]
+
+-- | Abort one family's open message after an over-bound Next input
+-- the FFI could not decode ('abortMessageForOversize').
+planMessageAbort :: OversizeInput -> MsgFamily -> SessionState -> PlanResult
+planMessageAbort what fam st =
+  case abortMessageForOversize what fam (ssOps st) st of
+    (ops', st', outcome) -> denyStep st st' ops' outcome
 
 -- | Drop a context grant with no pending operation left to spend it
 -- on: 'LoginContextUser' requires an always-authenticate slot still
@@ -1650,11 +1733,14 @@ runFinisher step res = case csFunction step of
   F_DigestUpdate -> go F_DigestUpdate finishDigestFeed
   F_DigestFinal -> go F_DigestFinal finishDigest
   F_Sign -> go F_Sign finishSign
+  F_SignUpdate -> go F_SignUpdate finishHmacUpdate
   F_SignFinal -> go F_SignFinal finishSign
   F_SignRecover -> go F_SignRecover finishSignRecover
   F_Verify -> go F_Verify finishVerify
+  F_VerifyUpdate -> go F_VerifyUpdate finishHmacUpdate
   F_VerifyFinal -> go F_VerifyFinal finishVerify
   F_VerifySignature -> go F_VerifySignature finishVerify
+  F_VerifySignatureUpdate -> go F_VerifySignatureUpdate finishHmacUpdate
   F_VerifySignatureFinal -> go F_VerifySignatureFinal finishVerify
   F_VerifyRecover -> go F_VerifyRecover finishVerifyRecover
   F_Encrypt -> go F_Encrypt finishCipher
@@ -1691,15 +1777,12 @@ runFinisher step res = case csFunction step of
   F_GetAttributeValue -> Nothing
   F_GetObjectSize -> Nothing
   F_SetAttributeValue -> Nothing
-  F_SignUpdate -> Nothing
   F_VerifyInit -> Nothing
   F_VerifyRecoverInit -> Nothing
   F_InitToken -> Nothing
   F_InitPIN -> Nothing
   F_SetPIN -> Nothing
-  F_VerifyUpdate -> Nothing
   F_VerifySignatureInit -> Nothing
-  F_VerifySignatureUpdate -> Nothing
   F_EncryptInit -> Nothing
   F_EncryptUpdate -> go F_EncryptUpdate finishCipherUpdate
   F_DecryptInit -> Nothing

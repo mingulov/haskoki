@@ -22,6 +22,7 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   , historyAttrs
+  , keyUsageAttrs
   , stampKeyDefaults
   )
 import Haskoki.Bytes (bitsOf)
@@ -112,6 +113,10 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
     | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_PROFILE")) ->
         templateReject CKR_ATTRIBUTE_VALUE_INVALID
           "the token itself makes the profile objects"
+    | not (isKeyClass attrs)
+    , Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
+        templateReject CKR_TEMPLATE_INCONSISTENT
+          ("key usage attribute does not apply to this object: " ++ show t)
     | otherwise -> case checkCertificateDates attrs of
     Left e -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
       ("certificate date: " ++ show e)
@@ -342,8 +347,8 @@ curveRejection params family
 -- (the public y, the private x); X9.42 additionally requires
 -- the subprime while a PKCS#3 template carrying one refuses
 -- inconsistent. SLH-DSA halves assemble the same way (the public
--- value, the private 4n secret). Secret keys require the
--- value, cohere it with an explicit value length, restrict AES to
+-- value, the private 4n secret). Secret keys require the key
+-- type and the value, cohere the value with an explicit value length, restrict AES to
 -- its fixed lengths, and stamp a derived value length when the
 -- caller omits it. A public or private object with a symmetric key
 -- type refuses as inconsistent. Anything else stores verbatim.
@@ -373,6 +378,12 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     | c == ckoSecretKey -> secretKey k
     | c == ckoPublicKey || c == ckoPrivateKey, not (isAsymmetricKeyType k) ->
         Left (CKR_TEMPLATE_INCONSISTENT, "symmetric key type on an asymmetric object")
+  -- A secret key names its type at creation (PKCS#11 v3.2 common
+  -- key attributes, footnote 1); without it the object would
+  -- answer CKR_ATTRIBUTE_TYPE_INVALID for CKA_KEY_TYPE.
+  (Just c, Nothing)
+    | c == ckoSecretKey -> Left (CKR_TEMPLATE_INCOMPLETE,
+        "missing component: AttrKeyType")
   _ -> Right attrs
   where
     classOf = case Map.lookup AttrClass attrs of

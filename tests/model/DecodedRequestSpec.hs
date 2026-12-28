@@ -66,6 +66,7 @@ import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
+  , haskokiStdCheckGetAttr
   , haskokiStdClose
   , haskokiStdCopyObject
   , haskokiStdCreateObject
@@ -161,6 +162,7 @@ spec = testGroup "Decoded requests"
   , testCase "Copy decides identically on all three paths" caseCopyParity
   , testCase "Find parity (Haskell API vs sim)" caseFindParity
   , testCase "Get-attr parity (Haskell API vs sim)" caseGetAttrParity
+  , testCase "Get-attr validates handles before attributes" caseGetAttrHandlePrecedence
   , testCase "Digest init decides identically on all three paths" caseInitEquivalence
   , testCase "Sign init parity on all three paths" caseKeyedInitParity
   , testCase "Init precedence unchanged (guards)" caseInitPrecedence
@@ -1135,11 +1137,15 @@ caseHoldableBattery = do
         [ FxDigestInit sha256Mech
         , FxVerify hmacMech Nothing BS.empty "hello" "tag"
         , FxMessageVerify hmacMech Nothing BS.empty "hello" "tag"
+        , FxHmacStart hmacMech Nothing BS.empty "hello"
+        , FxHmacVerify (EngineResourceId 1) "tag"
         ]
       holds =
         [ FxDigest sha256Mech "abc"
         , FxDigestFeed (EngineResourceId 1) "abc"
         , FxDigestConsume (EngineResourceId 1)
+        , FxHmacFeed (EngineResourceId 1) "abc"
+        , FxHmacSign (EngineResourceId 1)
         , FxCipher DirEncrypt (MechanismId 0x1082) Nothing BS.empty "block-block-blok!"
         , FxSign hmacMech Nothing BS.empty "hello"
         , FxMessageCipher DirEncrypt (MechanismId 0x1082) Nothing BS.empty BS.empty "x"
@@ -1535,6 +1541,65 @@ getOneAttrViaC inst hSession (ExternalHandle o) cka =
     poke pLen (CULong 0)
     haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
       (CULong cka) nullPtr pLen
+
+-- | Read one attribute through the C adapter (size query) with a
+-- seeded length word; returns the CK_RV and the length word.
+getOneAttrLen :: StablePtr StdInstance -> CULong -> ExternalHandle -> Word64
+  -> IO (CULong, CULong)
+getOneAttrLen inst hSession (ExternalHandle o) cka =
+  alloca $ \(pLen :: Ptr CULong) -> do
+    poke pLen (CULong 99)
+    rv <- haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
+      (CULong cka) nullPtr pLen
+    len <- peek pLen
+    pure (rv, len)
+
+-- | Get-attr validates the session and the object before any
+-- attribute (#108): the whole-call precheck (what the C loop
+-- runs ahead of the list, covering the zero-count call too)
+-- reports the handle code on invalid handles; an unknown-only
+-- read does the same and leaves the length word untouched; a
+-- known entry on invalid handles still aborts the whole call
+-- (so known-first and known-last orderings refuse in C); and a
+-- valid mixed read keeps its partial result. No live rules are
+-- seated: deliberate overrides stay on their own path.
+caseGetAttrHandlePrecedence :: IO ()
+caseGetAttrHandlePrecedence = do
+  mTimed <- timeout 30000000 $ withManualInstance [slot0] $ \inst -> do
+    hSession <- openRwSession inst 0
+    (rvC, hC) <- createViaC inst hSession (frameOf signKeyTmpl)
+    assertEqual "C key-create rv" (CULong 0) rvC
+    let badSession = CULong 99999
+        badObject = ExternalHandle 99999
+        unknownCka = 0x800000ee
+        classCka = attrId AttrClass
+        badSessionRv = CULong (fromIntegral (returnCodeToRV CKR_SESSION_HANDLE_INVALID))
+        badObjectRv = CULong (fromIntegral (returnCodeToRV CKR_OBJECT_HANDLE_INVALID))
+    preOk <- haskokiStdCheckGetAttr inst hSession (cuLongOf hC)
+    assertEqual "precheck valid" (CULong 0) preOk
+    preBadS <- haskokiStdCheckGetAttr inst badSession (cuLongOf hC)
+    assertEqual "precheck bad session" badSessionRv preBadS
+    preBadO <- haskokiStdCheckGetAttr inst hSession (cuLongOf badObject)
+    assertEqual "precheck bad object" badObjectRv preBadO
+    (rvUS, lenUS) <- getOneAttrLen inst badSession hC unknownCka
+    assertEqual "unknown-only bad session" badSessionRv rvUS
+    assertEqual "bad-session length untouched" (CULong 99) lenUS
+    (rvUO, lenUO) <- getOneAttrLen inst hSession badObject unknownCka
+    assertEqual "unknown-only bad object" badObjectRv rvUO
+    assertEqual "bad-object length untouched" (CULong 99) lenUO
+    (rvUV, lenUV) <- getOneAttrLen inst hSession hC unknownCka
+    assertEqual "unknown-only valid object"
+      (CULong (fromIntegral (returnCodeToRV CKR_ATTRIBUTE_TYPE_INVALID))) rvUV
+    assertEqual "unknown-only length" (CULong maxBound) lenUV
+    rvKS <- getOneAttrViaC inst badSession hC classCka
+    assertEqual "known bad session" badSessionRv rvKS
+    rvKO <- getOneAttrViaC inst hSession badObject classCka
+    assertEqual "known bad object" badObjectRv rvKO
+    rvKV <- getOneAttrViaC inst hSession hC classCka
+    assertEqual "known valid object" (CULong 0) rvKV
+  case mTimed of
+    Nothing -> assertFailure "get-attr handle precedence wedged (30s timeout)"
+    Just () -> pure ()
 
 -- | Create one object through the C adapter from a template frame;
 -- returns the CK_RV and the written handle word.

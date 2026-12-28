@@ -119,6 +119,14 @@ data OpenSSL4 = OpenSSL4 deriving (Eq, Show)
 type TestGate = Raw.TestGate
 #endif
 
+-- | A live HMAC context: the native handle plus the GENERAL
+-- truncation the final applies (kept with the resource, since the
+-- consuming effects are resource-keyed).
+data HmacEntry = HmacEntry
+  { heHandle :: !(Ptr Raw.HmacHandle)
+  , heTrunc :: !(Maybe Int)
+  }
+
 -- | Backend handle: private native env + registries. The cached
 -- 'osslCtx' pointer is valid only while 'osslEnv' is alive; every use
 -- runs inside 'withForeignPtr'.
@@ -128,6 +136,7 @@ data OSSL4Env = OSSL4Env
   , osslPropQ :: !String
   , osslCaps :: !BackendCaps
   , osslDigests :: !(MVar (Map Word32 (Ptr Raw.DigestHandle)))
+  , osslHmacs :: !(MVar (Map Word32 HmacEntry))
   , osslKeys :: !(MVar (Map Word32 KeyMaterial))
   , osslNextId :: !(MVar Word32)
   , osslClosed :: !(MVar Bool)
@@ -173,11 +182,12 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
         Right (ctx, version) -> do
           fenv <- newForeignPtr Raw.envFreeFinalizer envp
           digests <- newMVar Map.empty
+          hmacs <- newMVar Map.empty
           keys <- newMVar Map.empty
           nextId <- newMVar 1
           closed <- newMVar False
           gate <- newMVar ()
-          let env = OSSL4Env fenv ctx propq (ossl4Caps version propq) digests keys nextId closed gate
+          let env = OSSL4Env fenv ctx propq (ossl4Caps version propq) digests hmacs keys nextId closed gate
           caps <- restore (probeCaps env) `onException` finalizeForeignPtr fenv
           pure (EngineOk (OSSL4Backend env { osslCaps = caps }))
   where
@@ -246,6 +256,8 @@ instance CryptoBackend OpenSSL4 where
         else do
           hs <- modifyMVar (osslDigests env) $ \m -> pure (Map.empty, Map.elems m)
           mapM_ Raw.digestFree hs
+          es <- modifyMVar (osslHmacs env) $ \m -> pure (Map.empty, Map.elems m)
+          mapM_ (Raw.hmacFree . heHandle) es
           modifyMVar (osslKeys env) $ \_ -> pure (Map.empty, ())
           finalizeForeignPtr (osslEnv env)
           pure (True, ())
@@ -373,15 +385,7 @@ instance CryptoBackend OpenSSL4 where
                   Nothing -> Raw.hmac (osslCtx env) mdname (osslPropQ env) kb msg
               case r of
                 Left code -> nativeFail "macVerify" code
-                Right good ->
-                  let want = case trunc of
-                        Nothing -> good
-                        Just n -> BS.take n good
-                  in if BS.length want /= BS.length tag
-                    then pure (EngineFail (BackendSigLenRange "macVerify"))
-                    else if ctEq want tag
-                    then pure (EngineOk True)
-                    else pure (EngineFail (BackendAuthFailed "macVerify"))
+                Right good -> pure (checkTag "macVerify" trunc good tag)
       MacPoly1305 -> do
         mkey <- resolveKeyBytes env key
         case mkey of
@@ -391,14 +395,74 @@ instance CryptoBackend OpenSSL4 where
               Raw.poly1305 (osslCtx env) (osslPropQ env) kb msg
             case r of
               Left code -> nativeFail "macVerify" code
-              Right good ->
-                if BS.length good /= BS.length tag
-                  then pure (EngineFail (BackendSigLenRange "macVerify"))
-                  else if ctEq good tag
-                  then pure (EngineOk True)
-                  else pure (EngineFail (BackendAuthFailed "macVerify"))
+              Right good -> pure (checkTag "macVerify" Nothing good tag)
       _ -> pure (EngineFail (BackendUnsupported "macVerify"
         ("non-HMAC/Poly1305 spec: " ++ show spec)))
+
+  hmacInit be spec key = runGuarded be "hmacInit" (macSupported be spec) $ \env ->
+    case spec of
+      MacHMAC alg trunc -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> case digestFetchName alg of
+            -- Unreachable post-guard (the guard only admits
+            -- fixed-width digests, all of which fetch); typed, never
+            -- a crash.
+            Nothing -> pure (EngineFail (BackendUnsupported "hmacInit"
+              ("no fetch name: " ++ show alg)))
+            -- Ownership rule R2: alloc-to-register is one masked
+            -- transfer, exactly as for digest contexts.
+            Just mdname -> mask_ $ do
+              h <- withForeignPtr (osslEnv env) $ \_ ->
+                case digestSizedOut alg of
+                  Just nn -> Raw.hmacInitSized (osslCtx env) mdname (osslPropQ env) kb nn
+                  Nothing -> Raw.hmacInit (osslCtx env) mdname (osslPropQ env) kb
+              if h == nullPtr
+                then do
+                  detail <- Raw.lastError
+                  pure (EngineFail (BackendNative "hmacInit" (-1) detail))
+                else EngineOk <$> (allocHmac env (HmacEntry h trunc) `onException`
+                  (withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFree h))
+      _ -> pure (EngineFail (BackendUnsupported "hmacInit"
+        ("non-HMAC spec: " ++ show spec)))
+
+  hmacUpdate (OSSL4Backend env) rid msg =
+    -- Lifetime gate first (environment-then-registry lock order),
+    -- then ownership rule R4: the entry is borrowed UNDER the
+    -- registry lock, exactly as for digest contexts.
+    withOpenBackend env "hmacUpdate" $
+      withBorrowedRegistry (osslHmacs env) (unEngineResourceId rid) $ \me ->
+        case me of
+          Nothing -> pure (EngineFail (BackendResourceGone "hmacUpdate" rid))
+          Just e -> do
+            rc <- withForeignPtr (osslEnv env) $ \_ -> Raw.hmacUpdate (heHandle e) msg
+            if rc == 0
+              then pure (EngineOk ())
+              else do
+                detail <- Raw.lastError
+                pure (EngineFail (BackendNative "hmacUpdate" rc detail))
+
+  hmacFinal (OSSL4Backend env) rid = withOpenBackend env "hmacFinal" $ mask_ $ do
+    me <- takeRegistry (osslHmacs env) rid
+    case me of
+      Nothing -> pure (EngineFail (BackendResourceGone "hmacFinal" rid))
+      -- Ownership rule R3: the masked take hands the handle to the
+      -- consuming helper, exactly as for digest contexts. The
+      -- GENERAL truncation applies here, like 'macSign' truncates.
+      Just e -> do
+        r <- withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFinal (heHandle e)
+        takeTag (heTrunc e) <$> nativeOut "hmacFinal" r
+
+  hmacVerify (OSSL4Backend env) rid tag = withOpenBackend env "hmacVerify" $ mask_ $ do
+    me <- takeRegistry (osslHmacs env) rid
+    case me of
+      Nothing -> pure (EngineFail (BackendResourceGone "hmacVerify" rid))
+      Just e -> do
+        r <- withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFinal (heHandle e)
+        case r of
+          Left code -> nativeFail "hmacVerify" code
+          Right good -> pure (checkTag "hmacVerify" (heTrunc e) good tag)
 
   sign be spec key msg = runGuarded be "sign" (sigSupported be spec) $ \env -> do
     mkey <- resolveKeyBytes env key
@@ -1146,19 +1210,24 @@ instance CryptoBackend OpenSSL4 where
   -- the registries either way: post-close every id reports gone.
   resourceSaveability (OSSL4Backend env) rid = withEnvGate env $ do
     digests <- readMVar (osslDigests env)
+    hmacs <- readMVar (osslHmacs env)
     keys <- readMVar (osslKeys env)
     let n = unEngineResourceId rid
-    pure $ case (Map.lookup n digests, Map.lookup n keys) of
-      (Just _, _) -> ResourceUnsaveable (UnsaveableNative
+    pure $ case (Map.lookup n digests, Map.lookup n hmacs, Map.lookup n keys) of
+      (Just _, _, _) -> ResourceUnsaveable (UnsaveableNative
         "OpenSSL4 multipart contexts cannot be serialized")
-      (_, Just _) -> ResourceUnsaveable (UnsaveableNative
+      (_, Just _, _) -> ResourceUnsaveable (UnsaveableNative
+        "OpenSSL4 HMAC contexts hold key bytes and cannot be serialized")
+      (_, _, Just _) -> ResourceUnsaveable (UnsaveableNative
         "OpenSSL4 key resources have no restore path in the engine set")
-      (Nothing, Nothing) -> ResourceUnsaveable (UnsaveableGone rid)
+      (Nothing, Nothing, Nothing) -> ResourceUnsaveable (UnsaveableGone rid)
   releaseResource (OSSL4Backend env) rid = withClosedOk env $ mask_ $ do
     -- Ownership rule R3: take-to-free is one masked transfer - no kill can
     -- strand a taken-but-unfreed handle.
     mh <- takeRegistry (osslDigests env) rid
     mapM_ (\h -> withForeignPtr (osslEnv env) $ \_ -> Raw.digestFree h) mh
+    me <- takeRegistry (osslHmacs env) rid
+    mapM_ (\e -> withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFree (heHandle e)) me
 
 #ifdef HSK_OSSL4_TEST_HOOKS
 -- ---------------------------------------------------------------------------
@@ -1676,6 +1745,20 @@ takeTag :: Maybe Int -> EngineResult ByteString -> EngineResult ByteString
 takeTag Nothing r = r
 takeTag (Just n) (EngineOk t) = EngineOk (BS.take n t)
 takeTag _ r = r
+
+-- | Compare a computed tag against the candidate: a length mismatch
+-- alone disproves the signature, anything else compares in constant
+-- time. Shared by 'macVerify' and 'hmacVerify'.
+checkTag :: String -> Maybe Int -> ByteString -> ByteString -> EngineResult Bool
+checkTag op trunc good tag =
+  let want = case trunc of
+        Nothing -> good
+        Just n -> BS.take n good
+  in if BS.length want /= BS.length tag
+    then EngineFail (BackendSigLenRange op)
+    else if ctEq want tag
+    then EngineOk True
+    else EngineFail (BackendAuthFailed op)
 
 macSupported :: BackendEnv OpenSSL4 -> MacSpec -> Maybe String
 macSupported (OSSL4Backend env) spec
@@ -2427,6 +2510,14 @@ allocResource env h = do
   modifyMVar (osslDigests env) $ \m -> pure (Map.insert n h m, ())
   pure (EngineResourceId n)
 
+-- | Register a live HMAC context. Ids come from the same counter as
+-- digest contexts, so the two registries never collide.
+allocHmac :: OSSL4Env -> HmacEntry -> IO EngineResourceId
+allocHmac env e = do
+  n <- allocId env
+  modifyMVar (osslHmacs env) $ \m -> pure (Map.insert n e m, ())
+  pure (EngineResourceId n)
+
 -- | Borrow a registry entry UNDER the lock: the use runs inside
 -- 'withMVar', so a concurrent take (final\/release\/close) waits
 -- for permitted in-flight use and the value never escapes
@@ -2444,6 +2535,6 @@ withBorrowedRegistry mv n k = withMVar mv (k . Map.lookup n)
 lookupRegistry :: MVar (Map Word32 v) -> Word32 -> IO (Maybe v)
 lookupRegistry mv n = Map.lookup n <$> readMVar mv
 
-takeRegistry :: MVar (Map Word32 (Ptr Raw.DigestHandle)) -> EngineResourceId -> IO (Maybe (Ptr Raw.DigestHandle))
+takeRegistry :: MVar (Map Word32 v) -> EngineResourceId -> IO (Maybe v)
 takeRegistry mv (EngineResourceId n) = modifyMVar mv $ \m ->
   pure (Map.delete n m, Map.lookup n m)

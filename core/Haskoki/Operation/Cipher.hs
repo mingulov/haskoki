@@ -73,6 +73,7 @@ import Haskoki.Operation
   , setDualLink
   , stageBytes
   , stagedOf
+  , stagedFromOneShot
   , chainIvOf
   , hasStreamed
   , activeCipher
@@ -537,16 +538,21 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
 -- | A cipher-final-pinned staged retry ('planRetryable'):
 -- single-part-only rows (raw PKCS#1 v1.5) refuse a final recall
 -- with 'CKR_MECHANISM_INVALID' (the update/final code) and, like
--- every other erroring final, terminate the operation (the staged
--- output goes with it; the proper one-shot recall is not a final
--- and still drains through 'retryStaged'); every other slot
--- retries through 'retryStaged' exactly as before. (The generic
--- pre-hash 'retrySignFinal' precedent.)
+-- every other erroring final, terminate the operation; a final on
+-- one-shot-staged output refuses 'CKR_OPERATION_NOT_INITIALIZED'
+-- and terminates the same way (the staged output goes with it;
+-- the proper one-shot recall is not a final and still drains
+-- through 'retryStaged'); every other slot retries through
+-- 'retryStaged' exactly as before. (The generic pre-hash
+-- 'retrySignFinal' precedent.)
 retryCipherFinal :: SlotKind -> SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
 retryCipherFinal kind ops intent = case withCipherSlot ops kind of
   Right (_, sc, _) | isRsaPkcsCipherMech (commonMech sc) ->
     (removeSingle kind ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
       "single-part cipher mechanism takes no multipart final"))
+  Right (_, sc, _) | stagedFromOneShot sc ->
+    (removeSingle kind ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "cipher final answers a multipart, not a staged one-shot"))
   _ -> retryStaged ops kind intent
 
 -- | Drop a decrypt final's link to its combined peer (digest or

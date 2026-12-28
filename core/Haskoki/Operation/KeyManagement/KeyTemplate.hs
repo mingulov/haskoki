@@ -19,12 +19,20 @@ import Haskoki.Types (ExternalHandle, ReturnCode (..))
 
 -- | Plan with the template of the key added to each template of the
 -- caller. An attribute that both name must have the same value.
+-- The token assigns @CKA_UNIQUE_ID@ itself (PKCS#11 v3.2 section
+-- 4.4.1), so an effective template naming it refuses read-only,
+-- whether the caller supplied it or inherited it from the key:
+-- the caller frame is checked before this merge, the inherited
+-- entries only here.
 withKeyTemplate
   :: AttributeType -> Model -> SessionState -> ExternalHandle
   -> [[(AttributeType, AttributeValue)]]
   -> ([[(AttributeType, AttributeValue)]] -> KeyPlan) -> KeyPlan
 withKeyTemplate t model st h callers plan = case mapM merge callers of
-  Just merged -> plan merged
+  Just merged
+    | any (any ((== AttrUniqueId) . fst)) merged -> KeyDenied (KeyDeny CKR_ATTRIBUTE_READ_ONLY
+        ("the effective template names the token-assigned CKA_UNIQUE_ID"))
+    | otherwise -> plan merged
   Nothing -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
     ("the template contradicts " ++ show t ++ " of the key"))
   where

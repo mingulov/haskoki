@@ -26,6 +26,11 @@ extern "C" {
 /* Opaque multipart-digest handle (owns EVP_MD_CTX + fetched EVP_MD). */
 typedef struct hsk_ossl4_md hsk_ossl4_md_t;
 
+/* Opaque multipart-HMAC handle (owns the EVP_MAC context, or the
+ * sized two-pass state: fetched EVP_MD, inner EVP_MD_CTX, outer
+ * pad). */
+typedef struct hsk_ossl4_hmac hsk_ossl4_hmac_t;
+
 /* Opaque backend env, one per open backend. All envs share one private
  * libctx and its providers, kept for the life of the process so that
  * host threads may exit after an env is freed. */
@@ -148,6 +153,29 @@ long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
                           size_t keylen, const unsigned char *msg,
                           size_t msglen, int outsize,
                           unsigned char **out);
+
+/* --- multipart HMAC -------------------------------------------------- */
+
+/* Incremental HMAC over mdname: init binds the key (oversized keys
+ * hash down per RFC 2104 section 2 - by EVP_MAC on the ordinary
+ * path, by the sized digest on the sized path), update feeds one
+ * part, final emits the full-width tag and frees the handle.
+ * Sized inits carry OSSL_DIGEST_PARAM_SIZE (outsize within 1..64).
+ * Inits return NULL on any failure; update returns HSK_OSSL4_OK or
+ * HSK_OSSL4_ERR_*; final returns the tag length with *out set, or
+ * a negative HSK_OSSL4_ERR_* code. */
+hsk_ossl4_hmac_t *hsk_ossl4_hmac_init(OSSL_LIB_CTX *ctx, const char *mdname,
+                                     const char *propq,
+                                     const unsigned char *key, size_t keylen);
+hsk_ossl4_hmac_t *hsk_ossl4_hmac_init_sized(OSSL_LIB_CTX *ctx,
+                                           const char *mdname,
+                                           const char *propq,
+                                           const unsigned char *key,
+                                           size_t keylen, int outsize);
+int hsk_ossl4_hmac_update(hsk_ossl4_hmac_t *h, const unsigned char *msg,
+                          size_t msglen);
+long hsk_ossl4_hmac_final(hsk_ossl4_hmac_t *h, unsigned char **out);
+void hsk_ossl4_hmac_free(hsk_ossl4_hmac_t *h);
 
 /* Poly1305 one-shot: 32-byte key, 16-byte tag. Returns the tag
  * length (16) or HSK_OSSL4_ERR_* (a non-32-byte key fails in the

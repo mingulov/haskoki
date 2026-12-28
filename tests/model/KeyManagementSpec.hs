@@ -52,6 +52,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Encaps delivers ciphertext and exactly one handle" caseKemEncaps
   , testCase "Short-buffer encaps creates no key" caseKemEncapsShort
   , testCase "AES keygen delivers one handle" caseAesKeygen
+  , testCase "Keygen refuses malformed key dates" caseKeygenDateFormat
   , testCase "DES3 keygen delivers one handle" caseDes3Keygen
   , testCase "BLAKE2B-512 keygen mints variable lengths" caseBlake2b512Keygen
   , testCase "Keygen sweep mints typed material per table" caseKeygenSweep
@@ -169,6 +170,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real X9.42 DH params generate with readback" caseRealX942Paramgen
   , testCase "Real DH PKCS params generate with readback" caseRealDhPkcsParamgen
   , testCase "Real DSA params generate with readback" caseRealDsaParamgen
+  , testCase "DSA paramgen refuses key-usage flags" caseDsaParamgenRefusesUsage
   , testCase "Real DSA keypair generates and signs" caseRealDsaKeygen
   , testCase "Real DH keypairs generate and agree" caseRealDhKeygen
   , testCase "Keygen defaults absent usage flags (derive false)" caseKeygenUsageDefaults
@@ -203,6 +205,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Every derive family stamps source-derived history" caseDeriveStampsEveryFamily
   , testCase "Copies of generated keys inherit birth history" caseCopyGeneratedKeyDerivesHistory
   , testCase "Generate refuses history attributes in the caller template" caseKeyTemplatesRefuseHistory
+  , testCase "Derive refuses a read-only ID, direct or inherited" caseDeriveTemplateRefusesUniqueId
   , testCase "Key-material plans rows, refuses bad shapes" caseKeyMatPlans
   , testCase "Key-material absent base reads the defaults" caseKeyMatAbsentBase
   , testCase "Real key-material derives match the KATs" caseRealKeyMatVector

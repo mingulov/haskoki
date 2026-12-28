@@ -144,6 +144,17 @@ for want in "private key +EC +ok105 " "certificate +X.509 +ok105 "; do
 done
 "$CTL" token new --dir t105cert --import t105.crt > t105cert.out || fail "single certificate refused"
 grep -Eq "certificate +X.509 +t105 " t105cert.out || fail "no certificate object"
+# --- a truncated opening line is refused, not skipped as EOF (#105 follow-up) ---
+{ cat t105.crt; printf '%s' '-----BEGIN PRIVATE KEY--'; } > head105.pem
+refused "incomplete or malformed PEM block" --dir t105c --import head105.pem
+{ cat t105.crt; printf '%s\n' '-----BEGIN PRIVATE KEY--'; } > head105n.pem
+refused "incomplete or malformed PEM block" --dir t105d --import head105n.pem
+{ cat t105.crt; printf '%s' '-----BEGIN PRIVATE'; } > head105m.pem
+refused "incomplete or malformed PEM block" --dir t105e --import head105m.pem
+for d in t105c t105d t105e; do
+  [ ! -e "$d" ] || fail "refusal left $d behind"
+done
+
 { cat ok105.pem; printf '\n  \n'; } > ws105.pem
 "$CTL" token new --dir t105ws --import ws105.pem > t105ws.out || fail "trailing whitespace refused"
 for want in "private key +EC +ws105 " "certificate +X.509 +ws105 "; do

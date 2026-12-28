@@ -14,6 +14,7 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   , historyAttrs
+  , keyUsageAttrs
   , payloadSealed
   , sealedAttrs
   )
@@ -92,8 +93,8 @@ deriveCopyAttrs srcAttrs over
 -- guard above the ratchets is the exception: it compares against
 -- the stored map, so on a non-modifiable object writing a defaulted
 -- value the read reports (an absent label read back as @""@) still
--- refuses, as a prohibited action. Non-key classes own no key flags and read
--- FALSE, so their enforcement is unchanged by construction. Copy
+-- refuses, as a prohibited action. Non-key classes own no key
+-- flags, so a usage flag written to one refuses read-only. Copy
 -- and set call this one function, so the two paths cannot drift on
 -- any attribute; only the code for a non-modifiable object differs
 -- ('copyCode').
@@ -105,10 +106,9 @@ setAttributePolicy cur t v
   , Map.lookup t cur /= Just v = Just (CKR_ACTION_PROHIBITED,
       "object is not modifiable (CKA_MODIFIABLE=false)")
   | t `elem` [AttrLabel, AttrApplication, AttrId] = Nothing
-  | t `elem` [ AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify
-             , AttrSignRecover, AttrVerifyRecover
-             , AttrWrap, AttrUnwrap, AttrDerive
-             , AttrEncapsulate, AttrDecapsulate ] = Nothing
+  | t `elem` keyUsageAttrs
+  = if isKeyClass cur then Nothing else Just (CKR_ATTRIBUTE_READ_ONLY,
+      "key usage attribute does not apply to this object: " ++ show t)
   | t == AttrToken, v /= ValBool (flagOr tokenDefault AttrToken cur) =
       Just (CKR_ATTRIBUTE_READ_ONLY,
         "CKA_TOKEN is fixed at creation; copy the object instead")
@@ -205,7 +205,9 @@ copyIsNoop stored view t v
 -- only; PRIVATE true->false on a sealed object refuses);
 -- data-object CKA_VALUE overrides merge on modifiable sources only.
 -- TRUSTED=true overrides need the SO login, and a merged
--- TRUSTED=true without the SO refuses (no silent inheritance).
+-- TRUSTED=true without the SO refuses (no silent inheritance). A
+-- merged trust object granting trust without its certificate hash
+-- and name hash algorithm refuses like the set path.
 -- Stored key copies materialize absent protection from the
 -- source-effective view, with a true->false EXTRACTABLE flip
 -- forcing NEVER_EXTRACTABLE false. Wrongly shaped overrides refuse
@@ -240,6 +242,9 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                   "copy would inherit TRUSTED=true without the security officer"
             | Just msg <- valueLenConflict (Map.union over (osAttrs src)) ->
                 templateReject CKR_TEMPLATE_INCONSISTENT msg
+            | not (checkTrustChange (deriveCopyAttrs (osAttrs src) over)) ->
+                templateReject CKR_TEMPLATE_INCONSISTENT
+                  "a trusted certificate needs its hash and hash algorithm"
             | Left deny <- admitPrivate (ssLogin st)
                 (mergedIsPrivate (Map.union over (osAttrs src))) ->
                 templateReject (admitCode deny)
@@ -371,7 +376,7 @@ planCopyObject model st h tmpl = case resolveHandle model h of
 -- visible to the calling session, the template must be
 -- contradiction-free with well-shaped values, and every entry must
 -- be mutable on this object. Freely mutable: label, application,
--- id, and the operation usage flags. One-way ratchets (a flip
+-- id, and the operation usage flags on key objects. One-way ratchets (a flip
 -- against the ratchet refuses 'CKR_ATTRIBUTE_READ_ONLY', a no-op
 -- write succeeds): extractable true->false, sensitive false->true,
 -- copyable true->false, destroyable true->false. Everything else

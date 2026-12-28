@@ -213,6 +213,11 @@ effectBytes (FxDigest _ input) = BS.length input -- [H] input
 effectBytes (FxDigestInit _) = 0 -- [U] allocation only
 effectBytes (FxDigestFeed _ input) = BS.length input -- [H] input
 effectBytes (FxDigestConsume _) = 0 -- [H] resource only
+effectBytes (FxHmacStart _ _ params input) = -- [U] params + input
+  BS.length params + BS.length input
+effectBytes (FxHmacFeed _ input) = BS.length input -- [H] input
+effectBytes (FxHmacSign _) = 0 -- [H] resource only
+effectBytes (FxHmacVerify _ sig) = BS.length sig -- [U] signature
 effectBytes (FxCipher _ _ _ params input) = -- [H] params + input
   BS.length params + BS.length input
 effectBytes (FxSign _ _ params input) = -- [H] params + input

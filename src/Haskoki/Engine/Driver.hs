@@ -273,7 +273,7 @@ import Haskoki.Engine.Driver.Gmac
   , runGmacSign
   , runGmacVerify
   )
-import Haskoki.Engine.Driver.Hmac (hmacSpecFor, isHmacMech)
+import Haskoki.Engine.Driver.Hmac (hmacSpecFor, isHmacMech, runHmacStart)
 import Haskoki.Engine.Driver.Hotp
   ( hotpParamsFor
   , isHotpMech
@@ -486,6 +486,15 @@ runEffect env resolve fx = case fx of
     Nothing -> pure (unsupported fx)
   FxDigestFeed rid input -> toUnit <$> digestUpdate env rid input
   FxDigestConsume rid -> toBytes <$> digestFinal env rid
+  FxHmacStart mech mkey params part
+    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
+        runHmacStart env spec key part
+    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
+        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
+    | otherwise -> pure (unsupported fx)
+  FxHmacFeed rid input -> toUnit <$> hmacUpdate env rid input
+  FxHmacSign rid -> toBytes <$> hmacFinal env rid
+  FxHmacVerify rid sig -> toVerifyBool <$> hmacVerify env rid sig
   FxSign mech mkey params input
     | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
         toBytes <$> macSign env spec key input

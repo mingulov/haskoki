@@ -56,6 +56,23 @@ struct hsk_ossl4_md {
     EVP_MD *md;
 };
 
+/* Incremental HMAC state. Ordinary HMAC runs EVP_MAC; the sized
+ * rows (native nn-parameterized BLAKE2b, which EVP_MAC cannot
+ * express) run the RFC 2104 two-pass construction over the sized
+ * digest, with the inner context pre-fed with the ipad block and
+ * the opad block retained for the final. Only one side is
+ * populated, selected by 'sized'. */
+struct hsk_ossl4_hmac {
+    int sized;
+    EVP_MAC *mac;
+    EVP_MAC_CTX *mctx;
+    EVP_MD *md;
+    EVP_MD_CTX *inner;
+    unsigned char *opad;
+    size_t block;
+    int outsize;
+};
+
 struct hsk_ossl4_env {
     OSSL_LIB_CTX *ctx; /* the shared context, never owned */
 };
@@ -771,54 +788,66 @@ void hsk_ossl4_digest_free(hsk_ossl4_md_t *h)
 
 /* --- HMAC ------------------------------------------------------------ */
 
+/* Incremental ordinary HMAC over EVP_MAC. Oversized keys hash down
+ * inside EVP_MAC_init per RFC 2104 section 2. */
+hsk_ossl4_hmac_t *hsk_ossl4_hmac_init(OSSL_LIB_CTX *ctx, const char *mdname,
+                                     const char *propq,
+                                     const unsigned char *key, size_t keylen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    hsk_ossl4_hmac_t *h = NULL;
+    OSSL_PARAM params[2];
+    if (ctx == NULL || mdname == NULL || propq == NULL ||
+        (key == NULL && keylen > 0))
+        return NULL;
+    h = OPENSSL_malloc(sizeof(*h));
+    if (h == NULL)
+        return NULL;
+    memset(h, 0, sizeof(*h));
+    h->mac = EVP_MAC_fetch(ctx, "HMAC", propq);
+    if (h->mac == NULL)
+        goto fail;
+    h->mctx = EVP_MAC_CTX_new(h->mac);
+    if (h->mctx == NULL)
+        goto fail;
+    params[0] =
+        OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST,
+                                         (char *)mdname, 0);
+    params[1] = OSSL_PARAM_construct_end();
+    if (!EVP_MAC_init(h->mctx, key, keylen, params))
+        goto fail;
+    return h;
+fail:
+    EVP_MAC_CTX_free(h->mctx);
+    EVP_MAC_free(h->mac);
+    OPENSSL_free(h);
+    return NULL;
+}
+
 long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
                     const unsigned char *key, size_t keylen,
                     const unsigned char *msg, size_t msglen,
                     unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_MAC *mac = NULL;
-    EVP_MAC_CTX *mctx = NULL;
-    OSSL_PARAM params[2];
-    unsigned char *buf = NULL;
-    size_t outlen = 0;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    hsk_ossl4_hmac_t *h = NULL;
+    int urc;
 
     if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
         (key == NULL && keylen > 0) || (msg == NULL && msglen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
 
-    mac = EVP_MAC_fetch(ctx, "HMAC", propq);
-    if (mac == NULL)
-        goto end;
-    mctx = EVP_MAC_CTX_new(mac);
-    if (mctx == NULL)
-        goto end;
-    params[0] =
-        OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST,
-                                         (char *)mdname, 0);
-    params[1] = OSSL_PARAM_construct_end();
-    if (!EVP_MAC_init(mctx, key, keylen, params))
-        goto end;
-    if (msglen > 0 && !EVP_MAC_update(mctx, msg, msglen))
-        goto end;
-    buf = OPENSSL_malloc(EVP_MAX_MD_SIZE);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
+    /* The one-shot shares the incremental core, so both spellings
+     * key, hash and encode identically by construction. */
+    h = hsk_ossl4_hmac_init(ctx, mdname, propq, key, keylen);
+    if (h == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    urc = hsk_ossl4_hmac_update(h, msg, msglen);
+    if (urc != HSK_OSSL4_OK) {
+        hsk_ossl4_hmac_free(h);
+        return (long)urc;
     }
-    outlen = EVP_MAX_MD_SIZE;
-    if (!EVP_MAC_final(mctx, buf, &outlen, outlen)) {
-        OPENSSL_clear_free(buf, EVP_MAX_MD_SIZE);
-        goto end;
-    }
-    *out = buf;
-    rc = (long)outlen;
-
-end:
-    EVP_MAC_CTX_free(mctx);
-    EVP_MAC_free(mac);
-    return rc;
+    return hsk_ossl4_hmac_final(h, out);
 }
 
 /* --- Poly1305 one-shot (EVP_MAC, 32-byte key, 16-byte tag) ----------- */
@@ -897,6 +926,168 @@ end:
     return ok;
 }
 
+/* Incremental sized HMAC: the RFC 2104 two-pass construction over
+ * the sized digest (EVP_MAC HMAC takes no output-size parameter, so
+ * a sized tag cannot go through it). The init normalizes the key
+ * (oversized keys hash down through the sized digest), pre-feeds
+ * the inner context with the ipad block, and retains the opad block
+ * for the final. */
+hsk_ossl4_hmac_t *hsk_ossl4_hmac_init_sized(OSSL_LIB_CTX *ctx,
+                                           const char *mdname,
+                                           const char *propq,
+                                           const unsigned char *key,
+                                           size_t keylen, int outsize)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    hsk_ossl4_hmac_t *h = NULL;
+    unsigned char *kbuf = NULL;
+    OSSL_PARAM params[2];
+    int block = 0;
+    size_t i;
+
+    if (ctx == NULL || mdname == NULL || propq == NULL ||
+        (key == NULL && keylen > 0) || outsize < 1 || outsize > 64)
+        return NULL;
+
+    h = OPENSSL_malloc(sizeof(*h));
+    if (h == NULL)
+        return NULL;
+    memset(h, 0, sizeof(*h));
+    h->sized = 1;
+    h->outsize = outsize;
+    h->md = EVP_MD_fetch(ctx, mdname, propq);
+    if (h->md == NULL)
+        goto fail;
+    block = EVP_MD_get_block_size(h->md);
+    if (block <= 0 || block > 1024)
+        goto fail;
+    h->block = (size_t)block;
+    kbuf = OPENSSL_malloc(h->block);
+    h->opad = OPENSSL_malloc(h->block);
+    if (kbuf == NULL || h->opad == NULL)
+        goto fail;
+    memset(kbuf, 0, h->block);
+    if (keylen > h->block) {
+        unsigned int hashed = 0;
+        unsigned char kh[EVP_MAX_MD_SIZE];
+        if (!sized_digest_2(h->md, outsize, key, keylen, NULL, 0,
+                            kh, &hashed)) {
+            OPENSSL_cleanse(kh, sizeof(kh));
+            goto fail;
+        }
+        if (hashed > h->block) {
+            OPENSSL_cleanse(kh, sizeof(kh));
+            goto fail;
+        }
+        memcpy(kbuf, kh, hashed);
+        OPENSSL_cleanse(kh, sizeof(kh));
+    } else if (keylen > 0) {
+        memcpy(kbuf, key, keylen);
+    }
+    for (i = 0; i < h->block; i++)
+        h->opad[i] = (unsigned char)(kbuf[i] ^ 0x5c);
+    h->inner = EVP_MD_CTX_new();
+    if (h->inner == NULL)
+        goto fail;
+    params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
+    params[1] = OSSL_PARAM_construct_end();
+    if (!EVP_DigestInit_ex2(h->inner, h->md, params))
+        goto fail;
+    /* Inner pass opens with the ipad block; updates extend it. */
+    for (i = 0; i < h->block; i++)
+        kbuf[i] ^= 0x36;
+    if (!EVP_DigestUpdate(h->inner, kbuf, h->block))
+        goto fail;
+    OPENSSL_clear_free(kbuf, h->block);
+    return h;
+fail:
+    if (kbuf != NULL)
+        OPENSSL_clear_free(kbuf, h->block);
+    hsk_ossl4_hmac_free(h);
+    return NULL;
+}
+
+int hsk_ossl4_hmac_update(hsk_ossl4_hmac_t *h, const unsigned char *msg,
+                          size_t msglen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    if (h == NULL || (msg == NULL && msglen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (msglen == 0)
+        return HSK_OSSL4_OK;
+    if (h->sized) {
+        if (!EVP_DigestUpdate(h->inner, msg, msglen))
+            return HSK_OSSL4_ERR_NATIVE;
+    } else {
+        if (!EVP_MAC_update(h->mctx, msg, msglen))
+            return HSK_OSSL4_ERR_NATIVE;
+    }
+    return HSK_OSSL4_OK;
+}
+
+long hsk_ossl4_hmac_final(hsk_ossl4_hmac_t *h, unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    unsigned char *buf = NULL;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+    if (h == NULL || out == NULL)
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (h->sized) {
+        unsigned char inner[EVP_MAX_MD_SIZE];
+        unsigned int innerlen = 0, outlen = 0;
+        if (!EVP_DigestFinal_ex(h->inner, inner, &innerlen)) {
+            OPENSSL_cleanse(inner, sizeof(inner));
+            goto end;
+        }
+        buf = OPENSSL_malloc(EVP_MAX_MD_SIZE);
+        if (buf == NULL) {
+            OPENSSL_cleanse(inner, sizeof(inner));
+            rc = HSK_OSSL4_ERR_NOMEM;
+            goto end;
+        }
+        /* Outer pass: digest(opad || inner). */
+        if (!sized_digest_2(h->md, h->outsize, h->opad, h->block,
+                            inner, innerlen, buf, &outlen)) {
+            OPENSSL_cleanse(inner, sizeof(inner));
+            OPENSSL_clear_free(buf, EVP_MAX_MD_SIZE);
+            goto end;
+        }
+        OPENSSL_cleanse(inner, sizeof(inner));
+        *out = buf;
+        rc = (long)outlen;
+    } else {
+        size_t outlen = EVP_MAX_MD_SIZE;
+        buf = OPENSSL_malloc(EVP_MAX_MD_SIZE);
+        if (buf == NULL) {
+            rc = HSK_OSSL4_ERR_NOMEM;
+            goto end;
+        }
+        if (!EVP_MAC_final(h->mctx, buf, &outlen, outlen)) {
+            OPENSSL_clear_free(buf, EVP_MAX_MD_SIZE);
+            goto end;
+        }
+        *out = buf;
+        rc = (long)outlen;
+    }
+end:
+    /* Final consumes the handle: HMAC contexts are single-shot. */
+    hsk_ossl4_hmac_free(h);
+    return rc;
+}
+
+void hsk_ossl4_hmac_free(hsk_ossl4_hmac_t *h)
+{
+    if (h == NULL)
+        return;
+    EVP_MAC_CTX_free(h->mctx);
+    EVP_MAC_free(h->mac);
+    EVP_MD_CTX_free(h->inner);
+    EVP_MD_free(h->md);
+    if (h->opad != NULL)
+        OPENSSL_clear_free(h->opad, h->block);
+    OPENSSL_clear_free(h, sizeof(*h));
+}
+
 long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
                           const char *propq, const unsigned char *key,
                           size_t keylen, const unsigned char *msg,
@@ -904,78 +1095,26 @@ long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
                           unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_MD *md = NULL;
-    unsigned char *kbuf = NULL, *pad = NULL, *buf = NULL;
-    unsigned char inner[EVP_MAX_MD_SIZE];
-    unsigned int innerlen = 0, outlen = 0;
-    int block = 0;
-    size_t i;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    hsk_ossl4_hmac_t *h = NULL;
+    int urc;
 
     if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
         (key == NULL && keylen > 0) || (msg == NULL && msglen > 0) ||
         outsize < 1 || outsize > 64)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    md = EVP_MD_fetch(ctx, mdname, propq);
-    if (md == NULL)
-        goto end;
-    block = EVP_MD_get_block_size(md);
-    if (block <= 0 || block > 1024)
-        goto end;
-    kbuf = OPENSSL_malloc((size_t)block);
-    pad = OPENSSL_malloc((size_t)block);
-    if (kbuf == NULL || pad == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
+    /* The one-shot shares the incremental core, so both spellings
+     * key, hash and encode identically by construction. */
+    h = hsk_ossl4_hmac_init_sized(ctx, mdname, propq, key, keylen,
+                                 outsize);
+    if (h == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    urc = hsk_ossl4_hmac_update(h, msg, msglen);
+    if (urc != HSK_OSSL4_OK) {
+        hsk_ossl4_hmac_free(h);
+        return (long)urc;
     }
-    memset(kbuf, 0, (size_t)block);
-    if (keylen > (size_t)block) {
-        unsigned int hashed = 0;
-        unsigned char kh[EVP_MAX_MD_SIZE];
-        if (!sized_digest_2(md, outsize, key, keylen, NULL, 0, kh, &hashed)) {
-            OPENSSL_cleanse(kh, sizeof(kh));
-            goto end;
-        }
-        if (hashed > (unsigned int)block) {
-            OPENSSL_cleanse(kh, sizeof(kh));
-            goto end;
-        }
-        memcpy(kbuf, kh, hashed);
-        OPENSSL_cleanse(kh, sizeof(kh));
-    } else if (keylen > 0) {
-        memcpy(kbuf, key, keylen);
-    }
-    /* Inner pass: digest(ipad || msg). */
-    for (i = 0; i < (size_t)block; i++)
-        pad[i] = (unsigned char)(kbuf[i] ^ 0x36);
-    if (!sized_digest_2(md, outsize, pad, (size_t)block,
-                        msg, msglen, inner, &innerlen))
-        goto end;
-    /* Outer pass: digest(opad || inner). */
-    for (i = 0; i < (size_t)block; i++)
-        pad[i] = (unsigned char)(kbuf[i] ^ 0x5c);
-    buf = OPENSSL_malloc(EVP_MAX_MD_SIZE);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    if (!sized_digest_2(md, outsize, pad, (size_t)block,
-                        inner, innerlen, buf, &outlen)) {
-        OPENSSL_clear_free(buf, EVP_MAX_MD_SIZE);
-        goto end;
-    }
-    *out = buf;
-    rc = (long)outlen;
-
-end:
-    if (kbuf != NULL)
-        OPENSSL_clear_free(kbuf, block > 0 ? (size_t)block : 0);
-    if (pad != NULL)
-        OPENSSL_clear_free(pad, block > 0 ? (size_t)block : 0);
-    OPENSSL_cleanse(inner, sizeof(inner));
-    EVP_MD_free(md);
-    return rc;
+    return hsk_ossl4_hmac_final(h, out);
 }
 
 /* --- AES-CBC without padding ----------------------------------------- */

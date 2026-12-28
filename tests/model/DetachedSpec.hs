@@ -171,13 +171,15 @@ spec = testGroup "Detached jobs"
   , testCase "detach ready: join delivers without re-running" (counted "m5-detached-jobs" "detach-ready-join-delivers-without-re-running" caseRejoinReady)
   , testCase "wrong-function join rejected; job intact" (counted "m5-detached-jobs" "wrong-function-join-rejected-job-intact" caseJoinWrongFunction)
   , testCase "undersized join leaves the durable job intact" (counted "m5-detached-jobs" "undersized-join-leaves-the-durable-job-intact" caseJoinShort)
+  , testCase "pending digest sizes against its output width" (counted "m5-detached-jobs" "pending-digest-sizes-against-its-output-width" caseJoinActualCapacity)
   , testCase "HASKOKI-JOIN-FIRST-WINS: competing join refused" (counted "m5-detached-jobs" "haskoki-join-first-wins-competing-join-refused" caseJoinFirstWins)
   , testCase "delivered jobs never rejoin" (counted "m5-detached-jobs" "delivered-jobs-never-rejoin" caseJoinAfterDelivered)
   , testCase "canceled joins stay canceled" (counted "m5-detached-jobs" "canceled-joins-stay-canceled" caseJoinAfterCancel)
   , testCase "token reset kills old ids" (counted "m5-detached-jobs" "token-reset-kills-old-ids" caseJoinStaleGeneration)
   , testCase "unknown recipe version rejected" (counted "m5-detached-jobs" "unknown-recipe-version-rejected" caseJoinUnknownVersion)
   , testCase "join validates session and capacity" (counted "m5-detached-jobs" "join-validates-session-and-capacity" caseJoinSessionCapacity)
-  , testCase "join requires a matching initialized session" (counted "m5-detached-jobs" "join-requires-a-matching-initialized-session" caseJoinIncompatible)
+  , testCase "fresh sessions join a pending digest" (counted "m5-detached-jobs" "fresh-sessions-join-a-pending-digest" caseJoinFreshSession)
+  , testCase "mismatched init refuses the join" (counted "m5-detached-jobs" "mismatched-init-refuses-the-join" caseJoinMismatchedInit)
   , testCase "auth: logged-in token rejects a public join" (counted "m5-detached-jobs" "auth-logged-in-token-rejects-a-public-join" caseJoinAuthRequired)
   , testCase "opaque native work is unsaveable; attachment kept" (counted "m5-detached-jobs" "opaque-native-work-is-unsaveable-attachment-kept" caseOpaqueUnsaveable)
   , testCase "retireLiveTable cancels active attachments" (counted "m5-detached-jobs" "retirelivetable-cancels-active-attachments" caseRetireCancels)
@@ -233,6 +235,9 @@ slotHome = SlotId 0
 
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
+
+sha512Mech :: MechanismId
+sha512Mech = MechanismId 0x270
 
 cannedDigest :: ByteString
 cannedDigest = BS.replicate 32 0xD1
@@ -355,11 +360,11 @@ loadJobs store = do
     Right jobs -> pure jobs
     Left err -> assertFailure ("loadJobs failed: " ++ show err)
 
--- | Open a second session on a live generation's env, digest-
--- initialized (so it can replay digest recipes) and async-enabled
--- on the generation's table. Returns the fresh session state.
-openSecondSession :: LiveGen -> IO SessionState
-openSecondSession gen = do
+-- | Open a second session on a live generation's env WITHOUT a
+-- digest init, async-enabled on the generation's table: a fresh
+-- join target. Returns the fresh session state.
+openColdSession :: LiveGen -> IO SessionState
+openColdSession gen = do
   m <- snapshotModel (lgEnv gen)
   let sid = SessionId (mNextSession m)
       openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
@@ -368,14 +373,29 @@ openSecondSession gen = do
       pr <- publish (lgEnv gen) (pcDelta pc)
       case pr of
         Right () -> pure ()
-        Left f -> assertFailure ("second open publish failed: " ++ show f)
-    other -> assertFailure ("second open did not plan immediate: " ++ show other)
+        Left f -> assertFailure ("cold open publish failed: " ++ show f)
+    other -> assertFailure ("cold open did not plan immediate: " ++ show other)
   m2 <- snapshotModel (lgEnv gen)
   st <- case lookupSession m2 sid of
     Just s -> pure s
-    Nothing -> assertFailure "second session missing"
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
+    Nothing -> assertFailure "cold session missing"
+  enableAsyncSession (lgTable gen) sid
+  pure st
+
+-- | Open a second session on a live generation's env, digest-
+-- initialized (so it can replay digest recipes) and async-enabled
+-- on the generation's table. Returns the fresh session state.
+openSecondSession :: LiveGen -> IO SessionState
+openSecondSession = openSecondSessionMech sha256Mech
+
+-- | 'openSecondSession' with a chosen digest mechanism (a
+-- mismatched init still refuses the join it cannot replay).
+openSecondSessionMech :: MechanismId -> LiveGen -> IO SessionState
+openSecondSessionMech mech gen = do
+  st <- openColdSession gen
+  let sid = ssId st
+      initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
+        (encodeInitInput mech [] False BS.empty) []
   m3 <- snapshotModel (lgEnv gen)
   case planCall defaultRules m3 initReq of
     Execute res (EffectCrypto _) -> do
@@ -389,7 +409,6 @@ openSecondSession gen = do
             Right () -> pure ()
             Left f -> assertFailure ("second digest-init publish failed: " ++ show f)
     other -> assertFailure ("second digest-init did not plan execute: " ++ show other)
-  enableAsyncSession (lgTable gen) sid
   pure st
 
 -- | No-wedge join for race workers: a lock inversion would hang the
@@ -758,6 +777,61 @@ caseJoinShort = do
     other -> assertFailure ("retry join failed: " ++ show other)
   storeClose storeB
 
+-- A pending digest sizes against its fixed output width, not the
+-- original allocation (#100): with original capacities 32 and 64, a
+-- 31-byte join refuses without consumption, and 32 joins and
+-- delivers exactly once.
+caseJoinActualCapacity :: IO ()
+caseJoinActualCapacity = forM_ [32, 64] $ \original -> do
+  (world, storeA) <- mkWorld
+  genA <- openLiveGen
+  dcA <- mkDetached storeA
+  runs <- newIORef 0
+  let run = countingRunner runs
+  j0 <- startDigestJob genA "abc" original 2
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  storeB <- reopenWorld world storeA
+  genB <- openLiveGen
+  dcB <- mkDetached storeB
+  let sidB = ssId (lgSession genB)
+      tag = "original " ++ show original
+  short <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
+    { jqPid = pid
+    , jqFunction = JobDigest
+    , jqSession = sidB
+    , jqCapacity = 31
+    }
+  assertEqual ("short join sizes against output (" ++ tag ++ ")") (JoinShort 32) short
+  av <- inspectAttachment dcB pid
+  assertEqual ("no attachment after short join (" ++ tag ++ ")") Nothing av
+  jobs <- loadJobs storeB
+  case [r | r <- jobs, jrPersistentId r == pid] of
+    [rec] -> assertEqual ("record still queued (" ++ tag ++ ")") JobQueued (jrState rec)
+    other -> assertFailure ("expected one record, got " ++ show other)
+  good <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
+    { jqPid = pid
+    , jqFunction = JobDigest
+    , jqSession = sidB
+    , jqCapacity = 32
+    }
+  jid <- case good of
+    JoinOk j -> pure j
+    other -> assertFailure ("32-byte join failed (" ++ tag ++ "): " ++ show other)
+  p1 <- pollJob run (lgEnv genB) (lgTable genB) JobDigest jid
+  assertEqual ("rejoin poll 1 (" ++ tag ++ ")") (PollPending 1) p1
+  p2 <- pollJob run (lgEnv genB) (lgTable genB) JobDigest jid
+  assertEqual ("rejoin poll 2 ready (" ++ tag ++ ")") PollReady p2
+  (del, writes) <- newCapture
+  jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobDigest jid del (\_ -> pure ())
+  assertEqual ("durable mark clean (" ++ tag ++ ")") Nothing (jcMarkError jc)
+  case jcOutcome jc of
+    CompleteDelivered (CompBytes bs) ->
+      assertEqual ("delivered replay bytes (" ++ tag ++ ")") cannedDigest bs
+    other -> assertFailure ("expected delivery, got " ++ show other)
+  got <- readIORef writes
+  assertEqual ("exactly one write (" ++ tag ++ ")") 1 (length got)
+  storeClose storeB
+
 -- NAMED SOURCE DECISION (HASKOKI-JOIN-FIRST-WINS): the PKCS#11 3.2
 -- standard is silent on repeat/competing joins, so this facility
 -- resolves them explicitly - the first attachment wins, competitors
@@ -1023,29 +1097,105 @@ caseJoinSessionCapacity = do
 
 -- The target session must carry a matching initialized operation:
 -- a bare session cannot replay a digest recipe.
-caseJoinIncompatible :: IO ()
-caseJoinIncompatible = do
+-- A fresh eligible session joins a pending digest without a prior
+-- C_DigestInit (#92): the mechanism belongs to the detached job.
+-- Both a just-started (pending) and a driven (ready) record join
+-- from cold sessions after a restart and deliver exactly once.
+caseJoinFreshSession :: IO ()
+caseJoinFreshSession = do
+  (world, storeA) <- mkWorld
+  genA <- openLiveGen
+  dcA <- mkDetached storeA
+  runs <- newIORef 0
+  let run = countingRunner runs
+  jPending <- startDigestJob genA "abc" 32 2
+  jReady <- startDigestJob genA "abc" 32 1
+  p <- pollJob run (lgEnv genA) (lgTable genA) JobDigest jReady
+  assertEqual "drive ready" PollReady p
+  DetachOk pidP <- detachJob dcA (lgTable genA) jPending JobDigest
+  DetachOk pidR <- detachJob dcA (lgTable genA) jReady JobDigest
+  storeB <- reopenWorld world storeA
+  genB <- openLiveGen
+  dcB <- mkDetached storeB
+  -- genB's own session is digest-warm; the join targets are cold.
+  coldP <- openColdSession genB
+  coldR <- openColdSession genB
+  jidP <- caseJoinFreshOne dcB genB pidP (ssId coldP)
+  jidR <- caseJoinFreshOne dcB genB pidR (ssId coldR)
+  -- The pending rejoin drives its replayed recipe; the ready one
+  -- delivers its seed without running the effect again.
+  p1 <- pollJob run (lgEnv genB) (lgTable genB) JobDigest jidP
+  assertEqual "pending rejoin poll 1" (PollPending 1) p1
+  p2 <- pollJob run (lgEnv genB) (lgTable genB) JobDigest jidP
+  assertEqual "pending rejoin poll 2 ready" PollReady p2
+  (delP, writesP) <- newCapture
+  jcP <- completeJoined dcB (lgEnv genB) (lgTable genB) JobDigest jidP delP (\_ -> pure ())
+  assertEqual "pending durable mark clean" Nothing (jcMarkError jcP)
+  case jcOutcome jcP of
+    CompleteDelivered (CompBytes bs) ->
+      assertEqual "pending replay bytes" cannedDigest bs
+    other -> assertFailure ("expected pending delivery, got " ++ show other)
+  (delR, writesR) <- newCapture
+  jcR <- completeJoined dcB (lgEnv genB) (lgTable genB) JobDigest jidR delR (\_ -> pure ())
+  assertEqual "ready durable mark clean" Nothing (jcMarkError jcR)
+  case jcOutcome jcR of
+    CompleteDelivered (CompBytes bs) ->
+      assertEqual "ready seeded bytes" cannedDigest bs
+    other -> assertFailure ("expected ready delivery, got " ++ show other)
+  gotP <- readIORef writesP
+  assertEqual "pending exactly one write" 1 (length gotP)
+  gotR <- readIORef writesR
+  assertEqual "ready exactly one write" 1 (length gotR)
+  -- Delivered records never rejoin.
+  againP <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
+    { jqPid = pidP
+    , jqFunction = JobDigest
+    , jqSession = ssId (lgSession genB)
+    , jqCapacity = 32
+    }
+  assertEqual "pending never rejoins" (JoinTerminal JobDelivered) againP
+  againR <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
+    { jqPid = pidR
+    , jqFunction = JobDigest
+    , jqSession = ssId (lgSession genB)
+    , jqCapacity = 32
+    }
+  assertEqual "ready never rejoins" (JoinTerminal JobDelivered) againR
+  storeClose storeB
+
+-- | One cold join of a fresh-session case: JoinOk with the
+-- attachment recorded before completion can use it.
+caseJoinFreshOne :: DetachCtx -> LiveGen -> Word64 -> SessionId -> IO JobId
+caseJoinFreshOne dc gen pid sid = do
+  out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
+    { jqPid = pid
+    , jqFunction = JobDigest
+    , jqSession = sid
+    , jqCapacity = 32
+    }
+  case out of
+    JoinOk jid -> do
+      av <- inspectAttachment dc pid
+      assertEqual "attach recorded before completion" (Just (AvActive jid)) av
+      pure jid
+    other -> assertFailure ("cold join failed: " ++ show other)
+
+-- A mismatched C_DigestInit on the target still refuses the join
+-- (#92 keeps the replay-exactness refusal): the record stays
+-- joinable and a matching session joins afterwards.
+caseJoinMismatchedInit :: IO ()
+caseJoinMismatchedInit = do
   (_world, store) <- mkWorld
   gen <- openLiveGen
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
   DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
-  -- A second session, async-enabled but digest-cold.
-  m <- snapshotModel (lgEnv gen)
-  let sid2 = SessionId (mNextSession m)
-      openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m openReq of
-    Immediate pc -> do
-      pr <- publish (lgEnv gen) (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("second open failed: " ++ show f)
-    other -> assertFailure ("second open did not plan: " ++ show other)
-  enableAsyncSession (lgTable gen) sid2
+  -- A second session with a SHA-512 init for a SHA-256 job.
+  wrong <- openSecondSessionMech sha512Mech gen
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
     , jqFunction = JobDigest
-    , jqSession = sid2
+    , jqSession = ssId wrong
     , jqCapacity = 32
     }
   case out of

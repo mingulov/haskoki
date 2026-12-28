@@ -4,13 +4,23 @@
 module Haskoki.Engine.Driver.Hmac
   ( hmacSpecFor
   , isHmacMech
+  , runHmacStart
   ) where
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
 import Data.Maybe (isJust)
 import qualified Data.Text as T
 
-import Haskoki.Engine.Backend (DigestAlg (..), MacSpec (..))
+import Haskoki.Engine.Backend
+  ( BackendEnv
+  , CryptoBackend (..)
+  , DigestAlg (..)
+  , EngineResult (..)
+  , KeyMaterial
+  , MacSpec (..)
+  )
+import Haskoki.Engine.Driver.Result (toCryptoError)
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Hmac
   ( HmacRecipe (..)
   , decodeMacGeneral
@@ -38,6 +48,25 @@ hmacSpecFor mech params = do
 -- 'CryptoFailed', never 'CryptoUnsupported').
 isHmacMech :: MechanismId -> Bool
 isHmacMech mech = isJust (hmacRecipeFor mech)
+
+-- | Run an HMAC stream start: allocate the backend context and feed
+-- the first part through it, answering the resource id. A feed
+-- failure releases the allocated context before answering, so a
+-- failed start leaks nothing.
+runHmacStart
+  :: CryptoBackend b
+  => BackendEnv b -> MacSpec -> KeyMaterial -> ByteString -> IO CryptoResult
+runHmacStart env spec key part = do
+  r <- hmacInit env spec key
+  case r of
+    EngineFail err -> pure (GotCryptoError (toCryptoError err))
+    EngineOk rid -> do
+      u <- hmacUpdate env rid part
+      case u of
+        EngineOk () -> pure (GotResource rid)
+        EngineFail err -> do
+          releaseResource env rid
+          pure (GotCryptoError (toCryptoError err))
 
 -- | Digest stem of an HMAC recipe name, without the parameter-shape
 -- suffix.

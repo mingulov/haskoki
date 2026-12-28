@@ -546,9 +546,9 @@ static void leg_jobs(void) {
   DETACH(&a, sa);
   CHECK(CALL(&b, "digestinit %lu", sb) == CKR_OK, "B prepares");
   CHECK(CALL(&b, "join %lu %lu", sb, id) == CKR_OK, "B joins the job of A (0x%lx)", b.rv);
-  CHECK(CALL(&a, "join %lu %lu", sa, id) == CKR_OPERATION_ACTIVE, "A cannot join it now (0x%lx)", a.rv);
+  CHECK(CALL(&a, "join %lu %lu", sa, id) == CKR_ARGUMENTS_BAD, "A cannot join it now (0x%lx)", a.rv);
   CHECK(CALL(&c, "digestinit %lu", sc) == CKR_OK, "C prepares");
-  CHECK(CALL(&c, "join %lu %lu", sc, id) == CKR_OPERATION_ACTIVE, "nor can C (0x%lx)", c.rv);
+  CHECK(CALL(&c, "join %lu %lu", sc, id) == CKR_ARGUMENTS_BAD, "nor can C (0x%lx)", c.rv);
   CHECK(CALL(&b, "complete %lu", sb) == CKR_OK, "B completes it (0x%lx)", b.rv);
   CHECK(CALL(&a, "join %lu %lu", sa, id) == CKR_ARGUMENTS_BAD, "A: it is delivered (0x%lx)", a.rv);
   CHECK(CALL(&c, "join %lu %lu", sc, id) == CKR_ARGUMENTS_BAD, "C: it is delivered (0x%lx)", c.rv);

@@ -275,21 +275,24 @@ badKeyCode fid = case fid of
   F_Digest -> CKR_GENERAL_ERROR
   F_DigestUpdate -> CKR_GENERAL_ERROR
   F_DigestFinal -> CKR_GENERAL_ERROR
-  -- Sign legs (5.13-5.14).
+  -- Sign legs (5.13-5.14). The update leg executes HMAC
+  -- stream effects, so it takes the fallback like the cipher
+  -- update legs below.
   F_SignInit -> CKR_GENERAL_ERROR
   F_Sign -> CKR_FUNCTION_FAILED
-  F_SignUpdate -> CKR_GENERAL_ERROR
+  F_SignUpdate -> CKR_FUNCTION_FAILED
   F_SignFinal -> CKR_FUNCTION_FAILED
   F_SignRecoverInit -> CKR_GENERAL_ERROR
   F_SignRecover -> CKR_FUNCTION_FAILED
-  -- Verify legs (5.15-5.16).
+  -- Verify legs (5.15-5.16); the update legs execute like the
+  -- sign update leg.
   F_VerifyInit -> CKR_GENERAL_ERROR
   F_Verify -> CKR_FUNCTION_FAILED
-  F_VerifyUpdate -> CKR_GENERAL_ERROR
+  F_VerifyUpdate -> CKR_FUNCTION_FAILED
   F_VerifyFinal -> CKR_FUNCTION_FAILED
   F_VerifySignatureInit -> CKR_GENERAL_ERROR
   F_VerifySignature -> CKR_FUNCTION_FAILED
-  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
+  F_VerifySignatureUpdate -> CKR_FUNCTION_FAILED
   F_VerifySignatureFinal -> CKR_FUNCTION_FAILED
   F_VerifyRecoverInit -> CKR_GENERAL_ERROR
   F_VerifyRecover -> CKR_FUNCTION_FAILED
@@ -565,6 +568,11 @@ resourceGoneCode fid = case fid of
 -- objects. Digest multipart streams instead: the init
 -- allocates a backend context ('FxDigestInit'), each update feeds
 -- it ('FxDigestFeed'), and the final consumes it ('FxDigestConsume').
+-- HMAC sign/verify multipart streams the same way, except the stream
+-- starts lazily at the first update ('FxHmacStart' combines
+-- allocation with the first feed and answers the resource id):
+-- later updates feed it ('FxHmacFeed'), and the final consumes it
+-- ('FxHmacSign' answers the tag bytes, 'FxHmacVerify' the verdict).
 data CryptoEffect
   = FxDigest
       { fxMech :: !MechanismId
@@ -579,6 +587,23 @@ data CryptoEffect
       }
   | FxDigestConsume
       { fxResource :: !EngineResourceId
+      }
+  | FxHmacStart
+      { fxMech :: !MechanismId
+      , fxKey :: !(Maybe ObjectId)
+      , fxParams :: !ByteString
+      , fxInput :: !ByteString
+      }
+  | FxHmacFeed
+      { fxResource :: !EngineResourceId
+      , fxInput :: !ByteString
+      }
+  | FxHmacSign
+      { fxResource :: !EngineResourceId
+      }
+  | FxHmacVerify
+      { fxResource :: !EngineResourceId
+      , fxSig :: !ByteString
       }
   | FxCipher
       { fxDir :: !CipherDir
@@ -706,6 +731,16 @@ instance Show CryptoEffect where
     showFx "FxDigestFeed" [("fxResource", show res), ("fxInput", show input)]
   show (FxDigestConsume res) =
     showFx "FxDigestConsume" [("fxResource", show res)]
+  show (FxHmacStart mech key params input) = showFx "FxHmacStart"
+    [ ("fxMech", show mech), ("fxKey", show key)
+    , ("fxParams", show params), ("fxInput", show input)
+    ]
+  show (FxHmacFeed res input) =
+    showFx "FxHmacFeed" [("fxResource", show res), ("fxInput", show input)]
+  show (FxHmacSign res) =
+    showFx "FxHmacSign" [("fxResource", show res)]
+  show (FxHmacVerify res sig) =
+    showFx "FxHmacVerify" [("fxResource", show res), ("fxSig", show sig)]
   show (FxCipher dir mech key params input) = showFx "FxCipher"
     [ ("fxDir", show dir), ("fxMech", show mech), ("fxKey", show key)
     , ("fxParams", show params), ("fxInput", show input)

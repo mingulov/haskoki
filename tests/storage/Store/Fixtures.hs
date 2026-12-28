@@ -546,10 +546,15 @@ seedStore store = do
         , (AttrLabel, ValBytes "seed-a")
         , (AttrValue, ValBytes "seed-bytes-a")
         ]
+      -- Class 4 is CKO_SECRET_KEY: it names its key type
+      -- (CKK_GENERIC_SECRET, 16) and carries a value, as creation
+      -- requires (#95).
       tmplB =
         [ (AttrClass, ValULong 4)
+        , (AttrKeyType, ValULong 16)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed-b")
+        , (AttrValue, ValBytes "seed-bytes-b")
         ]
   mSeated <- expectRight "seed seat+open" (publishDelta (addToken emptyModel slot)
     (StateDelta [DeltaOpenSession (SessionId 1) slot False]))

@@ -19,9 +19,11 @@ a plain slot.
 module Haskoki.Operation.Signature
   ( planSignUpdate
   , validateSignatureIn
+  , validateRecoverSigIn
   , planSignOneShot
   , planSignFinal
   , finishSign
+  , finishHmacUpdate
   , retrySignFinal
   , isGenericPrehashMech
   , x931InputDeny
@@ -42,6 +44,7 @@ module Haskoki.Operation.Signature
 import Control.Applicative ((<|>))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Word (Word64)
 
 import Haskoki.Model (SessionState)
@@ -60,15 +63,19 @@ import Haskoki.Operation
   , TypedError (..)
   , interpretError
   , denyOutcome
+  , denyOutcomeR
   , mkDeny
   , gateDataCall
+  , hmacLiveOf
   , insertOp
   , lookupSingle
   , removeSingle
   , retryStaged
+  , setHmacLive
   , setStaged
   , stageBytes
   , stagedOf
+  , stagedFromOneShot
   , activeRecover
   , activeSign
   , activeVerify
@@ -81,8 +88,9 @@ import Haskoki.Operation
   , mkActiveVerify
   , setBuffered
   , signatureOf
-  , validateOperationIn
+  , validateOperationInWith
   )
+import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Output (verdictPlan)
 import Haskoki.Recipe.RsaPss (rsaPssRawInputLen)
 import Haskoki.Recipe.RsaX931 (X931Refusal (..), rsaX931RawRefusal)
@@ -101,6 +109,7 @@ import Haskoki.Recipe.SlhDsa
   , slhdsaRecipeFor
   )
 import Haskoki.Operation.Prehash (prehashOfCkm, prehashOutLen)
+import Haskoki.Recipe.Hmac (hmacRecipeFor)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_RSA_PKCS, ckm_RSA_X_509)
 import Haskoki.Request (FunctionId (..), OutputIntent)
@@ -290,11 +299,34 @@ withRecoverSlot ops kind role = case lookupSingle ops kind of
 
 -- | Length preflight for signature accumulation: the monomorphic
 -- signature entry over the slot's buffered bytes plus the incoming
--- part, decided from the two lengths alone through
--- 'validateOperationIn'. Admitted bytes are the joined buffer the
--- planners store; an over-limit pair rejects without building it.
+-- part, decided from the two lengths alone. Admitted bytes are the
+-- joined buffer the planners store; an over-limit pair rejects
+-- without building it. Data inputs refuse with the data length
+-- code, which names what is wrong (#96).
 validateSignatureIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
-validateSignatureIn sc part = validateOperationIn (bufferedOf sc) part
+validateSignatureIn sc part =
+  validateOperationInWith CKR_DATA_LEN_RANGE (bufferedOf sc) part
+
+-- | Length preflight for verify-recover blocks: the block is
+-- signature-shaped (section 5.15.6), so an over-limit pair refuses
+-- with the signature length code.
+validateRecoverSigIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
+validateRecoverSigIn sc part =
+  validateOperationInWith CKR_SIGNATURE_LEN_RANGE (bufferedOf sc) part
+
+-- | Whether the slot streams HMAC on this update: an HMAC mechanism
+-- over an empty buffer. A restored buffered prefix keeps the
+-- buffered path with the documented limit - the prefix is never
+-- discarded - and a live stream keeps streaming.
+streamsHmac :: SlotCommon -> Bool
+streamsHmac sc =
+  isJust (hmacRecipeFor (commonMech sc)) && BS.null (bufferedOf sc)
+
+-- | The release for a slot's live HMAC context, if any.
+hmacRelease :: SlotCommon -> [ResourceRelease]
+hmacRelease sc = case hmacLiveOf sc of
+  Just rid -> [ReleaseEngineResource rid]
+  Nothing -> []
 
 -- ---------------------------------------------------------------------------
 -- Sign
@@ -312,7 +344,9 @@ planSignUpdate ops st part = case withPlainSlot ops SlotSign of
 -- Generic pre-hash rows take no multipart calls (single-part
 -- mechanisms): updates refuse @CKR_MECHANISM_INVALID@ (the
 -- operation-shape mismatch code, the A42 non-classic
--- precedent) and terminate the slot.
+-- precedent) and terminate the slot. HMAC slots stream instead
+-- ('runHmacUpdate'): only non-HMAC mechanisms and HMAC slots
+-- holding a restored buffered prefix accumulate here.
 runBuffer
   :: SessionOps -> SessionState -> SlotKind
   -> (SlotCommon -> ActiveOp) -> SlotCommon -> ByteString
@@ -329,20 +363,53 @@ runBuffer ops st kind wrap sc part
         "operation is finalized; retry the staged output instead"))
       Nothing -> case gateDataCall st sc of
         GateDeny d ->
-          (removeSingle kind ops, st, denyOutcome d)
-        GateOk st' sc' -> case validateSignatureIn sc' part of
-          Left d -> (removeSingle kind ops, st', denyOutcome d)
-          Right joined ->
-            let sc'' = setBuffered joined sc'
-            in ( insertOp (wrap sc'') ops
-            , st'
-            , StepOutcome CKR_OK [] Nothing
-                ["buffered " ++ show (BS.length part)
-                  ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
-                  ++ " total)"] [] Nothing
-            )
+          (removeSingle kind ops, st, denyOutcomeR d (hmacRelease sc))
+        GateOk st' sc'
+          | streamsHmac sc' -> runHmacUpdate ops st' wrap sc' part
+          | otherwise -> case validateSignatureIn sc' part of
+              Left d -> (removeSingle kind ops, st', denyOutcomeR d (hmacRelease sc'))
+              Right joined ->
+                let sc'' = setBuffered joined sc'
+                in ( insertOp (wrap sc'') ops
+                , st'
+                , StepOutcome CKR_OK [] Nothing
+                    ["buffered " ++ show (BS.length part)
+                      ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
+                      ++ " total)"] [] Nothing
+                )
 
--- | Plan a sign one-shot. Allowed only before any update.
+-- | Plan one HMAC update on the backend stream: the first update
+-- over an empty buffer starts the context (allocation plus first
+-- feed in one effect; the finisher records the resource id),
+-- later updates feed it. The slot buffer stays empty on this
+-- path, so streamed input never counts against the buffer bound.
+runHmacUpdate
+  :: SessionOps -> SessionState
+  -> (SlotCommon -> ActiveOp) -> SlotCommon -> ByteString
+  -> (SessionOps, SessionState, StepOutcome)
+runHmacUpdate ops st wrap sc part = case hmacLiveOf sc of
+  Just rid ->
+    ( insertOp (wrap sc) ops
+    , st
+    , StepOutcome CKR_OK
+        [FxHmacFeed rid part]
+        Nothing
+        ["fed " ++ show (BS.length part) ++ " bytes to the HMAC stream"]
+        [] Nothing
+    )
+  Nothing ->
+    ( insertOp (wrap sc) ops
+    , st
+    , StepOutcome CKR_OK
+        [FxHmacStart (commonMech sc) (commonKey sc) (commonParams sc) part]
+        Nothing
+        ["HMAC stream start planned over "
+          ++ show (BS.length part) ++ " bytes"]
+        [] Nothing
+    )
+
+-- | Plan a sign one-shot. Allowed only before any update,
+-- buffered or streamed.
 planSignOneShot
   :: SessionOps -> SessionState -> String -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
@@ -355,15 +422,22 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
       | not (BS.null (bufferedOf sc)) ->
           (removeSingle SlotSign ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
             "multipart input already buffered; re-init to continue"))
+      | isJust (hmacLiveOf sc) ->
+          ( removeSingle SlotSign ops
+          , st
+          , denyOutcomeR (mkDeny CKR_OPERATION_ACTIVE
+              "multipart input already streamed; re-init to continue")
+              (hmacRelease sc)
+          )
       | otherwise -> case gateDataCall st sc of
           GateDeny d ->
-            (removeSingle SlotSign ops, st, denyOutcome d)
+            (removeSingle SlotSign ops, st, denyOutcomeR d (hmacRelease sc))
           GateOk st' sc' -> case validateSignatureIn sc' input of
-            Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
+            Left d -> (removeSingle SlotSign ops, st', denyOutcomeR d (hmacRelease sc'))
             Right joined ->
               let sc'' = setBuffered joined sc'
               in case signLenDeny sc'' (bufferedOf sc'') of
-                Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
+                Just d -> (removeSingle SlotSign ops, st', denyOutcomeR d (hmacRelease sc''))
                 Nothing ->
                   ( insertOp (mkActiveSign sc'') ops
                   , st'
@@ -375,10 +449,10 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
                         ++ show (BS.length input) ++ " bytes"] [] Nothing
                   )
 
--- | Plan a sign final: one effect over the concatenation.
--- Generic pre-hash rows take no multipart calls (single-part
--- mechanisms): finals refuse @CKR_MECHANISM_INVALID@ like updates
--- and terminate the slot.
+-- | Plan a sign final: one effect over the concatenation, or the
+-- stream consumption on a live HMAC slot. Generic pre-hash rows
+-- take no multipart calls (single-part mechanisms): finals refuse
+-- @CKR_MECHANISM_INVALID@ like updates and terminate the slot.
 planSignFinal
   :: SessionOps -> SessionState -> String
   -> (SessionOps, SessionState, StepOutcome)
@@ -396,36 +470,53 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
           "operation is finalized; retry the staged output instead"))
         Nothing -> case gateDataCall st sc of
           GateDeny d ->
-            (removeSingle SlotSign ops, st, denyOutcome d)
-          GateOk st' sc' -> case x931MultiDeny sc' (bufferedOf sc')
-              <|> signLenDeny sc' (bufferedOf sc') of
-            Just d -> (removeSingle SlotSign ops, st', denyOutcome d)
-            Nothing ->
+            (removeSingle SlotSign ops, st, denyOutcomeR d (hmacRelease sc))
+          GateOk st' sc' -> case hmacLiveOf sc' of
+            Just rid ->
               ( insertOp (mkActiveSign sc') ops
               , st'
               , StepOutcome CKR_OK
-                  [FxSign (commonMech sc') (commonKey sc') (commonParams sc') (bufferedOf sc')]
+                  [FxHmacSign rid]
                   Nothing
-                  ["sign final planned over "
-                    ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                  ["sign final consumes the HMAC stream"] [] Nothing
               )
+            Nothing -> case x931MultiDeny sc' (bufferedOf sc')
+                <|> signLenDeny sc' (bufferedOf sc') of
+              Just d -> (removeSingle SlotSign ops, st', denyOutcomeR d (hmacRelease sc'))
+              Nothing ->
+                ( insertOp (mkActiveSign sc') ops
+                , st'
+                , StepOutcome CKR_OK
+                    [FxSign (commonMech sc') (commonKey sc') (commonParams sc') (bufferedOf sc')]
+                    Nothing
+                    ["sign final planned over "
+                      ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                )
 
 -- | A sign-final-pinned staged retry ('planRetryable'):
 -- generic pre-hash rows are single-part only, so a final recall
 -- refuses @CKR_MECHANISM_INVALID@ (the update code) and, like every
--- other erroring final, terminates the operation (the staged
--- output goes with it; the proper one-shot recall is a sign call,
--- not a final, and still drains through 'retryStaged'); every other
--- slot retries through 'retryStaged' exactly as before.
+-- other erroring final, terminates the operation; a final on
+-- one-shot-staged output refuses @CKR_OPERATION_NOT_INITIALIZED@
+-- and terminates the same way (the staged output goes with it;
+-- the proper one-shot recall is a sign call, not a final, and
+-- still drains through 'retryStaged'); every other slot retries
+-- through 'retryStaged' exactly as before.
 retrySignFinal :: SessionOps -> OutputIntent -> (SessionOps, StepOutcome)
 retrySignFinal ops intent = case withPlainSlot ops SlotSign of
   Right sc | isGenericPrehashMech (commonMech sc) ->
     (removeSingle SlotSign ops, denyOutcome (mkDeny CKR_MECHANISM_INVALID
       "generic pre-hash takes no multipart calls"))
+  Right sc | stagedFromOneShot sc ->
+    (removeSingle SlotSign ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "sign final answers a multipart, not a staged one-shot"))
   _ -> retryStaged ops SlotSign intent
 
 -- | Finish a planned sign final or one-shot: stage the signature, or
--- terminate on any failure or driver-protocol violation.
+-- terminate on any failure or driver-protocol violation. Serves
+-- the HMAC stream consumption too: its tag answers carry the same
+-- bytes shape, and a failed consumption terminates with the live
+-- context released.
 finishSign
   :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
   -> (SessionOps, StepOutcome)
@@ -455,21 +546,83 @@ finishSign fid ops kind name result intent
                        ["signature staged; retry with the reported length"] [] Nothing)
           GotValid _ ->
             ( removeSingle SlotSign ops
-            , denyOutcome (mkDeny CKR_GENERAL_ERROR
-                "driver answered a sign step with a verdict"))
+            , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+                "driver answered a sign step with a verdict")
+                (hmacRelease sc))
           GotResource _ ->
             ( removeSingle SlotSign ops
-            , denyOutcome (mkDeny CKR_GENERAL_ERROR
-                "driver answered a sign step with a resource"))
+            , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+                "driver answered a sign step with a resource")
+                (hmacRelease sc))
           -- Unreachable via 'toCrypto'; loud on violation.
           GotUnit ->
             ( removeSingle SlotSign ops
-            , denyOutcome (mkDeny CKR_GENERAL_ERROR
-                "driver answered a sign step with a feed unit"))
+            , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+                "driver answered a sign step with a feed unit")
+                (hmacRelease sc))
           GotCryptoError err ->
             ( removeSingle SlotSign ops
-            , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
-                ("sign crypto failed: " ++ show err)))
+            , denyOutcomeR (mkDeny (interpretError fid (TyCrypto err))
+                ("sign crypto failed: " ++ show err))
+                (hmacRelease sc))
+
+-- | Finish an HMAC update step: a resource answer records the live
+-- context the start allocated, a feed answer leaves the slot
+-- unchanged, and any failure or driver-protocol violation
+-- terminates the slot and releases the live context, if any. The
+-- start and feed effects share this finisher: starts answer
+-- resources, feeds answer units, so the result shape tells them
+-- apart. Recording releases any previous context (a second answer
+-- for one start - unreachable in real flows - drains instead of
+-- leaking), and a resource answer for an already concluded slot
+-- drains as an orphan while the staged conclusion stands.
+finishHmacUpdate
+  :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
+  -> (SessionOps, StepOutcome)
+finishHmacUpdate fid ops kind _name result _intent
+  | kind /= SlotSign && kind /= SlotVerify =
+      (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD "not a sign/verify slot"))
+  | otherwise = case withPlainSlot ops kind of
+      Left d -> (ops, denyOutcome d)
+      Right sc -> runFinish ops kind sc result
+  where
+    runFinish o k sc res = case stagedOf sc of
+      Just _ -> case res of
+        GotResource rid ->
+          ( o
+          , StepOutcome CKR_OK [] Nothing ["HMAC stream allocated"]
+              [ReleaseEngineResource rid] Nothing
+          )
+        GotCryptoError err ->
+          ( removeSingle k o
+          , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
+              ("HMAC update failed: " ++ show err)))
+        _ ->
+          (o, StepOutcome CKR_OK [] Nothing ["HMAC update complete"] [] Nothing)
+      Nothing -> case res of
+        GotResource rid ->
+          let sc' = setHmacLive rid sc
+              wrap = if k == SlotSign then mkActiveSign else mkActiveVerify
+          in ( insertOp (wrap sc') o
+             , StepOutcome CKR_OK [] Nothing ["HMAC stream allocated"]
+                 (hmacRelease sc) Nothing
+             )
+        GotBytes _ ->
+          (o, StepOutcome CKR_OK [] Nothing ["HMAC feed complete"] [] Nothing)
+        GotUnit ->
+          (o, StepOutcome CKR_OK [] Nothing ["HMAC feed complete"] [] Nothing)
+        GotValid _ ->
+          ( removeSingle k o
+          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+              "driver answered an HMAC update with a verdict")
+              (hmacRelease sc)
+          )
+        GotCryptoError err ->
+          ( removeSingle k o
+          , denyOutcomeR (mkDeny (interpretError fid (TyCrypto err))
+              ("HMAC update failed: " ++ show err))
+              (hmacRelease sc)
+          )
 
 -- ---------------------------------------------------------------------------
 -- Verify
@@ -532,19 +685,26 @@ verifyOneShot ops st sc input sig afterUpdate = case stagedOf sc of
     | not (BS.null (bufferedOf sc)) ->
         (removeSingle SlotVerify ops, st, denyOutcome (mkDeny afterUpdate
           "multipart input already buffered; re-init to continue"))
+    | isJust (hmacLiveOf sc) ->
+        ( removeSingle SlotVerify ops
+        , st
+        , denyOutcomeR (mkDeny afterUpdate
+            "multipart input already streamed; re-init to continue")
+            (hmacRelease sc)
+        )
     | BS.null sig ->
         ( removeSingle SlotVerify ops
         , st
         , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
     | otherwise -> case gateDataCall st sc of
         GateDeny d ->
-          (removeSingle SlotVerify ops, st, denyOutcome d)
+          (removeSingle SlotVerify ops, st, denyOutcomeR d (hmacRelease sc))
         GateOk st' sc' -> case validateSignatureIn sc' input of
-          Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+          Left d -> (removeSingle SlotVerify ops, st', denyOutcomeR d (hmacRelease sc'))
           Right joined ->
             let sc'' = setBuffered joined sc'
             in case rawFloorDeny sc'' (bufferedOf sc'') of
-              Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
+              Just d -> (removeSingle SlotVerify ops, st', denyOutcomeR d (hmacRelease sc''))
               Nothing ->
                 ( insertOp (mkActiveVerify sc'') ops
                 , st'
@@ -568,7 +728,8 @@ planVerifyFinal ops st _name sig = case withVerifySlot ops of
   Left d -> (ops, st, denyOutcome d)
   Right sc -> verifyFinal ops st sc sig
 
--- | The final step of both verify forms.
+-- | The final step of both verify forms: one effect over the
+-- concatenation, or the stream consumption on a live HMAC slot.
 verifyFinal
   :: SessionOps -> SessionState -> SlotCommon -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
@@ -586,28 +747,40 @@ verifyFinal ops st sc sig
         | BS.null sig ->
             ( removeSingle SlotVerify ops
             , st
-            , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"] [] Nothing)
+            , StepOutcome CKR_SIGNATURE_LEN_RANGE [] Nothing ["empty signature"]
+                (hmacRelease sc) Nothing)
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
-              (removeSingle SlotVerify ops, st, denyOutcome d)
-            GateOk st' sc' -> case x931MultiDeny sc' (bufferedOf sc')
-                <|> rawFloorDeny sc' (bufferedOf sc') of
-              Just d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-              Nothing ->
+              (removeSingle SlotVerify ops, st, denyOutcomeR d (hmacRelease sc))
+            GateOk st' sc' -> case hmacLiveOf sc' of
+              Just rid ->
                 ( insertOp (mkActiveVerify sc') ops
                 , st'
                 , StepOutcome CKR_OK
-                    [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
-                      (bufferedOf sc') sig]
+                    [FxHmacVerify rid sig]
                     Nothing
-                    ["verify final planned over "
-                      ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                    ["verify final consumes the HMAC stream"] [] Nothing
                 )
+              Nothing -> case x931MultiDeny sc' (bufferedOf sc')
+                  <|> rawFloorDeny sc' (bufferedOf sc') of
+                Just d -> (removeSingle SlotVerify ops, st', denyOutcomeR d (hmacRelease sc'))
+                Nothing ->
+                  ( insertOp (mkActiveVerify sc') ops
+                  , st'
+                  , StepOutcome CKR_OK
+                      [FxVerify (commonMech sc') (commonKey sc') (commonParams sc')
+                        (bufferedOf sc') sig]
+                      Nothing
+                      ["verify final planned over "
+                        ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                  )
 
 -- | Finish a planned verify final or one-shot. A valid witness
 -- completes, a mismatch reports 'CKR_SIGNATURE_INVALID', and bytes
 -- where a verdict belongs are a driver-protocol violation; all paths
--- terminate the slot.
+-- terminate the slot. Serves the HMAC stream consumption too: its
+-- verdict answers carry the same shape, and a failed consumption
+-- terminates with the live context released.
 finishVerify
   :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
   -> (SessionOps, StepOutcome)
@@ -616,7 +789,7 @@ finishVerify fid ops kind name result _intent
       (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD "not a verify slot"))
   | otherwise = case withPlainSlot ops SlotVerify of
       Left d -> (ops, denyOutcome d)
-      Right _sc -> case result of
+      Right sc -> case result of
         GotValid True ->
           ( removeSingle SlotVerify ops
           , StepOutcome CKR_OK [] (Just (verdictPlan name CKR_OK "verify valid"))
@@ -628,21 +801,25 @@ finishVerify fid ops kind name result _intent
               ["signature mismatch"] [] Nothing)
         GotBytes _ ->
           ( removeSingle SlotVerify ops
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a verify step with bytes"))
+          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+              "driver answered a verify step with bytes")
+              (hmacRelease sc))
         GotResource _ ->
           ( removeSingle SlotVerify ops
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a verify step with a resource"))
+          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+              "driver answered a verify step with a resource")
+              (hmacRelease sc))
         -- Unreachable via 'toCrypto'; loud on violation.
         GotUnit ->
           ( removeSingle SlotVerify ops
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a verify step with a feed unit"))
+          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
+              "driver answered a verify step with a feed unit")
+              (hmacRelease sc))
         GotCryptoError err ->
           ( removeSingle SlotVerify ops
-          , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
-              ("verify crypto failed: " ++ show err)))
+          , denyOutcomeR (mkDeny (interpretError fid (TyCrypto err))
+              ("verify crypto failed: " ++ show err))
+              (hmacRelease sc))
 
 -- ---------------------------------------------------------------------------
 -- Sign-recover
@@ -795,7 +972,7 @@ planVerifyRecoverOneShot ops st _name sig =
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotVerify ops, st, denyOutcome d)
-            GateOk st' sc' -> case validateSignatureIn sc' sig of
+            GateOk st' sc' -> case validateRecoverSigIn sc' sig of
               Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
               Right joined ->
                 let sc'' = setBuffered joined sc'

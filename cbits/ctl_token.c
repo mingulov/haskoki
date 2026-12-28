@@ -221,6 +221,33 @@ static int add_block(hsk_tk *tk, const char *path, const char *label,
              name);
 }
 
+/* Whether the BIO remainder holds a line starting with five dashes: an
+   unfinished PEM delimiter the scanner skipped over (#105 follow-up).
+   Base64 has no dash, so a dashed line is always delimiter-shaped.
+   Reads from the current position; O(1) memory. */
+static int tail_has_dashes(BIO *in) {
+  char buf[4096];
+  int at_start = 1, run = 0;
+  for (;;) {
+    int n = BIO_read(in, buf, (int)sizeof(buf));
+    int i;
+    if (n <= 0)
+      return 0;
+    for (i = 0; i < n; i++) {
+      if (buf[i] == '\n') {
+        at_start = 1;
+        run = 0;
+      } else if (at_start && buf[i] == '-') {
+        if (++run >= 5)
+          return 1;
+      } else if (at_start) {
+        at_start = 0;
+        run = 0;
+      }
+    }
+  }
+}
+
 int hsk_tk_add_pem(hsk_tk *tk, const char *path, const char *label, char *err,
                    size_t errlen) {
   BIO *in = BIO_new_file(path, "rb");
@@ -231,12 +258,19 @@ int hsk_tk_add_pem(hsk_tk *tk, const char *path, const char *label, char *err,
     char *name = NULL, *header = NULL;
     unsigned char *der = NULL;
     long len = 0;
+    long pos = BIO_tell(in);
     if (PEM_read_bio(in, &name, &header, &der, &len) != 1) {
       /* A truncated block fails differently from a clean end: only
-         "no start line" means there is simply nothing more (#105). */
+         "no start line" means there is simply nothing more (#105).
+         But the scanner also skips an unfinished opening delimiter
+         with "no start line", so a dashed tail line refuses too.
+         Unseekable inputs keep the old verdict. */
       int clean =
           ERR_GET_REASON(ERR_peek_error()) == PEM_R_NO_START_LINE;
       ERR_clear_error();
+      if (clean && pos >= 0 && BIO_seek(in, pos) != -1 &&
+          tail_has_dashes(in))
+        clean = 0;
       if (!clean) {
         say(err, errlen, "%s: incomplete or malformed PEM block", path);
         rc = -1;

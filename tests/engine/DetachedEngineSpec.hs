@@ -845,10 +845,11 @@ caseNoAddresses = withSynth $ \be -> do
 -- FFI surface (Haskell-driven; the C proof is tests/c + the script)
 -- ---------------------------------------------------------------------------
 
-rvOK, rvBad, rvGeneral, rvPending, rvSavedInvalid :: CULong
+rvOK, rvBad, rvGeneral, rvPending, rvSavedInvalid, rvStateUnsaveable :: CULong
 rvOK = CULong 0x0
 rvBad = CULong 0x07
 rvGeneral = CULong 0x05
+rvStateUnsaveable = CULong 0x180
 rvPending = CULong 0x204
 rvSavedInvalid = CULong 0x160
 
@@ -965,7 +966,7 @@ caseFfiNoStore envLock = do
   alloca $ \pidOut -> do
     poke pidOut (99 :: Word64)
     rv <- haskokiAsyncGetId ctx job 2 pidOut
-    assertEqual "get_id without store" rvGeneral rv
+    assertEqual "get_id without store" rvStateUnsaveable rv
     z <- peek pidOut
     assertEqual "pid zeroed on failure" 0 z
   alloca $ \hSlot -> alloca $ \needOut -> do
@@ -1217,19 +1218,28 @@ surfaceCanary ptr len = peekArray len ptr >>= assertEqual "entire payload remain
 putRecord :: Store -> JobRecord -> IO ()
 putRecord store rec = storeCommit store emptyDelta { sdPutJobs = [rec] } >>= assertEqual "seed controlled record" Committed
 
--- Normative spec section 4.2 (verbatim):
--- | Join condition after the applicable earlier checks | Existing result |
+-- Public 3.2 Join refusal table (#112): the internal outcomes keep
+-- their typed codes, but the published C_AsyncJoin list (v3.2
+-- section 5.21.3) carries neither CKR_OPERATION_ACTIVE,
+-- CKR_SESSION_ASYNC_NOT_SUPPORTED, CKR_USER_NOT_LOGGED_IN,
+-- CKR_OPERATION_NOT_INITIALIZED, CKR_FUNCTION_CANCELED nor
+-- CKR_TOKEN_WRITE_PROTECTED, so the standard boundary translates
+-- them. Retryable refusals answer CKR_ARGUMENTS_BAD; a canceled
+-- record answers CKR_SAVED_STATE_INVALID (its saved state can
+-- never be restored); a write-protected token answers
+-- CKR_GENERAL_ERROR.
+-- | Join condition after the applicable earlier checks | Public result |
 -- |---|---|
 -- | Unknown id, unknown record/recipe version, or stale token generation | `CKR_SAVED_STATE_INVALID` |
 -- | Known idle id for another function | `CKR_ARGUMENTS_BAD` |
--- | Same persistent id already attached | `CKR_OPERATION_ACTIVE` |
+-- | Same persistent id already attached | `CKR_ARGUMENTS_BAD` |
 -- | Delivered persistent record | `CKR_ARGUMENTS_BAD` |
--- | Canceled persistent record | `CKR_FUNCTION_CANCELED` |
+-- | Canceled persistent record | `CKR_SAVED_STATE_INVALID` |
 -- | Failed persistent record or store failure | `CKR_GENERAL_ERROR` |
 -- | Invalid/wrong-slot target session | `CKR_SESSION_HANDLE_INVALID` |
--- | Target session not enabled for async | `CKR_SESSION_ASYNC_NOT_SUPPORTED` |
--- | Existing token/session authentication check refuses | `CKR_USER_NOT_LOGGED_IN` |
--- | Matching operation not initialized, or replay does not reproduce the effect | `CKR_OPERATION_NOT_INITIALIZED` |
+-- | Target session not enabled for async | `CKR_ARGUMENTS_BAD` |
+-- | Existing token/session authentication check refuses | `CKR_ARGUMENTS_BAD` |
+-- | Matching operation not initialized, or replay does not reproduce the effect | `CKR_ARGUMENTS_BAD` |
 -- | Capacity zero or above `maxOutputBytes` | `CKR_ARGUMENTS_BAD` |
 -- | Positive capacity smaller than need | `CKR_BUFFER_TOO_SMALL` |
 -- | Live table at capacity | `CKR_HOST_MEMORY` |
@@ -1269,7 +1279,7 @@ caseAsyncJoinBoundary envLock = do
       forM_ [0,16777217] $ \cap -> refuse "invalid capacity" target "C_Digest" pid cap CKR_ARGUMENTS_BAD
       refuse "positive short" target "C_Digest" pid 31 CKR_BUFFER_TOO_SMALL
       refuse "invalid standard session" 999999 "C_Digest" pid 32 CKR_SESSION_HANDLE_INVALID
-      refuse "ordinary session" ordinary "C_Digest" pid 32 CKR_SESSION_ASYNC_NOT_SUPPORTED
+      refuse "ordinary session" ordinary "C_Digest" pid 32 CKR_ARGUMENTS_BAD
       refuse "ordinary non-home view has no store" wrongSlot "C_Digest" pid 32 CKR_GENERAL_ERROR
       writeIORef staleGeneration True
       refuse "stale token generation" target "C_Digest" pid 32 CKR_SAVED_STATE_INVALID
@@ -1291,10 +1301,18 @@ caseAsyncJoinBoundary envLock = do
         surfaceRV "invalid-session worker validation" CKR_SESSION_HANDLE_INVALID
           (haskokiAsyncJoin tv pid 2 999999 32 handle need)
         peek handle >>= assertBool "invalid session creates no handle" . not . isLiveStable
+      -- A fresh target joins without a prior C_DigestInit (#92);
+      -- the spare record keeps the boundary id idle for the legs
+      -- below.
+      spare <- surfaceOpen ctx 0 True
+      surfaceStart ctx spare old 32
+      sparePid <- surfaceDetach ctx inst spare
       missing <- surfaceOpen ctx 0 True
-      refuse "matching init mandatory" missing "C_Digest" pid 32 CKR_OPERATION_NOT_INITIALIZED
-      surfaceRV "wrong replay init" CKR_OK (haskokiStdDigestInit ctx missing 0x270 nullPtr 0)
-      refuse "replay effect mismatch" missing "C_Digest" pid 32 CKR_OPERATION_NOT_INITIALIZED
+      surfaceRV "cold target joins without init" CKR_OK (surfaceJoin ctx missing sparePid out 32)
+      surfaceRV "spare cancel after cold join" CKR_OK (haskokiStdSessionCancel ctx missing 0x400)
+      mismatch <- surfaceOpen ctx 0 True
+      surfaceRV "wrong replay init" CKR_OK (haskokiStdDigestInit ctx mismatch 0x270 nullPtr 0)
+      refuse "replay effect mismatch" mismatch "C_Digest" pid 32 CKR_ARGUMENTS_BAD
       -- Fresh ids avoid the context's terminal attachment cache. Unknown
       -- function/recipe/result versions are real store rows. A stale token
       -- generation uses the read wrapper above because commit correctly
@@ -1304,7 +1322,7 @@ caseAsyncJoinBoundary envLock = do
             , (original { jrPersistentId = 101, jrBody = JobPending "future-recipe/v99" BS.empty }, CKR_SAVED_STATE_INVALID)
             , (original { jrPersistentId = 102, jrBody = JobResult CKR_OK "future-result/v99" }, CKR_SAVED_STATE_INVALID)
             , (original { jrPersistentId = 103, jrState = JobDelivered }, CKR_ARGUMENTS_BAD)
-            , (original { jrPersistentId = 104, jrState = JobCanceled }, CKR_FUNCTION_CANCELED)
+            , (original { jrPersistentId = 104, jrState = JobCanceled }, CKR_SAVED_STATE_INVALID)
             , (original { jrPersistentId = 105, jrState = JobFailed }, CKR_GENERAL_ERROR)
             ]
       forM_ variants $ \(rec, code) -> do
@@ -1318,10 +1336,10 @@ caseAsyncJoinBoundary envLock = do
       surfaceCanary out 64
       competitor <- surfaceOpen ctx 0 True
       surfaceInit ctx competitor
-      refuse "active id before wrong function" competitor "C_Sign" pid 32 CKR_OPERATION_ACTIVE
-      refuse "active id before short capacity" competitor "C_Digest" pid 1 CKR_OPERATION_ACTIVE
+      refuse "active id before wrong function" competitor "C_Sign" pid 32 CKR_ARGUMENTS_BAD
+      refuse "active id before short capacity" competitor "C_Digest" pid 1 CKR_ARGUMENTS_BAD
       before <- tableStats (siAsyncTable inst)
-      surfaceRV "occupied target before allocation" CKR_OPERATION_ACTIVE (surfaceJoin ctx target 999999 out 32)
+      surfaceRV "occupied target before allocation" CKR_ARGUMENTS_BAD (surfaceJoin ctx target 999999 out 32)
       tableStats (siAsyncTable inst) >>= assertEqual "occupied target allocates no second handle" before
       (_, attached) <- surfaceView inst target
       asyncLiveHandles attached >>= assertEqual "one attached handle" 1
@@ -1331,7 +1349,7 @@ caseAsyncJoinBoundary envLock = do
       surfaceCanary old 64
       surfaceRV "joined cancel" CKR_OK (haskokiStdSessionCancel ctx target 0x400)
       inspectAttachment dc (fromIntegral pid) >>= assertEqual "cancelJoined terminal fate" (Just (AvTerminal JobCanceled))
-      refuse "later Join after cancel" competitor "C_Digest" pid 32 CKR_FUNCTION_CANCELED
+      refuse "later Join after cancel" competitor "C_Digest" pid 32 CKR_SAVED_STATE_INVALID
       surfaceCanary out 64
 
   withSurfaceStore envLock "join-capacity-eight" id $ \ctx inst _ _ ->
@@ -1419,15 +1437,17 @@ caseAsyncReadyJoinCapacity envLock = do
       inspectAttachment dc (fromIntegral pid) >>= assertEqual "idle record survives source cleanup" (Just AvIdle)
       target <- surfaceOpen ctx 0 True
       surfaceInit ctx target
-      let need = if ready then 32 else 64
-          short = if ready then 31 else 32
+      -- Pending records size against the fixed output width, not the
+      -- original allocation (#100).
+      let need = 32
+          short = 31
       surfaceRV "public short capacity" CKR_BUFFER_TOO_SMALL (surfaceJoin ctx target pid out short)
       surfaceEmpty inst target
       (view, _) <- surfaceView inst target
       alloca $ \handle -> alloca $ \pNeed -> do
         poke pNeed 0xa5a5a5a5a5a5a5a5
         surfaceRV "private need evidence" CKR_BUFFER_TOO_SMALL (haskokiAsyncJoin view pid 2 target short handle pNeed)
-        peek pNeed >>= assertEqual "pending capacity versus ready length" (fromIntegral need :: Word64)
+        peek pNeed >>= assertEqual "need is the output width" (fromIntegral need :: Word64)
         peek handle >>= assertBool "short has no handle" . not . isLiveStable
       surfaceEmpty inst target
       surfaceCanary out 64
@@ -1458,7 +1478,7 @@ caseAsyncReadyJoinCapacity envLock = do
       target2 <- surfaceOpen ctx 0 True
       surfaceInit ctx target2
       pokeArray out (replicate 64 0xa5)
-      surfaceRV "canceled id refuses join" CKR_FUNCTION_CANCELED (surfaceJoin ctx target2 pid2 out 64)
+      surfaceRV "canceled id refuses join" CKR_SAVED_STATE_INVALID (surfaceJoin ctx target2 pid2 out 64)
       surfaceEmpty inst target2
       surfaceCanary out 64
       surfaceCanary old 64

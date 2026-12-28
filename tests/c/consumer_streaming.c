@@ -14,7 +14,8 @@
  *   - a length query or a short buffer never answers a later call with
  *     other data (direct topology only)
  *   - C_GetOperationState/C_SetOperationState resume digests, a
- *     cipher and a MAC mid-stream, and refuse what they cannot
+ *     cipher and an unstarted MAC mid-stream, and refuse what they
+ *     cannot (a live MAC context holds key bytes: unsaveable)
  *     (direct topology only)
  *   - stream ciphers give out each part whole, inside a block too: with
  *     length queries, short buffers, saved state and combined calls
@@ -568,24 +569,33 @@ static void operation_state_scenario(CK_FUNCTION_LIST_PTR f) {
          last == 16 && memcmp(whole, split, 48) == 0,
          "cbc-pad: final is the pad block of the same chain");
 
-  /* A multipart MAC restores with its authentication key. */
+  /* An unstarted MAC saves and restores with its authentication
+   * key; once updates stream, the live context holds key bytes and
+   * refuses. */
   wholeLen = sizeof(whole);
   CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK &&
          f->C_Sign(a, g_buf8, 40, whole, &wholeLen) == CKR_OK,
          "state: MAC uninterrupted");
-  CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK &&
-         f->C_SignUpdate(a, g_buf8, 20) == CKR_OK, "state: MAC first part");
+  CHECKC(f->C_SignInit(a, &hmac, mac) == CKR_OK, "state: MAC re-init");
   CHECKC(f->C_EncryptInit(a, NULL_PTR, 0) == CKR_OK, "state: cipher ended");
   stateLen = sizeof(state);
   CHECKC(f->C_GetOperationState(a, state, &stateLen) == CKR_OK,
-         "state: MAC saved");
+         "state: unstarted MAC saved");
   CHECKC(f->C_SetOperationState(b, state, stateLen, mac, 0) == CKR_KEY_NEEDED &&
          f->C_SetOperationState(b, state, stateLen, 0, mac) == CKR_OK,
          "state: MAC restored with the authentication key");
   len = sizeof(split);
-  CHECKC(f->C_SignUpdate(b, g_buf8 + 20, 20) == CKR_OK &&
+  CHECKC(f->C_SignUpdate(b, g_buf8, 20) == CKR_OK &&
+         f->C_SignUpdate(b, g_buf8 + 20, 20) == CKR_OK &&
          f->C_SignFinal(b, split, &len) == CKR_OK && len == wholeLen &&
          memcmp(whole, split, wholeLen) == 0, "state: resumed MAC matches");
+  /* The unstarted operation on a starts streaming now: its live
+   * context refuses to save, while the session keeps working. */
+  CHECKC(f->C_SignUpdate(a, g_buf8, 20) == CKR_OK,
+         "state: MAC first part streams");
+  stateLen = sizeof(state);
+  CHECKC(f->C_GetOperationState(a, state, &stateLen) == CKR_STATE_UNSAVEABLE,
+         "state: live MAC refuses save");
 
   /* Digest state takes no keys, and one operation is all it holds. */
   CHECKC(f->C_DigestInit(b, &sha) == CKR_OK, "state: digest for key checks");
