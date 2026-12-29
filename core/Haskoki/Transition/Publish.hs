@@ -158,8 +158,16 @@ applyOp m op = case op of
             }
   DeltaSetSessionLogin sid login -> case lookupSession m sid of
     Nothing -> Left (FaultUnknownSession sid)
-    Just st -> Right m
-      { mSessions = Map.insert sid (st { ssLogin = login }) (mSessions m) }
+    Just st ->
+      -- A login change re-contexts the session like an ops change:
+      -- reservations pinned against the old revision go stale, so an
+      -- async completion can neither deliver into a logged-out
+      -- session nor restore the login it pinned at submit (#123).
+      let (rev, m1) = nextRevision m
+      in Right m1
+        { mSessions = Map.insert sid
+            (st { ssLogin = login, ssRevision = rev }) (mSessions m1)
+        }
   DeltaSetTokenAuth slot auth -> case Map.lookup slot (mTokenAuth m) of
     Nothing -> Left (FaultUnknownSlot slot)
     Just _ -> Right m

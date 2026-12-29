@@ -1086,12 +1086,18 @@ clears it, and a restart reloads from the durable rows.
 The standard table exposes `C_AsyncComplete`, `C_AsyncGetID`, and
 `C_AsyncJoin` on interface 3.2. A fresh full-buffer one-shot `C_Digest`
 after `C_DigestInit` on an explicit `CKF_ASYNC_SESSION` is the public
-producer. Ordinary sessions, queries, short buffers, and staged recalls
-retain the synchronous dialogue. Sign, message operations, multipart
-Digest, and key generation gain no async submission path.
+producer. A fresh full-buffer one-shot `C_Sign` after `C_SignInit`
+with plain `CKM_SHA256_HMAC` or `CKM_SHA256_RSA_PKCS` produces
+attached-only sign jobs the same way: only the submitting session
+completes them, by the exact `C_Sign` spelling, and GetID refuses
+`CKR_STATE_UNSAVEABLE` with the job intact (no signing input or key
+material is written to the job store). Ordinary sessions, queries,
+short buffers, and staged recalls retain the synchronous dialogue.
+Sign finals, sign recover, message operations, multipart Digest, other
+mechanisms, and key generation gain no async submission path.
 
-Keep the output allocation passed to the pending Digest or successful
-Join live and writable while that binding exists: until terminal
+Keep the output allocation passed to the pending Digest or Sign, or a
+successful Join, live and writable while that binding exists: until terminal
 completion retires it, successful GetID revokes it, or cancellation,
 session close, close-all for its slot, or finalization retires it.
 Refused calls that preserve the binding do not release the allocation.
@@ -1102,6 +1108,10 @@ are ignored. A present result with incoming null `pValue` is allowed
 and is not a query. A pending Complete leaves the entire result and
 bound bytes untouched; successful delivery reports public version `0`
 and the bound pointer and length. A repeat Complete sees no operation.
+A login change on the session (login, logout, or a grant spent
+elsewhere) retires the revision pending jobs pinned: their next drive
+or finish fails instead of delivering into a re-contexted session or
+restoring the login the submission saw.
 
 GetID takes an exact function name and a scalar id output; successful
 detach revokes the old output address. Every single-function spelling

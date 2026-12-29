@@ -129,7 +129,17 @@ detachUnder dc table jid func view = do
             pure DetachTransient
           SnapHeld tag ->
             pure (DetachUnsaveable ("held " ++ tag ++ " has no result record"))
+          -- Sign jobs are attached-only (#123): persisting refuses
+          -- before anything is written, so neither signing input nor
+          -- key material can reach the job store, and the live job
+          -- stays completable.
+          SnapPending _
+            | jobSnapshotFunction snap == JobSign ->
+                pure (DetachUnsaveable "sign jobs are attached-only")
           SnapPending n -> detachPending dc table jid view snap n
+          SnapReady _
+            | jobSnapshotFunction snap == JobSign ->
+                pure (DetachUnsaveable "sign jobs are attached-only")
           SnapReady bs -> detachReady dc table jid view snap bs
 
 -- | Detach a pending job: recipe record, durable, then revoked.

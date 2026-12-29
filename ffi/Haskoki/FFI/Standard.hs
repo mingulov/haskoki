@@ -522,6 +522,7 @@ import Haskoki.Registry
   , RoutePolicy (..)
   , lookupBehavior
   )
+import Haskoki.Registry.Generated (ckm_SHA256_HMAC, ckm_SHA256_RSA_PKCS)
 import Haskoki.Request
   ( DecodedRequest (..)
   , FunctionId (..)
@@ -3515,6 +3516,8 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
         -- CKF_DIGEST is 0x400 in the pinned header. Detached records
         -- resolve before the live binding: a failed durable write
         -- refuses the cancel with nothing else touched (#97).
+        -- CKF_SIGN is 0x800; sign jobs are attached-only (#123),
+        -- so only the live binding cancels, never a record.
         dRv <- if pcCode pc == CKR_OK && flags .&. 0x400 /= 0
           then cancelStdAsyncDetached inst sid JobDigest
           else pure ckrOk
@@ -3523,6 +3526,8 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
           else do
             when (pcCode pc == CKR_OK && flags .&. 0x400 /= 0) $
               cancelStdAsyncBinding inst sid JobDigest
+            when (pcCode pc == CKR_OK && flags .&. 0x800 /= 0) $
+              cancelStdAsyncBinding inst sid JobSign
             pr <- publishCommit inst pc
             case pr of
               Left fault -> pure (faultRv fault)
@@ -3555,6 +3560,7 @@ terminateOperation inst sid op = do
   case planTerminate m0 sid op of
     Immediate pc -> do
       when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
+      when (op == OpSign) $ cancelStdAsyncBinding inst sid JobSign
       pr <- publishCommit inst pc
       case pr of
         Left fault -> pure (faultRv fault)
@@ -3580,7 +3586,7 @@ haskokiStdGetOperationState
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdGetOperationState ctx h pOut pLen =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    withStdDigestIdle inst sid $ do
+    withStdAsyncIdle inst sid $ do
       m <- snapshotModel (siEnv inst)
       case lookupSession m sid of
         Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
@@ -3701,6 +3707,7 @@ commitRestore
   -> IO CULong
 commitRestore inst sid m0 old new = do
   cancelStdAsyncBinding inst sid JobDigest
+  cancelStdAsyncBinding inst sid JobSign
   -- The restore replaces every slot: every live backend context
   -- the old ops held, digest or HMAC, drains with the commit.
   let replaced =
@@ -5956,6 +5963,7 @@ terminateSlotDelta st kind = StateDelta (opsDelta ++ loginDelta)
 terminateSlot :: StdInstance -> SessionId -> SlotKind -> IO ()
 terminateSlot inst sid kind = do
   when (kind == SlotDigest) (cancelStdAsyncBinding inst sid JobDigest)
+  when (kind == SlotSign) (cancelStdAsyncBinding inst sid JobSign)
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
     Nothing -> pure ()
@@ -6031,11 +6039,13 @@ haskokiStdTerminateSlot ctx (CULong h) (CULong slot) =
 -- digest
 -- ---------------------------------------------------------------------------
 
--- Look at the borrowed view's live set before running a classic Digest plan.
+-- Look at the borrowed view's live set before running a classic
+-- Digest or Sign plan: any live job on the session blocks the whole
+-- family with OPERATION_ACTIVE.
 -- This also permits a Haskell proof caller to finish its private worker before
 -- the next classic operation, without consulting a possibly freed token.
-withStdDigestIdle :: StdInstance -> SessionId -> IO CULong -> IO CULong
-withStdDigestIdle inst sid action = do
+withStdAsyncIdle :: StdInstance -> SessionId -> IO CULong -> IO CULong
+withStdAsyncIdle inst sid action = do
   views <- readIORef (siAsyncViews inst)
   busy <- case Map.lookup sid views of
     Nothing -> pure False
@@ -6064,7 +6074,7 @@ haskokiStdDigestInit ctx h (CULong mech) pParams (CULong paramsLen) =
     eParams <- decodeInputBytes pParams paramsLen
     case eParams of
       Left _ -> pure ckrArgsBad
-      Right params -> withStdDigestIdle inst sid $ do
+      Right params -> withStdAsyncIdle inst sid $ do
         let mid = MechanismId (fromIntegral mech)
             -- Decoded init arguments straight to the
             -- planner (no init frame to re-parse).
@@ -6084,7 +6094,7 @@ haskokiStdDigest ctx h pData (CULong dataLen) pOut pLen =
         eInput <- decodeInputBytes pData dataLen
         case eInput of
           Left _ -> refuseArgsTerminate inst sid SlotDigest
-          Right input -> withStdDigestIdle inst sid $
+          Right input -> withStdAsyncIdle inst sid $
             if pOut == nullPtr then runCryptoQuery inst sid SlotDigest F_Digest
                 input "digest" pLen
             else do
@@ -6132,7 +6142,7 @@ runStdDigestBuffered inst sid input pOut pLen cap = do
                 live <- readIORef (acLive c)
                 if not (Set.null live)
                   then pure (stdRvOf CKR_OPERATION_ACTIVE)
-                  else startStdDigest inst sid view input pOut (min cap maxOutputBytes)
+                  else startStdJob inst sid view JobDigest input pOut (min cap maxOutputBytes)
     _ -> synchronous
 
 -- | The caller has admitted a fresh synchronous Digest and retains the C
@@ -6171,14 +6181,15 @@ stdPendingPolls inst sid = do
 
 -- | The worker copies the decoded input. Mask the handle-to-binding handoff;
 -- if publication cannot finish, cancel through that same worker before unwind.
-startStdDigest
-  :: StdInstance -> SessionId -> StablePtr AsyncCtx -> ByteString
+startStdJob
+  :: StdInstance -> SessionId -> StablePtr AsyncCtx -> JobFunction -> ByteString
   -> Ptr Word8 -> Word64 -> IO CULong
-startStdDigest inst sid view input pOut cap = mask_ $
+startStdJob inst sid view func input pOut cap = mask_ $
   BS.useAsCStringLen input $ \(pInput, inputLen) -> alloca $ \pHandle -> do
     poke pHandle (castPtrToStablePtr nullPtr)
     polls <- stdPendingPolls inst sid
-    rv <- haskokiAsyncStart view (CULong (fromIntegral (unSessionId sid))) 2
+    rv <- haskokiAsyncStart view (CULong (fromIntegral (unSessionId sid)))
+      (CULong (jobFunctionCode func))
       (castPtr pInput) (fromIntegral inputLen) (CULong cap) (fromIntegral polls + 1) pHandle
     handle <- peek pHandle
     c <- deRefStablePtr view
@@ -6193,8 +6204,8 @@ startStdDigest inst sid view input pOut cap = mask_ $
         then pure ckrGeneralError
         else (do
           bindings <- readIORef (siAsyncBindings inst)
-          installed <- evaluate (Map.insert (sid, JobDigest)
-            (StdAsyncBinding JobDigest handle pOut cap) bindings)
+          installed <- evaluate (Map.insert (sid, func)
+            (StdAsyncBinding func handle pOut cap) bindings)
           writeIORef (siAsyncBindings inst) installed
           pure rv) `onException` cancel
 
@@ -6206,7 +6217,7 @@ haskokiStdDigestUpdate ctx h pData (CULong dataLen) =
     eInput <- decodeInputBytes pData dataLen
     case eInput of
       Left _ -> refuseArgsTerminate inst sid SlotDigest
-      Right input -> withStdDigestIdle inst sid $ do
+      Right input -> withStdAsyncIdle inst sid $ do
         let req = Request Pkcs11_3_2 F_DigestUpdate (Just sid) Nothing input []
         runCryptoSilent inst req
 
@@ -6281,7 +6292,7 @@ haskokiStdDigestFinal ctx h pOut pLen =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
     if pLen == nullPtr
       then refuseArgsTerminate inst sid SlotDigest
-      else withStdDigestIdle inst sid $
+      else withStdAsyncIdle inst sid $
         if pOut == nullPtr
           then runCryptoQuery inst sid SlotDigest F_DigestFinal BS.empty
             "digest" pLen
@@ -6559,6 +6570,96 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
                     usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing
                       ckrGeneralError
 
+-- | Fixed output width for the async-eligible sign rows (#123):
+-- plain CKM_SHA256_HMAC signs 32 bytes; CKM_SHA256_RSA_PKCS signs
+-- the modulus width off the slot's key. Anything else (GENERAL
+-- tags, other mechanisms, non-empty parameters, unresolvable keys)
+-- stays synchronous.
+signAsyncOutLen :: Model -> SessionId -> MechanismId -> ByteString -> Maybe Word64
+signAsyncOutLen m sid mech params
+  | mech == MechanismId ckm_SHA256_HMAC, BS.null params = Just 32
+  | mech == MechanismId ckm_SHA256_RSA_PKCS, BS.null params = rsaWidth
+  | otherwise = Nothing
+  where
+    rsaWidth = do
+      st <- lookupSession m sid
+      active <- lookupSingle (ssOps st) SlotSign
+      oid <- commonKey (commonOf active)
+      ost <- Map.lookup oid (mObjects m)
+      width <- rsaSignWidth ost
+      case width of
+        n | n > 0 -> Just (fromIntegral n)
+        _ -> Nothing
+
+-- | The RSA signature width behind a key object: the DER modulus
+-- first, else the raw stamped modulus attribute WITHOUT zero
+-- stripping. An overstated gate only keeps the call synchronous;
+-- an understated one would submit a job the delivery sizing could
+-- never satisfy, so this errs long where 'recoverModulusWidth'
+-- errs short.
+rsaSignWidth :: ObjectState -> Maybe Int
+rsaSignWidth ost = case keyBytesOf ost of
+  Just der -> case parseRsaPublic der of
+    Just (n, _) -> Just (BS.length n)
+    Nothing -> case parseRsaPrivate der of
+      Just crt -> Just (BS.length (crtN crt))
+      Nothing -> fromAttr
+  Nothing -> fromAttr
+  where
+    fromAttr = case Map.lookup AttrModulus (osAttrs ost) of
+      Just (ValBytes n) ->
+        if BS.null n then Nothing else Just (BS.length n)
+      _ -> Nothing
+
+-- | Only a fresh fixed-width FxSign execution with adequate caller storage
+-- can become pending. Planner refusals, staged recalls, queries, finals,
+-- other mechanisms, short buffers and ordinary sessions all use the
+-- existing synchronous publication/encoding dialogue.
+runStdSignBuffered
+  :: StdInstance -> SessionId -> ByteString -> Ptr Word8 -> Ptr CULong
+  -> Word64 -> IO CULong
+runStdSignBuffered inst sid input pSig pLen cap = do
+  m <- snapshotModel (siEnv inst)
+  let req = Request Pkcs11_3_2 F_Sign (Just sid) Nothing input
+        [RegionBytes "sign" (IntentBuffer cap)]
+      planned = planCall (envRules (siEnv inst)) m req
+      mArgMech = case planned of
+        Execute _ (EffectCrypto (FxSign mech _ _ _)) -> Just mech
+        _ -> Nothing
+      synchronous = do
+        epc <- runCryptoPlanOn inst m planned
+        case epc of
+          Left rv
+            | rv == ckrBufferTooSmall -> do
+                mPost <- snapshotModel (siEnv inst)
+                when (usdtSlotStaged mPost sid SlotSign) $
+                  usdtRetainFor inst mPost sid SlotSign F_Sign
+                reportShortLength inst sid SlotSign pLen
+            | otherwise -> usdtTerminalRV inst m sid SlotSign F_Sign
+                ModeSync PathReject mArgMech rv
+          Right pc -> do
+            rv <- encodeCryptoCommit inst sid SlotSign F_Sign m
+              EncodeTerminal mArgMech pSig pLen cap pc
+            when (rv == ckrOk && isOtpSignOp m sid) $
+              rebaseOtpPointers pSig
+            pure rv
+  case planned of
+    Execute _ (EffectCrypto (FxSign mech _ params _))
+      | Just need <- signAsyncOutLen m sid mech params
+      , cap >= need -> do
+          enabled <- isAsyncSession (siAsyncTable inst) sid
+          if not enabled then synchronous else do
+            views <- readIORef (siAsyncViews inst)
+            case Map.lookup sid views of
+              Nothing -> pure ckrGeneralError
+              Just view -> do
+                c <- deRefStablePtr view
+                live <- readIORef (acLive c)
+                if not (Set.null live)
+                  then pure (stdRvOf CKR_OPERATION_ACTIVE)
+                  else startStdJob inst sid view JobSign input pSig (min cap maxOutputBytes)
+    _ -> synchronous
+
 -- ---------------------------------------------------------------------------
 -- sign/verify
 -- ---------------------------------------------------------------------------
@@ -6618,10 +6719,12 @@ haskokiStdSignInit
   -> IO CULong
 haskokiStdSignInit ctx h mech pParams paramsLen key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    runKeyedInitParams inst sid InitSign mech pParams paramsLen key
+    withStdAsyncIdle inst sid $
+      runKeyedInitParams inst sid InitSign mech pParams paramsLen key
 
 -- | Sign one-shot (size-query and short-buffer recall per the
--- shared dialogue).
+-- shared dialogue; fresh full-buffer HMAC/RSA calls go pending on
+-- async sessions via 'runStdSignBuffered').
 haskokiStdSign
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
@@ -6633,13 +6736,12 @@ haskokiStdSign ctx h pData (CULong dataLen) pSig pLen =
         eInput <- decodeInputBytes pData dataLen
         case eInput of
           Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
-          Right input
-            | pSig == nullPtr -> runCryptoQuery inst sid SlotSign F_Sign
+          Right input -> withStdAsyncIdle inst sid $
+            if pSig == nullPtr then runCryptoQuery inst sid SlotSign F_Sign
                 input "sign" pLen
-            | otherwise -> do
+            else do
                 CULong cap <- peek pLen
-                runCryptoBuffered inst sid SlotSign F_Sign input "sign"
-                  pSig pLen cap
+                runStdSignBuffered inst sid input pSig pLen cap
 
 -- | Sign multipart update.
 haskokiStdSignUpdate
@@ -6649,7 +6751,7 @@ haskokiStdSignUpdate ctx h pData (CULong dataLen) =
     eInput <- decodeInputBytes pData dataLen
     case eInput of
       Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
-      Right input -> do
+      Right input -> withStdAsyncIdle inst sid $ do
         let req = Request Pkcs11_3_2 F_SignUpdate (Just sid) Nothing input []
         runCryptoSilent inst req
 
@@ -6661,7 +6763,7 @@ haskokiStdSignFinal ctx h pSig pLen =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
     if pLen == nullPtr
       then refuseArgsTerminate inst sid SlotSign
-      else
+      else withStdAsyncIdle inst sid $
         if pSig == nullPtr
           then runCryptoQuery inst sid SlotSign F_SignFinal BS.empty
             "sign" pLen

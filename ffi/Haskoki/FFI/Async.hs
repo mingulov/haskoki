@@ -159,6 +159,7 @@ import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.ByteString.Unsafe (unsafeUseAsCString)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word8, Word64)
@@ -179,12 +180,13 @@ import Foreign.Storable (peek, poke, peekByteOff)
 import System.IO (hFlush, hPutStrLn, stderr)
 
 import Haskoki.CallWork (checkedCallWork)
-import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
-import Haskoki.Engine.Driver (drainReleases, encodeResult, runEffect)
+import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..), KeyMaterial (..))
+import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Decode (decodeInputBytes)
 import Haskoki.FFI.Exports (returnCodeToRV)
 import Haskoki.Model (Model (..))
+import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Outcome
   ( EffectRequest (..)
   , ModelFault (..)
@@ -1953,10 +1955,20 @@ haskokiAsyncCancel ctx h = withCtx ctx $ \c ->
         pure (rvOf (termCode t))
       CancelUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
 
--- | The production effect runner over the context backend. Digest
--- jobs need no key material.
+-- | The production effect runner over the context backend. Keys
+-- resolve against a fresh model snapshot at drive time, so a key
+-- destroyed after submission fails the drive with a coded refusal
+-- instead of signing with stale material (digest jobs need no key
+-- material and resolve nothing).
 runAsyncEffect :: AsyncCtx -> EffectRunner
-runAsyncEffect c fx = runEffect (acBackend c) (const Nothing) fx
+runAsyncEffect c fx = do
+  m <- snapshotModel (acEnv c)
+  runEffect (acBackend c) (asyncResolver m) fx
+
+-- | Resolve key material from a model snapshot (mirrors the
+-- Standard surface's 'stdResolver'; this module cannot import it).
+asyncResolver :: Model -> KeyResolver
+asyncResolver m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
 
 -- ---------------------------------------------------------------------------
 -- Detach routing: joined jobs resolve their durable records

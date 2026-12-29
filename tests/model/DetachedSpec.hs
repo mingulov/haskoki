@@ -220,6 +220,7 @@ spec = testGroup "Detached jobs"
   , testCase "two contexts: the claim refuses a join parked past the gate" (counted "m5-detached-jobs" "two-contexts-the-claim-refuses-a-join-parked-past-the-gate" caseTwoContextsClaimAfterGate)
   , testCase "joined poll failure resolves failed durably" (counted "m5-detached-jobs" "joined-poll-failure-resolves-failed-durably" caseJoinedPollFailed)
   , testCase "joined cancel observed via complete resolves canceled" (counted "m5-detached-jobs" "joined-cancel-observed-via-complete-resolves-canceled" caseJoinedCompleteCanceled)
+  , testCase "sign detach refuses unsaveable with the job intact" (counted "m5-detached-jobs" "sign-detach-refuses-unsaveable-with-the-job-intact" caseSignDetachUnsaveable)
   , testCase "re-detach retires the superseded id" (counted "m5-detached-jobs" "re-detach-retires-the-superseded-id" caseRedetachRetires)
   , testCase "ambiguous re-detach reconciles present and retires" (counted "m5-detached-jobs" "ambiguous-re-detach-reconciles-present-and-retires" caseRedetachAmbiguousPresent)
   , testCase "refused re-detach commit preserves the live job" (counted "m5-detached-jobs" "refused-re-detach-commit-preserves-the-live-job" caseRedetachCommitRefused)
@@ -3322,15 +3323,13 @@ keyCheckingRunner env ref _fx = do
     Nothing -> pure (GotCryptoError (CryptoBadKey "sign" "key is gone"))
     Just _ -> pure (GotBytes cannedSig)
 
-signJoin :: Word64 -> SessionId -> JoinRequest
-signJoin pid sid = JoinRequest
-  { jqPid = pid
-  , jqFunction = JobSign
-  , jqSession = sid
-  , jqCapacity = 64
-  }
+-- | A runner that always fails the drive with a general error.
+failingRunner :: IORef Int -> CryptoEffect -> IO CryptoResult
+failingRunner ref _fx = do
+  modifyIORef' ref (+ 1)
+  pure (GotCryptoError (CryptoFailed "synthetic drive failure"))
 
--- A joined sign job that fails on poll resolves failed: the joined
+-- A joined digest job that fails on poll resolves failed: the joined
 -- poll drives the failure and marks the durable record failed, the
 -- joined complete observes the same fate, a join from another context
 -- sees the failed code (not active), and after close plus reopen the
@@ -3345,34 +3344,28 @@ caseJoinedPollFailed = do
       dcA = tcDcA tc
       dcB = tcDcB tc
       sid = ssId (lgSession gen)
-  seedHmacKey gen
-  signInit gen
-  j0 <- startSignJob gen "hello" 64 1
-  DetachOk pid <- detachJob dcA tableA j0 JobSign
-  outA <- joinJob dcA (lgEnv gen) tableA (signJoin pid sid)
+  j0 <- startDigestJob gen "abc" 32 1
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
     other -> assertFailure ("join failed: " ++ show other)
-  pr <- publish (lgEnv gen) (StateDelta [DeltaDestroyObject hmacOid])
-  case pr of
-    Right () -> pure ()
-    Left f -> assertFailure ("destroy failed: " ++ show f)
   runs <- newIORef 0
-  let run = keyCheckingRunner (lgEnv gen) runs
-  (p2, merr0) <- pollJoined dcA run (lgEnv gen) tableA JobSign jA
+  let run = failingRunner runs
+  (p2, merr0) <- pollJoined dcA run (lgEnv gen) tableA JobDigest jA
   case p2 of
     PollTerminal (TermFailed code _) ->
-      assertEqual "poll fails failed" CKR_FUNCTION_FAILED code
+      assertEqual "poll fails failed" CKR_GENERAL_ERROR code
     other -> assertFailure ("expected poll failure, got " ++ show other)
   assertEqual "poll mark clean" Nothing merr0
   (del, _) <- newCapture
-  jc <- completeJoined dcA (lgEnv gen) tableA JobSign jA del (\_ -> pure ())
+  jc <- completeJoined dcA (lgEnv gen) tableA JobDigest jA del (\_ -> pure ())
   case jcOutcome jc of
     CompleteAlready (TermFailed code _) ->
-      assertEqual "complete observes failed" CKR_FUNCTION_FAILED code
+      assertEqual "complete observes failed" CKR_GENERAL_ERROR code
     other -> assertFailure ("expected already-failed, got " ++ show other)
   assertEqual "mark clean" Nothing (jcMarkError jc)
-  outB <- joinJob dcB (lgEnv gen) tableB (signJoin pid sid)
+  outB <- joinJob dcB (lgEnv gen) tableB (digestJoin pid sid)
   assertEqual "other context sees failed"
     (JoinTerminal JobFailed) outB
   durableState store pid >>= assertEqual "durable failed" JobFailed
@@ -3385,7 +3378,7 @@ caseJoinedPollFailed = do
   dcB2 <- mkDetached storeB
   let sidB = ssId (lgSession genB)
   again <- joinJob dcB2 (lgEnv genB) (lgTable genB)
-    (JoinRequest pid JobSign sidB 64)
+    (JoinRequest pid JobDigest sidB 32)
   assertEqual "later interval sees failed, not canceled"
     (JoinTerminal JobFailed) again
   jobs <- loadJobs storeB
@@ -3394,8 +3387,8 @@ caseJoinedPollFailed = do
     other -> assertFailure ("expected one record, got " ++ show other)
   storeClose storeB
 
--- A joined job canceled outside the wrapper, then observed via the
--- joined complete, resolves canceled durably.
+-- A joined digest job canceled outside the wrapper, then observed
+-- via the joined complete, resolves canceled durably.
 caseJoinedCompleteCanceled :: IO ()
 caseJoinedCompleteCanceled = do
   tc <- mkTwoCtx
@@ -3406,26 +3399,57 @@ caseJoinedCompleteCanceled = do
       dcA = tcDcA tc
       dcB = tcDcB tc
       sid = ssId (lgSession gen)
-  seedHmacKey gen
-  signInit gen
-  j0 <- startSignJob gen "hello" 64 1
-  DetachOk pid <- detachJob dcA tableA j0 JobSign
-  outA <- joinJob dcA (lgEnv gen) tableA (signJoin pid sid)
+  j0 <- startDigestJob gen "abc" 32 1
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
     other -> assertFailure ("join failed: " ++ show other)
   cout <- cancelJob tableA jA
   assertEqual "raw cancel wins" CancelOk cout
   (del, _) <- newCapture
-  jc <- completeJoined dcA (lgEnv gen) tableA JobSign jA del (\_ -> pure ())
+  jc <- completeJoined dcA (lgEnv gen) tableA JobDigest jA del (\_ -> pure ())
   case jcOutcome jc of
     CompleteAlready TermCanceled -> pure ()
     other -> assertFailure ("expected already-canceled, got " ++ show other)
   assertEqual "mark clean" Nothing (jcMarkError jc)
-  outB <- joinJob dcB (lgEnv gen) tableB (signJoin pid sid)
+  outB <- joinJob dcB (lgEnv gen) tableB (digestJoin pid sid)
   assertEqual "other context sees canceled"
     (JoinTerminal JobCanceled) outB
   durableState store pid >>= assertEqual "durable canceled" JobCanceled
+  storeClose store
+
+-- A live sign job cannot detach (#123): the request refuses
+-- unsaveable before anything is written, and the job stays live
+-- and completable on its own table.
+caseSignDetachUnsaveable :: IO ()
+caseSignDetachUnsaveable = do
+  (_world, store) <- mkWorld
+  gen <- openLiveGen
+  dc <- mkDetached store
+  seedHmacKey gen
+  signInit gen
+  j0 <- startSignJob gen "hello" 64 1
+  out <- detachJob dc (lgTable gen) j0 JobSign
+  case out of
+    DetachUnsaveable _ -> pure ()
+    other -> assertFailure ("expected unsaveable, got " ++ show other)
+  jobs <- loadJobs store
+  assertEqual "no record written" [] jobs
+  runs <- newIORef 0
+  let run = keyCheckingRunner (lgEnv gen) runs
+  p1 <- pollJob run (lgEnv gen) (lgTable gen) JobSign j0
+  assertEqual "job still live" PollReady p1
+  ref <- newIORef []
+  let del = Delivery
+        { dCapacity = 64
+        , dWrite = \bs -> modifyIORef' ref (++ [bs])
+        , dReportNeeded = \_ -> pure ()
+        }
+  cout <- completeJob (lgEnv gen) (lgTable gen) JobSign j0 del (\_ -> pure ())
+  case cout of
+    CompleteDelivered _ -> pure ()
+    other -> assertFailure ("expected delivery, got " ++ show other)
   storeClose store
 
 -- Re-detaching a joined job retires the superseded id in the same

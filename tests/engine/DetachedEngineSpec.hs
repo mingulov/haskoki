@@ -129,6 +129,7 @@ import Haskoki.Runtime.Async
   , sessionJobs
   , tableStats
   , newAsyncTable
+  , completeJob
   , pollJob
   , startJob
   )
@@ -199,7 +200,7 @@ import Haskoki.Types
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Detached engine"
   [ testCase "synthetic digest detaches and rejoins" caseSynthDigest
-  , testCase "synthetic hmac sign detaches and rejoins" caseSynthSign
+  , testCase "synthetic hmac sign refuses detach, delivers attached" caseSynthSign
   , testCase "synthetic genkey detaches; rejoin mints fresh" caseSynthGenKey
   , testCase "synthetic genkeypair detaches and rejoins" caseSynthGenKeyPair
   , testCase "OpenSSL4 opaque: unsaveable typed, KAT kept" caseNativeUnsaveable
@@ -487,41 +488,39 @@ caseSynthDigest = withSynth $ \be -> do
   assertEqual "exactly one write" 1 (length got)
   storeClose storeB
 
--- Synthetic HMAC sign: the key handle is re-seeded on the new
--- generation (token-object reload), the recipe replays against it,
--- and the tag verifies against the backend's own answer.
+-- Synthetic HMAC sign is attached-only (#123): detach refuses
+-- unsaveable with nothing written, and the job drives and delivers
+-- on its own table against the backend's own answer.
 caseSynthSign :: IO ()
 caseSynthSign = withSynth $ \be -> do
   let run fx = runEffect be keyResolver fx
-  (world, storeA) <- mkWorld
-  genA <- openLiveGen
-  seedHmacKey genA
-  signInit genA
-  dcA <- mkDetached storeA
-  j0 <- startPlannedCall genA JobSign F_Sign "Hi There" 32 1
-  pid <- detachOk dcA genA j0 JobSign
-  storeB <- reopenWorld world storeA
-  genB <- openLiveGen
-  seedHmacKey genB
-  signInit genB
-  dcB <- mkDetached storeB
-  j1 <- joinOk dcB genB pid JobSign 32
+  (_world, store) <- mkWorld
+  gen <- openLiveGen
+  seedHmacKey gen
+  signInit gen
+  dc <- mkDetached store
+  j0 <- startPlannedCall gen JobSign F_Sign "Hi There" 32 1
+  out <- detachJob dc (lgTable gen) j0 JobSign
+  case out of
+    DetachUnsaveable _ -> pure ()
+    other -> assertFailure ("expected unsaveable, got " ++ show other)
+  jobs <- loadJobs store
+  assertEqual "no record written" [] jobs
   want <- run (FxSign hmacMech (Just hmacOid) BS.empty "Hi There")
   wantBs <- case want of
     GotBytes bs -> pure bs
     other -> assertFailure ("synthetic sign failed: " ++ show other)
-  driveReady run genB JobSign j1
+  driveReady run gen JobSign j0
   (del, writes) <- newCapture 32
-  jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobSign j1 del
+  cout <- completeJob (lgEnv gen) (lgTable gen) JobSign j0 del
     (drainOne be)
-  assertEqual "mark clean" Nothing (jcMarkError jc)
-  case jcOutcome jc of
+  case cout of
     CompleteDelivered (CompBytes bs) ->
       assertEqual "synthetic tag bytes" wantBs bs
     other -> assertFailure ("expected delivery, got " ++ show other)
   got <- readIORef writes
   assertEqual "exactly one write" 1 (length got)
-  storeClose storeB
+  storeClose store
 
 keyReservation :: SessionState -> String -> Reservation
 keyReservation st op = Reservation op
@@ -761,8 +760,9 @@ caseSQLiteReopen = withPrivateDir $ \tmp -> do
   storeClose storeB
   removeDirectoryRecursive dir
 
--- Every durable job document (one per workflow + a ready result) has
--- the pinned key set and no address-like content anywhere.
+-- Every durable job document (one per detachable workflow + a ready
+-- result) has the pinned key set and no address-like content anywhere.
+-- Sign is attached-only (#123): it refuses detach and writes nothing.
 caseNoAddresses :: IO ()
 caseNoAddresses = withSynth $ \be -> do
   let run fx = runEffect be keyResolver fx
@@ -772,11 +772,14 @@ caseNoAddresses = withSynth $ \be -> do
   seedHmacKey gen
   signInit gen
   dc <- mkDetached store
-  -- One pending record per workflow.
+  -- One pending record per detachable workflow.
   jDigest <- startPlannedCall gen JobDigest F_Digest "abc" 32 1
   _ <- detachOk dc gen jDigest JobDigest
   jSign <- startPlannedCall gen JobSign F_Sign "Hi There" 32 1
-  _ <- detachOk dc gen jSign JobSign
+  outSign <- detachJob dc (lgTable gen) jSign JobSign
+  case outSign of
+    DetachUnsaveable _ -> pure ()
+    other -> assertFailure ("expected sign unsaveable, got " ++ show other)
   m <- snapshotModel (lgEnv gen)
   (pwK, fxK) <- case planGenerateKey defaultRules m (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
@@ -810,7 +813,7 @@ caseNoAddresses = withSynth $ \be -> do
   eDocs <- storeInspect store
   docs <- either (assertFailure . show) pure eDocs
   let jobDocs = [d | d <- docs, docTable d == "detached_jobs"]
-  assertEqual "five job documents" 5 (length jobDocs)
+  assertEqual "four job documents" 4 (length jobDocs)
   let wantKeys =
         [ "body"
         , "format_version"
@@ -827,7 +830,7 @@ caseNoAddresses = withSynth $ \be -> do
   let bodies = map jrBody jobs
       pending = [() | JobPending {} <- bodies]
       results = [() | JobResult {} <- bodies]
-  assertEqual "four recipes" 4 (length pending)
+  assertEqual "three recipes" 3 (length pending)
   assertEqual "one result" 1 (length results)
   storeClose store
   where
