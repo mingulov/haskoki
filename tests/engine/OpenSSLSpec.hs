@@ -74,6 +74,7 @@ spec = testGroup "openssl4 engine"
   , testCase "EdDSA keygen mints usable pairs" caseRealEddsaKeygen
   , testCase "ML-DSA wycheproof KAT + roundtrips (44/65/87)" caseMldsa
   , testCase "ML-DSA external mu signs what the message form signs" caseMldsaExternalMu
+  , testCase "ML-DSA external mu producer KAT + end-to-end" caseMldsaMuGen
   , testCase "ML-DSA keygen mints usable pairs" caseRealMldsaKeygen
   , testCase "SLH-DSA ACVP KAT + roundtrips (12 sets)" caseSlhdsa
   , testCase "SLH-DSA keygen mints usable pairs" caseRealSlhdsaKeygen

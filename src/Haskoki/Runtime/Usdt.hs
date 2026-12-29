@@ -570,6 +570,7 @@ keyFactsOf st = case attrULong attrs AttrKeyType of
 fxMechOf :: CryptoEffect -> Maybe MechanismId
 fxMechOf fx = case fx of
   FxDigest { fxMech = m } -> Just m
+  FxMuGen { fxMech = m } -> Just m
   FxDigestInit { fxMech = m } -> Just m
   FxDigestFeed {} -> Nothing
   FxDigestConsume {} -> Nothing

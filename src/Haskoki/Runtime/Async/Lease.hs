@@ -210,6 +210,8 @@ workBytes (WorkKey res pw fx) =
 -- instead of silently undercounting.
 effectBytes :: CryptoEffect -> Int
 effectBytes (FxDigest _ input) = BS.length input -- [H] input
+effectBytes (FxMuGen _ _ params input) = -- [H] params + input
+  BS.length params + BS.length input
 effectBytes (FxDigestInit _) = 0 -- [U] allocation only
 effectBytes (FxDigestFeed _ input) = BS.length input -- [H] input
 effectBytes (FxDigestConsume _) = 0 -- [H] resource only

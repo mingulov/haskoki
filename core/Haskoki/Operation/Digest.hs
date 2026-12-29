@@ -8,7 +8,9 @@ every exit that drops a live stream drains it through 'pcReleases'.
 One-shot is allowed only before any update. Per-result
 disposition: success frees the slot, a short buffer keeps it for
 'retryStaged', and any crypto failure or driver-protocol violation
-terminates it.
+terminates it. The external-mu row instead buffers (bounded) and
+one-shots in the driver ('FxMuGen'); its results stage through
+the same finisher.
 -}
 module Haskoki.Operation.Digest
   ( planDigestUpdate
@@ -22,6 +24,8 @@ module Haskoki.Operation.Digest
   ) where
 
 import qualified Data.ByteString as BS
+
+import Data.Maybe (isJust)
 
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
@@ -51,8 +55,10 @@ import Haskoki.Operation
   , activeCipher
   , activeDigest
   , bufferedOf
+  , commonKey
   , commonMech
   , commonOf
+  , commonParams
   , dualLinkOf
   , mkActiveDigest
   , multipartActiveOf
@@ -63,6 +69,7 @@ import Haskoki.Operation
   , stagedFromOneShot
   )
 import Haskoki.Outcome (ResourceRelease (..))
+import Haskoki.Recipe.MuGen (muRecipeFor)
 import Haskoki.Request (FunctionId (..), OutputIntent)
 import Haskoki.Types (ReturnCode (..))
 
@@ -94,10 +101,16 @@ dualBufferedMode ops sc =
         _ -> False
       Nothing -> False
 
+-- | Whether the slot runs the external-mu row, which always
+-- buffers (bounded): no backend stream exists to feed, so the
+-- final computes the one-shot in the driver.
+isMuSlot :: SlotCommon -> Bool
+isMuSlot sc = isJust (muRecipeFor (commonMech sc))
+
 -- | Plan one digest update: feed the part to the backend stream
--- (combined flows buffer it instead; see 'dualBufferedMode'). The
--- part is never buffered outside combined flows; the driver runs
--- the feed effect.
+-- (combined flows and the external-mu row buffer it instead;
+-- see 'dualBufferedMode'). The part is never buffered outside
+-- those modes; the driver runs the feed effect.
 planDigestUpdate
   :: SessionOps -> SessionState -> BS.ByteString
   -> (SessionOps, SessionState, StepOutcome)
@@ -113,7 +126,8 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
       Just _ -> (o, s, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "digest is finalized; retry the staged output instead"))
       Nothing
-        | dualBufferedMode o sc -> runBuffered o s sc p
+        | isMuSlot sc -> runBuffered o s sc p "external-mu"
+        | dualBufferedMode o sc -> runBuffered o s sc p "combined digest"
         | otherwise -> runStreamed o s sc p
     runStreamed o s sc p = case gateDataCall s sc of
       GateDeny d ->
@@ -132,13 +146,14 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
                    ++ " bytes to the digest stream"]
                  [] Nothing
              )
-    -- | Buffer one combined-flow digest part. The gate still runs;
-    -- the stream is untouched (the final one-shots over the buffer
-    -- while the finisher releases the stream). A bound violation
-    -- terminates the slot and releases the stream, so no exit leaks
-    -- the allocated context. Activity records even for empty parts,
-    -- so a zero-output dual update closes the one-shot window.
-    runBuffered o s sc p = case gateDataCall s sc of
+    -- | Buffer one combined-flow or external-mu digest part. The
+    -- gate still runs; the stream is untouched (the final
+    -- one-shots over the buffer while the finisher releases the
+    -- stream). A bound violation terminates the slot and releases
+    -- the stream, so no exit leaks the allocated context.
+    -- Activity records even for empty parts, so a zero-output
+    -- dual update closes the one-shot window.
+    runBuffered o s sc p what = case gateDataCall s sc of
       GateDeny d -> ( removeSingle SlotDigest o, s
                     , denyOutcomeR d (streamRelease sc))
       GateOk s' sc' -> case appendBuffered sc' p of
@@ -149,7 +164,7 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
           , s'
           , StepOutcome CKR_OK [] Nothing
               ["buffered " ++ show (BS.length p)
-                ++ " bytes for the combined digest ("
+                ++ " bytes for the " ++ what ++ " ("
                 ++ show (BS.length (bufferedOf sc''))
                 ++ " total)"] [] Nothing
           )
@@ -182,10 +197,14 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
               Left d -> (removeSingle SlotDigest o, s', denyOutcomeR d (streamRelease sc'))
               Right sc'' ->
                 let sc0 = setBuffered BS.empty sc''
+                    fx
+                      | isMuSlot sc0 = FxMuGen (commonMech sc0) (commonKey sc0)
+                          (commonParams sc0) bytes
+                      | otherwise = FxDigest (commonMech sc0) bytes
                 in ( insertOp (mkActiveDigest sc0) o
                    , s'
                    , StepOutcome CKR_OK
-                       [FxDigest (commonMech sc0) bytes]
+                       [fx]
                        Nothing
                        ["digest one-shot planned over "
                          ++ show (BS.length bytes) ++ " bytes"]
@@ -226,7 +245,21 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
       Nothing -> case gateDataCall s sc of
         GateDeny d ->
           (removeSingle SlotDigest o, s, denyOutcomeR d (streamRelease sc))
-        GateOk s' sc' -> case streamOf sc' of
+        GateOk s' sc'
+          | isMuSlot sc' ->
+              -- The external-mu row never allocates a stream:
+              -- one-shot over the buffer in the driver.
+              ( insertOp (mkActiveDigest sc') o
+              , s'
+              , StepOutcome CKR_OK
+                  [FxMuGen (commonMech sc') (commonKey sc') (commonParams sc')
+                    (bufferedOf sc')]
+                  Nothing
+                  ["mu final planned over "
+                    ++ show (BS.length (bufferedOf sc')) ++ " buffered bytes"]
+                  [] Nothing
+              )
+          | otherwise -> case streamOf sc' of
           Nothing -> (removeSingle SlotDigest o, s', denyOutcome
             (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))
           Just ds

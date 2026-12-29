@@ -147,6 +147,7 @@ effectHoldable (FxMessageVerify {}) = False
 effectHoldable (FxHmacStart {}) = False
 effectHoldable (FxHmacVerify {}) = False
 effectHoldable (FxDigest _ _) = True
+effectHoldable (FxMuGen {}) = True
 effectHoldable (FxDigestFeed _ _) = True
 effectHoldable (FxDigestConsume _) = True
 effectHoldable (FxHmacFeed _ _) = True

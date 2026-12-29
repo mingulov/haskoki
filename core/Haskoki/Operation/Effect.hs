@@ -711,6 +711,14 @@ data CryptoEffect
       , fxInput :: !ByteString
       , fxLen :: !Int
       }
+  | FxMuGen
+      { fxMech :: !MechanismId
+      -- | The ML-DSA public key for the handle leg (resolved
+      -- by the planner); 'Nothing' on the TR leg.
+      , fxKey :: !(Maybe ObjectId)
+      , fxParams :: !ByteString
+      , fxInput :: !ByteString
+      }
   | FxKemEncaps
       { fxMech :: !MechanismId
       , fxKey :: !(Maybe ObjectId)
@@ -821,6 +829,10 @@ instance Show CryptoEffect where
     , ("fxKeys", show keys)
     , ("fxParams", show params), ("fxInput", show input)
     , ("fxLen", show len)
+    ]
+  show (FxMuGen mech key params input) = showFx "FxMuGen"
+    [ ("fxMech", show mech), ("fxKey", show key)
+    , ("fxParams", show params), ("fxInput", show input)
     ]
   show (FxKemEncaps mech key params input) = showFx "FxKemEncaps"
     [ ("fxMech", show mech), ("fxKey", show key)

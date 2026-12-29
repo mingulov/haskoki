@@ -83,14 +83,14 @@ import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
 import Haskoki.Bytes (bitsOf)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model, ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
-import Haskoki.Operation.KeyManagement (keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
+import Haskoki.Operation.KeyManagement (ckkMlDsa, ckoPublicKey, keyBytesOf, keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
 import Haskoki.Operation.State
 import Haskoki.Output
   ( OutputPlan (..)
@@ -125,6 +125,7 @@ import Haskoki.Recipe.Ssl3
   , ssl3RecipeFor
   )
 import Haskoki.Recipe.MlDsa (mldsaParamsValid, mldsaRecipeFor)
+import Haskoki.Recipe.MuGen (MuRecipe, decodeMuParams, muParamsValid, muRecipeFor)
 import Haskoki.Recipe.SlhDsa (slhdsaParamsValid, slhdsaRecipeFor)
 import Haskoki.Recipe.Otp (hotpParamsValid, hotpRecipeFor)
 import Haskoki.Recipe.RsaOaep (rsaOaepParamsValid, rsaOaepRecipeFor)
@@ -430,6 +431,12 @@ kmacInitParamsValid r args =
 checkMechParams :: InitArgs -> Either StepDeny ()
 checkMechParams args
   | iaOp args == OpDigest
+  , Just r <- muRecipeFor (iaMech args)
+  , not (muParamsValid r (iaParams args)) =
+      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+        "mu parameters rejected by the recipe")
+  | iaOp args == OpDigest
+  , isNothing (muRecipeFor (iaMech args))
   , not (digestParamsValid (iaParams args)) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
         "digest operation takes empty mechanism parameters")
@@ -601,7 +608,10 @@ checkKeyBinding
 checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
   (True, Nothing) -> Left (mkDeny CKR_ARGUMENTS_BAD "operation requires a key")
   (False, Just _) -> Left (mkDeny CKR_ARGUMENTS_BAD "operation takes no key")
-  (False, Nothing) -> Right (Nothing, AuthNone)
+  (False, Nothing)
+    | iaOp args == OpDigest
+    , Just r <- muRecipeFor (iaMech args) -> muDigestBinding env st args r
+    | otherwise -> Right (Nothing, AuthNone)
   (True, Just kp) -> case resolveHandle (oeModel env) (kpHandle kp) of
     Nothing -> Left (mkDeny CKR_KEY_HANDLE_INVALID "unknown key handle")
     Just ost
@@ -647,6 +657,42 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
                 "a context grant is already bound to another operation")
               else Right (Just (osId ost),
                 if alwaysAuth then AuthPending else AuthNone)
+
+-- | The external-mu digest key binding: the frame carries the
+-- key handle (0 = the TR leg, which binds nothing). A handle
+-- binds a visible ML-DSA PUBLIC key with material (the
+-- explicit token policy: the private half carries no public
+-- key to hash, so a private handle is a function refusal, not
+-- a type contradiction). No usage marks: hashing the public
+-- half is not a private-key operation, so the binding carries
+-- 'AuthNone'. Runs after 'checkMechParams', so the frame
+-- parses; a decode failure is typed, never a crash.
+muDigestBinding
+  :: OpEnv -> SessionState -> InitArgs -> MuRecipe
+  -> Either StepDeny (Maybe ObjectId, OpAuth)
+muDigestBinding env st args _ = case decodeMuParams (iaParams args) of
+  Nothing -> Left (mkDeny CKR_GENERAL_ERROR
+    "mu frame rejected after validation")
+  Just (hKey, _, _)
+    | hKey == 0 -> Right (Nothing, AuthNone)
+    | otherwise -> case resolveHandle (oeModel env) (ExternalHandle (fromIntegral hKey)) of
+        Nothing -> Left (mkDeny CKR_KEY_HANDLE_INVALID "unknown key handle")
+        Just ost
+          | not (objectVisible st ost) ->
+              Left (mkDeny CKR_KEY_HANDLE_INVALID
+                "key not visible in this session")
+          | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlDsa) ->
+              Left (mkDeny CKR_KEY_TYPE_INCONSISTENT
+                "mu takes an ML-DSA key handle")
+          | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPublicKey) ->
+              Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+                "mu takes the public half (the private key carries no public key to hash)")
+          | isNothing (keyBytesOf ost) ->
+              Left (mkDeny CKR_ARGUMENTS_BAD "key has no key material")
+          | not (mechAllowed (iaMech args) ost) ->
+              Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+                "mechanism is not in the key's allowed list")
+          | otherwise -> Right (Just (osId ost), AuthNone)
 
 -- | Whether the RSA-PSS salt fits the modulus of the key.
 pssSaltServed :: MechanismId -> ByteString -> ObjectState -> Bool
@@ -747,6 +793,8 @@ initDualOperation env ops st dArgs cArgs =
           "cipher slot is already active"
       | isRsaPkcsCipherMech (iaMech cArgs) -> reject CKR_MECHANISM_INVALID
           "single-part cipher mechanism takes no dual operation"
+      | isJust (muRecipeFor (iaMech dArgs)) -> reject CKR_MECHANISM_INVALID
+          "mu takes no dual operation"
       | otherwise -> case validateInit env st dArgs of
           Left deny -> rejectDeny deny
           Right vd -> case validateInit env st cArgs of

@@ -163,18 +163,21 @@ module Haskoki.FFI.NativeParams
   , ike1ExtStructToCanonical
   , ike2MultiStructToCanonical
   , ike2ResumeStructToCanonical
+  , muStructToCanonical
   , normalizeIkePrfPlusParams
   , normalizeIkePrfParams
   , normalizeIke1PrfParams
   , normalizeIke1ExtParams
   , normalizeIke2MultiParams
   , normalizeIke2ResumeParams
+  , normalizeMuParams
   , ikePrfPlusNativeSize
   , ikePrfNativeSize
   , ike1PrfNativeSize
   , ike1ExtNativeSize
   , ike2MultiNativeSize
   , ike2ResumeNativeSize
+  , muNativeSize
   , kmacNativeSize
   , normalizeKmacParams
   , byteOpsConcatKeyStructToCanonical
@@ -288,6 +291,7 @@ import Haskoki.Recipe.Eddsa (eddsaRecipeFor, encodeEddsaParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams, hotpRecipeFor)
+import Haskoki.Recipe.MuGen (encodeMuParams, muRecipeFor, muTrLen)
 import Haskoki.Recipe.MlDsa
   ( MldsaMode (..)
   , MldsaRecipe (..)
@@ -505,6 +509,13 @@ ike2MultiNativeSize = 5 * wordSize + 3 * ptrSize
 -- layout; 40 bytes on LP64).
 ike2ResumeNativeSize :: Int
 ike2ResumeNativeSize = 3 * wordSize + 2 * ptrSize
+
+-- | Native @CK_MU_GEN_PARAMS@ image size: the key handle, (pointer,
+-- length) for the TR, (pointer, length) for the context (the
+-- header and chapter print a stray comma after hKey; the layout
+-- is unaffected; 40 bytes on LP64).
+muNativeSize :: Int
+muNativeSize = 3 * wordSize + 2 * ptrSize
 
 -- | Native @CK_PKCS5_PBKD2_PARAMS2@ image size: the salt-source
 -- word, (pointer, length) for the salt, the iterations and PRF
@@ -733,6 +744,19 @@ ike2MultiStructToCanonical prf plus sks ni nr = do
 ike2ResumeStructToCanonical :: Word64 -> ByteString -> ByteString -> Maybe ByteString
 ike2ResumeStructToCanonical prf ni nr =
   Just (encodeIke2ResumeParams (prfCode prf) ni nr)
+
+-- | Pure mu translation: the native key handle, the chased TR
+-- ('Nothing' when the caller passes null with zero length),
+-- and the chased context onto the canonical @mu-params\/1@
+-- image. Both or neither input refuses ('Nothing'), as does
+-- an off-width TR; the recipe bounds the context.
+muStructToCanonical :: Word64 -> Maybe ByteString -> ByteString -> Maybe ByteString
+muStructToCanonical hKey mTr ctx = do
+  guard (case (hKey /= 0, mTr) of
+    (True, Nothing) -> True
+    (False, Just tr) -> BS.length tr == muTrLen
+    _ -> False)
+  Just (encodeMuParams hKey mTr ctx)
 
 pssStructToCanonical :: Word64 -> Word64 -> Word64 -> Maybe ByteString
 pssStructToCanonical hashId mgfId salt = do
@@ -1826,6 +1850,27 @@ normalizeIke2ResumeParams pParams paramsLen
       mNr <- chaseBytes pNr nrLen
       pure (mNi >>= \ni -> mNr >>= ike2ResumeStructToCanonical prf ni)
 
+-- | Normalize one mu struct: the native @CK_MU_GEN_PARAMS@
+-- image at @pParams@/@paramsLen@ onto the canonical
+-- @mu-params\/1@ image. Wrong-sized images, a null TR with
+-- nonzero length (or the reverse mismatch the pure
+-- translation refuses), and refused context chases refuse
+-- ('Nothing').
+normalizeMuParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
+normalizeMuParams pParams paramsLen
+  | paramsLen /= fromIntegral muNativeSize = pure Nothing
+  | otherwise = do
+      CULong hKey <- peekByteOff pParams 0
+      pTr <- peekByteOff pParams wordSize
+      CULong trLen <- peekByteOff pParams (wordSize + ptrSize)
+      pCtx <- peekByteOff pParams (2 * wordSize + ptrSize)
+      CULong ctxLen <- peekByteOff pParams (2 * wordSize + 2 * ptrSize)
+      mTr <- if pTr == nullPtr && trLen == 0
+        then pure (Just Nothing)
+        else fmap Just <$> chaseBytes pTr trLen
+      mCtx <- chaseBytes pCtx ctxLen
+      pure (mTr >>= \tr -> mCtx >>= muStructToCanonical hKey tr)
+
 -- | Native @CK_*_CBC_ENCRYPT_DATA_PARAMS@ image size for one IV
 -- width: the inline IV plus (pointer, length) for the data (the
 -- four family structs share this layout; only the IV width
@@ -2067,6 +2112,7 @@ normalizeMechParams
   :: MechanismId -> Ptr Word8 -> Word64 -> ByteString -> IO ByteString
 normalizeMechParams mid pParams paramsLen raw
   | isJust (kmacRecipeFor mid) = fromMaybe raw <$> normalizeKmacParams pParams paramsLen
+  | isJust (muRecipeFor mid) = fromMaybe raw <$> normalizeMuParams pParams paramsLen
   | isJust (rsaPssRecipeFor mid) = fromMaybe raw <$> decodePssNative
   | isJust (rsaOaepRecipeFor mid) = fromMaybe raw <$> decodeOaepNative
   | isJust (gcmRecipeFor mid) = fromMaybe raw <$> decodeGcmNative

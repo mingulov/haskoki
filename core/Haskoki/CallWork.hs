@@ -118,6 +118,7 @@ data CallEffectShape
 effectShape :: CryptoEffect -> CallEffectShape
 effectShape fx = case fx of
   FxDigest _ _ -> ShapeDigest
+  FxMuGen {} -> ShapeDigest
   FxDigestInit _ -> ShapeDigestInit
   FxDigestFeed _ _ -> ShapeDigestFeed
   FxDigestConsume _ -> ShapeDigestConsume

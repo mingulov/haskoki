@@ -1142,6 +1142,7 @@ caseHoldableBattery = do
         ]
       holds =
         [ FxDigest sha256Mech "abc"
+        , FxMuGen sha256Mech Nothing BS.empty "abc"
         , FxDigestFeed (EngineResourceId 1) "abc"
         , FxDigestConsume (EngineResourceId 1)
         , FxHmacFeed (EngineResourceId 1) "abc"

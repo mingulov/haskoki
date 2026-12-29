@@ -4,6 +4,7 @@
 module OpenSSL.Pqc
   ( caseMldsa
   , caseMldsaExternalMu
+  , caseMldsaMuGen
   , caseMlkem
   , caseRealMldsaKeygen
   , caseRealMlkemKeygen
@@ -27,7 +28,12 @@ import Haskoki.Engine.Backend
   , prehashDigestAlg
   )
 import Haskoki.Der (mldsaPkcs8Fields, mldsaPrivateDer, mldsaSpkiFields, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPublicDer, mlkemSpkiFields, slhdsaPkcs8Fields, slhdsaSpkiFields)
+import Haskoki.Engine.Driver (runEffect)
+import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashOutLen)
+import Haskoki.Recipe.MuGen (encodeMuParams)
+import Haskoki.Registry.Types (MechanismId (..))
+import Haskoki.Types (ObjectId (..))
 import OpenSSL.Fixtures
 
 -- | ML-DSA fixtures: wycheproof group-0 SPKIs (publicKeyDer) with
@@ -1842,6 +1848,75 @@ caseMldsaExternalMu = withBackend $ \env -> do
   expectOk "message signature verifies over mu" =<<
     verify env muDet pub mu sigPure
   expectAuthFailed "other mu" =<< verify env muDet pub (BS.map (+ 1) mu) sigPure
+
+-- External-mu producer legs (experimental G02): TR-leg KATs
+-- pinned against hashlib.shake_256 (validated against FIPS
+-- 202 B.2; the image CLI cannot fetch SHAKE), handle/TR-leg
+-- equivalence over a generated keypair, and the end-to-end
+-- proof that the driver's mu signs what the message form
+-- signs. Typed refusals close the case.
+caseMldsaMuGen :: IO ()
+caseMldsaMuGen = withBackend $ \env -> do
+  (priv, mPub) <- expectOk "keygen" =<< generateKey env (GenMLDSA ML_DSA_44)
+  pub <- maybe (assertFailure "no public half" >> undefined) pure mPub
+  spki <- case pub of
+    KeyDer der -> pure der
+    KeyBytes der -> pure der
+    _ -> assertFailure "public half is not DER" >> undefined
+  let muMech = MechanismId 0x403b
+      pubOid = ObjectId 91
+      res oid
+        | oid == pubOid = Just pub
+        | otherwise = Nothing
+      runMu mkey params input =
+        runEffect env res (FxMuGen muMech mkey params input)
+      expectMu label mkey params input = runMu mkey params input >>= \r ->
+        case r of
+          GotBytes b -> pure b
+          other -> assertFailure ("expected bytes " ++ label ++ ", got " ++ show other)
+            >> undefined
+      tr1 = BS.replicate 64 7
+  v1 <- expectMu "v1" Nothing (encodeMuParams 0 (Just tr1) "ctx") "hello world"
+  assertEqual "TR leg with context" (hex "78289c8bc2cfc21085fb7c6aa454247f2b6b2b32276115d82290e3ea94ac5d3c7997ffcaec39c83a0b04127a66997cdf337545d5c681286d3c967841f23f6ba9") v1
+  v2 <- expectMu "v2" Nothing (encodeMuParams 0 (Just tr1) BS.empty) BS.empty
+  assertEqual "TR leg empty" (hex "f4a9f5046eaf79525c585b5ce5b5e4b980ffb146f809f0746547224faf01e0bbe1650bdc2b4b46a46b57c8c5afd81bacf66bf984e820e29960180f960f6f2fdf") v2
+  v3 <- expectMu "v3" Nothing (encodeMuParams 0 (Just (BS.pack [0 .. 63])) (BS.replicate 255 0x41)) "m"
+  assertEqual "TR leg max context" (hex "3831777f0a82185b2e726c887d9233f37c7552a4e2fe4dcd33fe9f7f2fb1e3b772122d1ffb2b89fce94e4744028f969ec2a230c58f55bd3158a2dfb16f1a92f8") v3
+  -- The handle leg agrees with the TR leg over the same key.
+  (_, pk) <- maybe (assertFailure "SPKI malformed" >> undefined) pure (mldsaSpkiFields spki)
+  trPub <- expectOk "shake pk" =<< digestXof env D_SHAKE256 pk 64
+  h1 <- expectMu "handle" (Just pubOid) (encodeMuParams 405 Nothing "ctx") "hello world"
+  t1 <- expectMu "tr-of-pk" Nothing (encodeMuParams 0 (Just trPub) "ctx") "hello world"
+  assertEqual "handle leg equals TR leg" t1 h1
+  -- End to end: the driver's mu signs what the message form signs.
+  let pureDet = SigMLDSA ML_DSA_44 False "" False
+      muDet = SigMLDSA ML_DSA_44 True "" False
+      msg = "mu end-to-end message"
+  muDrv <- expectMu "e2e" (Just pubOid) (encodeMuParams 405 Nothing BS.empty) msg
+  sigPure <- expectOk "sign message" =<< sign env pureDet priv msg
+  sigMu <- expectOk "sign driver mu" =<< sign env muDet priv muDrv
+  assertEqual "same signature" sigPure sigMu
+  expectOk "driver-mu signature verifies over the message" =<<
+    verify env pureDet pub msg sigMu
+  -- Typed refusals: junk params, the handle leg with no key,
+  -- an unresolvable key, and a malformed SPKI.
+  junk <- runMu Nothing "junk" "hello"
+  case junk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed mu junk, got: " ++ show other)
+  noKey <- runMu Nothing (encodeMuParams 405 Nothing BS.empty) "hello"
+  case noKey of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey mu no-key, got: " ++ show other)
+  badOid <- runMu (Just (ObjectId 99)) (encodeMuParams 405 Nothing BS.empty) "hello"
+  case badOid of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey mu bad-oid, got: " ++ show other)
+  badSpki <- runEffect env (const (Just (KeyBytes "bogus")))
+    (FxMuGen muMech (Just pubOid) (encodeMuParams 405 Nothing BS.empty) "hello")
+  case badSpki of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey mu bad-spki, got: " ++ show other)
 
 -- sigVer tc25, generic-row legs over backend digests,
 -- pure-mode control, per-digest hedged roundtrips).

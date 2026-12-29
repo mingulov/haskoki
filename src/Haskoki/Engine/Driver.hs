@@ -188,6 +188,8 @@ module Haskoki.Engine.Driver
   , ikeParamsFor
   , Ike2Exec (..)
   , ike2ParamsFor
+  , MuExec (..)
+  , muParamsFor
   , ByteOpsExec (..)
   , byteOpsParamsFor
   , KeyMatExec (..)
@@ -317,6 +319,12 @@ import Haskoki.Engine.Driver.Kdf
   , runPbkd2
   , runShaKd
   , runXofKd
+  )
+import Haskoki.Engine.Driver.MuGen
+  ( MuExec (..)
+  , isMuGenMech
+  , muParamsFor
+  , runMuGen
   )
 import Haskoki.Engine.Driver.MlDsa
   ( isMldsaMech
@@ -492,6 +500,16 @@ runEffect env resolve fx = case fx of
   FxDigest mech input -> case digestAlgFor mech of
     Just alg -> toBytes <$> digestOneShot env alg input
     Nothing -> pure (unsupported fx)
+  FxMuGen mech mkey params input
+    | Just ex <- muParamsFor mech params -> case mkey of
+        Nothing -> runMuGen env ex Nothing input
+        Just oid -> case resolve oid of
+          Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
+            "mu key does not resolve"))
+          Just mat -> runMuGen env ex (Just mat) input
+    | isMuGenMech mech -> pure (GotCryptoError (CryptoFailed
+        "driver: mu mechanism parameters rejected by the recipe"))
+    | otherwise -> pure (unsupported fx)
   FxDigestInit mech -> case digestAlgFor mech of
     Just alg -> toResource <$> digestInit env alg
     Nothing -> pure (unsupported fx)

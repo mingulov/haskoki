@@ -188,6 +188,7 @@ import Haskoki.Operation.Signature
   , retrySignFinal
   )
 import Haskoki.Output (OutputPlan (..), TypedWrite (..), typedWriteBytes)
+import Haskoki.Recipe.MuGen (muRecipeFor)
 import Haskoki.Registry (MechanismId, Operation (..))
 import Haskoki.Request
   ( DecodedRequest (..)
@@ -514,7 +515,8 @@ planDecoded configured model dreq = case dreq of
   -- slot immediately. A denied init allocates nothing, so its
   -- delta is empty. Digest inits allocate the backend
   -- stream through an effect instead: the finisher records the
-  -- resource on the slot.
+  -- resource on the slot (except the external-mu row, which
+  -- buffers and commits its slot immediately).
   DRInit sid ifunc mkey mech permits auth params -> unexpired sid $ \_ ->
     planInit rules model sid ifunc mkey mech permits auth params Nothing id
   -- A recovery init: the 'DRInit' shape with the caller-fixed
@@ -580,7 +582,7 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
               , rejReasons = ioReasons outcome
               , rejCause = Nothing
               }
-            else if op == OpDigest
+            else if op == OpDigest && isNothing (muRecipeFor mech)
               then Execute
                 (Reservation
                   { resOperation = "digest"

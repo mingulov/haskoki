@@ -24,7 +24,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import LazyWalk (TrackerFired (..), lazyClosures, trackedInt, trackedTail)
 
-import Haskoki.Der (coveredCurveNames, spkiPoint)
+import Haskoki.Der (coveredCurveNames, mldsaPublicDer, spkiPoint)
 import Haskoki.Engine.Backend
   ( AeadSpec (..)
   , BackendCaps (..)
@@ -98,6 +98,7 @@ import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
 import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
 import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
+import Haskoki.Recipe.MuGen (encodeMuParams)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
 import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -172,6 +173,7 @@ spec = testGroup "synthetic engine"
   , testCase "IKE rows separate and refuse" caseIke
   , testCase "IKEv2 multi-key separates and refuses" caseIke2
   , testCase "IKEv2 resumption separates and refuses" caseIke2Resume
+  , testCase "external-mu separates and refuses" caseMuGen
   , testCase "byte-op rows separate and refuse" caseByteOps
   , testCase "key-material rows separate and refuse" caseKeyMat
   , testCase "PBE rows separate and refuse" casePbe
@@ -3075,6 +3077,65 @@ caseIke2Resume = withSynth "11" $ \env -> do
     (FxDerive resume (Just secOid) Nothing f BS.empty 0)
   expectFailed "over width"
     (FxDerive resume (Just secOid) Nothing f BS.empty 33)
+
+caseMuGen :: IO ()
+caseMuGen = withSynth "11" $ \env -> do
+  let muMech = MechanismId 0x403b
+      pubOid = ObjectId 74
+      -- Well-formed ML-DSA-44 SPKIs with distinct raw keys.
+      oid44 = BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11]
+      spkiA = mldsaPublicDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 1)
+      spkiB = mldsaPublicDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 2)
+      res oid
+        | oid == pubOid = Just (KeyBytes spkiA)
+        | otherwise = Nothing
+      runMu mkey params input =
+        runEffect env res (FxMuGen muMech mkey params input) >>= expectBytes
+      muFailed label fx = do
+        r <- runEffect env res fx
+        case r of
+          GotCryptoError (CryptoFailed _) -> pure ()
+          other -> assertFailure ("expected Failed " ++ label ++ ", got: " ++ show other)
+      muBadKey label fx = do
+        r <- runEffect env res fx
+        case r of
+          GotCryptoError (CryptoBadKey _ _) -> pure ()
+          other -> assertFailure ("expected BadKey " ++ label ++ ", got: " ++ show other)
+      trA = BS.replicate 64 7
+      trB = BS.replicate 64 8
+      fTr = encodeMuParams 0 (Just trA) "ctx"
+  a1 <- runMu Nothing fTr "hello"
+  assertEqual "output length" 64 (BS.length a1)
+  a2 <- runMu Nothing fTr "hello"
+  assertEqual "deterministic" a1 a2
+  cTr <- runMu Nothing (encodeMuParams 0 (Just trB) "ctx") "hello"
+  assertBool "TR separated" (a1 /= cTr)
+  cCtx <- runMu Nothing (encodeMuParams 0 (Just trA) "other") "hello"
+  assertBool "context separated" (a1 /= cCtx)
+  cMsg <- runMu Nothing fTr "goodbye"
+  assertBool "message separated" (a1 /= cMsg)
+  cCtxEmpty <- runMu Nothing (encodeMuParams 0 (Just trA) BS.empty) "hello"
+  assertBool "empty context separated" (a1 /= cCtxEmpty)
+  h1 <- runMu (Just pubOid) (encodeMuParams 405 Nothing "ctx") "hello"
+  assertEqual "handle output length" 64 (BS.length h1)
+  h2 <- runEffect env (const (Just (KeyBytes spkiB)))
+    (FxMuGen muMech (Just pubOid) (encodeMuParams 405 Nothing "ctx") "hello")
+    >>= expectBytes
+  assertBool "keys separated" (h1 /= h2)
+  -- Typed refusals.
+  muFailed "junk params"
+    (FxMuGen muMech Nothing "junk" "hello")
+  muFailed "both inputs"
+    (FxMuGen muMech (Just pubOid) (encodeMuParams 405 (Just trA) BS.empty) "hello")
+  muBadKey "handle leg with no key"
+    (FxMuGen muMech Nothing (encodeMuParams 405 Nothing BS.empty) "hello")
+  muBadKey "unresolvable key"
+    (FxMuGen muMech (Just (ObjectId 99)) (encodeMuParams 405 Nothing BS.empty) "hello")
+  badSpki <- runEffect env (const (Just (KeyBytes "bogus")))
+    (FxMuGen muMech (Just pubOid) (encodeMuParams 405 Nothing BS.empty) "hello")
+  case badSpki of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey malformed SPKI, got: " ++ show other)
 
 caseByteOps :: IO ()
 caseByteOps = withSynth "11" $ \env -> do
