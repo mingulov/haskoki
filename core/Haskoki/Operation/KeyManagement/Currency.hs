@@ -229,6 +229,7 @@ keyPairCompatible (PwUnwrapTail {}) (FxUnwrap {}) = True
 keyPairCompatible (PwEncaps {}) (FxKemEncaps {}) = True
 keyPairCompatible (PwDecaps _) (FxKemDecaps {}) = True
 keyPairCompatible (PwDerive _ _) (FxDerive {}) = True
+keyPairCompatible (PwDerive _ _) (FxDeriveMulti {}) = True
 keyPairCompatible (PwDeriveIv {}) (FxDerive {}) = True
 keyPairCompatible (PwDerivePub _ _) (FxDerive {}) = True
 keyPairCompatible _ _ = False

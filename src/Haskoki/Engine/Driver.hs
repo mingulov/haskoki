@@ -186,6 +186,8 @@ module Haskoki.Engine.Driver
   , tlsKdfParamsFor
   , IkeExec (..)
   , ikeParamsFor
+  , Ike2Exec (..)
+  , ike2ParamsFor
   , ByteOpsExec (..)
   , byteOpsParamsFor
   , KeyMatExec (..)
@@ -282,12 +284,19 @@ import Haskoki.Engine.Driver.Hotp
   , runHotpSign
   , runHotpVerify
   )
+import Haskoki.Recipe.Ike2 (Ike2Kind (..))
 import Haskoki.Engine.Driver.Ike
-  ( IkeExec (..)
+  ( Ike2Exec (..)
+  , IkeExec (..)
+  , ike2ParamsFor
   , ikeNeedsAux
   , ikeParamsFor
+  , isIke2Mech
+  , isIke2ResumeMech
   , isIkeMech
   , runIke
+  , runIke2Multi
+  , runIke2Resume
   )
 import Haskoki.Engine.Driver.Kdf
   ( Pbkd2Params (..)
@@ -1097,6 +1106,15 @@ runEffect env resolve fx = case fx of
         "driver: IKE derive takes no info string"))
     | isIkeMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: IKE mechanism parameters rejected by the recipe"))
+    | Just ex <- ike2ParamsFor mech params
+    , eKind ex == Ike2Resume
+    , BS.null info -> withKey resolve mkey $ \key ->
+        runIke2Resume env ex key outLen
+    | isIke2ResumeMech mech
+    , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 resumption derive takes no info string"))
+    | isIke2ResumeMech mech -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 resumption mechanism parameters rejected by the recipe"))
     | Just ex <- byteOpsParamsFor mech params
     , BS.null info -> withKey resolve mkey $ \key -> case (byteOpsNeedsAux ex, mkey2) of
         -- Unreachable post-plan (the planner resolves the
@@ -1139,5 +1157,26 @@ runEffect env resolve fx = case fx of
         "driver: encrypt-data derive takes no info string"))
     | isEncryptDataMech mech -> withKey resolve mkey $ \key ->
         runEncryptData env mech key params outLen
+    | otherwise -> pure (unsupported fx)
+  FxDeriveMulti mech mkey skOids params info outLen
+    | Just ex <- ike2ParamsFor mech params
+    , BS.null info -> withKey resolve mkey $ \key ->
+        case (key, traverse resolve skOids) of
+          (KeyBytes kb, Just mats) ->
+            let asBytes (KeyBytes b) = Just b
+                asBytes _ = Nothing
+            in case mapM asBytes mats of
+              Just sks -> runIke2Multi env ex kb sks outLen
+              Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
+                "IKEv2 multi-key SK key is not byte material"))
+          (KeyBytes _, _) -> pure (GotCryptoError (CryptoBadKey "driver"
+            "IKEv2 multi-key SK key is not byte material"))
+          _ -> pure (GotCryptoError (CryptoBadKey "driver"
+            "IKEv2 multi-key base key is not byte material"))
+    | isIke2Mech mech
+    , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 multi-key derive takes no info string"))
+    | isIke2Mech mech -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 multi-key mechanism parameters rejected by the recipe"))
     | otherwise -> pure (unsupported fx)
 

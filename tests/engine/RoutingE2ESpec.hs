@@ -84,6 +84,7 @@ import Haskoki.Recipe.Ecdh (encodeEcdhParams)
 import Haskoki.Recipe.Gcm (encodeGcmParams)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
+import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
@@ -153,6 +154,8 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: sp800-108 vectors + refuse" caseDriverSp800
   , testCase "driver: tls-kdf vectors + refuse" caseDriverTlsKdf
   , testCase "driver: ike vectors + refuse" caseDriverIke
+  , testCase "driver: ike2 multi-key vectors + refuse" caseDriverIke2
+  , testCase "driver: ike2 resumption vectors + refuse" caseDriverIke2Resume
   , testCase "driver: byte-op vectors + refuse" caseDriverByteOps
   , testCase "driver: key-material vectors + refuse" caseDriverKeyMat
   , testCase "driver: pbkd2 keygen vector" caseDriverPbkd2Gen
@@ -2180,6 +2183,113 @@ caseDriverIke = withBackend $ \env -> do
   case trunc of
     GotBytes out -> assertEqual "ike extended past the base expands" 48 (BS.length out)
     other -> assertFailure ("expected ike expansion, got: " ++ show other)
+
+-- IKEv2 multi-key vectors (base "secret", SK array
+-- ["sk0key", "sk1key"], Ni 16x01, Nr 16x02; the PRF shot, the
+-- prf+ blocks (RFC 7296 section 2.13: the counter rides from
+-- the first block), and the SHA-384 shot cross-checked against
+-- `openssl mac` HMAC) plus typed refusals.
+caseDriverIke2 :: IO ()
+caseDriverIke2 = withBackend $ \env -> do
+  let baseOid = ObjectId 84
+      sk0Oid = ObjectId 85
+      sk1Oid = ObjectId 86
+      res oid
+        | oid == baseOid = Just (KeyBytes "secret")
+        | oid == sk0Oid = Just (KeyBytes "sk0key")
+        | oid == sk1Oid = Just (KeyBytes "sk1key")
+        | otherwise = Nothing
+      -- The frame handle array is planner-bound (onto fxKeys);
+      -- the driver resolves the effect field, so these pass the
+      -- external 405/406 in-frame and bind fxKeys directly.
+      deriveAs skOids mech params outLen =
+        runEffect env res (FxDeriveMulti mech (Just baseOid) skOids params BS.empty outLen)
+          >>= expectBytes
+      multi = MechanismId 0x54
+      ni = BS.pack (replicate 16 1)
+      nr = BS.pack (replicate 16 2)
+      sks = [sk0Oid, sk1Oid]
+      fPrf = encodeIke2MultiParams 4 False [405, 406] ni nr
+      fPlus = encodeIke2MultiParams 4 True [405, 406] ni nr
+      f384 = encodeIke2MultiParams 5 False [405, 406] ni nr
+  p32 <- deriveAs sks multi fPrf 32
+  assertEqual "multi prf full" (hex "32b41a7f864626b3cbb21c3b91ef7821c0eb97ba91b2d9975afd1a461f7b6667") p32
+  p16 <- deriveAs sks multi fPrf 16
+  assertEqual "multi prf truncates" (hex "32b41a7f864626b3cbb21c3b91ef7821") p16
+  p48 <- deriveAs sks multi fPlus 48
+  assertEqual "multi prf+ two blocks" (hex "d8e3bae4cd367e62ad3ca3cf81a330d5edd608b1abd806f2f986e75d5f4d643b77133b6775e0f5e063ffbcc913ae278b") p48
+  p80 <- deriveAs sks multi fPlus 80
+  assertEqual "multi prf+ three blocks"
+    (hex "d8e3bae4cd367e62ad3ca3cf81a330d5edd608b1abd806f2f986e75d5f4d643b77133b6775e0f5e063ffbcc913ae278b8ad635728101512de279a1d85125b1683461f916e78fcc3c28ac98f5c7ec062a") p80
+  b48 <- deriveAs sks multi f384 48
+  assertEqual "multi sha384 full" (hex "5a36aac24da3195dad11e063a36761b1912306d2339c74d159f5c2fde44b5509056bbf27fc15bb1cb55c2a049500b72f") b48
+  -- Typed refusals: junk params, a non-empty info string, an
+  -- over-width PRF length, the prf+ counter cap, the missing
+  -- SK binding, and the empty SK list.
+  junk <- runEffect env res (FxDeriveMulti multi (Just baseOid) sks "junk" BS.empty 32)
+  case junk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2 junk, got: " ++ show other)
+  withInfo <- runEffect env res (FxDeriveMulti multi (Just baseOid) sks fPrf "x" 32)
+  case withInfo of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2 info, got: " ++ show other)
+  wide <- runEffect env res (FxDeriveMulti multi (Just baseOid) sks fPrf BS.empty 33)
+  case wide of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2 digest cap, got: " ++ show other)
+  cap <- runEffect env res (FxDeriveMulti multi (Just baseOid) sks fPlus BS.empty 8161)
+  case cap of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2 counter cap, got: " ++ show other)
+  noSk <- runEffect env res (FxDeriveMulti multi (Just baseOid) [ObjectId 99] fPrf BS.empty 32)
+  case noSk of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey ike2 no-sk, got: " ++ show other)
+  emptySk <- runEffect env res (FxDeriveMulti multi (Just baseOid) [] fPrf BS.empty 32)
+  case emptySk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2 empty sk, got: " ++ show other)
+
+-- IKEv2 resumption vectors (base "secret", Ni 16x01, Nr
+-- 16x02; prf(SK_d_old, "Resumption"||Ni||Nr) cross-checked
+-- against `openssl mac` HMAC) plus typed refusals.
+caseDriverIke2Resume :: IO ()
+caseDriverIke2Resume = withBackend $ \env -> do
+  let baseOid = ObjectId 84
+      res oid
+        | oid == baseOid = Just (KeyBytes "secret")
+        | otherwise = Nothing
+      deriveAs mech params outLen =
+        runEffect env res (FxDerive mech (Just baseOid) Nothing params BS.empty outLen)
+          >>= expectBytes
+      resume = MechanismId 0x55
+      ni = BS.pack (replicate 16 1)
+      nr = BS.pack (replicate 16 2)
+      f256 = encodeIke2ResumeParams 4 ni nr
+      f512 = encodeIke2ResumeParams 6 ni nr
+  s32 <- deriveAs resume f256 32
+  assertEqual "resume sha256" (hex "31ce24bf142282cef6043692d14b3aa6b0f56b37627f7bd49296b190140e127b") s32
+  s64 <- deriveAs resume f512 64
+  assertEqual "resume sha512" (hex "52eb3663908194c63934619de732a5360f05181e0737955ffe4953f07be13c7fd55686ff98d4e4cd0958724709e88c64593d78bee04f336366982c6cd8542866") s64
+  -- Typed refusals: junk params, a non-empty info string, and
+  -- off-range lengths.
+  junk <- runEffect env res (FxDerive resume (Just baseOid) Nothing "junk" BS.empty 32)
+  case junk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2r junk, got: " ++ show other)
+  withInfo <- runEffect env res (FxDerive resume (Just baseOid) Nothing f256 "x" 32)
+  case withInfo of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2r info, got: " ++ show other)
+  wide <- runEffect env res (FxDerive resume (Just baseOid) Nothing f256 BS.empty 33)
+  case wide of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2r width cap, got: " ++ show other)
+  zero <- runEffect env res (FxDerive resume (Just baseOid) Nothing f256 BS.empty 0)
+  case zero of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ike2r zero, got: " ++ show other)
 
 caseDriverByteOps :: IO ()
 caseDriverByteOps = withBackend $ \env -> do

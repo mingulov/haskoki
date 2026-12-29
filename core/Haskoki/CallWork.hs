@@ -139,6 +139,7 @@ effectShape fx = case fx of
   FxAuthWrap {} -> ShapeKeyMgmt
   FxAuthUnwrap {} -> ShapeKeyMgmt
   FxDerive {} -> ShapeKeyMgmt
+  FxDeriveMulti {} -> ShapeKeyMgmt
   FxKemEncaps {} -> ShapeKeyMgmt
   FxKemDecaps {} -> ShapeKeyMgmt
 

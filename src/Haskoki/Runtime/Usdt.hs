@@ -591,6 +591,7 @@ fxMechOf fx = case fx of
   FxAuthWrap { fxMech = m } -> Just m
   FxAuthUnwrap { fxMech = m } -> Just m
   FxDerive { fxMech = m } -> Just m
+  FxDeriveMulti { fxMech = m } -> Just m
   FxKemEncaps { fxMech = m } -> Just m
   FxKemDecaps { fxMech = m } -> Just m
 

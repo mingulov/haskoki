@@ -161,14 +161,20 @@ module Haskoki.FFI.NativeParams
   , ikePrfStructToCanonical
   , ike1PrfStructToCanonical
   , ike1ExtStructToCanonical
+  , ike2MultiStructToCanonical
+  , ike2ResumeStructToCanonical
   , normalizeIkePrfPlusParams
   , normalizeIkePrfParams
   , normalizeIke1PrfParams
   , normalizeIke1ExtParams
+  , normalizeIke2MultiParams
+  , normalizeIke2ResumeParams
   , ikePrfPlusNativeSize
   , ikePrfNativeSize
   , ike1PrfNativeSize
   , ike1ExtNativeSize
+  , ike2MultiNativeSize
+  , ike2ResumeNativeSize
   , kmacNativeSize
   , normalizeKmacParams
   , byteOpsConcatKeyStructToCanonical
@@ -306,6 +312,7 @@ import Haskoki.Recipe.Kdf (encodePbkd2Params, maxPbkd2Iters)
 import Haskoki.Recipe.RsaOaep (decodeOaepParams, encodeOaepParams, rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaPss (encodePssParams, rsaPssRecipeFor)
 import Haskoki.Recipe.Ike (encodeIkeParams, ikePrfCodeFor)
+import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams, maxIke2Sk)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, tlsKdfPrfCodeFor)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
@@ -484,6 +491,20 @@ ike1PrfNativeSize = 7 * wordSize + 2 * ptrSize
 -- (@spec\\/vendor\\/pkcs11.h:1662-1668@; 40 bytes on LP64).
 ike1ExtNativeSize :: Int
 ike1ExtNativeSize = 4 * wordSize + ptrSize
+
+-- | Native @CK_IKE2_PRF_MULTI_KEY_DERIVE_PARAMS@ image size:
+-- the PRF id, the prf+ flag (padded to a word), (pointer,
+-- length) for each nonce, the SK handle-array pointer and its
+-- count (working header at the frozen pin; 64 bytes on LP64).
+ike2MultiNativeSize :: Int
+ike2MultiNativeSize = 5 * wordSize + 3 * ptrSize
+
+-- | Native @CK_IKE2_PRF_RESUME_DERIVE_PARAMS@ image size: the
+-- PRF id and (pointer, length) for each nonce (the header's
+-- struct tag and reversed typedef spellings share this one
+-- layout; 40 bytes on LP64).
+ike2ResumeNativeSize :: Int
+ike2ResumeNativeSize = 3 * wordSize + 2 * ptrSize
 
 -- | Native @CK_PKCS5_PBKD2_PARAMS2@ image size: the salt-source
 -- word, (pointer, length) for the salt, the iterations and PRF
@@ -691,6 +712,27 @@ ike1ExtStructToCanonical prf hasKeygxy hKeygxy extra = do
 -- selectors map, everything else marks the reserved 0.
 prfCode :: Word64 -> Word8
 prfCode prf = fromMaybe 0 (ikePrfCodeFor (MechanismId (fromIntegral prf)))
+
+-- | Pure multi-key translation: the native PRF id, the prf+
+-- flag, the chased SK handle array, and the chased nonces onto
+-- the canonical @ike2-multi-params\/1@ image. An unmapped PRF
+-- marks the reserved code 0 (structurally valid - the planner
+-- denies it with the spec code); an empty array, a zero
+-- handle, or an over-ceiling array refuses ('Nothing'). The
+-- recipe bounds the rest.
+ike2MultiStructToCanonical :: Word64 -> Bool -> [Word64] -> ByteString -> ByteString -> Maybe ByteString
+ike2MultiStructToCanonical prf plus sks ni nr = do
+  guard (not (null sks) && length sks <= maxIke2Sk && all (/= 0) sks)
+  Just (encodeIke2MultiParams (prfCode prf) plus sks ni nr)
+
+-- | Pure resumption translation: the native PRF id and the
+-- chased nonces onto the canonical @ike2-resume-params\/1@
+-- image. An unmapped PRF marks the reserved code 0
+-- (structurally valid - the planner denies it with the spec
+-- code). The recipe bounds the rest.
+ike2ResumeStructToCanonical :: Word64 -> ByteString -> ByteString -> Maybe ByteString
+ike2ResumeStructToCanonical prf ni nr =
+  Just (encodeIke2ResumeParams (prfCode prf) ni nr)
 
 pssStructToCanonical :: Word64 -> Word64 -> Word64 -> Maybe ByteString
 pssStructToCanonical hashId mgfId salt = do
@@ -1721,6 +1763,68 @@ normalizeIke1ExtParams pParams paramsLen
       mExtra <- chaseBytes pExtra extraLen
       pure (asBool hasKeygxy >>= \has ->
         mExtra >>= ike1ExtStructToCanonical prf has hKeygxy)
+
+-- | Normalize one multi-key struct: the native
+-- @CK_IKE2_PRF_MULTI_KEY_DERIVE_PARAMS@ image at
+-- @pParams@/@paramsLen@ onto the canonical
+-- @ike2-multi-params\/1@ image. Wrong-sized images, non-0\/1
+-- plus flags, empty or over-ceiling handle arrays, a null
+-- array with a positive count, and refused nonce chases
+-- refuse ('Nothing').
+normalizeIke2MultiParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
+normalizeIke2MultiParams pParams paramsLen
+  | paramsLen /= fromIntegral ike2MultiNativeSize = pure Nothing
+  | otherwise = do
+      CULong prf <- peekByteOff pParams 0
+      plus <- peekByteOff pParams wordSize
+      pNi <- peekByteOff pParams (2 * wordSize)
+      CULong niLen <- peekByteOff pParams (2 * wordSize + ptrSize)
+      pNr <- peekByteOff pParams (3 * wordSize + ptrSize)
+      CULong nrLen <- peekByteOff pParams (3 * wordSize + 2 * ptrSize)
+      pSk <- peekByteOff pParams (4 * wordSize + 2 * ptrSize)
+      CULong nSk <- peekByteOff pParams (4 * wordSize + 3 * ptrSize)
+      mNi <- chaseBytes pNi niLen
+      mNr <- chaseBytes pNr nrLen
+      mSks <- chaseSkHandles pSk nSk
+      pure (asBool plus >>= \p ->
+        mNi >>= \ni -> mNr >>= \nr -> mSks >>=
+          \sks -> ike2MultiStructToCanonical prf p sks ni nr)
+
+-- | Chase the SK handle array: 1..'maxIke2Sk' @CK_ULONG@
+-- words at the pointer. Empty and over-ceiling counts and a
+-- null array refuse ('Nothing'); the caller memory must be
+-- readable for the stated words (the usual PKCS#11 caller
+-- contract).
+chaseSkHandles :: Ptr Word8 -> Word64 -> IO (Maybe [Word64])
+chaseSkHandles pSk nSk
+  | nSk < 1 || nSk > fromIntegral maxIke2Sk = pure Nothing
+  | pSk == nullPtr = pure Nothing
+  | otherwise = go 0
+  where
+    go :: Word64 -> IO (Maybe [Word64])
+    go i
+      | i >= nSk = pure (Just [])
+      | otherwise = do
+          CULong h <- peekByteOff pSk (fromIntegral i * wordSize)
+          (fmap . fmap) (h :) (go (i + 1))
+
+-- | Normalize one resumption struct: the native
+-- @CK_IKE2_PRF_RESUME_DERIVE_PARAMS@ image at
+-- @pParams@/@paramsLen@ onto the canonical
+-- @ike2-resume-params\/1@ image. Wrong-sized images and
+-- refused nonce chases refuse ('Nothing').
+normalizeIke2ResumeParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
+normalizeIke2ResumeParams pParams paramsLen
+  | paramsLen /= fromIntegral ike2ResumeNativeSize = pure Nothing
+  | otherwise = do
+      CULong prf <- peekByteOff pParams 0
+      pNi <- peekByteOff pParams wordSize
+      CULong niLen <- peekByteOff pParams (wordSize + ptrSize)
+      pNr <- peekByteOff pParams (2 * wordSize + ptrSize)
+      CULong nrLen <- peekByteOff pParams (2 * wordSize + 2 * ptrSize)
+      mNi <- chaseBytes pNi niLen
+      mNr <- chaseBytes pNr nrLen
+      pure (mNi >>= \ni -> mNr >>= ike2ResumeStructToCanonical prf ni)
 
 -- | Native @CK_*_CBC_ENCRYPT_DATA_PARAMS@ image size for one IV
 -- width: the inline IV plus (pointer, length) for the data (the

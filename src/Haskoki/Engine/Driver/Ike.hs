@@ -7,6 +7,12 @@ module Haskoki.Engine.Driver.Ike
   , isIkeMech
   , ikeNeedsAux
   , runIke
+  , Ike2Exec (..)
+  , ike2ParamsFor
+  , isIke2Mech
+  , isIke2ResumeMech
+  , runIke2Multi
+  , runIke2Resume
   ) where
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -33,6 +39,16 @@ import Haskoki.Recipe.Ike
   , ikeParamsValid
   , ikeRecipeFor
   , maxIkeOutput
+  )
+import Haskoki.Recipe.Ike2
+  ( Ike2Kind (..)
+  , Ike2Recipe (..)
+  , decodeIke2MultiParams
+  , decodeIke2ResumeParams
+  , ike2MultiParamsValid
+  , ike2RecipeFor
+  , ike2ResumeParamsValid
+  , maxIke2SeedBytes
   )
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry (MechanismId (..))
@@ -149,6 +165,123 @@ runIke env ex key mAux outLen = case key of
       not (BS.null extra) || wantLen <= kbLen
         || maybe False (wantLen >) (digestOutLen (ieAlg ex))
     extTruncOk (Just _) _ _ _ = True
+
+-- | One experimental IKEv2 execution: the row kind, the PRF
+-- digest, the prf+ flag (multi-key only; always 'False' on
+-- the resumption row), and the two nonces. Multi-key SK
+-- materials resolve separately through 'fxKeys'; the runner
+-- assembles @SK(0) | Ni | Nr | SK(1) | ...@ per RFC 9370.
+-- The resumption runner prefixes the @Resumption@ label per
+-- RFC 5723 section 5.1.
+data Ike2Exec = Ike2Exec
+  { eKind :: !Ike2Kind
+  , eAlg :: !DigestAlg
+  , ePlus :: !Bool
+  , eNi :: !ByteString
+  , eNr :: !ByteString
+  } deriving (Eq, Show)
+
+-- | IKEv2 dispatch: the covered (mechanism, params) pair to
+-- its execution tuple (pinned by RecipeIke2Spec).
+-- 'Nothing' means uncovered (non-IKEv2 mechanism),
+-- malformed parameters, or the reserved unmapped-PRF code (the
+-- planner denies that one; the driver never sees it).
+ike2ParamsFor :: MechanismId -> ByteString -> Maybe Ike2Exec
+ike2ParamsFor mech params = do
+  r <- ike2RecipeFor mech
+  case ik2Kind r of
+    Ike2MultiKey -> do
+      guard (ike2MultiParamsValid r params)
+      (prf, flags, _, b1, b2) <- decodeIke2MultiParams params
+      guard (prf /= 0)
+      alg <- prfDigest prf
+      pure (Ike2Exec Ike2MultiKey alg (flags == 1) b1 b2)
+    Ike2Resume -> do
+      guard (ike2ResumeParamsValid r params)
+      (prf, b1, b2) <- decodeIke2ResumeParams params
+      guard (prf /= 0)
+      alg <- prfDigest prf
+      pure (Ike2Exec Ike2Resume alg False b1 b2)
+
+-- | The PRF frame code onto its HMAC digest rider.
+prfDigest :: Word8 -> Maybe DigestAlg
+prfDigest prf = do
+  stem <- kdfCodeDigest (fromIntegral prf)
+  rsaDigest stem
+
+-- | A multi-key mechanism (drives the parameter-refusal
+-- branches).
+isIke2Mech :: MechanismId -> Bool
+isIke2Mech mech = case ike2RecipeFor mech of
+  Just r -> ik2Kind r == Ike2MultiKey
+  Nothing -> False
+
+-- | A resumption mechanism (drives the parameter-refusal
+-- branches).
+isIke2ResumeMech :: MechanismId -> Bool
+isIke2ResumeMech mech = case ike2RecipeFor mech of
+  Just r -> ik2Kind r == Ike2Resume
+  Nothing -> False
+
+-- | Multi-key effects over the HMAC route: the single shot
+-- @prf(base, SK(0) | Ni | Nr | SK(1) | ...)@ with left
+-- truncation, or the prf+ iteration over the same seed. An
+-- empty SK list, an over-capacity seed, and off-range lengths
+-- are 'CryptoFailed'; non-bytes keys are 'CryptoBadKey'.
+runIke2Multi :: CryptoBackend b => BackendEnv b -> Ike2Exec -> ByteString -> [ByteString] -> Int -> IO CryptoResult
+runIke2Multi env ex kb sks outLen
+  | null sks = pure (GotCryptoError (CryptoFailed
+      "driver: IKEv2 multi-key derive binds no SK keys"))
+  | outLen < 1 = pure (GotCryptoError (CryptoFailed
+      "driver: IKEv2 multi-key length out of range"))
+  | BS.length seed > maxIke2SeedBytes = pure (GotCryptoError (CryptoFailed
+      "driver: IKEv2 multi-key seed exceeds the capacity"))
+  | ePlus ex = case digestOutLen (eAlg ex) of
+      Just h
+        | (outLen + h - 1) `div` h <= 255 -> do
+            r <- ikePrfPlusExpand env (eAlg ex) kb seed outLen
+            pure $ case r of
+              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineOk d -> GotBytes (BS.take outLen d)
+      _ -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 multi-key prf+ length out of range"))
+  | otherwise = case digestOutLen (eAlg ex) of
+      Just h
+        | outLen <= h -> do
+            r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
+            pure $ case r of
+              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineOk d -> GotBytes (BS.take outLen d)
+      _ -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 multi-key PRF length out of range"))
+  where
+    seed = case sks of
+      (s0 : rest) -> s0 <> eNi ex <> eNr ex <> BS.concat rest
+      [] -> BS.empty
+
+-- | Resumption effects over the HMAC route: @prf(base,
+-- "Resumption" | Ni | Nr)@ (RFC 5723 section 5.1: the 10
+-- ASCII bytes, no NUL), exactly one PRF width out. Off-range
+-- lengths are 'CryptoFailed'; non-bytes keys are
+-- 'CryptoBadKey'.
+runIke2Resume :: CryptoBackend b => BackendEnv b -> Ike2Exec -> KeyMaterial -> Int -> IO CryptoResult
+runIke2Resume env ex key outLen = case key of
+  KeyBytes kb
+    | eKind ex == Ike2Resume -> case digestOutLen (eAlg ex) of
+        Just h
+          | outLen >= 1 && outLen <= h -> do
+              r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
+              pure $ case r of
+                EngineFail err -> GotCryptoError (toCryptoError err)
+                EngineOk d -> GotBytes (BS.take outLen d)
+        _ -> pure (GotCryptoError (CryptoFailed
+          "driver: IKEv2 resumption length out of range"))
+    | otherwise -> pure (GotCryptoError (CryptoFailed
+        "driver: IKEv2 resumption takes a resumption exec"))
+  _ -> pure (GotCryptoError (CryptoBadKey "driver"
+    "IKEv2 resumption base key is not byte material"))
+  where
+    seed = "Resumption" <> eNi ex <> eNr ex
 
 -- | IKEv2 prf+ (RFC 4306 section 2.8): @T(i) = PRF(K, T(i-1) |
 -- seed | i)@ with @T(0)@ empty, the counter a single byte

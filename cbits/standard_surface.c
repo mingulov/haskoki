@@ -3523,6 +3523,8 @@ static int derive_opaque_ok(CK_MECHANISM_TYPE mech) {
   case CKM_IKE_PRF_DERIVE:
   case CKM_IKE1_PRF_DERIVE:
   case CKM_IKE1_EXTENDED_DERIVE:
+  case 0x54: /* CKM_IKE2_PRF_MULTI_KEY_DERIVE (experimental, opt-in gated in Haskell) */
+  case 0x55: /* CKM_IKE2_PRF_RESUME_DERIVE (experimental, opt-in gated in Haskell) */
   case CKM_CONCATENATE_BASE_AND_KEY:
   case CKM_CONCATENATE_BASE_AND_DATA:
   case CKM_CONCATENATE_DATA_AND_BASE:

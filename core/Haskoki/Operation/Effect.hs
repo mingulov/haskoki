@@ -700,6 +700,17 @@ data CryptoEffect
       , fxInput :: !ByteString
       , fxLen :: !Int
       }
+  | FxDeriveMulti
+      { fxMech :: !MechanismId
+      , fxKey :: !(Maybe ObjectId)
+      -- | The aux input keys for multi-key derives (the
+      -- IKEv2 SK array resolved by the planner, in order);
+      -- never empty on a planned effect.
+      , fxKeys :: ![ObjectId]
+      , fxParams :: !ByteString
+      , fxInput :: !ByteString
+      , fxLen :: !Int
+      }
   | FxKemEncaps
       { fxMech :: !MechanismId
       , fxKey :: !(Maybe ObjectId)
@@ -802,6 +813,12 @@ instance Show CryptoEffect where
   show (FxDerive mech key key2 params input len) = showFx "FxDerive"
     [ ("fxMech", show mech), ("fxKey", show key)
     , ("fxKey2", show key2)
+    , ("fxParams", show params), ("fxInput", show input)
+    , ("fxLen", show len)
+    ]
+  show (FxDeriveMulti mech key keys params input len) = showFx "FxDeriveMulti"
+    [ ("fxMech", show mech), ("fxKey", show key)
+    , ("fxKeys", show keys)
     , ("fxParams", show params), ("fxInput", show input)
     , ("fxLen", show len)
     ]

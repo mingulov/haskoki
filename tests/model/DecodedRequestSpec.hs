@@ -1158,6 +1158,7 @@ caseHoldableBattery = do
         , FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "padded-material!!"
         , FxAuthUnwrap (MechanismId 0x1082) Nothing BS.empty "blob"
         , FxDerive (MechanismId 0x1082) Nothing Nothing BS.empty BS.empty 32
+        , FxDeriveMulti (MechanismId 0x1082) Nothing [] BS.empty BS.empty 32
         , FxKemEncaps (MechanismId 0x1082) Nothing BS.empty BS.empty
         , FxKemDecaps (MechanismId 0x1082) Nothing BS.empty BS.empty
         ]

@@ -208,7 +208,7 @@
       },
       "evidence": [
         {"artifact": "haskoki-model-tests/RecipeIke2Spec", "case_id": "M01"},
-        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "M02"},
+        {"artifact": "haskoki-engine-tests/RoutingE2ESpec", "case_id": "M02"},
         {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "M03"},
         {"artifact": "tests/c/consumer_ike2.c", "case_id": "M04"}
       ]
@@ -235,7 +235,7 @@
       },
       "evidence": [
         {"artifact": "haskoki-model-tests/RecipeIke2Spec", "case_id": "R01"},
-        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "R02"},
+        {"artifact": "haskoki-engine-tests/RoutingE2ESpec", "case_id": "R02"},
         {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "R03"},
         {"artifact": "tests/c/consumer_ike2.c", "case_id": "R04"}
       ]

@@ -48,6 +48,7 @@ module Haskoki.Operation.Derive
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (maybeToList)
 import Data.Word (Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
@@ -133,6 +134,16 @@ import Haskoki.Recipe.Ike
   , decodeIkeParams
   , ikeParamsValid
   , ikeRecipeFor
+  )
+import Haskoki.Recipe.Ike2
+  ( Ike2Kind (..)
+  , Ike2Recipe (..)
+  , decodeIke2MultiParams
+  , decodeIke2ResumeParams
+  , ike2MultiParamsValid
+  , ike2RecipeFor
+  , ike2ResumeParamsValid
+  , maxIke2SeedBytes
   )
 import Haskoki.Recipe.ByteOps
   ( ByteOpsKind (..)
@@ -320,7 +331,7 @@ planDerive rules model st mech baseH blob
                 -- and no length takes the digest width.
                 | Just (kdf, _, _) <- decodeEcdhParams ecdhBlob
                 , Just w <- ecdhKdfStem kdf >>= kdfDigestWidth ->
-                    finishMerged (Right . stampDerived (osAttrs ost) Nothing) tmpls
+                    finishMerged (Right . stampDerived (osAttrs ost) []) tmpls
                       maxDerivedTotal "derived total exceeds the derive ceiling"
                       (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
                       (SpecLenDefault w True)
@@ -390,7 +401,7 @@ planDerive rules model st mech baseH blob
           -- 24) or refuses INCOMPLETE (AES has none); a length past
           -- the digest width is a capacity error.
           | otherwise -> case kdfShaWidth r of
-              Just w -> finishMerged (Right . stampDerived (osAttrs ost) Nothing) tmpls w
+              Just w -> finishMerged (Right . stampDerived (osAttrs ost) []) tmpls w
                 "derived total exceeds the digest width"
                 (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty)
                 (SpecLenDefault w False)
@@ -569,7 +580,7 @@ planDerive rules model st mech baseH blob
                               KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                                 "IKE PRF output is always the PRF length")
                           | otherwise -> finishMerged
-                          (Right . stampDerived (osAttrs ost) mAuxAttrs) tmpls
+                          (Right . stampDerived (osAttrs ost) (maybeToList mAuxAttrs)) tmpls
                           (if truncates then BS.length mat else ceilingN)
                           "derived total exceeds the IKE ceiling"
                           (FxDerive mech (Just (osId ost)) mAux ikeBlob BS.empty)
@@ -588,6 +599,116 @@ planDerive rules model st mech baseH blob
                   otherLen n tmpl = case lookup AttrValueLen tmpl of
                     Just (ValULong want) -> fromIntegral want /= n
                     _ -> False
+  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2MultiKey = case decodeDeriveParams blob of
+      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+        "malformed derive arguments")
+      Just (mBlob, tmpls) -> case resolveBase model st mech baseH of
+        Left deny -> KeyDenied deny
+        Right (ost, _)
+          -- The multi-key row derives from generic-secret or HMAC
+          -- bases and SK inputs alike (the explicit token policy:
+          -- the chapter omits eligibility); the key-type
+          -- contradiction outranks parameter shape (the
+          -- Init-matrix ordering, shared with the IKE arm).
+          | not (ikeBaseOk ost) ->
+              KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                "IKEv2 multi-key base key is not a generic secret or HMAC key")
+          | not (ike2MultiParamsValid r mBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+              "IKEv2 multi-key mechanism parameters rejected by the recipe")
+          | otherwise -> case decodeIke2MultiParams mBlob of
+              -- Unreachable post-validation; typed, never a crash.
+              Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                "IKEv2 multi-key frame rejected after validation")
+              Just (prf, flags, skNs, ni, nr)
+                -- The reserved code marks an unmapped PRF
+                -- selector: the spec-exact denial (the IKE
+                -- precedent).
+                | prf == 0 -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+                    "IKEv2 multi-key PRF mechanism is not a served HMAC")
+                | otherwise -> case mapM (resolveAuxKey ikeBaseOk "IKEv2 multi-key SK"
+                    model st mech) skNs of
+                    Left deny -> KeyDenied deny
+                    Right mAuxs -> case sequence mAuxs of
+                      -- Unreachable: validated handles are
+                      -- nonzero, which always resolve to Just.
+                      Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                        "IKEv2 multi-key SK lost after resolution")
+                      Just skOids -> case ikeCeiling
+                        (if flags == 1 then Ike2PrfPlus else IkePrf) prf of
+                        -- Unreachable post-validation (codes
+                        -- 1..13 map); typed, never a crash.
+                        Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                          "IKEv2 multi-key PRF code without a digest width")
+                        Just ceilingN ->
+                          let osts = [o | oid <- skOids
+                                        , Just o <- [Map.lookup oid (mObjects model)]]
+                              mats = [m | o <- osts, Just m <- [keyBytesOf o]]
+                          in if length osts /= length skOids
+                                || length mats /= length skOids
+                            -- Unreachable: every SK resolved with
+                            -- material above, in this same model.
+                            then KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                              "IKEv2 multi-key SK lost its material")
+                            else if sum (map BS.length mats)
+                                      + BS.length ni + BS.length nr
+                                      > maxIke2SeedBytes
+                            then KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+                              "IKEv2 multi-key seed exceeds the capacity")
+                            else finishMerged
+                              (Right . stampDerived (osAttrs ost) (map osAttrs osts))
+                              tmpls
+                              ceilingN
+                              "derived total exceeds the IKEv2 multi-key ceiling"
+                              (FxDeriveMulti mech (Just (osId ost)) skOids mBlob BS.empty)
+                              -- PRF defaults to its width (left
+                              -- truncation serves short requests);
+                              -- PRF+ needs its explicit length.
+                              (if flags == 1 then NoLenDefault
+                                else FixedLenDefault ceilingN)
+                              CKR_KEY_SIZE_RANGE
+                              Nothing
+  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2Resume = case decodeDeriveParams blob of
+      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+        "malformed derive arguments")
+      Just (mBlob, tmpls) -> case resolveBase model st mech baseH of
+        Left deny -> KeyDenied deny
+        Right (ost, _)
+          -- Resumption reuses the multi-key base policy (the
+          -- chapter omits eligibility here too); the key-type
+          -- contradiction outranks parameter shape.
+          | not (ikeBaseOk ost) ->
+              KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                "IKEv2 resumption base key is not a generic secret or HMAC key")
+          | not (ike2ResumeParamsValid r mBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+              "IKEv2 resumption mechanism parameters rejected by the recipe")
+          | otherwise -> case decodeIke2ResumeParams mBlob of
+              -- Unreachable post-validation; typed, never a crash.
+              Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                "IKEv2 resumption frame rejected after validation")
+              Just (prf, _, _)
+                -- The reserved code marks an unmapped PRF
+                -- selector: the spec-exact denial.
+                | prf == 0 -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+                    "IKEv2 resumption PRF mechanism is not a served HMAC")
+                -- Resumption takes no length (the draft forbids
+                -- CKA_VALUE_LEN): any explicit value, even the
+                -- width itself, contradicts the row.
+                | any (any ((== AttrValueLen) . fst)) tmpls ->
+                    KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+                      "IKEv2 resumption takes no CKA_VALUE_LEN")
+                | otherwise -> case ikeCeiling IkePrf prf of
+                    -- Unreachable post-validation (codes 1..13
+                    -- map); typed, never a crash.
+                    Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                      "IKEv2 resumption PRF code without a digest width")
+                    Just ceilingN -> finishMerged
+                      (Right . stampDerived (osAttrs ost) []) tmpls
+                      ceilingN
+                      "derived total exceeds the IKEv2 resumption width"
+                      (FxDerive mech (Just (osId ost)) Nothing mBlob BS.empty)
+                      (FixedLenDefault ceilingN)
+                      CKR_KEY_SIZE_RANGE
+                      Nothing
   | Just r <- byteOpsRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -685,7 +806,7 @@ planDerive rules model st mech baseH blob
       Just (ValULong kty) -> ok kty
       _ -> False
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
-      finishMerged (Right . stampDerived baseAttrs mAuxAttrs) tmpls ceilingN ceilingMsg fx
+      finishMerged (Right . stampDerived baseAttrs (maybeToList mAuxAttrs)) tmpls ceilingN ceilingMsg fx
         (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing
     -- | 'finish' with a per-template merge over the validated
     -- attributes: source inheritance plus history for every
@@ -831,11 +952,11 @@ planDerive rules model st mech baseH blob
         fx = FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty
         -- | The section 6.43 merge for one validated caller template:
         -- base protection plus the aux key's where the row takes
-        -- one (concat-key only; the data/offset rows pass
-        -- 'Nothing'), then the source-derived stamp (inherited
+        -- one (concat-key only; the data/offset rows pass no
+        -- aux), then the source-derived stamp (inherited
         -- protection for the omitted rows, derived history).
         byteOpsMerge mAuxAttrs =
-          fmap (stampDerived (osAttrs ost) mAuxAttrs)
+          fmap (stampDerived (osAttrs ost) (maybeToList mAuxAttrs))
             . resolveByteOpsProtection (byteOpsProtectionOf (osAttrs ost) mAuxAttrs)
         natural mAuxAttrs sealed n
           | n < 1 = KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
@@ -904,7 +1025,7 @@ planDerive rules model st mech baseH blob
         ivEff = case tkmKind r of KeyMatTls12Safe -> 0; _ -> iv
         total = 2 * mac + 2 * key + 2 * ivEff
         outsFor attrs =
-          [ ( stampDerived (osAttrs ost) Nothing
+          [ ( stampDerived (osAttrs ost) []
                 (Map.insert AttrValueLen (ValULong (fromIntegral n))
                   (Map.insert AttrKeyType (ValULong (outType role)) attrs))
             , n
@@ -960,7 +1081,7 @@ planDerive rules model st mech baseH blob
       where
         total = 2 * mac + 2 * key + 2 * iv
         outsFor attrs =
-          [ ( stampDerived (osAttrs ost) Nothing
+          [ ( stampDerived (osAttrs ost) []
                 (Map.insert AttrValueLen (ValULong (fromIntegral n))
                   (Map.insert AttrKeyType (ValULong (outType role)) attrs))
             , n

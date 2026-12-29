@@ -15,6 +15,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.Registry
   ( Descriptor (..)
+  , KeySizeUnit (..)
   , MechanismId (..)
   , Operation (..)
   , ParameterCodec (..)
@@ -31,6 +32,7 @@ import Haskoki.Registry
 import Haskoki.Registry.Experimental
   ( experimentalEnabled
   , experimentalRegistry
+  , ike2Descs
   , kmacDescs
   )
 import Haskoki.Registry.Experimental.Generated
@@ -61,6 +63,11 @@ caseDescs = do
   let ids = map (unMechanismId . descId) kmacDescs
   assertEqual "descriptor ids" [xckm_KMAC128, xckm_KMAC256] ids
   mapM_ pinDesc kmacDescs
+  assertEqual "two ike2 descriptors" 2 (length ike2Descs)
+  let iids = map (unMechanismId . descId) ike2Descs
+  assertEqual "ike2 descriptor ids"
+    [xckm_IKE2_PRF_MULTI_KEY_DERIVE, xckm_IKE2_PRF_RESUME_DERIVE] iids
+  mapM_ pinIke2 ike2Descs
   where
     pinDesc d = do
       assertEqual ("codec " ++ show (descCanonical d))
@@ -69,6 +76,16 @@ caseDescs = do
         [OpSign, OpVerify] (map routeOperation (descRoutes d))
       assertEqual ("key bounds " ++ show (descCanonical d))
         (4, 512) (descMinKey d, descMaxKey d)
+    pinIke2 d = do
+      assertEqual ("codec " ++ show (descCanonical d))
+        (Just (if unMechanismId (descId d) == xckm_IKE2_PRF_RESUME_DERIVE
+          then ParameterCodec "ike2-resume-params" 1
+          else ParameterCodec "ike2-multi-params" 1)) (descCodec d)
+      assertEqual ("routes " ++ show (descCanonical d))
+        [OpDerive] (map routeOperation (descRoutes d))
+      assertEqual ("key bounds " ++ show (descCanonical d))
+        (MechanismSpecific, 0, 0)
+        (descKeyUnit d, descMinKey d, descMaxKey d)
     unMechanismId (MechanismId w) = w
 
 caseRegistry :: IO ()
@@ -85,11 +102,15 @@ caseRegistry = do
     (MechanismId xckm_KMAC128 `elem` behaviorIds reg)
   assertBool "256 has behavior"
     (MechanismId xckm_KMAC256 `elem` behaviorIds reg)
+  assertBool "multi has behavior"
+    (MechanismId xckm_IKE2_PRF_MULTI_KEY_DERIVE `elem` behaviorIds reg)
+  assertBool "resume has behavior"
+    (MechanismId xckm_IKE2_PRF_RESUME_DERIVE `elem` behaviorIds reg)
   -- Every curated behavior route survives the extension.
   let stable = behaviorRoutes curatedRegistry
       ext = behaviorRoutes reg
   mapM_ (\p -> assertBool ("route survives " ++ show p) (p `elem` ext)) stable
-  assertEqual "four routes added" (length stable + 4) (length ext)
+  assertEqual "six routes added" (length stable + 6) (length ext)
   where
     inCatalog reg w = assertBool ("in catalog " ++ show w)
       (MechanismId w `elem` mechanismList reg)

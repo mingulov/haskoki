@@ -97,6 +97,7 @@ import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
 import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
+import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
 import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -169,6 +170,8 @@ spec = testGroup "synthetic engine"
   , testCase "TLS-PRF output separates and truncates" caseTlsPrf
   , testCase "TLS-KDF rows separate and refuse" caseTlsKdf
   , testCase "IKE rows separate and refuse" caseIke
+  , testCase "IKEv2 multi-key separates and refuses" caseIke2
+  , testCase "IKEv2 resumption separates and refuses" caseIke2Resume
   , testCase "byte-op rows separate and refuse" caseByteOps
   , testCase "key-material rows separate and refuse" caseKeyMat
   , testCase "PBE rows separate and refuse" casePbe
@@ -2982,6 +2985,96 @@ caseIke = withSynth "11" $ \env -> do
     (FxDerive ike1 (Just secOid) (Just auxOid) fPlus BS.empty 32)
   expectFailed "counter cap"
     (FxDerive plus (Just secOid) Nothing fPlus BS.empty 8161)
+
+caseIke2 :: IO ()
+caseIke2 = withSynth "11" $ \env -> do
+  let multi = MechanismId 0x54
+      secOid = ObjectId 74
+      auxOid = ObjectId 76
+      oddOid = ObjectId 75
+      res oid
+        | oid == secOid = Just (KeyBytes (BS.pack [0 .. 31]))
+        | oid == auxOid = Just (KeyBytes (BS.pack [32 .. 63]))
+        | oid == oddOid = Just (KeyBytes (BS.pack [0 .. 30]))
+        | otherwise = Nothing
+      ni = BS.pack (replicate 16 1)
+      nr = BS.pack (replicate 16 2)
+      sks = [auxOid, oddOid]
+      fPrf = encodeIke2MultiParams 4 False [405, 406] ni nr
+      fPlus = encodeIke2MultiParams 4 True [405, 406] ni nr
+      deriveAs params sks' outLen =
+        runEffect env res (FxDeriveMulti multi (Just secOid) sks' params BS.empty outLen)
+          >>= expectBytes
+      expectFailed label fx = do
+        r <- runEffect env res fx
+        case r of
+          GotCryptoError (CryptoFailed _) -> pure ()
+          other -> assertFailure ("expected Failed " ++ label ++ ", got: " ++ show other)
+  a1 <- deriveAs fPrf sks 32
+  assertEqual "output length" 32 (BS.length a1)
+  a2 <- deriveAs fPrf sks 32
+  assertEqual "deterministic" a1 a2
+  p1 <- deriveAs fPlus sks 48
+  assertBool "modes separated" (BS.take 32 p1 /= a1)
+  cOrd <- deriveAs fPrf [oddOid, auxOid] 32
+  assertBool "sk order separated" (a1 /= cOrd)
+  cOne <- deriveAs (encodeIke2MultiParams 4 False [405] ni nr) [auxOid] 32
+  assertBool "sk count separated" (a1 /= cOne)
+  cSeed <- deriveAs (encodeIke2MultiParams 4 False [405, 406] (BS.pack [9 .. 24]) nr) sks 32
+  assertBool "nonces separated" (a1 /= cSeed)
+  -- Typed refusals.
+  expectFailed "junk params"
+    (FxDeriveMulti multi (Just secOid) sks "junk" BS.empty 32)
+  expectFailed "info string"
+    (FxDeriveMulti multi (Just secOid) sks fPrf "x" 32)
+  expectFailed "zero length"
+    (FxDeriveMulti multi (Just secOid) sks fPrf BS.empty 0)
+  expectFailed "over width"
+    (FxDeriveMulti multi (Just secOid) sks fPrf BS.empty 33)
+  expectFailed "counter cap"
+    (FxDeriveMulti multi (Just secOid) sks fPlus BS.empty 8161)
+  expectFailed "empty sk list"
+    (FxDeriveMulti multi (Just secOid) [] fPrf BS.empty 32)
+
+caseIke2Resume :: IO ()
+caseIke2Resume = withSynth "11" $ \env -> do
+  let resume = MechanismId 0x55
+      secOid = ObjectId 74
+      oddOid = ObjectId 75
+      res oid
+        | oid == secOid = Just (KeyBytes (BS.pack [0 .. 31]))
+        | oid == oddOid = Just (KeyBytes (BS.pack [0 .. 30]))
+        | otherwise = Nothing
+      ni = BS.pack (replicate 16 1)
+      nr = BS.pack (replicate 16 2)
+      f = encodeIke2ResumeParams 4 ni nr
+      deriveAs oid params outLen =
+        runEffect env res (FxDerive resume (Just oid) Nothing params BS.empty outLen)
+          >>= expectBytes
+      expectFailed label fx = do
+        r <- runEffect env res fx
+        case r of
+          GotCryptoError (CryptoFailed _) -> pure ()
+          other -> assertFailure ("expected Failed " ++ label ++ ", got: " ++ show other)
+  a1 <- deriveAs secOid f 32
+  assertEqual "output length" 32 (BS.length a1)
+  a2 <- deriveAs secOid f 32
+  assertEqual "deterministic" a1 a2
+  cKey <- deriveAs oddOid f 32
+  assertBool "bases separated" (a1 /= cKey)
+  cNi <- deriveAs secOid (encodeIke2ResumeParams 4 (BS.pack [9 .. 24]) nr) 32
+  assertBool "nonces separated" (a1 /= cNi)
+  cPrf <- deriveAs secOid (encodeIke2ResumeParams 5 ni nr) 32
+  assertBool "prfs separated" (a1 /= cPrf)
+  -- Typed refusals.
+  expectFailed "junk params"
+    (FxDerive resume (Just secOid) Nothing "junk" BS.empty 32)
+  expectFailed "info string"
+    (FxDerive resume (Just secOid) Nothing f "x" 32)
+  expectFailed "zero length"
+    (FxDerive resume (Just secOid) Nothing f BS.empty 0)
+  expectFailed "over width"
+    (FxDerive resume (Just secOid) Nothing f BS.empty 33)
 
 caseByteOps :: IO ()
 caseByteOps = withSynth "11" $ \env -> do

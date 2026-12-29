@@ -19,6 +19,7 @@ This module is pure core: no IO, no FFI, no engine imports.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Registry.Experimental
   ( kmacDescs
+  , ike2Descs
   , expRoute
   , experimentalEnabled
   , experimentalRegistry
@@ -28,6 +29,7 @@ import Control.Monad (foldM)
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.Recipe.Ike2 (Ike2Recipe (..), ike2CodecFor, ike2Recipes)
 import Haskoki.Recipe.Kmac (KmacRecipe (..), kmacCodecFor, kmacRecipes)
 import Haskoki.Registry
   ( Descriptor (..)
@@ -99,6 +101,22 @@ kmacDescs =
   | r <- kmacRecipes
   ]
 
+-- | The experimental IKEv2 behavior group, derived from the
+-- recipe table: one descriptor per recipe row, codec from
+-- 'ike2CodecFor', the derive route citing synthetic A37
+-- and real-KAT A39. Key bounds are mechanism-specific (the
+-- stable IKE convention: the planned length, capped by the
+-- per-row ceiling).
+ike2Descs :: [Descriptor]
+ike2Descs =
+  [ experimentalDesc (ik2Name r) FamilyDerive
+      (ike2CodecFor r)
+      [ expRoute OpDerive (ik2Name r) ["A37", "A39"]
+      ]
+      MechanismSpecific 0 0
+  | r <- ike2Recipes
+  ]
+
 -- | Whether a registry serves experimental behavior: any enabled
 -- experimental id carries behavior. The C discovery gate asks this
 -- through the instance rules (no config reaches C directly).
@@ -123,7 +141,7 @@ experimentalRegistry =
     Left err -> error ("experimentalRegistry: " ++ show err)
   where
     build = do
-      r1 <- foldM registerDescriptor curatedRegistry kmacDescs
+      r1 <- foldM registerDescriptor curatedRegistry (kmacDescs ++ ike2Descs)
       let have = inventoryIds r1
           bare = [(w, n, als) | (w, n, als) <- experimentalInventory
                               , MechanismId w `notElem` have]

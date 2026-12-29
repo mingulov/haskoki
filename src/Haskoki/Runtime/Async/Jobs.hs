@@ -163,6 +163,7 @@ effectHoldable (FxUnwrap {}) = True
 effectHoldable (FxAuthWrap {}) = True
 effectHoldable (FxAuthUnwrap {}) = True
 effectHoldable (FxDerive {}) = True
+effectHoldable (FxDeriveMulti {}) = True
 effectHoldable (FxKemEncaps {}) = True
 effectHoldable (FxKemDecaps {}) = True
 

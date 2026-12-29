@@ -381,7 +381,7 @@ import Haskoki.FFI.MessageParams
   , MsgParamError (MsgInitBare)
   , readAeadParams
   )
-import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), ckAttrSize, expandTemplates, masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
+import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), ckAttrSize, expandTemplates, masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeIke2MultiParams, normalizeIke2ResumeParams, normalizeMechParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams, normalizePbeParamsMaybeIv)
 import Haskoki.Model
   ( Model (..)
   , HandleBinding (..)
@@ -474,6 +474,7 @@ import Haskoki.Recipe.TlsKeyMat (TlsKeyMatKind (..), TlsKeyMatRecipe (tkmKind), 
 import Haskoki.Recipe.Pbe (PbeRecipe (pbeKind), pbeIvLen, pbeRecipeFor)
 import Haskoki.Recipe.Otp (hotpRecipeFor)
 import Haskoki.Recipe.Ike (IkeKind (..), IkeRecipe (..), ikeRecipeFor)
+import Haskoki.Recipe.Ike2 (Ike2Kind (..), Ike2Recipe (..), ike2RecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
 import Haskoki.Operation.KeyManagement
@@ -8452,7 +8453,15 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
               Right entries ->
                 if not (isOpaqueDeriveMech mid)
                   then pure (stdRvOf CKR_MECHANISM_INVALID)
-                  else deriveBlobEx mid raw >>= \case
+                  -- The derive path bypasses the registry, so the
+                  -- intake gates experimental rows on the opt-in
+                  -- itself (the Init path gets this from
+                  -- 'lookupBehavior').
+                  else if isExperimentalDeriveMech mid
+                          && not (experimentalEnabled
+                            (rulesRegistry (envRules (siEnv inst))))
+                    then pure (stdRvOf CKR_MECHANISM_INVALID)
+                    else deriveBlobEx mid raw >>= \case
                    -- An additional-key template that the shared
                    -- frame decoder refuses answers the primary
                    -- template's code, before planning.
@@ -8568,6 +8577,11 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
             fromMaybe raw <$> normalizeIke1PrfParams pParams paramsLen
           Ike1Extended ->
             fromMaybe raw <$> normalizeIke1ExtParams pParams paramsLen
+      | Just r <- ike2RecipeFor mid = case ik2Kind r of
+          Ike2MultiKey ->
+            fromMaybe raw <$> normalizeIke2MultiParams pParams paramsLen
+          Ike2Resume ->
+            fromMaybe raw <$> normalizeIke2ResumeParams pParams paramsLen
       | Just r <- byteOpsRecipeFor mid = case boKind r of
           ConcatBaseAndKey ->
             fromMaybe raw <$> normalizeByteOpsConcatKeyParams pParams paramsLen
@@ -8606,7 +8620,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
 -- validates emptiness).
 isOpaqueDeriveMech :: MechanismId -> Bool
 isOpaqueDeriveMech mid =
-  isJust (ecdhRecipeFor mid) || isJust (dhRecipeFor mid) || isJust (tlsPrfRecipeFor mid) || isJust (sp800RecipeFor mid) || isJust (tlsKdfRecipeFor mid) || isJust (ikeRecipeFor mid) || isJust (byteOpsRecipeFor mid) || isJust (tlsKeyMatRecipeFor mid) || isJust (encryptDataRecipeFor mid) || isJust (pubPrivRecipeFor mid) || isSsl3DeriveMech mid || isJust (kdfRecipeFor mid)
+  isJust (ecdhRecipeFor mid) || isJust (dhRecipeFor mid) || isJust (tlsPrfRecipeFor mid) || isJust (sp800RecipeFor mid) || isJust (tlsKdfRecipeFor mid) || isJust (ikeRecipeFor mid) || isIke2OpaqueDeriveMech mid || isJust (byteOpsRecipeFor mid) || isJust (tlsKeyMatRecipeFor mid) || isJust (encryptDataRecipeFor mid) || isJust (pubPrivRecipeFor mid) || isSsl3DeriveMech mid || isJust (kdfRecipeFor mid)
   where
     isSsl3DeriveMech m = case ssl3RecipeFor m of
       Just r -> case ssl3Kind r of
@@ -8615,6 +8629,22 @@ isOpaqueDeriveMech mid =
         Ssl3KeyMat -> True
         _ -> False
       Nothing -> False
+
+-- | The experimental opaque-derive rows with a served native
+-- intake (the multi-key and resumption rows; SSH joins in its
+-- unit). The intake gates these on the opt-in
+-- ('isExperimentalDeriveMech'); listing here is not serving.
+isIke2OpaqueDeriveMech :: MechanismId -> Bool
+isIke2OpaqueDeriveMech mid = case ike2RecipeFor mid of
+  Just r -> ik2Kind r == Ike2MultiKey || ik2Kind r == Ike2Resume
+  Nothing -> False
+
+-- | Whether an opaque-derive mechanism needs the experimental
+-- opt-in: the derive path bypasses the registry (recipe arms
+-- match directly), so the intake enforces the gate the Init
+-- path gets from 'lookupBehavior'.
+isExperimentalDeriveMech :: MechanismId -> Bool
+isExperimentalDeriveMech = isIke2OpaqueDeriveMech
 
 -- | The key-material multi-output rows (the only opaque rows
 -- whose outputs live in the mechanism params, so a NULL

@@ -246,6 +246,8 @@ effectBytes (FxAuthUnwrap _ _ params input) = -- [H] params + input
   BS.length params + BS.length input
 effectBytes (FxDerive _ _ _ params input _) = -- [H] params + input
   BS.length params + BS.length input
+effectBytes (FxDeriveMulti _ _ keys params input _) = -- [H] params + input + key refs
+  8 * length keys + BS.length params + BS.length input
 effectBytes (FxKemEncaps _ _ params input) = -- [H] params + input
   BS.length params + BS.length input
 effectBytes (FxKemDecaps _ _ params input) = -- [H] params + input

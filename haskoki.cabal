@@ -205,6 +205,7 @@ library haskoki-core
     Haskoki.Recipe.Hmac
     Haskoki.Recipe.ByteOps
     Haskoki.Recipe.Ike
+    Haskoki.Recipe.Ike2
     Haskoki.Recipe.Pbe
     Haskoki.Recipe.TlsKeyMat
     Haskoki.Recipe.Kdf
@@ -778,6 +779,7 @@ test-suite haskoki-model-tests
     RecipeGmacSpec
     RecipeHmacSpec
     RecipeIkeSpec
+    RecipeIke2Spec
     RecipeKdfSpec
     RecipeKmacSpec
     RecipeMlDsaSpec
