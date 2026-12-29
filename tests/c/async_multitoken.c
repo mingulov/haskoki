@@ -437,7 +437,7 @@ static int run_c_parent(const char *so, const char *dir, int wfd, int rfd,
   pipe_read_line(rfd, line, sizeof(line));
   check("pipe", "C-parent-joined", strcmp(line, "joined\n") == 0);
   reset_output(&out, 32);
-  refuse_join(s0, pid, CKR_OPERATION_ACTIVE, &out, "C-parent-competing");
+  refuse_join(s0, pid, CKR_ARGUMENTS_BAD, &out, "C-parent-competing");
   pipe_write(wfd, "competed\n");
   /* After the child delivers, the id reports terminal, not active. */
   pipe_read_line(rfd, line, sizeof(line));
@@ -548,7 +548,7 @@ static int run_d(const char *so, const char *dir) {
    * reports the winner instead of delivering. */
   expect_rv("C_SessionCancel", "D-cancel",
             api->C_SessionCancel(s0, CKF_DIGEST), CKR_OK);
-  refuse_join(s0, pid0, CKR_FUNCTION_CANCELED, &o0, "D-canceled");
+  refuse_join(s0, pid0, CKR_SAVED_STATE_INVALID, &o0, "D-canceled");
   /* A survivor detached after the cancel rides out the other
    * token's reinitialization on its original session. */
   submit(s0, abc, sizeof(abc), &o0, "D-submit-survivor");

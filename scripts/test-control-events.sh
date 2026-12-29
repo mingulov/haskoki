@@ -239,4 +239,61 @@ else
 fi
 rm -f "$RACETRACE"
 
+# --- a delayed generation meets one revision (review round 6) ---------------
+# The call enters under revision 1 and wakes under revision 2; both
+# forbid it, so it refuses and creates nothing.
+GATEBIN="${TMPDIR:-/tmp}/haskoki-keygen-gate"
+cc -std=c11 -O2 -g -Wall -Wextra -Werror -Ispec/vendor \
+  -o "$GATEBIN" tests/c/live_keygen_gate.c -ldl -pthread \
+  || fail "keygen-gate harness did not compile"
+GATETRACE=$(mktemp "${TMPDIR:-/tmp}/keygen-gate-trace.XXXXXX") || exit 1
+HASKOKI_TRACE="$GATETRACE" "$GATEBIN" "$SO" || fail "keygen-gate harness reported failures"
+if command -v python3 > /dev/null 2>&1; then
+  TRACE="$GATETRACE" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+ref=[r for r in rows if r.get("disposition")=="rule" and r.get("rule_kind")=="mechanisms"]
+pair=[r for r in ref if r.get("function")=="C_GenerateKeyPair"]
+key=[r for r in ref if r.get("function")=="C_GenerateKey"]
+assert len(pair)==1, "want one pair refusal row, got %d" % len(pair)
+assert len(key)==1, "want one key refusal row, got %d" % len(key)
+assert (pair[0]["rule_ordinal"], pair[0]["rule_entry_revision"], pair[0]["rule_revision"])==(1, 1, 2), pair[0]
+assert (key[0]["rule_ordinal"], key[0]["rule_entry_revision"], key[0]["rule_revision"])==(1, 3, 4), key[0]' \
+    || fail "delayed refusals omit the deciding rule"
+  echo "delayed generation meets one revision: ok"
+else
+  echo "NOT RUN: keygen-gate assertions (no python3)"
+fi
+rm -f "$GATETRACE"
+
+# --- delayed rows carry both revisions (review round 6) --------------------
+# A List call enters under revision 1 and traces under revision 2; its
+# hide rows must carry the entry ordinal and entry revision alongside
+# the deciding revision, so no two calls share an (ordinal, revision).
+REVTRACER="${TMPDIR:-/tmp}/haskoki-trace-rev"
+cc -std=c11 -O2 -g -Wall -Wextra -Werror -Ispec/vendor \
+  -o "$REVTRACER" tests/c/live_trace_rev.c -ldl -pthread \
+  || fail "trace-rev harness did not compile"
+REVTRACE=$(mktemp "${TMPDIR:-/tmp}/trace-rev-trace.XXXXXX") || exit 1
+HASKOKI_TRACE="$REVTRACE" "$REVTRACER" "$SO" || fail "trace-rev harness reported failures"
+if command -v python3 > /dev/null 2>&1; then
+  TRACE="$REVTRACE" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+hides=[r for r in rows if r.get("disposition")=="rule" and r.get("rule_kind")=="hide_mechanisms" and r.get("function")=="C_GetMechanismList"]
+assert hides, "want hide rows, got none"
+for r in hides:
+  assert isinstance(r.get("rule_entry_revision"), int), r
+  assert r["rule_entry_revision"]>=1, r
+  assert r["rule_entry_revision"]<=r["rule_revision"], r
+mixed=[r for r in hides if r["rule_entry_revision"]<r["rule_revision"]]
+assert mixed, "want a mixed row, got %d hide rows" % len(hides)
+assert all(r["rule_ordinal"]==1 for r in mixed), mixed' \
+    || fail "delayed rows carry no entry revision"
+  echo "delayed rows carry both revisions: ok"
+else
+  echo "NOT RUN: trace-rev assertions (no python3)"
+fi
+rm -f "$REVTRACE"
+
 echo "PASS: test-control-events.sh"

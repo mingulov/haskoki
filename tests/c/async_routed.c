@@ -1273,6 +1273,9 @@ static void protected_cancel_retries_refusal(void) {
   reset_output(&bound, 32);
   if (submit(source, &old, 32, "prot-source")) {
     CK_ULONG id = detach(source, &old, ID_SENTINEL, "prot-detach");
+    CK_SESSION_HANDLE getter = fixture_session(1);
+    Output gout;
+    int gpending = submit(getter, &gout, 32, "prot-getid-submit");
     live_set("write_protected = true\n");
     expect_rv("C_SessionCancel", "prot-cancel-refused",
               api->C_SessionCancel(source, CKF_DIGEST),
@@ -1285,7 +1288,16 @@ static void protected_cancel_retries_refusal(void) {
      * record stays idle for the cancel below. */
     refuse_join(target, digest_name, id, bound.bytes, 32,
                 CKR_GENERAL_ERROR, &bound, "prot-join-refused");
+    /* A pending digest would store its record, so GetID refuses too. */
+    if (gpending) {
+      CK_ULONG gid = ID_SENTINEL;
+      expect_rv("C_AsyncGetID", "prot-getid-refused",
+                api->C_AsyncGetID(getter, digest_name, &gid),
+                CKR_TOKEN_WRITE_PROTECTED);
+      check("C_AsyncGetID", "prot-getid-id-zero", gid == 0);
+    }
     live_set("write_protected = false\n");
+    fixture_close(getter);
     expect_rv("C_SessionCancel", "prot-cancel-after-clear",
               api->C_SessionCancel(source, CKF_DIGEST), CKR_OK);
     fixture_close(source);
@@ -1469,6 +1481,101 @@ static void pending_polls_matrix(void) {
     }
     fixture_close(session);
   }
+  /* An injected completion failure ends the selected family's
+   * operation: the failed sign completion kills the sign operation,
+   * so the retry finds nothing instead of delivering. */
+  {
+    live_set("async_pending_polls = 3\n"
+             "fail = [\"C_AsyncComplete:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "selfail-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32, "selfail-sign")) {
+        Result result;
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "selfail-complete",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_DEVICE_ERROR);
+        live_set("async_pending_polls = 3\n");
+        {
+          CK_RV retry = CKR_PENDING;
+          for (unsigned i = 0; i < 6 && retry == CKR_PENDING; ++i)
+            retry = api->C_AsyncComplete(session, sign_name, &result.data);
+          expect_rv("C_AsyncComplete", "selfail-retry-terminal", retry,
+                    CKR_OPERATION_NOT_INITIALIZED);
+        }
+        refuse_sign_complete(session, sign_name, CKR_OPERATION_NOT_INITIALIZED,
+                             &sout, "selfail-sign-retired");
+        sign_init(session, CKM_SHA256_HMAC, key, "selfail-sign-reinit");
+      }
+    }
+    fixture_close(session);
+  }
+  /* An injected failure on an alias poll ends nothing: the alias
+   * names no pending job, so the failed call must not disturb the
+   * live signature. */
+  {
+    live_set("fail = [\"C_AsyncComplete:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "aliasfail-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32, "aliasfail-sign")) {
+        Result result;
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "aliasfail-complete",
+                  api->C_AsyncComplete(session, (CK_UTF8CHAR *)"C_SignInit", &result.data),
+                  CKR_DEVICE_ERROR);
+        live_set("async_pending_polls = 1\n");
+        reset_result(&result, NULL);
+        sign_complete_pair(session, &sout, &result, 32, "aliasfail-delivery");
+        check("C_AsyncComplete", "aliasfail-kat",
+              memcmp(sout.bytes, hmac_abc, sizeof(hmac_abc)) == 0);
+      }
+    }
+    fixture_close(session);
+  }
+  /* An injected failure on a jobless poll ends nothing either: with
+   * no pending job the failed call must not disturb the classic
+   * operation on the session. */
+  {
+    live_set("fail = [\"C_AsyncComplete:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "joblessfail-key");
+    if (key != CK_INVALID_HANDLE &&
+        sign_init(session, CKM_SHA256_HMAC, key, "joblessfail-init")) {
+      Result result;
+      CK_BYTE input[] = {'a', 'b', 'c'};
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "joblessfail-complete",
+                api->C_AsyncComplete(session, sign_name, &result.data),
+                CKR_DEVICE_ERROR);
+      live_set("async_pending_polls = 3\n");
+      expect_rv("C_SignUpdate", "joblessfail-classic-survives",
+                api->C_SignUpdate(session, input, sizeof(input)), CKR_OK);
+    }
+    fixture_close(session);
+  }
+  /* An injected failure on a wrong-family poll spares the pending
+   * job: completing for sign while a digest pends must not end the
+   * digest operation. */
+  {
+    live_set("fail = [\"C_AsyncComplete:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    if (submit(session, &output, 32, "crossfail-submit")) {
+      Result result;
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "crossfail-complete",
+                api->C_AsyncComplete(session, sign_name, &result.data),
+                CKR_DEVICE_ERROR);
+      live_set("async_pending_polls = 1\n");
+      reset_result(&result, NULL);
+      complete_pair(session, &output, &result, "crossfail-delivery");
+    }
+    fixture_close(session);
+  }
   /* Cancel before the last poll: nothing delivers later. */
   {
     live_set("async_pending_polls = 3\n");
@@ -1642,6 +1749,31 @@ static void sqlite_join_matrix(void) {
   refuse_join(observer, digest_name, id, spare.bytes, 32,
               CKR_ARGUMENTS_BAD, &spare, "delivered-id");
   clean_output("C_AsyncGetID", "old-output-never-written", &old, 32);
+  /* A live binding of another family occupies the target too: joining
+   * a digest into a session with a pending sign refuses, so delivery
+   * order can never strand the digest. Both jobs still finish. */
+  CK_SESSION_HANDLE cross_source = fixture_session(1);
+  if (submit(cross_source, &old_two, 32, "cross-family-source")) {
+    CK_ULONG cross_id = detach(cross_source, &old_two, 0, "cross-family-detach");
+    CK_SESSION_HANDLE signer = fixture_session(1);
+    CK_OBJECT_HANDLE skey = sign_import_hmac(signer, CK_FALSE, "cross-family-key");
+    if (skey != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(signer, CKM_SHA256_HMAC, skey, &sout, 32, "cross-family-sign")) {
+        refuse_join(signer, digest_name, cross_id, spare.bytes, 32,
+                    CKR_ARGUMENTS_BAD, &spare, "cross-family-occupied");
+        reset_result(&result, NULL);
+        sign_complete_pair(signer, &sout, &result, 32, "cross-family-sign-delivery");
+        join_ok(observer, cross_id, &spare, 32, "cross-family-retry");
+        reset_result(&result, NULL);
+        complete_pair(observer, &spare, &result, "cross-family-digest-delivery");
+      }
+    }
+    fixture_close(signer);
+    fixture_close(cross_source);
+  } else {
+    fixture_close(cross_source);
+  }
 done:
   fixture_close(source_two);
   fixture_close(ordinary);
@@ -2360,6 +2492,9 @@ static void sign_login_and_key_loss(void) {
               info.state == CKS_RW_PUBLIC_SESSION);
         refuse_sign_complete(session, sign_name, CKR_OPERATION_NOT_INITIALIZED,
                              &output, "sign-logged-out-retired");
+        /* The terminal failure retires the operation too: a fresh
+         * init works on the same session. */
+        sign_init(session, CKM_SHA256_HMAC, key, "sign-logged-out-reinit");
       }
     }
     fixture_close(session);
@@ -2570,12 +2705,40 @@ static void sign_sqlite_unsaveable(void) {
               api->C_AsyncGetID(session, sign_name, &id), CKR_STATE_UNSAVEABLE);
     check("C_AsyncGetID", "sign-sqlite-id-zero", id == 0);
     same_sig_output("C_AsyncGetID", "sign-sqlite-unsaveable", &output, &saved);
+    /* Saveability precedes writability: no write could ever happen. */
+    live_set("write_protected = true\n");
+    expect_rv("C_AsyncGetID", "sign-protected-unsaveable",
+              api->C_AsyncGetID(session, sign_name, &id), CKR_STATE_UNSAVEABLE);
+    live_set("write_protected = false\n");
   }
   reset_result(&result, NULL);
   sign_complete_pair(session, &output, &result, 32, "sign-sqlite-delivery");
   check("C_AsyncComplete", "sign-sqlite-kat",
         memcmp(output.bytes, hmac_abc, sizeof(hmac_abc)) == 0);
 done:
+  fixture_close(session);
+}
+
+static void digest_logout_retires(void) {
+  /* A terminal completion retires the digest operation too, like the
+   * sign one: a fresh init works on the same session. */
+  CK_SESSION_HANDLE session = fixture_session(1);
+  Output output;
+  Result result;
+  expect_rv("C_Login", "digest-logout",
+            api->C_Login(session, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4),
+            CKR_OK);
+  if (submit(session, &output, 32, "digest-logout")) {
+    expect_rv("C_Logout", "digest-logout", api->C_Logout(session), CKR_OK);
+    reset_result(&result, NULL);
+    expect_rv("C_AsyncComplete", "digest-logged-out-pending",
+              api->C_AsyncComplete(session, digest_name, &result.data),
+              CKR_PENDING);
+    expect_rv("C_AsyncComplete", "digest-logged-out",
+              api->C_AsyncComplete(session, digest_name, &result.data),
+              CKR_GENERAL_ERROR);
+    digest_init(session, "digest-logged-out-reinit");
+  }
   fixture_close(session);
 }
 
@@ -2602,6 +2765,7 @@ static void memory_leg(void) {
   sign_login_and_key_loss();
   sign_always_auth();
   sign_cross_family_active();
+  digest_logout_retires();
   fixture_finalize("memory");
   lifecycle("memory-after-finalize");
 }

@@ -168,6 +168,7 @@ honestyEvent = TraceEvent
   , teRuleOrdinal = Nothing
   , teRuleIndex = Nothing
   , teRuleRevision = Nothing
+  , teRuleEntryRevision = Nothing
   }
 
 withTraceCfg :: String -> Bool -> FilePath -> Config

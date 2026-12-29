@@ -28,6 +28,7 @@ spec = testGroup "Live control"
   , testCase "a slot table replaces what it names" caseSlots
   , testCase "answers: attributes, mechanisms, lengths" caseAnswers
   , testCase "hide and attribute rows keep their entry ordinal" caseEntryOrdinals
+  , testCase "delayed rows carry both revisions" caseEntryRevisions
   , testCase "generation allowlists" caseGenAllow
   , testCase "command-line values" caseSet
   , testCase "the example files for real devices" caseDevices
@@ -275,14 +276,14 @@ caseWinners = do
   each <- calls (unlines
     [ "delay_ms = [\"C_Sign:7\"]", "crash = [\"C_Sign:1\"]", "fail = [\"C_Sign:1-2:CKR_DEVICE_ERROR\"]"
     , "report = [\"C_Sign:*:CKR_OK\"]", "output = [\"C_Sign:flip\"]" ]) (times 3 "C_Sign")
-  let fr k t s n = FiredRule k t s (Just 0) n "global" 1
+  let fr k t s n = FiredRule k t s (Just 0) n "global" 1 1
   assertEqual "between the lists: the crash, the failure, then the others together"
     [ Effect 7 True Nothing Nothing Nothing False
-        [fr "delay_ms" "C_Sign:7" "C_Sign" 1, fr "crash" "C_Sign:1" "C_Sign" 1] 1 0 1
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 1, fr "crash" "C_Sign:1" "C_Sign" 1] 1 0 1 1
     , Effect 7 False (Just 0x30) Nothing Nothing False
-        [fr "delay_ms" "C_Sign:7" "C_Sign" 2, fr "fail" "C_Sign:1-2:CKR_DEVICE_ERROR" "C_Sign" 2] 2 0 2
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 2, fr "fail" "C_Sign:1-2:CKR_DEVICE_ERROR" "C_Sign" 2] 2 0 2 1
     , Effect 7 False Nothing (Just (Flip, fr "output" "C_Sign:flip" "C_Sign" 3)) (Just 0) False
-        [fr "delay_ms" "C_Sign:7" "C_Sign" 3, fr "report" "C_Sign:*:CKR_OK" "C_Sign" 3] 3 0 3 ] each
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 3, fr "report" "C_Sign:*:CKR_OK" "C_Sign" 3] 3 0 3 1 ] each
   patterns <- calls "fail = [\"C_Sign*:2:CKR_DEVICE_ERROR\"]\ndelay_ms = [\"C_Digest:0\"]\nmechanisms = []"
     (times 1 "C_SignInit" ++ times 1 "C_Digest" ++ times 1 "C_Sign")
   assertEqual "a row for a rule that hit, with its own count"
@@ -299,7 +300,8 @@ caseOldRules = do
     (map efFail got)
   assertEqual "delays" (replicate 4 500 ++ replicate 5 0) (map efDelay got)
   assertEqual "nothing else" (replicate 9 noEffect)
-    [e { efFail = Nothing, efDelay = 0, efFired = [], efEntryHide = 0, efEntryAttr = 0, efEntryMech = 0 } | e <- got]
+    [e { efFail = Nothing, efDelay = 0, efFired = [], efEntryHide = 0, efEntryAttr = 0, efEntryMech = 0
+       , efEntryRevision = 0 } | e <- got]
 
 caseSlots :: Assertion
 caseSlots = do
@@ -357,11 +359,11 @@ caseEntryOrdinals = do
       text = maybe "" (\(AttrRule t _ _) -> t) (listToMaybe (fromMaybe [] (lsAttributes (forSlot Nothing s))))
   _ <- countCall watch Nothing "C_GetMechanismList" Nothing
   _ <- countCall watch Nothing "C_GetMechanismList" Nothing
-  mHide <- mechanismFired watch Nothing "C_GetMechanismList" code 1 1
+  mHide <- mechanismFired watch Nothing "C_GetMechanismList" code 1 1 1
   assertEqual "the hide row keeps the first call's number" (Just 1) (frOrdinal <$> mHide)
   _ <- countCall watch Nothing "C_GetAttributeValue" Nothing
   _ <- countCall watch Nothing "C_GetAttributeValue" Nothing
-  attr <- attributeFired watch Nothing text 1
+  attr <- attributeFired watch Nothing text 1 1
   assertEqual "the attribute row keeps the first call's number" 1 (frOrdinal attr)
   removeFile path
   path2 <- absentPath
@@ -370,10 +372,39 @@ caseEntryOrdinals = do
   _ <- checkFile watch2
   _ <- countCall watch2 Nothing "C_GetMechanismInfo" Nothing
   _ <- countCall watch2 Nothing "C_GetMechanismInfo" Nothing
-  mRef <- mechanismFired watch2 Nothing "C_GetMechanismInfo" 0x1 9 1
+  mRef <- mechanismFired watch2 Nothing "C_GetMechanismInfo" 0x1 9 1 1
   assertEqual "a refused Info row keeps the mechanisms ordinal" (Just 1) (frOrdinal <$> mRef)
   assertEqual "a refused Info row names no entry" (Just Nothing) (frIndex <$> mRef)
   removeFile path2
+
+-- | A call that enters under one revision and traces under a later
+-- one reports both: the ordinal alone would collide with a call
+-- that entered under the later revision.
+caseEntryRevisions :: Assertion
+caseEntryRevisions = do
+  path <- absentPath
+  replace path "hide_mechanisms = [\"CKM_RSA_PKCS\"]\n"
+  watch <- newWatch path [0]
+  NewSettings _ s1 <- checkFile watch
+  let code = maybe 0 snd (listToMaybe (fromMaybe [] (lsHideMechanisms (forSlot Nothing s1))))
+  entered <- countCall watch Nothing "C_GetMechanismList" Nothing
+  assertEqual "the call numbers itself and notes its revision" (1, 1)
+    (efEntryHide entered, efEntryRevision entered)
+  replace path "hide_mechanisms = [\"CKM_RSA_PKCS\", \"CKM_SHA256\"]\n"
+  news <- checkFile watch
+  case news of
+    NewSettings _ _ -> pure ()
+    _ -> assertFailure "the edit loads as revision 2"
+  _ <- countCall watch Nothing "C_GetMechanismList" Nothing
+  mHide <- mechanismFired watch Nothing "C_GetMechanismList" code
+    (efEntryHide entered) 1 (efEntryRevision entered)
+  assertEqual "the delayed row keeps the entry ordinal" (Just 1) (frOrdinal <$> mHide)
+  assertEqual "the delayed row notes the entry revision" (Just 1) (frEntryRevision <$> mHide)
+  assertEqual "the delayed row notes the deciding revision" (Just 2) (frRevision <$> mHide)
+  mLater <- mechanismFired watch Nothing "C_GetMechanismList" code 1 1 2
+  assertEqual "the later call shares the ordinal but not the entry revision"
+    (Just 1, Just 2) ((frOrdinal <$> mLater), (frEntryRevision <$> mLater))
+  removeFile path
 
 -- | Per-slot generation allowlists (#127): RSA sizes and prime
 -- curves parse, render back, refuse bad entries and empty lists, and

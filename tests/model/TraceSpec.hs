@@ -63,6 +63,7 @@ ev = TraceEvent
   , teRuleOrdinal = Nothing
   , teRuleIndex = Nothing
   , teRuleRevision = Nothing
+  , teRuleEntryRevision = Nothing
   }
 
 caseFields :: IO ()
@@ -95,12 +96,13 @@ caseRuleFields = do
         , teRuleOrdinal = Just 1
         , teRuleIndex = Just 0
         , teRuleRevision = Just 3
+        , teRuleEntryRevision = Just 2
         })
   mapM_ (\k -> assertBool ("rule field: " ++ k) (k `isInfixOf` line))
     [ "\"function\":\"C_GetMechanismList\"", "\"disposition\":\"rule\""
     , "\"slot\":1", "\"rule_origin\":\"slot\"", "\"rule_kind\":\"fail\""
     , "\"rule_selector\":\"C_GetMechanism*\"", "\"rule_ordinal\":1"
-    , "\"rule_index\":0", "\"rule_revision\":3"
+    , "\"rule_index\":0", "\"rule_revision\":3", "\"rule_entry_revision\":2"
     ]
   let slotless = BC8.unpack (renderJSONL stamp 8 ev
         { teFunction = "C_GetInfo", teDisposition = "rule", teSlot = Nothing })

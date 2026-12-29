@@ -36,6 +36,7 @@ scripts/hdr_parse.py).
 import csv
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -425,11 +426,18 @@ def main():
     # ordinals: extra declaration parameters and the wrapper's call
     # arguments for them.
     entry_args = {
-        "C_GetMechanismList": (["int64_t entry_hide", "int64_t entry_mech"],
-                               ["e.entry_hide", "e.entry_mech"]),
-        "C_GetMechanismInfo": (["int64_t entry_hide", "int64_t entry_mech"],
-                               ["e.entry_hide", "e.entry_mech"]),
-        "C_GetAttributeValue": (["int64_t entry_attr"], ["e.entry_attr"]),
+        "C_GetMechanismList": (["int64_t entry_hide", "int64_t entry_mech", "int64_t entry_rev"],
+                               ["e.entry_hide", "e.entry_mech", "e.entry_rev"]),
+        "C_GetMechanismInfo": (["int64_t entry_hide", "int64_t entry_mech", "int64_t entry_rev"],
+                               ["e.entry_hide", "e.entry_mech", "e.entry_rev"]),
+        "C_GetAttributeValue": (["int64_t entry_attr", "int64_t entry_rev"], ["e.entry_attr", "e.entry_rev"]),
+        "C_GenerateKey": (["int64_t entry_mech", "int64_t entry_rev"], ["e.entry_mech", "e.entry_rev"]),
+        "C_GenerateKeyPair": (["int64_t entry_mech", "int64_t entry_rev"], ["e.entry_mech", "e.entry_rev"]),
+    }
+    # The async selector the error path needs: which family's
+    # operation a failed call ends.
+    selector_args = {
+        "C_AsyncComplete": "(const char *)p1",
     }
     live.append("")
     for name in n320:
@@ -468,7 +476,8 @@ def main():
                     f"{sig} {{\n"
                     f"  live_effect e;\n"
                     f"  CK_RV rv = live_enter(\"{name}\", {where}, "
-                    f"{(mechanism or ['NULL'])[0]}, &e);\n"
+                    f"{(mechanism or ['NULL'])[0]}, &e, "
+                    f"{selector_args.get(name, 'NULL')});\n"
                     f"  if (rv != CKR_OK) return rv;\n"
                     f"  if (e.refused) return live_report(&e, CKR_OK);\n"
                     f"  return live_report(&e, {call});\n"
@@ -521,6 +530,11 @@ def main():
         hs += ["  ]"]
     (PKG / "src" / "Haskoki" / "Runtime" / "Live" / "Functions.hs").write_text(
         "\n".join(hs) + "\n", encoding="utf-8")
+
+    # The build does not reliably track the generated C includes, so a
+    # regen alone can leave stale wrappers behind: touch the includers.
+    for tu in ("cbits/exports.c", "cbits/function_tables.c"):
+        os.utime(PKG / tu, None)
 
     print(f"generate-abi: PASS: 68/92/92/104 functions from locked sources; "
           f"reconciliation matched={n_matched} added={n_added} "

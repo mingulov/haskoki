@@ -1996,6 +1996,7 @@ caseReasonShape = do
       , teRuleOrdinal = Nothing
       , teRuleIndex = Nothing
       , teRuleRevision = Nothing
+      , teRuleEntryRevision = Nothing
       }
 
 -- ---------------------------------------------------------------------------

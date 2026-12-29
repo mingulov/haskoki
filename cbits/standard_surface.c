@@ -128,7 +128,7 @@ extern uint64_t haskoki_std_check_get_attr(void *instance, uint64_t h_session,
 extern uint64_t haskoki_std_get_one_attr(void *instance, uint64_t h_session,
                                          uint64_t h_object, uint64_t cka_id,
                                          uint8_t *p_value, uint64_t *p_len,
-                                         int64_t entry_attr);
+                                         int64_t entry_attr, int64_t entry_rev);
 extern uint64_t haskoki_std_get_object_size(void *instance, uint64_t h_session,
                                             uint64_t h_object,
                                             uint64_t *p_size);
@@ -155,7 +155,8 @@ extern uint64_t haskoki_std_write_protected(void *instance, uint64_t slot,
                                             uint64_t *out);
 extern int haskoki_std_live_hidden(void *instance, uint64_t slot,
                                    uint64_t mechanism, const char *name,
-                                   int64_t entry_hide, int64_t entry_mech);
+                                   int64_t entry_hide, int64_t entry_mech,
+                                   int64_t entry_rev);
 extern int haskoki_std_live_gen_bounds(void *instance, uint64_t slot,
                                        uint64_t mechanism, uint64_t *p_min,
                                        uint64_t *p_max);
@@ -176,7 +177,8 @@ extern uint64_t haskoki_std_digest_final(void *instance, uint64_t h_session,
 extern uint64_t haskoki_std_generate_key(void *instance, uint64_t h_session,
                                          uint64_t mechanism, uint8_t *p_frame,
                                          uint64_t frame_len, uint8_t *p_params,
-                                         uint64_t params_len, uint64_t *ph_key);
+                                         uint64_t params_len, uint64_t *ph_key,
+                                         int64_t entry_mech, int64_t entry_rev);
 extern uint64_t haskoki_std_generate_key_pair(void *instance, uint64_t h_session,
                                               uint64_t mechanism,
                                               uint8_t *p_pub_frame,
@@ -184,7 +186,8 @@ extern uint64_t haskoki_std_generate_key_pair(void *instance, uint64_t h_session
                                               uint8_t *p_priv_frame,
                                               uint64_t priv_len,
                                               uint64_t *ph_pub,
-                                              uint64_t *ph_priv);
+                                              uint64_t *ph_priv,
+                                              int64_t entry_mech, int64_t entry_rev);
 extern uint64_t haskoki_std_sign_init(void *instance, uint64_t h_session,
                                       uint64_t mechanism, uint8_t *p_params,
                                       uint64_t params_len, uint64_t h_key);
@@ -780,17 +783,17 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
  * trace tells it for the function named, if there is a name. */
 static int mech_hidden(void *inst, CK_SLOT_ID slotID, size_t i,
                        const char *name, int64_t entry_hide,
-                       int64_t entry_mech) {
+                       int64_t entry_mech, int64_t entry_rev) {
   return haskoki_live_active() &&
          haskoki_std_live_hidden(inst, (uint64_t)slotID,
                                  (uint64_t)haskoki_mech_catalog[i].id, (void *)name,
-                                 entry_hide, entry_mech);
+                                 entry_hide, entry_mech, entry_rev);
 }
 
 CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
                            CK_MECHANISM_TYPE_PTR pMechanismList,
                            CK_ULONG_PTR pulCount, int64_t entry_hide,
-                           int64_t entry_mech) {
+                           int64_t entry_mech, int64_t entry_rev) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   CK_RV lr = 0;
@@ -820,13 +823,13 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
     return CKR_ARGUMENTS_BAD;
   }
   for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-    n += !mech_hidden(inst, slotID, i, "C_GetMechanismList", entry_hide, entry_mech);
+    n += !mech_hidden(inst, slotID, i, "C_GetMechanismList", entry_hide, entry_mech, entry_rev);
   }
   if (pMechanismList != NULL_PTR && *pulCount < n) {
     rv = CKR_BUFFER_TOO_SMALL;
   } else if (pMechanismList != NULL_PTR) {
     for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-      if (!mech_hidden(inst, slotID, i, NULL, entry_hide, entry_mech)) {
+      if (!mech_hidden(inst, slotID, i, NULL, entry_hide, entry_mech, entry_rev)) {
         *pMechanismList++ = (CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id;
       }
     }
@@ -838,7 +841,7 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
 
 CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
                            CK_MECHANISM_INFO_PTR pInfo, int64_t entry_hide,
-                           int64_t entry_mech) {
+                           int64_t entry_mech, int64_t entry_rev) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   CK_RV lr = 0;
@@ -870,7 +873,7 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
   }
   for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
     if ((CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id == type &&
-        !mech_hidden(inst, slotID, i, "C_GetMechanismInfo", entry_hide, entry_mech)) {
+        !mech_hidden(inst, slotID, i, "C_GetMechanismInfo", entry_hide, entry_mech, entry_rev)) {
       pInfo->ulMinKeySize = (CK_ULONG)haskoki_mech_catalog[i].min_key;
       pInfo->ulMaxKeySize = (CK_ULONG)haskoki_mech_catalog[i].max_key;
       pInfo->flags = (CK_FLAGS)haskoki_mech_catalog[i].flags;
@@ -1416,7 +1419,7 @@ CK_RV std_GetObjectSize(CK_SESSION_HANDLE hSession,
 CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
                             CK_OBJECT_HANDLE hObject,
                             CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
-                            int64_t entry_attr) {
+                            int64_t entry_attr, int64_t entry_rev) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   /* Fast-path precedence peek (the resolve under the state lock
@@ -1463,7 +1466,7 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession,
     CK_RV r = (CK_RV)haskoki_std_get_one_attr(
         inst, (uint64_t)hSession, (uint64_t)hObject,
         (uint64_t)pTemplate[i].type, (uint8_t *)pTemplate[i].pValue,
-        (uint64_t *)&pTemplate[i].ulValueLen, entry_attr);
+        (uint64_t *)&pTemplate[i].ulValueLen, entry_attr, entry_rev);
     if (r == CKR_OK) {
       continue;
     }
@@ -1929,7 +1932,8 @@ CK_RV std_DigestFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pDigest,
 
 CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                       CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
-                      CK_OBJECT_HANDLE_PTR phKey) {
+                      CK_OBJECT_HANDLE_PTR phKey,
+                      int64_t entry_mech, int64_t entry_rev) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   /* Fast-path precedence peek (the resolve under the state lock
@@ -1965,7 +1969,8 @@ CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   rv = (CK_RV)haskoki_std_generate_key(
       inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism, frame,
       frameLen, (uint8_t *)pMechanism->pParameter,
-      (uint64_t)pMechanism->ulParameterLen, (uint64_t *)phKey);
+      (uint64_t)pMechanism->ulParameterLen, (uint64_t *)phKey,
+      entry_mech, entry_rev);
   (void)haskoki_state_unlock();
   free(frame);
   return rv;
@@ -1978,7 +1983,8 @@ CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession,
                           CK_ATTRIBUTE_PTR pPrivateKeyTemplate,
                           CK_ULONG ulPrivateKeyAttributeCount,
                           CK_OBJECT_HANDLE_PTR phPublicKey,
-                          CK_OBJECT_HANDLE_PTR phPrivateKey) {
+                          CK_OBJECT_HANDLE_PTR phPrivateKey,
+                          int64_t entry_mech, int64_t entry_rev) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
   void *inst = 0;
   /* Fast-path precedence peek (the resolve under the state lock
@@ -2029,7 +2035,7 @@ CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession,
   rv = (CK_RV)haskoki_std_generate_key_pair(
       inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism, pubFrame,
       pubLen, privFrame, privLen, (uint64_t *)phPublicKey,
-      (uint64_t *)phPrivateKey);
+      (uint64_t *)phPrivateKey, entry_mech, entry_rev);
   (void)haskoki_state_unlock();
   free(pubFrame);
   free(privFrame);

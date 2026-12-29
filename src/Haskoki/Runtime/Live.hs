@@ -37,6 +37,7 @@ module Haskoki.Runtime.Live
   , mechanismRefused
   , attributeFired
   , mechanismFired
+  , mechanismRefusalRow
     -- * Watching the file
   , Watch
   , newWatch
@@ -577,10 +578,13 @@ data Effect = Effect
     -- list, read at entry for the same reason.
   , efEntryMech :: !Int -- ^ This call's number for the mechanisms
     -- list, read at entry for the same reason.
+  , efEntryRevision :: !Int -- ^ The control revision the call
+    -- entered under: the trace callbacks run after the delay, when
+    -- the file may already stand at a later revision.
   } deriving (Eq, Show)
 
 noEffect :: Effect
-noEffect = Effect 0 False Nothing Nothing Nothing False [] 0 0 0
+noEffect = Effect 0 False Nothing Nothing Nothing False [] 0 0 0 0
 
 -- | A rule that fired, for the trace: its list, the rule as written, the
 -- selector it matched with, its position in the list, the number of the
@@ -595,6 +599,9 @@ data FiredRule = FiredRule
   , frOrdinal :: !Int
   , frOrigin :: !String -- ^ "global" or "slot".
   , frRevision :: !Int
+  , frEntryRevision :: !Int -- ^ The control revision the calling
+    -- call entered under; entry-time rows carry the same revision
+    -- twice, delayed callbacks the entry and the later one.
   } deriving (Eq, Show)
 
 -- | A rule that fired, for the trace: its list, the rule as written, and
@@ -628,6 +635,7 @@ effectOf s numberOf originOf revision name mech = Effect
   , efEntryHide = numberOf lsHideMechanisms name
   , efEntryAttr = numberOf lsAttributes "C_GetAttributeValue"
   , efEntryMech = numberOf lsMechanisms name
+  , efEntryRevision = revision
   }
   where
     always _ _ = True
@@ -639,21 +647,22 @@ effectOf s numberOf originOf revision name mech = Effect
     -- The answer of a token without the mechanism, before any work.
     refused = case mech of
       Just w | works, mechanismRefused s w ->
-        Just (refusal w (numberOf lsMechanisms name) (originOf lsMechanisms) revision)
+        Just (refusal w (numberOf lsMechanisms name) (originOf lsMechanisms) revision revision)
       _ -> Nothing
     report = if works then first "report" lsReport (hits . fst) else Nothing
     text = maybe [] (pure . snd)
     first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, FiredRule)
     first key get fits = listToMaybe
-      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) (Just idx) n (originOf get) revision)
+      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) (Just idx) n (originOf get) revision revision)
       | (idx, r) <- zip [0 ..] (fromMaybe [] (get s)), names (ruleFunctions r) name
       , let n = numberOf get (ruleFunctions r), fits (ruleDoes r) n ]
     hits (Calls low high) n = n >= low && maybe True (n <=) high
     ckrMechanismInvalid = 0x70
 
 -- | The rule for a mechanism that is not in @mechanisms@.
-refusal :: Word64 -> Int -> String -> Int -> FiredRule
-refusal w n origin revision = FiredRule "mechanisms" text selector Nothing n origin revision
+refusal :: Word64 -> Int -> String -> Int -> Int -> FiredRule
+refusal w n origin revision entryRevision =
+  FiredRule "mechanisms" text selector Nothing n origin revision entryRevision
   where
     selector = maybe ("0x" ++ showHex w "") T.unpack (mechanismName w)
     text = "without " ++ selector
@@ -798,34 +807,44 @@ originOf settings slot get =
 -- | For the trace: a rule of @attributes@ that changed the answer.
 -- The ordinal is the calling call's number, captured at entry: by the
 -- time this runs, the counter may count a later call.
-attributeFired :: Watch -> Maybe Int -> String -> Int -> IO FiredRule
-attributeFired (Watch _ _ ref) slot text ordinal = do
+attributeFired :: Watch -> Maybe Int -> String -> Int -> Int -> IO FiredRule
+attributeFired (Watch _ _ ref) slot text ordinal entryRevision = do
   seen <- readIORef ref
   let s = forSlot slot (seenSettings seen)
       idx = fromMaybe 0 (findIndex (\(AttrRule t _ _) -> t == text) (fromMaybe [] (lsAttributes s)))
       selector = takeWhile (/= ':') text
   pure (FiredRule "attributes" text selector (Just idx) ordinal
-    (originOf (seenSettings seen) slot lsAttributes) (seenRevision seen))
+    (originOf (seenSettings seen) slot lsAttributes) (seenRevision seen) entryRevision)
 
 -- | For the trace: why the function denies this mechanism. A list that is
 -- shorter because of @mechanisms@ gives nothing, one text for each missing
 -- mechanism would be hundreds. The ordinal is the calling call's number,
 -- captured at entry (see 'attributeFired').
-mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> Int -> Int -> IO (Maybe FiredRule)
-mechanismFired (Watch _ _ ref) slot name code hideOrdinal mechOrdinal = do
+mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> Int -> Int -> Int -> IO (Maybe FiredRule)
+mechanismFired (Watch _ _ ref) slot name code hideOrdinal mechOrdinal entryRevision = do
   seen <- readIORef ref
   let s = forSlot slot (seenSettings seen)
       settings = seenSettings seen
   pure $ if mechanismRefused s code
     then if name == "C_GetMechanismList" then Nothing
       else Just (refusal code mechOrdinal
-        (originOf settings slot lsMechanisms) (seenRevision seen))
+        (originOf settings slot lsMechanisms) (seenRevision seen) entryRevision)
     else case findIndex ((== code) . snd) (fromMaybe [] (lsHideMechanisms s)) of
       Nothing -> Nothing
       Just idx ->
         let (text, _) = fromMaybe [] (lsHideMechanisms s) !! idx
         in Just (FiredRule "hide_mechanisms" text text (Just idx) hideOrdinal
-          (originOf settings slot lsHideMechanisms) (seenRevision seen))
+          (originOf settings slot lsHideMechanisms) (seenRevision seen) entryRevision)
+
+-- | For the trace: a whole-list @mechanisms@ refusal decided after the
+-- call entered (a delayed generation). The ordinal and entry revision
+-- are the calling call's numbers, captured at entry.
+mechanismRefusalRow :: Watch -> Maybe Int -> Word64 -> Int -> Int -> IO FiredRule
+mechanismRefusalRow (Watch _ _ ref) slot code mechOrdinal entryRevision = do
+  seen <- readIORef ref
+  let settings = seenSettings seen
+  pure (refusal code mechOrdinal (originOf settings slot lsMechanisms)
+    (seenRevision seen) entryRevision)
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.
 liveKeyNames :: [String]

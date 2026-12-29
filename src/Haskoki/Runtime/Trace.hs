@@ -128,6 +128,8 @@ data TraceEvent = TraceEvent
     -- ^ The rule's 0-based position in its list.
   , teRuleRevision :: !(Maybe Int)
     -- ^ The control-file revision the match was decided under.
+  , teRuleEntryRevision :: !(Maybe Int)
+    -- ^ The control-file revision the calling call entered under.
   } deriving (Eq, Show)
 
 -- | Escape a JSON string body (quotes, backslash, controls).
@@ -177,6 +179,7 @@ initRefusal tag why = TraceEvent
   , teRuleOrdinal = Nothing
   , teRuleIndex = Nothing
   , teRuleRevision = Nothing
+  , teRuleEntryRevision = Nothing
   }
 
 -- | Render one JSONL line (no trailing newline; the sink frames).
@@ -204,6 +207,7 @@ renderJSONL stamp seqNo ev = BC8.pack line
       , maybeNum "rule_ordinal" (teRuleOrdinal ev)
       , maybeNum "rule_index" (teRuleIndex ev)
       , maybeNum "rule_revision" (teRuleRevision ev)
+      , maybeNum "rule_entry_revision" (teRuleEntryRevision ev)
       ]
     concatWith _ [] = ""
     concatWith _ [x] = x
@@ -844,6 +848,7 @@ causeEvent mode job (CryptoCause fid err) = TraceEvent
   , teRuleOrdinal = Nothing
   , teRuleIndex = Nothing
   , teRuleRevision = Nothing
+  , teRuleEntryRevision = Nothing
   }
 
 -- | The typed constructor with its diagnostic fields. Whys are

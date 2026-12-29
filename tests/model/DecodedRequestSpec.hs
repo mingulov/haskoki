@@ -1513,7 +1513,7 @@ generateViaC inst hSession (MechanismId mech) params frame =
     BS.useAsCStringLen frame $ \(p, n) ->
       BS.useAsCStringLen params $ \(pp, pn) ->
         haskokiStdGenerateKey inst hSession (CULong (fromIntegral mech))
-          (castPtr p) (fromIntegral n) (castPtr pp) (fromIntegral pn) phKey
+          (castPtr p) (fromIntegral n) (castPtr pp) (fromIntegral pn) phKey 0 0
 
 -- | Wrap one key through the C adapter; returns the CK_RV.
 wrapViaC :: StablePtr StdInstance -> CULong -> MechanismId -> ByteString
@@ -1540,7 +1540,7 @@ getOneAttrViaC inst hSession (ExternalHandle o) cka =
   alloca $ \(pLen :: Ptr CULong) -> do
     poke pLen (CULong 0)
     haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
-      (CULong cka) nullPtr pLen 0
+      (CULong cka) nullPtr pLen 0 0
 
 -- | Read one attribute through the C adapter (size query) with a
 -- seeded length word; returns the CK_RV and the length word.
@@ -1550,7 +1550,7 @@ getOneAttrLen inst hSession (ExternalHandle o) cka =
   alloca $ \(pLen :: Ptr CULong) -> do
     poke pLen (CULong 99)
     rv <- haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
-      (CULong cka) nullPtr pLen 0
+      (CULong cka) nullPtr pLen 0 0
     len <- peek pLen
     pure (rv, len)
 

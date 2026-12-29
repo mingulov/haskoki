@@ -572,6 +572,8 @@ import Haskoki.Runtime.Live
   , forSlot
   , mechanismFired
   , mechanismHidden
+  , mechanismRefusalRow
+  , mechanismRefused
   , newWatch
   , noEffects
   )
@@ -2068,8 +2070,15 @@ haskokiStdAsyncComplete ctx h name result =
             retire = do
               cancelStdAsyncHandle view handle
               removeStdAsyncBinding inst sid function
+            -- A terminal failure retires the operation too, or the
+            -- slot strands: the next init would see it active.
+            retireOp = case sabFunction binding of
+              JobSign -> () <$ terminateOperation inst sid OpSign
+              JobDigest -> () <$ terminateOperation inst sid OpDigest
+              _ -> pure ()
             terminal rv = do
               retire
+              retireOp
               pokeByteOff result 8 (sabOutput binding)
               pure rv
         polled <- haskokiAsyncPoll view handle code
@@ -2154,19 +2163,30 @@ haskokiStdAsyncGetId ctx h name pId =
     -- (#111 follow-up).
     if nameBytes /= canonicalAsyncFunctionName function
       then pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
-      else jobRecordWritable inst sid $
-        withStdAsyncBinding inst sid function $ \view binding -> mask_ $
-      -- Supported ABI is LP64; never silently narrow a persistent scalar id.
-      if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
-        then pure ckrGeneralError
+      else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
+      -- Sign jobs are attached-only: saveability precedes
+      -- writability, since no write could ever happen. The id word
+      -- still zeroes, as on any refused detach.
+      if sabFunction binding == JobSign
+        then do
+          poke pId 0
+          pure (stdRvOf CKR_STATE_UNSAVEABLE)
+        -- Past resolution the id word zeroes on every refusal, as
+        -- on a drive refusal; the drive overwrites it on success.
         else do
-          rv <- haskokiAsyncGetId view (sabHandle binding)
-            (CULong (jobFunctionCode (sabFunction binding))) (castPtr pId)
-          when (rv == ckrOk) $ do
-            removeStdAsyncBinding inst sid function
-            pid <- peek pId
-            recordStdAsyncDetached inst sid function (fromIntegral pid)
-          pure rv
+          poke pId 0
+          jobRecordWritable inst sid $
+            -- Supported ABI is LP64; never silently narrow a persistent scalar id.
+            if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
+              then pure ckrGeneralError
+              else do
+                rv <- haskokiAsyncGetId view (sabHandle binding)
+                  (CULong (jobFunctionCode (sabFunction binding))) (castPtr pId)
+                when (rv == ckrOk) $ do
+                  removeStdAsyncBinding inst sid function
+                  pid <- peek pId
+                  recordStdAsyncDetached inst sid function (fromIntegral pid)
+                pure rv
 
 haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
@@ -2179,9 +2199,12 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
   withStdAsyncFunction ctx h name $ \inst sid _ function ->
    joinRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
-    case lookupStdAsyncBinding sid function bindings of
-      Just _ -> pure (stdRvOf CKR_ARGUMENTS_BAD)
-      Nothing -> do
+    -- Any live binding occupies the target, not just the joined
+    -- family's: completing the other job first would advance the
+    -- session past the joined job's reservation and lose it.
+    if any ((== sid) . fst) (Map.keys bindings)
+      then pure (stdRvOf CKR_ARGUMENTS_BAD)
+      else do
         views <- readIORef (siAsyncViews inst)
         case Map.lookup sid views of
           Nothing -> pure ckrGeneralError
@@ -2263,7 +2286,7 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> CString -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
@@ -2276,8 +2299,8 @@ foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
-haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> CString -> IO CULong
+haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect pSelector = do
   r <- try enter
   pure $ case r of
     Right rv -> rv
@@ -2334,6 +2357,7 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
             pokeByteOff (castPtr pEffect) 256 (fromIntegral (efEntryHide effect) :: Int64)
             pokeByteOff (castPtr pEffect) 264 (fromIntegral (efEntryAttr effect) :: Int64)
             pokeByteOff (castPtr pEffect) 272 (fromIntegral (efEntryMech effect) :: Int64)
+            pokeByteOff (castPtr pEffect) 280 (fromIntegral (efEntryRevision effect) :: Int64)
             forM_ (efFired effect) $ \fr -> liveRuleRow inst name slot
               (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
               fr
@@ -2341,17 +2365,26 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
             -- code: the state follows the refusal, only the code is replaced.
             when (kind == 2 && (efRefused effect
               || code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING])) $
-              endAfterError inst (SessionId (fromIntegral handle)) name
+              endAfterError inst (SessionId (fromIntegral handle)) name pSelector
             pure code
 
 -- | End what an error of the named function ends (PKCS#11 v3.2 sections
 -- 5.7 to 5.17). A combined function ends its cipher; the other operation
 -- got no data and goes on.
-endAfterError :: StdInstance -> SessionId -> String -> IO ()
-endAfterError inst sid name = do
+endAfterError :: StdInstance -> SessionId -> String -> CString -> IO ()
+endAfterError inst sid name pSelector = do
   m <- snapshotModel (siEnv inst)
   forM_ (lookupSession m sid) $ \st -> case name of
     "C_FindObjectsFinal" -> clearCursor inst sid
+    -- A failed completion ends the selected job's operation, like
+    -- the handler: the selector must spell the family's canonical
+    -- call exactly, and its binding must pend. The selector reads
+    -- here, after the session resolved and bounded like the
+    -- handler's own read, so an invalid session never touches the
+    -- pointer; anything else ends nothing.
+    "C_AsyncComplete" -> do
+      mOp <- asyncCompleteOp pSelector
+      forM_ mOp $ \op -> () <$ terminateOperation inst sid op
     _ | Just op <- lookup name operations -> () <$ terminateOperation inst sid op
       | Just fam <- lookup name messages -> do
           let ops = endOpenMessage fam (ssOps st)
@@ -2361,6 +2394,20 @@ endAfterError inst sid name = do
             usdtFlushAbandoned inst m mPost sid
       | otherwise -> pure ()
   where
+    asyncCompleteOp sel
+      | sel == nullPtr = pure Nothing
+      | otherwise = do
+          eName <- readAsyncFunctionName (castPtr sel)
+          case eName of
+            Right nameBytes
+              | nameBytes == canonicalAsyncFunctionName JobSign ->
+                  checkBinding JobSign OpSign
+              | nameBytes == canonicalAsyncFunctionName JobDigest ->
+                  checkBinding JobDigest OpDigest
+            _ -> pure Nothing
+    checkBinding func op = do
+      bindings <- readIORef (siAsyncBindings inst)
+      pure $ if Map.member (sid, func) bindings then Just op else Nothing
     operations = [(f, op) | (op, fs) <- operationCalls, f <- fs]
     messages = [(f, fam) | (fam, fs) <- messageCalls, f <- fs]
     operationCalls =
@@ -2368,8 +2415,8 @@ endAfterError inst sid name = do
           , "C_DigestEncryptUpdate", "C_SignEncryptUpdate"])
       , (OpDecrypt, ["C_Decrypt", "C_DecryptUpdate", "C_DecryptFinal"
           , "C_DecryptDigestUpdate", "C_DecryptVerifyUpdate"])
-      , (OpDigest, ["C_Digest", "C_DigestUpdate", "C_DigestKey", "C_DigestFinal"
-          , "C_AsyncComplete"]) -- only C_Digest runs that way
+      , (OpDigest, ["C_Digest", "C_DigestUpdate", "C_DigestKey", "C_DigestFinal"])
+          -- C_AsyncComplete is routed by its selector above, not here.
       , (OpSign, ["C_Sign", "C_SignUpdate", "C_SignFinal"])
       , (OpSignRecover, ["C_SignRecover"])
       , (OpVerify, ["C_Verify", "C_VerifyUpdate", "C_VerifyFinal"
@@ -2411,24 +2458,26 @@ haskokiStdLiveFired ctx pName pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
     let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
         fr = FiredRule "output" text selector
           (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
-          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev)
+          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev) (fromIntegral cRev)
     liveRuleRow inst name slot 0 fr
   either (\(_ :: SomeException) -> pure ()) pure r
 
 foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
-  :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> IO CInt
+  :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> Int64 -> IO CInt
 
 -- | Whether the control file hides a mechanism of a slot (1 or 0). With
 -- the name of the function that asks, the trace tells which rule did it.
--- The ordinals are the calling call's numbers, captured at entry.
-haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> IO CInt
-haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName cHide cMech = do
+-- The ordinals and the revision are the calling call's numbers,
+-- captured at entry.
+haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> Int64 -> IO CInt
+haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName cHide cMech cEntryRev = do
   inst <- deRefStablePtr ctx
   settings <- liveSettings inst (Just (SlotId (fromIntegral slot)))
   let hides = mechanismHidden settings mech
   when (hides && pName /= nullPtr) $ forM_ (siLive inst) $ \(LiveControl watch _) -> do
     name <- BC8.unpack <$> BS.packCString pName
     fr <- mechanismFired watch (Just (fromIntegral slot)) name mech (fromIntegral cHide) (fromIntegral cMech)
+      (fromIntegral cEntryRev)
     forM_ fr (liveRuleRow inst name (Just (fromIntegral slot))
       (if name == "C_GetMechanismInfo" then 0x70 else 0))
   pure (if hides then 1 else 0)
@@ -2540,6 +2589,7 @@ liveRow inst name code disposition why = do
       , teRuleOrdinal = Nothing
       , teRuleIndex = Nothing
       , teRuleRevision = Nothing
+      , teRuleEntryRevision = Nothing
       } code
     drainEnvTracer (siEnv inst)
 
@@ -2563,6 +2613,7 @@ liveRuleRow inst name slot code fr = do
       , teRuleOrdinal = Just (frOrdinal fr)
       , teRuleIndex = frIndex fr
       , teRuleRevision = Just (frRevision fr)
+      , teRuleEntryRevision = Just (frEntryRevision fr)
       } code
     drainEnvTracer (siEnv inst)
 
@@ -3961,7 +4012,7 @@ foreign export ccall "haskoki_std_check_get_attr" haskokiStdCheckGetAttr
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 foreign export ccall "haskoki_std_get_one_attr" haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
-  -> Ptr CULong -> Int64 -> IO CULong
+  -> Ptr CULong -> Int64 -> Int64 -> IO CULong
 foreign export ccall "haskoki_std_get_object_size" haskokiStdGetObjectSize
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> IO CULong
 foreign export ccall "haskoki_std_find_init" haskokiStdFindInit
@@ -4263,8 +4314,8 @@ haskokiStdCheckGetAttr ctx (CULong h) (CULong o) =
 -- answer for an attribute; storage, search and use see the real value.
 haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
-  -> Ptr CULong -> Int64 -> IO CULong
-haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr =
+  -> Ptr CULong -> Int64 -> Int64 -> IO CULong
+haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr cEntryRev =
   withStdCtx ctx $ \inst ->
     if pLen == nullPtr
       then pure ckrArgsBad
@@ -4290,7 +4341,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
               (Right _, Just _) -> True
               _ -> False
         when changed $ forM_ ((,) <$> found <*> siLive inst) $ \((_, text), LiveControl watch _) ->
-          attributeFired watch (unSlotId <$> slot) text (fromIntegral cAttr)
+          attributeFired watch (unSlotId <$> slot) text (fromIntegral cAttr) (fromIntegral cEntryRev)
             >>= liveRuleRow inst "C_GetAttributeValue" (unSlotId <$> slot) 0
         case (real, rule) of
           (Left rv, _) -> pure rv
@@ -6322,10 +6373,10 @@ haskokiStdDigestFinal ctx h pOut pLen =
 
 foreign export ccall "haskoki_std_generate_key" haskokiStdGenerateKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
+  -> Ptr Word8 -> CULong -> Ptr CULong -> Int64 -> Int64 -> IO CULong
 foreign export ccall "haskoki_std_generate_key_pair" haskokiStdGenerateKeyPair
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+  -> Ptr Word8 -> CULong -> Ptr CULong -> Ptr CULong -> Int64 -> Int64 -> IO CULong
 
 -- | Publish one key-management 'PlanResult': rejections publish
 -- their termination and report; Immediate commits publish and
@@ -6482,9 +6533,9 @@ withSessionState inst (CULong h) k =
 -- planner refuses params on every other keygen.
 haskokiStdGenerateKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
+  -> Ptr Word8 -> CULong -> Ptr CULong -> Int64 -> Int64 -> IO CULong
 haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
-    pParams (CULong paramsLen) phKey =
+    pParams (CULong paramsLen) phKey cEntryMech cEntryRev =
   withStdCtx ctx $ \inst ->
     if phKey == nullPtr
       then pure ckrArgsBad
@@ -6509,7 +6560,18 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
                   _ -> (raw, Nothing)
               _ -> pure (raw, Nothing)
             m <- snapshotModel (siEnv inst)
-            case mIvSlot of
+            settings <- liveSettings inst (Just (ssSlot st))
+            -- One revision per call, as for pairs: a set that lands
+            -- mid-delay cannot smuggle a removed mechanism through.
+            if mechanismRefused settings (fromIntegral mech)
+              then do
+                forM_ (siLive inst) $ \(LiveControl watch _) -> do
+                  fr <- mechanismRefusalRow watch (Just (unSlotId (ssSlot st)))
+                    (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
+                  liveRuleRow inst "C_GenerateKey" (Just (unSlotId (ssSlot st))) 0x70 fr
+                usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
+                  (stdRvOf CKR_MECHANISM_INVALID)
+              else case mIvSlot of
               Just slot -> do
                 eOut <- runKeyPlanFull inst m st
                   (planGenerateKey (envRules (siEnv inst)) m st mid params entries)
@@ -6548,9 +6610,9 @@ publishPbeKey slot outs phKey =
 -- | Generate a key pair from public/private template frames.
 haskokiStdGenerateKeyPair
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> Ptr CULong -> IO CULong
+  -> Ptr Word8 -> CULong -> Ptr CULong -> Ptr CULong -> Int64 -> Int64 -> IO CULong
 haskokiStdGenerateKeyPair ctx h (CULong mech)
-    pPubFrame (CULong pubLen) pPrivFrame (CULong privLen) phPub phPriv =
+    pPubFrame (CULong pubLen) pPrivFrame (CULong privLen) phPub phPriv cEntryMech cEntryRev =
   withStdCtx ctx $ \inst ->
     if phPub == nullPtr || phPriv == nullPtr
       then pure ckrArgsBad
@@ -6568,6 +6630,17 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
                     plan = planGenerateKeyPair (envRules (siEnv inst)) m st mid pubT privT
                 settings <- liveSettings inst (Just (ssSlot st))
                 eHs <- case (plan, genAllowance settings mid pubT) of
+                  -- One revision per call: the mechanism is re-checked
+                  -- against the same settings the allowlist reads, so
+                  -- a set that lands mid-delay cannot mix the entry
+                  -- mechanisms with the later allowlist.
+                  (KeyEffect _ _, _)
+                    | mechanismRefused settings (fromIntegral mech) -> do
+                        forM_ (siLive inst) $ \(LiveControl watch _) -> do
+                          fr <- mechanismRefusalRow watch (Just (unSlotId (ssSlot st)))
+                            (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
+                          liveRuleRow inst "C_GenerateKeyPair" (Just (unSlotId (ssSlot st))) 0x70 fr
+                        pure (Left (stdRvOf CKR_MECHANISM_INVALID))
                   -- The planner's denial wins: a malformed template
                   -- keeps its error, and only a clean plan meets the
                   -- allowlist, before either object is made.

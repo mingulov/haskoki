@@ -188,7 +188,8 @@ extern int haskoki_std_live_on(void *std);
 extern uint64_t haskoki_std_live_enter(void *std, const char *name, int where,
                                        uint64_t handle,
                                        const uint64_t *mechanism,
-                                       uint64_t *effect);
+                                       uint64_t *effect,
+                                       const char *selector);
 extern unsigned long haskoki_wait_for_slot_event(void *instance,
                                                  unsigned long flags,
                                                  unsigned long *p_slot);
@@ -214,6 +215,7 @@ typedef struct {
   int64_t entry_hide; /* this call's number for hide_mechanisms */
   int64_t entry_attr; /* this call's number for attributes */
   int64_t entry_mech; /* this call's number for mechanisms */
+  int64_t entry_rev; /* the control revision the call entered under */
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
 
@@ -228,6 +230,7 @@ _Static_assert(__builtin_offsetof(live_effect, rule_rev) == 248, "live rev");
 _Static_assert(__builtin_offsetof(live_effect, entry_hide) == 256, "live entry hide");
 _Static_assert(__builtin_offsetof(live_effect, entry_attr) == 264, "live entry attr");
 _Static_assert(__builtin_offsetof(live_effect, entry_mech) == 272, "live entry mech");
+_Static_assert(__builtin_offsetof(live_effect, entry_rev) == 280, "live entry rev");
 
 /* One trace row: the rule hit a call of this function. */
 extern void haskoki_std_live_fired(void *std, const char *name,
@@ -268,7 +271,7 @@ unsigned long haskoki_live_start(void *std) {
     return CKR_OK;
   }
   rv = (CK_RV)haskoki_std_live_enter(std, "C_Initialize", LIVE_MODULE, 0,
-                                     NULL, (uint64_t *)&e);
+                                     NULL, (uint64_t *)&e, NULL);
   live_before(&e);
   atomic_store(&g_live_on, 1);
   g_live_started = live_report(&e, CKR_OK);
@@ -287,7 +290,8 @@ void haskoki_live_stop(void) { atomic_store(&g_live_on, 0); }
  * threads go on. *e says what else happens to the call. The mechanism is
  * the one the call takes, or NULL. */
 static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
-                        const CK_MECHANISM *mechanism, live_effect *e) {
+                        const CK_MECHANISM *mechanism, live_effect *e,
+                        const char *selector) {
   CK_RV rv = CKR_OK;
   const CK_MECHANISM_TYPE *type = mechanism != NULL ? &mechanism->mechanism : NULL;
   void *std;
@@ -299,7 +303,7 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
   if (std != NULL) {
     rv = (CK_RV)haskoki_std_live_enter(std, name, where, (uint64_t)handle,
                                        (const uint64_t *)type,
-                                       (uint64_t *)e);
+                                       (uint64_t *)e, selector);
   }
   (void)haskoki_state_unlock();
   live_before(e);
@@ -338,7 +342,7 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
                                      void *pReserved) {
   void *started = haskoki_instance_get();
   live_effect e, ignored;
-  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, NULL, &e);
+  CK_RV rv = live_enter("C_WaitForSlotEvent", LIVE_MODULE, 0, NULL, &e, NULL);
   if (rv != CKR_OK) return rv;
   if (!atomic_load(&g_live_on) || started == NULL ||
       (flags & CKF_DONT_BLOCK) != 0) {
@@ -347,7 +351,7 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
   rv = on_WaitForSlotEvent(flags | CKF_DONT_BLOCK, pSlot, pReserved);
   while (rv == CKR_NO_EVENT) {
     live_sleep(50);
-    (void)live_enter(NULL, LIVE_MODULE, 0, NULL, &ignored);
+    (void)live_enter(NULL, LIVE_MODULE, 0, NULL, &ignored, NULL);
     rv = (CK_RV)haskoki_wait_for_slot_event(started, CKF_DONT_BLOCK, pSlot);
   }
   return live_report(&e, rv);

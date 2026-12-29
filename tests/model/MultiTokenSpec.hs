@@ -318,7 +318,7 @@ getAttrBytes inst h obj cka =
   allocaArray 64 $ \(buf :: Ptr Word8) ->
     alloca $ \(pLen :: Ptr CULong) -> do
       poke pLen (CULong 64)
-      rv <- haskokiStdGetOneAttr inst h obj (CULong cka) buf pLen 0
+      rv <- haskokiStdGetOneAttr inst h obj (CULong cka) buf pLen 0 0
       if rv == CULong 0
         then do
           CULong n <- peek pLen
@@ -595,7 +595,9 @@ caseSqliteWriteProtected = withPrivateDir $ \dir -> do
     _ <- createObject inst h (frame 0)
     rvDetach <- BS.useAsCString (BC8.pack "C_Digest") $ \name -> alloca $ \pId ->
       haskokiStdAsyncGetId inst h (castPtr name) pId
-    assertEqual "a detached job would be stored" 0xE2 rvDetach
+    -- No job pends, so there is nothing to store: joblessness wins
+    -- over protection, as for cancel and complete.
+    assertEqual "a detached job would be stored" 0x91 rvDetach
     rvPin <- withPin "wrong" $ \pOld nOld -> withPin "9876" $ haskokiStdSetPin inst h pOld nOld
     assertEqual "set PIN" 0xE2 rvPin
     rvInit <- withPin "0000" $ \p n -> BS.useAsCString (BC8.replicate 32 'x') $ \label ->
