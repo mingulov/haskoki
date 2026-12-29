@@ -193,10 +193,12 @@ The new token has a [control file](live-control.md), so a job can test how the
 client copes with errors:
 
 ```sh
+rm -f /tmp/trace.jsonl
 export HASKOKI_TRACE=/tmp/trace.jsonl
 haskoki-ctl live set report 'C_Sign*:3-5:CKR_DEVICE_ERROR'   # calls 3 to 5
 my-client-test
-grep '"rule"' /tmp/trace.jsonl          # nothing found: the rule never fired
+# The intended hit, not just any rule: exits nonzero when it never fired.
+jq -e '[select(.disposition == "rule" and .rule_kind == "report")] | length == 3' /tmp/trace.jsonl
 haskoki-ctl live drop-sessions          # closes the sessions of a running client
 haskoki-ctl live clear
 ```

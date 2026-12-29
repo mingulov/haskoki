@@ -280,6 +280,7 @@ import Data.Map.Strict (Map)
 import Control.Applicative ((<|>))
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
 import qualified Data.Set as Set
+import Data.Int (Int64)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CULong (..))
@@ -555,6 +556,7 @@ import Haskoki.Runtime.Live
   , LiveSettings (..)
   , News (..)
   , Effect (..)
+  , FiredRule (..)
   , Output (..)
   , Watch
   , attributeAnswer
@@ -562,6 +564,7 @@ import Haskoki.Runtime.Live
   , checkFile
   , countCall
   , currentSettings
+  , firedText
   , forSlot
   , mechanismFired
   , mechanismHidden
@@ -2296,13 +2299,23 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
               [ fromIntegral (efDelay effect), if efCrash effect then 1 else 0
               , maybe 0 (const 1) (efReport effect), maybe 0 fromIntegral (efReport effect)
               , output, fromIntegral amount, if efRefused effect then 1 else 0 ]
-            -- live_effect.fired: 96 bytes after the seven words.
-            forM_ (efOutput effect) $ \(_, text) ->
+            -- live_effect rule fields after the seven words and fired[96];
+            -- offsets match cbits/exports.c (asserted there).
+            forM_ (efOutput effect) $ \(_, fr) -> do
+              let sel = take 63 (frSelector fr) ++ "\0"
               pokeArray (castPtr pEffect `plusPtr` 56)
-                (map (fromIntegral . ord) (take 95 text ++ "\0") :: [Word8])
-            forM_ (efFired effect) $ \text -> liveRow inst name
+                (map (fromIntegral . ord) (take 95 (frText fr) ++ "\0") :: [Word8])
+              pokeByteOff (castPtr pEffect) 152 (maybe (-1) fromIntegral slot :: Int64)
+              pokeByteOff (castPtr pEffect) 160 ((if frOrigin fr == "slot" then 1 else 0) :: Int64)
+              pokeArray (castPtr pEffect `plusPtr` 168)
+                (map (fromIntegral . ord) sel :: [Word8])
+              fillBytes ((castPtr pEffect `plusPtr` 168) `plusPtr` length sel) 0 (64 - length sel)
+              pokeByteOff (castPtr pEffect) 232 (fromIntegral (frOrdinal fr) :: Int64)
+              pokeByteOff (castPtr pEffect) 240 (fromIntegral (frIndex fr) :: Int64)
+              pokeByteOff (castPtr pEffect) 248 (fromIntegral (frRevision fr) :: Int64)
+            forM_ (efFired effect) $ \fr -> liveRuleRow inst name slot
               (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
-              "rule" text
+              fr
             -- A refusal ends the operation even when the report hides its
             -- code: the state follows the refusal, only the code is replaced.
             when (kind == 2 && (efRefused effect
@@ -2360,16 +2373,25 @@ liveSettings inst slot = case siLive inst of
   Just (LiveControl watch _) -> currentSettings watch (unSlotId <$> slot)
 
 foreign export ccall "haskoki_std_live_fired" haskokiStdLiveFired
-  :: StablePtr StdInstance -> CString -> CString -> IO ()
+  :: StablePtr StdInstance -> CString -> CString -> Int64 -> Int64 -> CString
+  -> Int64 -> Int64 -> Int64 -> IO ()
 
 -- | The trace row of an @output@ rule, once the call has given out bytes.
-haskokiStdLiveFired :: StablePtr StdInstance -> CString -> CString -> IO ()
-haskokiStdLiveFired ctx pName pRule = do
+-- The match was decided before the call ran; the C side carries the rule
+-- as written plus the match through.
+haskokiStdLiveFired :: StablePtr StdInstance -> CString -> CString -> Int64 -> Int64 -> CString
+  -> Int64 -> Int64 -> Int64 -> IO ()
+haskokiStdLiveFired ctx pName pRule cSlot cOrigin pSelector cOrdinal cIndex cRev = do
   r <- try $ do
     inst <- deRefStablePtr ctx
     name <- BC8.unpack <$> BS.packCString pName
     text <- BC8.unpack <$> BS.packCString pRule
-    liveRow inst name 0 "rule" text
+    selector <- BC8.unpack <$> BS.packCString pSelector
+    let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
+        fr = FiredRule "output" text selector
+          (fromIntegral cIndex) (fromIntegral cOrdinal)
+          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev)
+    liveRuleRow inst name slot 0 fr
   either (\(_ :: SomeException) -> pure ()) pure r
 
 foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
@@ -2384,8 +2406,9 @@ haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName = do
   let hides = mechanismHidden settings mech
   when (hides && pName /= nullPtr) $ forM_ (siLive inst) $ \(LiveControl watch _) -> do
     name <- BC8.unpack <$> BS.packCString pName
-    text <- mechanismFired watch (Just (fromIntegral slot)) name mech
-    forM_ text (liveRow inst name (if name == "C_GetMechanismInfo" then 0x70 else 0) "rule")
+    fr <- mechanismFired watch (Just (fromIntegral slot)) name mech
+    forM_ fr (liveRuleRow inst name (Just (fromIntegral slot))
+      (if name == "C_GetMechanismInfo" then 0x70 else 0))
   pure (if hides then 1 else 0)
 
 -- | Bring sessions, slots and switches in line with a new version of
@@ -2438,6 +2461,36 @@ liveRow inst name code disposition why = do
       , teCkr = code
       , teDisposition = disposition
       , teReason = why
+      , teSlot = Nothing
+      , teRuleOrigin = Nothing
+      , teRuleKind = Nothing
+      , teRuleSelector = Nothing
+      , teRuleOrdinal = Nothing
+      , teRuleIndex = Nothing
+      , teRuleRevision = Nothing
+      } code
+    drainEnvTracer (siEnv inst)
+
+-- | The trace row of a rule that fired: the called function, the actual
+-- slot and the match, decided before the call ran.
+liveRuleRow :: StdInstance -> String -> Maybe Int -> Word32 -> FiredRule -> IO ()
+liveRuleRow inst name slot code fr = do
+  tracer <- readTVarIO (envTracer (siEnv inst))
+  forM_ tracer $ \tr -> do
+    _ <- emitTrace tr TraceEvent
+      { teFunction = name
+      , teMode = "sync"
+      , teJob = Nothing
+      , teCkr = code
+      , teDisposition = "rule"
+      , teReason = firedText fr
+      , teSlot = slot
+      , teRuleOrigin = Just (frOrigin fr)
+      , teRuleKind = Just (frKind fr)
+      , teRuleSelector = Just (frSelector fr)
+      , teRuleOrdinal = Just (frOrdinal fr)
+      , teRuleIndex = Just (frIndex fr)
+      , teRuleRevision = Just (frRevision fr)
       } code
     drainEnvTracer (siEnv inst)
 
@@ -4156,7 +4209,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
               (Right _, Just _) -> True
               _ -> False
         when changed $ forM_ ((,) <$> found <*> siLive inst) $ \((_, text), LiveControl watch _) ->
-          attributeFired watch (unSlotId <$> slot) text >>= liveRow inst "C_GetAttributeValue" 0 "rule"
+          attributeFired watch (unSlotId <$> slot) text >>= liveRuleRow inst "C_GetAttributeValue" (unSlotId <$> slot) 0
         case (real, rule) of
           (Left rv, _) -> pure rv
           (Right _, Just AnswerMissing) -> unavailable ckrAttrTypeInvalid

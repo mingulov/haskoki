@@ -25,6 +25,7 @@ import Haskoki.Types (JobId (..), ReturnCode (..))
 spec :: TestTree
 spec = testGroup "Trace"
   [ testCase "JSONL carries every field" caseFields
+  , testCase "rule rows carry slot and match" caseRuleFields
   , testCase "bounded queue + dropped counter under flood" caseFlood
   , testCase "sink failure leaves the CKR unchanged" caseSinkFailure
   , testCase "drops-as-failure fails the harness run" caseDropsAsFailure
@@ -55,6 +56,13 @@ ev = TraceEvent
   , teCkr = 0
   , teDisposition = "delivered"
   , teReason = "rule:none"
+  , teSlot = Nothing
+  , teRuleOrigin = Nothing
+  , teRuleKind = Nothing
+  , teRuleSelector = Nothing
+  , teRuleOrdinal = Nothing
+  , teRuleIndex = Nothing
+  , teRuleRevision = Nothing
   }
 
 caseFields :: IO ()
@@ -65,7 +73,39 @@ caseFields = do
     , "\"seq\":7", "\"function\":\"C_Sign\""
     , "\"mode\":\"sync\"", "\"job\":null", "\"ckr\":0"
     , "\"disposition\":\"delivered\"", "\"reason\":\"rule:none\""
+    , "\"slot\":null", "\"rule_origin\":null", "\"rule_kind\":null"
+    , "\"rule_selector\":null", "\"rule_ordinal\":null", "\"rule_index\":null"
+    , "\"rule_revision\":null"
     ]
+
+-- | A rule event (#126): the actual slot (null for slotless), where
+-- the rule stood, what kind it is, the selector it matched with, the
+-- call ordinal, the rule index and the control revision. Existing
+-- fields keep their meanings.
+caseRuleFields :: IO ()
+caseRuleFields = do
+  let line = BC8.unpack (renderJSONL stamp 7 ev
+        { teFunction = "C_GetMechanismList"
+        , teDisposition = "rule"
+        , teReason = "fail C_GetMechanism*:1:CKR_DEVICE_ERROR, call 1"
+        , teSlot = Just 1
+        , teRuleOrigin = Just "slot"
+        , teRuleKind = Just "fail"
+        , teRuleSelector = Just "C_GetMechanism*"
+        , teRuleOrdinal = Just 1
+        , teRuleIndex = Just 0
+        , teRuleRevision = Just 3
+        })
+  mapM_ (\k -> assertBool ("rule field: " ++ k) (k `isInfixOf` line))
+    [ "\"function\":\"C_GetMechanismList\"", "\"disposition\":\"rule\""
+    , "\"slot\":1", "\"rule_origin\":\"slot\"", "\"rule_kind\":\"fail\""
+    , "\"rule_selector\":\"C_GetMechanism*\"", "\"rule_ordinal\":1"
+    , "\"rule_index\":0", "\"rule_revision\":3"
+    ]
+  let slotless = BC8.unpack (renderJSONL stamp 8 ev
+        { teFunction = "C_GetInfo", teDisposition = "rule", teSlot = Nothing })
+  assertBool "slotless is null, not 0" ("\"slot\":null" `isInfixOf` slotless)
+  assertBool "no slot zero" (not ("\"slot\":0" `isInfixOf` slotless))
 
 caseFlood :: IO ()
 caseFlood = do

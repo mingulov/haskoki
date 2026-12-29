@@ -111,6 +111,23 @@ data TraceEvent = TraceEvent
   , teCkr :: !Word32
   , teDisposition :: !String
   , teReason :: !String
+  , teSlot :: !(Maybe Int)
+    -- ^ The actual slot of a rule event, 'Nothing' for a slotless call
+    -- or a row that is not about a rule.
+  , teRuleOrigin :: !(Maybe String)
+    -- ^ "global" or "slot": where the matched rule stood.
+  , teRuleKind :: !(Maybe String)
+    -- ^ "fail", "report", "crash", "delay_ms", "output", "attributes",
+    -- "mechanisms" or "hide_mechanisms".
+  , teRuleSelector :: !(Maybe String)
+    -- ^ The function part of the rule, the attribute name, or the
+    -- mechanism name; the called function stays in 'teFunction'.
+  , teRuleOrdinal :: !(Maybe Int)
+    -- ^ The number of the call as the rule counts it.
+  , teRuleIndex :: !(Maybe Int)
+    -- ^ The rule's 0-based position in its list.
+  , teRuleRevision :: !(Maybe Int)
+    -- ^ The control-file revision the match was decided under.
   } deriving (Eq, Show)
 
 -- | Escape a JSON string body (quotes, backslash, controls).
@@ -153,9 +170,18 @@ initRefusal tag why = TraceEvent
   , teCkr = returnCodeToRV CKR_GENERAL_ERROR
   , teDisposition = "rejected"
   , teReason = tag ++ ": " ++ why
+  , teSlot = Nothing
+  , teRuleOrigin = Nothing
+  , teRuleKind = Nothing
+  , teRuleSelector = Nothing
+  , teRuleOrdinal = Nothing
+  , teRuleIndex = Nothing
+  , teRuleRevision = Nothing
   }
 
 -- | Render one JSONL line (no trailing newline; the sink frames).
+-- The rule fields come last, so the prefix through "reason" is the
+-- long-standing contract.
 renderJSONL :: TraceStamp -> Word64 -> TraceEvent -> ByteString
 renderJSONL stamp seqNo ev = BC8.pack line
   where
@@ -171,6 +197,13 @@ renderJSONL stamp seqNo ev = BC8.pack line
       , numField "ckr" (fromIntegral (teCkr ev) :: Integer)
       , strField "disposition" (teDisposition ev)
       , strField "reason" (teReason ev)
+      , maybeNum "slot" (teSlot ev)
+      , maybeField "rule_origin" (teRuleOrigin ev)
+      , maybeField "rule_kind" (teRuleKind ev)
+      , maybeField "rule_selector" (teRuleSelector ev)
+      , maybeNum "rule_ordinal" (teRuleOrdinal ev)
+      , maybeNum "rule_index" (teRuleIndex ev)
+      , maybeNum "rule_revision" (teRuleRevision ev)
       ]
     concatWith _ [] = ""
     concatWith _ [x] = x
@@ -178,6 +211,9 @@ renderJSONL stamp seqNo ev = BC8.pack line
     strField k v = "\"" ++ k ++ "\":\"" ++ escapeJson v ++ "\""
     numField :: Show n => String -> n -> String
     numField k n = "\"" ++ k ++ "\":" ++ show n
+    maybeNum :: Show n => String -> Maybe n -> String
+    maybeNum k Nothing = "\"" ++ k ++ "\":null"
+    maybeNum k (Just n) = "\"" ++ k ++ "\":" ++ show n
 
 -- | Optional string field (null when absent).
 maybeField :: String -> Maybe String -> String
@@ -801,6 +837,13 @@ causeEvent mode job (CryptoCause fid err) = TraceEvent
   , teCkr = returnCodeToRV CKR_GENERAL_ERROR
   , teDisposition = "rejected"
   , teReason = causeReason err
+  , teSlot = Nothing
+  , teRuleOrigin = Nothing
+  , teRuleKind = Nothing
+  , teRuleSelector = Nothing
+  , teRuleOrdinal = Nothing
+  , teRuleIndex = Nothing
+  , teRuleRevision = Nothing
   }
 
 -- | The typed constructor with its diagnostic fields. Whys are

@@ -29,6 +29,8 @@ module Haskoki.Runtime.Live
   , maxLiveFileBytes
     -- * What one call gets
   , Effect (..)
+  , FiredRule (..)
+  , firedText
   , noEffect
   , attributeAnswer
   , mechanismHidden
@@ -52,7 +54,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Char (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (find, intercalate, isPrefixOf, stripPrefix)
+import Data.List (find, findIndex, intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import qualified Data.Text as T
@@ -517,31 +519,53 @@ data Effect = Effect
   { efDelay :: !Int -- ^ Milliseconds before the call starts.
   , efCrash :: !Bool
   , efFail :: !(Maybe Word32) -- ^ No work, this code.
-  , efOutput :: !(Maybe (Output, String))
-    -- ^ For a call that gives out bytes; the text is for the trace, once
-    -- it has.
+  , efOutput :: !(Maybe (Output, FiredRule))
+    -- ^ For a call that gives out bytes; the rule is for the trace, once
+    -- the call has given out bytes.
   , efReport :: !(Maybe Word32) -- ^ This code after the work.
   , efRefused :: !Bool
     -- ^ The mechanism is refused: answer the code, do no work, even
     -- when the report says the call succeeded.
-  , efFired :: ![String] -- ^ For the trace: the rules that this call hit.
+  , efFired :: ![FiredRule] -- ^ For the trace: the rules that this call hit.
   } deriving (Eq, Show)
 
 noEffect :: Effect
 noEffect = Effect 0 False Nothing Nothing Nothing False []
+
+-- | A rule that fired, for the trace: its list, the rule as written, the
+-- selector it matched with, its position in the list, the number of the
+-- call as the rule counts, where the list stood and the control revision
+-- the match was decided under.
+data FiredRule = FiredRule
+  { frKind :: !String
+  , frText :: !String
+  , frSelector :: !String
+  , frIndex :: !Int
+  , frOrdinal :: !Int
+  , frOrigin :: !String -- ^ "global" or "slot".
+  , frRevision :: !Int
+  } deriving (Eq, Show)
 
 -- | A rule that fired, for the trace: its list, the rule as written, and
 -- the number of the call as the rule counts.
 fired :: String -> String -> Int -> String
 fired key text n = key ++ " " ++ text ++ ", call " ++ show n
 
--- | The effect on a call of a function, from the settings that hold for it
--- and the number that the call has for a function part in a list. The first
--- rule of a list that fits counts, here and below.
+-- | The reason text of a fired rule, as it always read.
+firedText :: FiredRule -> String
+firedText fr = fired (frKind fr) (frText fr) (frOrdinal fr)
+
+-- | The effect on a call of a function, from the settings that hold for it,
+-- the number that the call has for a function part in a list, where each
+-- list stood, and the control revision. The first rule of a list that fits
+-- counts, here and below.
 effectOf
-  :: LiveSettings -> (forall a. (LiveSettings -> Maybe a) -> String -> Int)
+  :: LiveSettings
+  -> (forall a. (LiveSettings -> Maybe a) -> String -> Int)
+  -> (forall a. (LiveSettings -> Maybe a) -> String)
+  -> Int
   -> String -> Maybe Word64 -> Effect
-effectOf s numberOf name mech = Effect
+effectOf s numberOf originOf revision name mech = Effect
   { efDelay = maybe 0 fst delay
   , efCrash = isJust crash
   , efFail = (snd . fst <$> failure) <|> (maybe ckrMechanismInvalid (snd . fst) report <$ refused)
@@ -560,22 +584,26 @@ effectOf s numberOf name mech = Effect
     works = isNothing crash && isNothing failure
     -- The answer of a token without the mechanism, before any work.
     refused = case mech of
-      Just w | works, mechanismRefused s w -> Just (refusal w (numberOf lsMechanisms name))
+      Just w | works, mechanismRefused s w ->
+        Just (refusal w (numberOf lsMechanisms name) (originOf lsMechanisms) revision)
       _ -> Nothing
     report = if works then first "report" lsReport (hits . fst) else Nothing
     text = maybe [] (pure . snd)
-    first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, String)
+    first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, FiredRule)
     first key get fits = listToMaybe
-      [ (ruleDoes r, fired key (ruleText r) n)
-      | r <- fromMaybe [] (get s), names (ruleFunctions r) name
+      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) idx n (originOf get) revision)
+      | (idx, r) <- zip [0 ..] (fromMaybe [] (get s)), names (ruleFunctions r) name
       , let n = numberOf get (ruleFunctions r), fits (ruleDoes r) n ]
     hits (Calls low high) n = n >= low && maybe True (n <=) high
     ckrMechanismInvalid = 0x70
 
--- | The text for a mechanism that is not in @mechanisms@.
-refusal :: Word64 -> Int -> String
-refusal w = fired "mechanisms" ("without " ++ maybe ("0x" ++ showHex w "") T.unpack (mechanismName w))
-  where mechanismName v = listToMaybe [name | (code, name, _) <- generatedInventory, code == v]
+-- | The rule for a mechanism that is not in @mechanisms@.
+refusal :: Word64 -> Int -> String -> Int -> FiredRule
+refusal w n origin revision = FiredRule "mechanisms" text selector 0 n origin revision
+  where
+    selector = maybe ("0x" ++ showHex w "") T.unpack (mechanismName w)
+    text = "without " ++ selector
+    mechanismName v = listToMaybe [name | (code, name, _) <- generatedInventory, code == v]
 
 -- | What to report for an attribute, and the rule as written.
 attributeAnswer :: LiveSettings -> Word64 -> Maybe (AttrAnswer, String)
@@ -609,6 +637,8 @@ data Seen = Seen
   , seenSettings :: !LiveSettings
   , seenCalls :: !(Map.Map (Maybe Int, String) Int)
     -- ^ All calls of a function ('Nothing'), and those to each slot.
+  , seenRevision :: !Int
+    -- ^ How many usable versions the watch has read; the match revision.
   }
 
 -- | One module instance's view of its control file. The caller
@@ -618,7 +648,7 @@ data Watch = Watch !FilePath ![Int] !(IORef Seen)
 -- | A watch that has not looked yet: no effects. The module has these
 -- slots.
 newWatch :: FilePath -> [Int] -> IO Watch
-newWatch path slots = Watch path slots <$> newIORef (Seen NotLooked noEffects Map.empty)
+newWatch path slots = Watch path slots <$> newIORef (Seen NotLooked noEffects Map.empty 0)
 
 -- | The settings in force, for one slot or for a call that names none.
 currentSettings :: Watch -> Maybe Int -> IO LiveSettings
@@ -653,7 +683,7 @@ checkFile (Watch path slots ref) = do
         writeIORef ref seen { seenVersion = version }
         pure (BadFile why)
       Right now -> do
-        writeIORef ref (Seen version now Map.empty)
+        writeIORef ref (Seen version now Map.empty (seenRevision seen + 1))
         pure (NewSettings (seenSettings seen) now)
   where
     versionOf st = Version
@@ -690,33 +720,57 @@ countCall (Watch _ _ ref) slot name mech = atomicModifyIORef' ref $ \seen ->
   let settings = seenSettings seen
       now = seen { seenCalls = foldr (\who -> Map.insertWith (+) (who, name) 1) (seenCalls seen)
         (Nothing : [slot | isJust slot]) }
-  in (now, effectOf (forSlot slot settings) (callsSoFar now slot) name mech)
+  in (now, effectOf (forSlot slot settings) (callsSoFar now slot) (originOf settings slot)
+      (seenRevision now) name mech)
 
 -- | The calls of these functions so far, as a setting counts them: those
 -- to the slot if its table has the setting, else all.
 callsSoFar :: Seen -> Maybe Int -> (LiveSettings -> Maybe a) -> String -> Int
 callsSoFar seen slot get functions = sum
   [n | ((who, f), n) <- Map.toList (seenCalls seen), who == counted, names functions f]
-  where counted = if isJust (slot >>= (`Map.lookup` lsSlots (seenSettings seen)) >>= get) then slot else Nothing
+  where counted = if hasSlotTable seen slot get then slot else Nothing
+
+-- | Whether the slot table carries the setting: then it counts and the
+-- origin is "slot", else the top level counts.
+hasSlotTable :: Seen -> Maybe Int -> (LiveSettings -> Maybe a) -> Bool
+hasSlotTable seen slot get =
+  isJust (slot >>= (`Map.lookup` lsSlots (seenSettings seen)) >>= get)
+
+-- | Where the list that holds for this call stood.
+originOf :: LiveSettings -> Maybe Int -> (LiveSettings -> Maybe a) -> String
+originOf settings slot get =
+  if isJust (slot >>= (`Map.lookup` lsSlots settings) >>= get) then "slot" else "global"
 
 -- | For the trace: a rule of @attributes@ that changed the answer.
-attributeFired :: Watch -> Maybe Int -> String -> IO String
+attributeFired :: Watch -> Maybe Int -> String -> IO FiredRule
 attributeFired (Watch _ _ ref) slot text = do
   seen <- readIORef ref
-  pure (fired "attributes" text (callsSoFar seen slot lsAttributes "C_GetAttributeValue"))
+  let s = forSlot slot (seenSettings seen)
+      idx = fromMaybe 0 (findIndex (\(AttrRule t _ _) -> t == text) (fromMaybe [] (lsAttributes s)))
+      selector = takeWhile (/= ':') text
+  pure (FiredRule "attributes" text selector idx
+    (callsSoFar seen slot lsAttributes "C_GetAttributeValue")
+    (originOf (seenSettings seen) slot lsAttributes) (seenRevision seen))
 
 -- | For the trace: why the function denies this mechanism. A list that is
 -- shorter because of @mechanisms@ gives nothing, one text for each missing
 -- mechanism would be hundreds.
-mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> IO (Maybe String)
+mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> IO (Maybe FiredRule)
 mechanismFired (Watch _ _ ref) slot name code = do
   seen <- readIORef ref
   let s = forSlot slot (seenSettings seen)
+      settings = seenSettings seen
   pure $ if mechanismRefused s code
     then if name == "C_GetMechanismList" then Nothing
-      else Just (refusal code (callsSoFar seen slot lsMechanisms name))
-    else (\(text, _) -> fired "hide_mechanisms" text (callsSoFar seen slot lsHideMechanisms name))
-      <$> (find ((== code) . snd) =<< lsHideMechanisms s)
+      else Just (refusal code (callsSoFar seen slot lsMechanisms name)
+        (originOf settings slot lsMechanisms) (seenRevision seen))
+    else case findIndex ((== code) . snd) (fromMaybe [] (lsHideMechanisms s)) of
+      Nothing -> Nothing
+      Just idx ->
+        let (text, _) = fromMaybe [] (lsHideMechanisms s) !! idx
+        in Just (FiredRule "hide_mechanisms" text text idx
+          (callsSoFar seen slot lsHideMechanisms name)
+          (originOf settings slot lsHideMechanisms) (seenRevision seen))
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.
 liveKeyNames :: [String]

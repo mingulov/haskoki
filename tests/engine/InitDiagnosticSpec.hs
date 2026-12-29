@@ -1989,6 +1989,13 @@ caseReasonShape = do
       , teCkr = 5
       , teDisposition = "rejected"
       , teReason = reason
+      , teSlot = Nothing
+      , teRuleOrigin = Nothing
+      , teRuleKind = Nothing
+      , teRuleSelector = Nothing
+      , teRuleOrdinal = Nothing
+      , teRuleIndex = Nothing
+      , teRuleRevision = Nothing
       }
 
 -- ---------------------------------------------------------------------------

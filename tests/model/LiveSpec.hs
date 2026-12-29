@@ -257,16 +257,18 @@ caseWinners = do
   each <- calls (unlines
     [ "delay_ms = [\"C_Sign:7\"]", "crash = [\"C_Sign:1\"]", "fail = [\"C_Sign:1-2:CKR_DEVICE_ERROR\"]"
     , "report = [\"C_Sign:*:CKR_OK\"]", "output = [\"C_Sign:flip\"]" ]) (times 3 "C_Sign")
+  let fr k t s n = FiredRule k t s 0 n "global" 1
   assertEqual "between the lists: the crash, the failure, then the others together"
-    [ Effect 7 True Nothing Nothing Nothing False ["delay_ms C_Sign:7, call 1", "crash C_Sign:1, call 1"]
+    [ Effect 7 True Nothing Nothing Nothing False
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 1, fr "crash" "C_Sign:1" "C_Sign" 1]
     , Effect 7 False (Just 0x30) Nothing Nothing False
-        ["delay_ms C_Sign:7, call 2", "fail C_Sign:1-2:CKR_DEVICE_ERROR, call 2"]
-    , Effect 7 False Nothing (Just (Flip, "output C_Sign:flip, call 3")) (Just 0) False
-        ["delay_ms C_Sign:7, call 3", "report C_Sign:*:CKR_OK, call 3"] ] each
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 2, fr "fail" "C_Sign:1-2:CKR_DEVICE_ERROR" "C_Sign" 2]
+    , Effect 7 False Nothing (Just (Flip, fr "output" "C_Sign:flip" "C_Sign" 3)) (Just 0) False
+        [fr "delay_ms" "C_Sign:7" "C_Sign" 3, fr "report" "C_Sign:*:CKR_OK" "C_Sign" 3] ] each
   patterns <- calls "fail = [\"C_Sign*:2:CKR_DEVICE_ERROR\"]\ndelay_ms = [\"C_Digest:0\"]\nmechanisms = []"
     (times 1 "C_SignInit" ++ times 1 "C_Digest" ++ times 1 "C_Sign")
   assertEqual "a row for a rule that hit, with its own count"
-    [[], [], ["fail C_Sign*:2:CKR_DEVICE_ERROR, call 2"]] (map efFired patterns)
+    [[], [], ["fail C_Sign*:2:CKR_DEVICE_ERROR, call 2"]] (map (map firedText . efFired) patterns)
   output <- calls "output = [\"*:length:0\"]" (times 1 "C_Sign" ++ times 1 "C_GetSlotList")
   assertEqual "output only where bytes come out" [Just (Length 0), Nothing] (map (fmap fst . efOutput) output)
 
@@ -314,7 +316,8 @@ caseAnswers = do
     [False, True, False, True, False] (map efRefused got)
   assertEqual "and the trace says why"
     [ [], ["mechanisms without CKM_ECDSA_SHA1, call 2"], ["fail C_SignInit:3:CKR_DEVICE_ERROR, call 3"]
-    , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ] (map efFired got)
+    , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ]
+    (map (map firedText . efFired) got)
 
 caseSet :: Assertion
 caseSet = do

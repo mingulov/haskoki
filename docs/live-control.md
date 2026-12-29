@@ -168,6 +168,24 @@ jq -r 'select(.disposition == "rule") | .function + ": " + .reason' trace.jsonl
 # C_SignFinal: fail C_Sign*:3:CKR_DEVICE_ERROR, call 3
 ```
 
+Each rule line also names the actual slot (`slot`, null when the call names
+none), where the rule stood (`rule_origin`, `global` or `slot`), its list
+(`rule_kind`), the selector it matched with (`rule_selector`; the called
+function stays in `function`), the call ordinal (`rule_ordinal`), the rule's
+position in its list (`rule_index`, from 0) and the control revision the match
+was decided under (`rule_revision`). The match is captured before any delay
+runs, so a slow call that finishes after the file changed still reports the
+rule that decided it. No payload, PIN, key or buffer bytes are logged.
+
+Start from a fresh trace and assert the intended hit first:
+
+```sh
+rm -f trace.jsonl
+export HASKOKI_TRACE=trace.jsonl
+my-client-test
+jq -e '[select(.disposition == "rule" and .slot == 1)] | length == 1' trace.jsonl
+```
+
 An `output` rule has its line only when it changed something, an `attributes`
 rule for each attribute that it answered. `mechanisms` writes a line such as
 `mechanisms without CKM_ECDSA, call 1` for a mechanism that it refused, not for

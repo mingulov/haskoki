@@ -194,7 +194,8 @@ extern unsigned long haskoki_wait_for_slot_event(void *instance,
                                                  unsigned long *p_slot);
 
 /* What the file does to one call, written by haskoki_std_live_enter() as
- * consecutive words. */
+ * consecutive words. The rule fields carry an output match decided before
+ * the call ran, for the trace once the call has given out bytes. */
 typedef struct {
   uint64_t delay_ms;
   uint64_t crash;   /* 1: the process ends here */
@@ -203,13 +204,31 @@ typedef struct {
   uint64_t output; /* what happens to the bytes given out, LIVE_... */
   uint64_t amount;
   uint64_t refused; /* 1: the mechanism is refused: answer `report`, do no work */
-  char fired[96]; /* the output rule, for the trace */
+  char fired[96]; /* the output rule as written, for the trace */
+  int64_t rule_slot;      /* -1 when the call names no slot */
+  int64_t rule_origin;    /* 0 global, 1 slot */
+  char rule_selector[64]; /* the function part */
+  int64_t rule_ordinal;
+  int64_t rule_index;
+  int64_t rule_rev;
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
 
+/* Offsets poked from Haskell (ffi/Haskoki/FFI/Standard.hs). */
+_Static_assert(__builtin_offsetof(live_effect, fired) == 56, "live fired");
+_Static_assert(__builtin_offsetof(live_effect, rule_slot) == 152, "live slot");
+_Static_assert(__builtin_offsetof(live_effect, rule_origin) == 160, "live origin");
+_Static_assert(__builtin_offsetof(live_effect, rule_selector) == 168, "live selector");
+_Static_assert(__builtin_offsetof(live_effect, rule_ordinal) == 232, "live ordinal");
+_Static_assert(__builtin_offsetof(live_effect, rule_index) == 240, "live index");
+_Static_assert(__builtin_offsetof(live_effect, rule_rev) == 248, "live rev");
+
 /* One trace row: the rule hit a call of this function. */
 extern void haskoki_std_live_fired(void *std, const char *name,
-                                   const char *rule);
+                                   const char *rule, int64_t slot,
+                                   int64_t origin, const char *selector,
+                                   int64_t ordinal, int64_t index,
+                                   int64_t rev);
 
 static atomic_int g_live_on;
 /* What the C_Initialize that is running answers after its work. */
@@ -294,7 +313,10 @@ static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BY
   }
   if (haskoki_live_interval() && haskoki_state_lock() == CKR_OK) {
     void *std = haskoki_live_interval() ? haskoki_std_get() : NULL;
-    if (std != NULL) haskoki_std_live_fired(std, name, e->fired);
+    if (std != NULL)
+      haskoki_std_live_fired(std, name, e->fired, e->rule_slot, e->rule_origin,
+                             e->rule_selector, e->rule_ordinal, e->rule_index,
+                             e->rule_rev);
     (void)haskoki_state_unlock();
   }
   return rv;

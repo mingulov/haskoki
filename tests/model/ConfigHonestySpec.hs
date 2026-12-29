@@ -161,6 +161,13 @@ honestyEvent = TraceEvent
   , teCkr = 0
   , teDisposition = "delivered"
   , teReason = "rule:none"
+  , teSlot = Nothing
+  , teRuleOrigin = Nothing
+  , teRuleKind = Nothing
+  , teRuleSelector = Nothing
+  , teRuleOrdinal = Nothing
+  , teRuleIndex = Nothing
+  , teRuleRevision = Nothing
   }
 
 withTraceCfg :: String -> Bool -> FilePath -> Config

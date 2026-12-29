@@ -71,4 +71,144 @@ rm -f "$HASKOKI_TRACE"
 [ -s "$HASKOKI_TRACE" ] || fail "expected trace lines at $HASKOKI_TRACE"
 echo "native trace override: ok ($HASKOKI_TRACE)"
 
+# --- rule traces name the slot and the match (#126) -------------------------
+# A fresh trace per run; the documented jq expression is in
+# docs/live-control.md ("Did my rule fire?"). Python checks the same
+# fields here (the image has no jq).
+CTL126=$(find dist-newstyle -path '*haskoki-ctl/haskoki-ctl' -type f | sort | head -1)
+[ -n "$CTL126" ] || fail "haskoki-ctl binary not found (run: cabal build all)"
+CTL126="$PWD/$CTL126"
+if command -v pkcs11-tool > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1; then
+  WORK126=$(mktemp -d "${TMPDIR:-/tmp}/rule-trace.XXXXXX") || exit 1
+  "$CTL126" token new --dir "$WORK126/token" --label a --label b --seed-keys \
+    > /dev/null || fail "token new for #126"
+  TRACE126="$WORK126/trace.jsonl"
+  check126() { # python program; TRACE126 and WORK126 in env
+    TRACE="$TRACE126" WORK="$WORK126" python3 -c "$1" || fail "$2"
+  }
+  hit1='import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+rules=[r for r in rows if r.get("disposition")=="rule"]
+slot1=[r for r in rules if r.get("slot")==1 and r.get("function")=="C_GetMechanismList"]
+assert len(slot1)==1, "want exactly one hit on slot 1, got %d" % len(slot1)
+r=slot1[0]
+assert r["rule_origin"]=="slot", r
+assert r["rule_kind"]=="fail", r
+assert r["rule_selector"]=="C_GetMechanismList", r
+assert r["rule_ordinal"]==1, r
+assert r["rule_index"]==0, r
+assert isinstance(r["rule_revision"], int) and r["rule_revision"]>=1, r
+assert r["reason"]=="fail C_GetMechanismList:1:CKR_DEVICE_ERROR, call 1", r
+for k in ["schema","time","pid","seq","function","mode","job","ckr","disposition","reason"]:
+  assert k in r, "missing "+k
+slot0=[r for r in rules if r.get("slot")==0]
+assert len(slot0)==1, "want one hit on slot 0, got %d" % len(slot0)'
+  # Identical per-slot rules; one hit on each slot passes.
+  rm -f "$TRACE126"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    "$CTL126" live --dir "$WORK126/token" set --slot 0 fail \
+    "C_GetMechanismList:1:CKR_DEVICE_ERROR" > /dev/null || fail "live set slot 0"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    "$CTL126" live --dir "$WORK126/token" set --slot 1 fail \
+    "C_GetMechanismList:1:CKR_DEVICE_ERROR" > /dev/null || fail "live set slot 1"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 0 --list-mechanisms > /dev/null 2>&1
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 1 --list-mechanisms > /dev/null 2>&1
+  check126 "$hit1" "one hit on each slot"
+  echo "one hit on each slot passes: ok"
+  # The same check fails for zero hits, slot 0 alone and two hits on slot 1.
+  rm -f "$TRACE126"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 0 --list-mechanisms > /dev/null 2>&1
+  TRACE="$TRACE126" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+n=len([r for r in rows if r.get("disposition")=="rule" and r.get("slot")==1])
+assert n==0, "slot 0 alone must give zero hits on slot 1, got %d" % n' \
+    || fail "slot 0 alone"
+  echo "zero hits on slot 1 fails the check, as it must: ok"
+  rm -f "$TRACE126"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 1 --list-mechanisms > /dev/null 2>&1
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 1 --list-mechanisms > /dev/null 2>&1
+  TRACE="$TRACE126" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+n=len([r for r in rows if r.get("disposition")=="rule" and r.get("slot")==1])
+assert n==2, "two runs on slot 1 must give two hits, got %d" % n' \
+    || fail "two hits on slot 1"
+  echo "two hits on slot 1 fails the check, as it must: ok"
+  # A global wildcard on slot 1 reports its origin, function and slot.
+  "$CTL126" live --dir "$WORK126/token" clear > /dev/null || fail "live clear"
+  rm -f "$TRACE126"
+  "$CTL126" live --dir "$WORK126/token" set fail \
+    "C_GetMechanism*:1:CKR_DEVICE_ERROR" > /dev/null || fail "live set global"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --slot-index 1 --list-mechanisms > /dev/null 2>&1
+  TRACE="$TRACE126" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+rules=[r for r in rows if r.get("disposition")=="rule"]
+assert len(rules)==1, rules
+r=rules[0]
+assert r["slot"]==1 and r["rule_origin"]=="global", r
+assert r["function"]=="C_GetMechanismList" and r["rule_selector"]=="C_GetMechanism*", r
+assert r["rule_ordinal"]==1, r' || fail "global wildcard"
+  echo "global wildcard reports origin, function and slot: ok"
+  # A slotless call is null, never slot 0.
+  "$CTL126" live --dir "$WORK126/token" clear > /dev/null || fail "live clear"
+  rm -f "$TRACE126"
+  "$CTL126" live --dir "$WORK126/token" set fail \
+    "C_GetSlotList:*:CKR_HOST_MEMORY" > /dev/null || fail "live set slotless"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" -L > /dev/null 2>&1
+  TRACE="$TRACE126" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+rules=[r for r in rows if r.get("disposition")=="rule"]
+assert rules, "no rule row"
+assert all(r.get("slot") is None for r in rules), rules
+assert not any("slot\":0" in l for l in open(os.environ["TRACE"])), "slot 0 mistaken"' \
+    || fail "slotless is null"
+  echo "slotless calls are null, never slot 0: ok"
+  # An output rule counts only when it changed the bytes; the client
+  # recovers afterwards, verified independently with openssl.
+  "$CTL126" live --dir "$WORK126/token" clear > /dev/null || fail "live clear"
+  rm -f "$TRACE126"
+  "$CTL126" live --dir "$WORK126/token" set output "C_Sign:flip" > /dev/null \
+    || fail "live set output"
+  printf 'for output' > "$WORK126/msg"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --token-label a --login --pin 1234 --sign \
+    -m SHA256-RSA-PKCS --id 01 -i "$WORK126/msg" -o "$WORK126/sig" > /dev/null 2>&1 \
+    || fail "sign with output rule"
+  TRACE="$TRACE126" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+rules=[r for r in rows if r.get("disposition")=="rule"]
+assert len(rules)==1, rules
+r=rules[0]
+assert r["rule_kind"]=="output" and r["slot"]==0, r
+assert r["reason"]=="output C_Sign:flip, call 1", r' || fail "output row"
+  echo "output counts when it changed the bytes: ok"
+  "$CTL126" live --dir "$WORK126/token" clear > /dev/null || fail "live clear"
+  HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --token-label a --login --pin 1234 --sign \
+    -m SHA256-RSA-PKCS --id 01 -i "$WORK126/msg" -o "$WORK126/sig2" > /dev/null 2>&1 \
+    || fail "sign after clear"
+  HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
+    pkcs11-tool --module "$SO" --token-label a --login --pin 1234 \
+    --read-object --type cert --label seed-rsa -o "$WORK126/cert.der" > /dev/null 2>&1 \
+    || fail "read certificate"
+  openssl x509 -inform DER -in "$WORK126/cert.der" -pubkey -noout > "$WORK126/pub" 2>/dev/null \
+    || fail "pubkey"
+  openssl dgst -sha256 -verify "$WORK126/pub" -signature "$WORK126/sig2" "$WORK126/msg" \
+    > /dev/null 2>&1 || fail "independent verify after recovery"
+  echo "client recovers, verified independently: ok"
+else
+  echo "NOT RUN: #126 legs (no pkcs11-tool or python3)"
+fi
+
 echo "PASS: test-control-events.sh"
