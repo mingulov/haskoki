@@ -21,6 +21,7 @@ module Haskoki.Registry.Experimental
   ( kmacDescs
   , ike2Descs
   , muDescs
+  , sshDescs
   , expRoute
   , experimentalEnabled
   , experimentalRegistry
@@ -32,6 +33,7 @@ import Data.Word (Word64)
 
 import Haskoki.Recipe.Ike2 (Ike2Recipe (..), ike2CodecFor, ike2Recipes)
 import Haskoki.Recipe.MuGen (MuRecipe (..), muCodecFor, muRecipes)
+import Haskoki.Recipe.SshKdf (SshRecipe (..), sshCodecFor, sshRecipes)
 import Haskoki.Recipe.Kmac (KmacRecipe (..), kmacCodecFor, kmacRecipes)
 import Haskoki.Registry
   ( Descriptor (..)
@@ -134,6 +136,21 @@ muDescs =
   | r <- muRecipes
   ]
 
+-- | The SSH-KDF behavior group, derived from the recipe table:
+-- the row descriptor, codec from 'sshCodecFor', the derive
+-- route citing synthetic S37 and real-KAT S39. Bounds are
+-- mechanism-specific 0\/0 (the chapter's rule for the row's
+-- mechanism info).
+sshDescs :: [Descriptor]
+sshDescs =
+  [ experimentalDesc (sshName r) FamilyDerive
+      (sshCodecFor r)
+      [ expRoute OpDerive (sshName r) ["S37", "S39"]
+      ]
+      MechanismSpecific 0 0
+  | r <- sshRecipes
+  ]
+
 -- | Whether a registry serves experimental behavior: any enabled
 -- experimental id carries behavior. The C discovery gate asks this
 -- through the instance rules (no config reaches C directly).
@@ -158,7 +175,7 @@ experimentalRegistry =
     Left err -> error ("experimentalRegistry: " ++ show err)
   where
     build = do
-      r1 <- foldM registerDescriptor curatedRegistry (kmacDescs ++ ike2Descs ++ muDescs)
+      r1 <- foldM registerDescriptor curatedRegistry (kmacDescs ++ ike2Descs ++ muDescs ++ sshDescs)
       let have = inventoryIds r1
           bare = [(w, n, als) | (w, n, als) <- experimentalInventory
                               , MechanismId w `notElem` have]

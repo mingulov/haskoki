@@ -99,6 +99,7 @@ import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
 import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
 import Haskoki.Recipe.MuGen (encodeMuParams)
+import Haskoki.Recipe.SshKdf (encodeSshKdfParams)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
 import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -174,6 +175,7 @@ spec = testGroup "synthetic engine"
   , testCase "IKEv2 multi-key separates and refuses" caseIke2
   , testCase "IKEv2 resumption separates and refuses" caseIke2Resume
   , testCase "external-mu separates and refuses" caseMuGen
+  , testCase "ssh-kdf separates and refuses" caseSshKdf
   , testCase "byte-op rows separate and refuse" caseByteOps
   , testCase "key-material rows separate and refuse" caseKeyMat
   , testCase "PBE rows separate and refuse" casePbe
@@ -3136,6 +3138,51 @@ caseMuGen = withSynth "11" $ \env -> do
   case badSpki of
     GotCryptoError (CryptoBadKey _ _) -> pure ()
     other -> assertFailure ("expected BadKey malformed SPKI, got: " ++ show other)
+
+caseSshKdf :: IO ()
+caseSshKdf = withSynth "12" $ \env -> do
+  let sshMech = MechanismId 0x80535348
+      secOid = ObjectId 74
+      res oid
+        | oid == secOid = Just (KeyBytes "shared-secret")
+        | otherwise = Nothing
+      runSsh k params outLen =
+        runEffect env (\oid -> if oid == secOid then Just (KeyBytes k) else Nothing)
+          (FxDerive sshMech (Just secOid) Nothing params BS.empty outLen) >>= expectBytes
+      h = BS.pack [0xa0 .. 0xbf]
+      s = BS.pack [0xc0 .. 0xdf]
+      f = encodeSshKdfParams 3 3 h s
+  a1 <- runSsh "shared-secret" f 32
+  assertEqual "output length" 32 (BS.length a1)
+  a2 <- runSsh "shared-secret" f 32
+  assertEqual "deterministic" a1 a2
+  cKey <- runSsh "other-secret!" f 32
+  assertBool "base separated" (a1 /= cKey)
+  cSel <- runSsh "shared-secret" (encodeSshKdfParams 3 4 h s) 32
+  assertBool "selector separated" (a1 /= cSel)
+  cHash <- runSsh "shared-secret" (encodeSshKdfParams 5 3 h s) 32
+  assertBool "hash separated" (a1 /= cHash)
+  cH <- runSsh "shared-secret" (encodeSshKdfParams 3 3 (BS.map (+ 1) h) s) 32
+  assertBool "exchange hash separated" (a1 /= cH)
+  cS <- runSsh "shared-secret" (encodeSshKdfParams 3 3 h (BS.map (+ 1) s)) 32
+  assertBool "session separated" (a1 /= cS)
+  e40 <- runSsh "shared-secret" f 40
+  assertEqual "extension prefixes" a1 (BS.take 32 e40)
+  -- Typed refusals.
+  junk <- runEffect env res (FxDerive sshMech (Just secOid) Nothing "junk" BS.empty 32)
+  case junk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ssh junk, got: " ++ show other)
+  unmapped <- runEffect env res
+    (FxDerive sshMech (Just secOid) Nothing (encodeSshKdfParams 0 3 h s) BS.empty 32)
+  case unmapped of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ssh unmapped, got: " ++ show other)
+  nonBytes <- runEffect env (const (Just (KeyDer "der")))
+    (FxDerive sshMech (Just secOid) Nothing f BS.empty 32)
+  case nonBytes of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey ssh non-bytes, got: " ++ show other)
 
 caseByteOps :: IO ()
 caseByteOps = withSynth "11" $ \env -> do

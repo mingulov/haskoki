@@ -35,6 +35,7 @@ import Haskoki.Registry.Experimental
   , ike2Descs
   , kmacDescs
   , muDescs
+  , sshDescs
   )
 import Haskoki.Registry.Experimental.Generated
   ( xckm_HASKOKI_SSH_KDF
@@ -73,6 +74,10 @@ caseDescs = do
   let mids = map (unMechanismId . descId) muDescs
   assertEqual "mu descriptor ids" [xckm_ML_DSA_EXTERNAL_MU_GEN] mids
   mapM_ pinMu muDescs
+  assertEqual "one ssh descriptor" 1 (length sshDescs)
+  let sids = map (unMechanismId . descId) sshDescs
+  assertEqual "ssh descriptor ids" [xckm_HASKOKI_SSH_KDF] sids
+  mapM_ pinSsh sshDescs
   where
     pinDesc d = do
       assertEqual ("codec " ++ show (descCanonical d))
@@ -81,6 +86,14 @@ caseDescs = do
         [OpSign, OpVerify] (map routeOperation (descRoutes d))
       assertEqual ("key bounds " ++ show (descCanonical d))
         (4, 512) (descMinKey d, descMaxKey d)
+    pinSsh d = do
+      assertEqual ("codec " ++ show (descCanonical d))
+        (Just (ParameterCodec "ssh-kdf-params" 1)) (descCodec d)
+      assertEqual ("routes " ++ show (descCanonical d))
+        [OpDerive] (map routeOperation (descRoutes d))
+      assertEqual ("key bounds " ++ show (descCanonical d))
+        (MechanismSpecific, 0, 0)
+        (descKeyUnit d, descMinKey d, descMaxKey d)
     pinMu d = do
       assertEqual ("codec " ++ show (descCanonical d))
         (Just (ParameterCodec "mu-params" 1)) (descCodec d)
@@ -121,11 +134,13 @@ caseRegistry = do
     (MechanismId xckm_IKE2_PRF_RESUME_DERIVE `elem` behaviorIds reg)
   assertBool "mu has behavior"
     (MechanismId xckm_ML_DSA_EXTERNAL_MU_GEN `elem` behaviorIds reg)
+  assertBool "ssh has behavior"
+    (MechanismId xckm_HASKOKI_SSH_KDF `elem` behaviorIds reg)
   -- Every curated behavior route survives the extension.
   let stable = behaviorRoutes curatedRegistry
       ext = behaviorRoutes reg
   mapM_ (\p -> assertBool ("route survives " ++ show p) (p `elem` ext)) stable
-  assertEqual "seven routes added" (length stable + 7) (length ext)
+  assertEqual "eight routes added" (length stable + 8) (length ext)
   where
     inCatalog reg w = assertBool ("in catalog " ++ show w)
       (MechanismId w `elem` mechanismList reg)

@@ -211,6 +211,7 @@ library haskoki-core
     Haskoki.Recipe.Kdf
     Haskoki.Recipe.Kmac
     Haskoki.Recipe.MuGen
+    Haskoki.Recipe.SshKdf
     Haskoki.Recipe.RsaOaep
     Haskoki.Recipe.RsaPkcs1
     Haskoki.Recipe.RsaPss
@@ -274,6 +275,7 @@ library haskoki-internal
     Haskoki.Engine.Driver.Kmac
     Haskoki.Engine.Driver.MlDsa
     Haskoki.Engine.Driver.MuGen
+    Haskoki.Engine.Driver.SshKdf
     Haskoki.Engine.Driver.Pbe
     Haskoki.Engine.Driver.Poly1305
     Haskoki.Engine.Driver.Result
@@ -464,6 +466,7 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Kmac
     Haskoki.Engine.Driver.MlDsa
     Haskoki.Engine.Driver.MuGen
+    Haskoki.Engine.Driver.SshKdf
     Haskoki.Engine.Driver.Pbe
     Haskoki.Engine.Driver.Poly1305
     Haskoki.Engine.Driver.Result
@@ -787,6 +790,7 @@ test-suite haskoki-model-tests
     RecipeKmacSpec
     RecipeMlDsaSpec
     RecipeMuGenSpec
+    RecipeSshKdfSpec
     RecipeOaepSpec
     RecipeOtpSpec
     RecipePbeSpec

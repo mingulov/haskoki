@@ -190,6 +190,8 @@ module Haskoki.Engine.Driver
   , ike2ParamsFor
   , MuExec (..)
   , muParamsFor
+  , SshExec (..)
+  , sshParamsFor
   , ByteOpsExec (..)
   , byteOpsParamsFor
   , KeyMatExec (..)
@@ -319,6 +321,12 @@ import Haskoki.Engine.Driver.Kdf
   , runPbkd2
   , runShaKd
   , runXofKd
+  )
+import Haskoki.Engine.Driver.SshKdf
+  ( SshExec (..)
+  , isSshKdfMech
+  , runSshKdf
+  , sshParamsFor
   )
 import Haskoki.Engine.Driver.MuGen
   ( MuExec (..)
@@ -1133,6 +1141,14 @@ runEffect env resolve fx = case fx of
         "driver: IKEv2 resumption derive takes no info string"))
     | isIke2ResumeMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: IKEv2 resumption mechanism parameters rejected by the recipe"))
+    | Just ex <- sshParamsFor mech params
+    , BS.null info -> withKey resolve mkey $ \key ->
+        runSshKdf env ex key outLen
+    | isSshKdfMech mech
+    , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
+        "driver: SSH-KDF derive takes no info string"))
+    | isSshKdfMech mech -> pure (GotCryptoError (CryptoFailed
+        "driver: SSH-KDF mechanism parameters rejected by the recipe"))
     | Just ex <- byteOpsParamsFor mech params
     , BS.null info -> withKey resolve mkey $ \key -> case (byteOpsNeedsAux ex, mkey2) of
         -- Unreachable post-plan (the planner resolves the

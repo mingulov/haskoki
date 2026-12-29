@@ -145,6 +145,14 @@ import Haskoki.Recipe.Ike2
   , ike2ResumeParamsValid
   , maxIke2SeedBytes
   )
+import Haskoki.Recipe.SshKdf
+  ( SshRole (..)
+  , decodeSshKdfParams
+  , sshCodeWidth
+  , sshKdfParamsValid
+  , sshRecipeFor
+  , sshSelectorRole
+  )
 import Haskoki.Recipe.ByteOps
   ( ByteOpsKind (..)
   , ByteOpsRecipe (..)
@@ -197,7 +205,10 @@ import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 -- CKA_VALUE_LEN defaults to the full agreement secret (PKCS#11
 -- v3.2: truncation applies "if it has one" a length), and
 -- HKDF-DATA templates, which describe data objects (CKO_DATA
--- with CKA_VALUE_LEN, never keys). Check
+-- with CKA_VALUE_LEN, never keys). The SSH-KDF row takes a
+-- generic-secret base and routes IV-selector data templates to
+-- data objects (mixed classes refuse); its merge fills the
+-- selector role's usages and forces IV secrets readable. Check
 -- order: mechanism, frame, base, then templates in order; the
 -- first failure denies with zero objects.
 -- ECDH arms resolve the base and require an EC or Montgomery
@@ -709,6 +720,37 @@ planDerive rules model st mech baseH blob
                       (FixedLenDefault ceilingN)
                       CKR_KEY_SIZE_RANGE
                       Nothing
+  | Just r <- sshRecipeFor mech = case decodeDeriveParams blob of
+      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+        "malformed derive arguments")
+      Just (sBlob, tmpls) -> case resolveBase model st mech baseH of
+        Left deny -> KeyDenied deny
+        Right (ost, _)
+          -- The base holds the raw shared secret: generic-secret
+          -- only (the proposal names no other base type); the
+          -- key-type contradiction outranks parameter shape.
+          | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
+              KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                "SSH-KDF base key is not a generic secret")
+          | not (sshKdfParamsValid r sBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+              "SSH-KDF mechanism parameters rejected by the recipe")
+          | otherwise -> case decodeSshKdfParams sBlob of
+              -- Unreachable post-validation; typed, never a crash.
+              Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                "SSH-KDF frame rejected after validation")
+              Just (hashCode, sel, _, _)
+                -- The reserved code marks an unmapped hash
+                -- selector: the spec-exact denial.
+                | hashCode == 0 -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+                    "SSH-KDF hash mechanism is not served")
+                | otherwise -> case (sshCodeWidth hashCode, sshSelectorRole sel) of
+                    -- Unreachable post-validation (codes 1..9
+                    -- and selectors 1..6 map); typed, never a
+                    -- crash.
+                    (Just hashLen, Just role) ->
+                      sshFinish mech role hashLen ost sBlob tmpls
+                    _ -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                      "SSH-KDF code without a width or role")
   | Just r <- byteOpsRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -805,6 +847,70 @@ planDerive rules model st mech baseH blob
     keyTypeFits ok ost = case Map.lookup AttrKeyType (osAttrs ost) of
       Just (ValULong kty) -> ok kty
       _ -> False
+    -- | The SSH-KDF finish: templates must agree on the output
+    -- class; all-data templates route to data objects on the IV
+    -- selectors only; IV key targets must stay generic; the key
+    -- path merges through the role merge below.
+    sshFinish dMech role hashLen ost sBlob tmpls
+      | any isDataTmpl tmpls && any (not . isDataTmpl) tmpls =
+          KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "derive templates must agree on the output class")
+      | all isDataTmpl tmpls && not (null tmpls) = case role of
+          SshIv -> finishData tmpls (255 * hashLen)
+            "derived total exceeds the SSH-KDF ceiling"
+            (FxDerive dMech (Just (osId ost)) Nothing sBlob BS.empty)
+            CKR_KEY_SIZE_RANGE
+          _ -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "data outputs serve the IV selectors only")
+      | role == SshIv && any hasTypedTarget tmpls =
+          KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "IV keying material takes CKO_DATA or a generic-secret key")
+      | otherwise = finishMerged
+          (sshMerge role (osAttrs ost)) tmpls (255 * hashLen)
+          "derived total exceeds the SSH-KDF ceiling"
+          (FxDerive dMech (Just (osId ost)) Nothing sBlob BS.empty)
+          NoLenDefault
+          CKR_KEY_SIZE_RANGE
+          Nothing
+    isDataTmpl t = lookup AttrClass t == Just (ValULong ckoData)
+    hasTypedTarget t = case lookup AttrKeyType t of
+      Just (ValULong k) -> k /= ckkGenericSecret
+      _ -> False
+    -- | The role merge for one validated caller template: an
+    -- explicit false on a role-required usage contradicts the
+    -- row (the proposal's token "sets" these to true); omitted
+    -- ones fill true before the source stamp, so history
+    -- matches the forced flags.
+    sshMerge SshEnc base attrs
+      | Map.lookup AttrEncrypt attrs == Just (ValBool False) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "ENC keys always encrypt")
+      | Map.lookup AttrDecrypt attrs == Just (ValBool False) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "ENC keys always decrypt")
+      | otherwise = Right (stampDerived base []
+          (Map.insert AttrEncrypt (ValBool True)
+            (Map.insert AttrDecrypt (ValBool True) attrs)))
+    sshMerge SshMac base attrs
+      | Map.lookup AttrSign attrs == Just (ValBool False) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "MAC keys always sign")
+      | Map.lookup AttrVerify attrs == Just (ValBool False) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "MAC keys always verify")
+      | otherwise = Right (stampDerived base []
+          (Map.insert AttrSign (ValBool True)
+            (Map.insert AttrVerify (ValBool True) attrs)))
+    sshMerge SshIv base attrs
+      | Map.lookup AttrSensitive attrs == Just (ValBool True) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "IV keying material is never sensitive")
+      | Map.lookup AttrExtractable attrs == Just (ValBool False) =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "IV keying material is always extractable")
+      | otherwise = Right (stampDerived base []
+          (Map.insert AttrSensitive (ValBool False)
+            (Map.insert AttrExtractable (ValBool True) attrs)))
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
       finishMerged (Right . stampDerived baseAttrs (maybeToList mAuxAttrs)) tmpls ceilingN ceilingMsg fx
         (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing

@@ -61,6 +61,7 @@ import qualified RecipeKdfSpec
 import qualified RecipeKmacSpec
 import qualified RecipeMlDsaSpec
 import qualified RecipeMuGenSpec
+import qualified RecipeSshKdfSpec
 import qualified RecipeOaepSpec
 import qualified RecipeOtpSpec
 import qualified RecipePbeSpec
@@ -145,6 +146,7 @@ tests = testGroup "haskoki model + lifecycle"
   , RecipeKmacSpec.spec
   , RecipeMlDsaSpec.spec
   , RecipeMuGenSpec.spec
+  , RecipeSshKdfSpec.spec
   , RecipeOaepSpec.spec
   , RecipeOtpSpec.spec
   , RecipePbeSpec.spec

@@ -164,6 +164,7 @@ module Haskoki.FFI.NativeParams
   , ike2MultiStructToCanonical
   , ike2ResumeStructToCanonical
   , muStructToCanonical
+  , sshKdfStructToCanonical
   , normalizeIkePrfPlusParams
   , normalizeIkePrfParams
   , normalizeIke1PrfParams
@@ -171,6 +172,7 @@ module Haskoki.FFI.NativeParams
   , normalizeIke2MultiParams
   , normalizeIke2ResumeParams
   , normalizeMuParams
+  , normalizeSshKdfParams
   , ikePrfPlusNativeSize
   , ikePrfNativeSize
   , ike1PrfNativeSize
@@ -178,6 +180,7 @@ module Haskoki.FFI.NativeParams
   , ike2MultiNativeSize
   , ike2ResumeNativeSize
   , muNativeSize
+  , sshKdfNativeSize
   , kmacNativeSize
   , normalizeKmacParams
   , byteOpsConcatKeyStructToCanonical
@@ -292,6 +295,7 @@ import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams, hotpRecipeFor)
 import Haskoki.Recipe.MuGen (encodeMuParams, muRecipeFor, muTrLen)
+import Haskoki.Recipe.SshKdf (encodeSshKdfParams, maxSshKdfInput, sshHashCodeFor)
 import Haskoki.Recipe.MlDsa
   ( MldsaMode (..)
   , MldsaRecipe (..)
@@ -516,6 +520,13 @@ ike2ResumeNativeSize = 3 * wordSize + 2 * ptrSize
 -- is unaffected; 40 bytes on LP64).
 muNativeSize :: Int
 muNativeSize = 3 * wordSize + 2 * ptrSize
+
+-- | Native @CK_SSH_KDF_PARAMS@ image size: the hash mechanism,
+-- the derived-key type, (pointer, length) for the exchange
+-- hash, (pointer, length) for the session id (48 bytes on
+-- LP64).
+sshKdfNativeSize :: Int
+sshKdfNativeSize = 4 * wordSize + 2 * ptrSize
 
 -- | Native @CK_PKCS5_PBKD2_PARAMS2@ image size: the salt-source
 -- word, (pointer, length) for the salt, the iterations and PRF
@@ -757,6 +768,18 @@ muStructToCanonical hKey mTr ctx = do
     (False, Just tr) -> BS.length tr == muTrLen
     _ -> False)
   Just (encodeMuParams hKey mTr ctx)
+
+-- | Pure SSH-KDF translation: the native hash mechanism and
+-- derived-key type plus the chased exchange hash and session
+-- id onto the canonical @ssh-kdf-params\/1@ image. A foreign
+-- hash or selector refuses ('Nothing'), as do blobs over the
+-- recipe ceiling.
+sshKdfStructToCanonical :: Word64 -> Word64 -> ByteString -> ByteString -> Maybe ByteString
+sshKdfStructToCanonical hashMech sel h session = do
+  hashCode <- sshHashCodeFor (MechanismId hashMech)
+  guard (sel >= 1 && sel <= 6)
+  guard (BS.length h + BS.length session <= maxSshKdfInput)
+  Just (encodeSshKdfParams hashCode (fromIntegral sel) h session)
 
 pssStructToCanonical :: Word64 -> Word64 -> Word64 -> Maybe ByteString
 pssStructToCanonical hashId mgfId salt = do
@@ -1870,6 +1893,24 @@ normalizeMuParams pParams paramsLen
         else fmap Just <$> chaseBytes pTr trLen
       mCtx <- chaseBytes pCtx ctxLen
       pure (mTr >>= \tr -> mCtx >>= muStructToCanonical hKey tr)
+
+-- | Normalize one SSH-KDF struct: the native
+-- @CK_SSH_KDF_PARAMS@ image at @pParams@/@paramsLen@ onto
+-- the canonical @ssh-kdf-params\/1@ image. Wrong-sized
+-- images and refused blob chases refuse ('Nothing').
+normalizeSshKdfParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
+normalizeSshKdfParams pParams paramsLen
+  | paramsLen /= fromIntegral sshKdfNativeSize = pure Nothing
+  | otherwise = do
+      CULong hashMech <- peekByteOff pParams 0
+      CULong sel <- peekByteOff pParams wordSize
+      pH <- peekByteOff pParams (2 * wordSize)
+      CULong hLen <- peekByteOff pParams (2 * wordSize + ptrSize)
+      pSession <- peekByteOff pParams (3 * wordSize + ptrSize)
+      CULong sLen <- peekByteOff pParams (3 * wordSize + 2 * ptrSize)
+      mH <- chaseBytes pH hLen
+      mSession <- chaseBytes pSession sLen
+      pure (mH >>= \h -> mSession >>= sshKdfStructToCanonical hashMech sel h)
 
 -- | Native @CK_*_CBC_ENCRYPT_DATA_PARAMS@ image size for one IV
 -- width: the inline IV plus (pointer, length) for the data (the

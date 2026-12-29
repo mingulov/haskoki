@@ -85,6 +85,7 @@ import Haskoki.Recipe.Gcm (encodeGcmParams)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
 import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
+import Haskoki.Recipe.SshKdf (encodeSshKdfParams)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
@@ -155,6 +156,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: tls-kdf vectors + refuse" caseDriverTlsKdf
   , testCase "driver: ike vectors + refuse" caseDriverIke
   , testCase "driver: ike2 multi-key vectors + refuse" caseDriverIke2
+  , testCase "driver: ssh-kdf vectors + refuse" caseDriverSshKdf
   , testCase "driver: ike2 resumption vectors + refuse" caseDriverIke2Resume
   , testCase "driver: byte-op vectors + refuse" caseDriverByteOps
   , testCase "driver: key-material vectors + refuse" caseDriverKeyMat
@@ -2290,6 +2292,68 @@ caseDriverIke2Resume = withBackend $ \env -> do
   case zero of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed ike2r zero, got: " ++ show other)
+
+-- SSH-KDF vectors (experimental S02): the oracle is
+-- @openssl kdf SSHKDF@, which hashes its key input raw, so
+-- the oracle runs take the mpint encoding while the driver
+-- takes the raw base (V5/V6 pin the 00-prefix and the strip
+-- end to end):
+-- openssl kdf -keylen L -digest D -kdfopt hexkey:$(mpint K)
+--   -kdfopt hexxcghash:H -kdfopt hexsession_id:S -kdfopt type:X SSHKDF
+caseDriverSshKdf :: IO ()
+caseDriverSshKdf = withBackend $ \env -> do
+  let baseOid = ObjectId 84
+      res oid
+        | oid == baseOid = Just (KeyBytes baseK)
+        | otherwise = Nothing
+      deriveAs k mech params outLen =
+        runEffect env (\oid -> if oid == baseOid then Just (KeyBytes k) else Nothing)
+          (FxDerive mech (Just baseOid) Nothing params BS.empty outLen)
+          >>= expectBytes
+      ssh = MechanismId 0x80535348
+      baseK = BS.pack [1 .. 32]
+      h = BS.pack [0xa0 .. 0xbf]
+      s = BS.pack [0xc0 .. 0xdf]
+      hbK = BS.cons 0x80 (BS.pack [1 .. 31])
+      lzK = BS.cons 0 (BS.cons 0 (BS.pack [1 .. 30]))
+  v1 <- deriveAs baseK ssh (encodeSshKdfParams 3 1 h s) 32
+  assertEqual "sha256 A one block" (hex "cad790ed37e473dafa2327ee4dbfdb460e5683ab6920b3937f4ec6c3846f377f") v1
+  v2 <- deriveAs baseK ssh (encodeSshKdfParams 3 3 h s) 40
+  assertEqual "sha256 C extends" (hex "44a9f6c667f1f059618225bc72d1b92bf41940095c33520a1dee3725383ccaa4e0f89dc456d4deb5") v2
+  v3 <- deriveAs baseK ssh (encodeSshKdfParams 5 5 h s) 100
+  assertEqual "sha512 E extends" (hex "a6e6eca052246d9e42ee25fffff32599c7c2c2bc623d66cef8675b3c33698810f022df47df3ccb7dbb5b6cabc9502105e0c7a91e20a970d4e78b308e088ff8e1ea12b3a87335af456b4dc576133a6017f7f2c5707f7a586966a20b80bf313d25f8695167") v3
+  v4 <- deriveAs baseK ssh (encodeSshKdfParams 1 2 h s) 20
+  assertEqual "sha1 B one block" (hex "361bcfa7fa5adf477ff3fb2757ea1740b85b176f") v4
+  v5 <- deriveAs hbK ssh (encodeSshKdfParams 3 4 h s) 32
+  assertEqual "high-bit base prefixes 00" (hex "8674d88c0f024844dfbe9414f86a47bdf4071313cc95efe97996b6faae70c10e") v5
+  v6 <- deriveAs lzK ssh (encodeSshKdfParams 3 6 h s) 32
+  assertEqual "leading zeros strip" (hex "36af465a6bd81d4ed59d89b0286ac5885cd8268f0132aba07aa0e640c19a8f40") v6
+  v7 <- deriveAs baseK ssh (encodeSshKdfParams 3 1 h s) 100
+  assertEqual "sha256 A three blocks" (hex "cad790ed37e473dafa2327ee4dbfdb460e5683ab6920b3937f4ec6c3846f377f82916635a0c77fd025ff52aa3e6267109f5c0b03d6a25564b48770e9fd0712443e15496335b81c633da2865143dc3465e236e97d7b1de4431be81782105fd70f150b87bd") v7
+  assertEqual "extension prefixes the short output" v1 (BS.take 32 v7)
+  -- Typed refusals: junk params, a non-empty info string, an
+  -- unmapped hash, a non-bytes base, and the missing key.
+  junk <- runEffect env res (FxDerive ssh (Just baseOid) Nothing "junk" BS.empty 32)
+  case junk of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ssh junk, got: " ++ show other)
+  info <- runEffect env res (FxDerive ssh (Just baseOid) Nothing (encodeSshKdfParams 3 1 h s) "x" 32)
+  case info of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ssh info, got: " ++ show other)
+  unmapped <- runEffect env res (FxDerive ssh (Just baseOid) Nothing (encodeSshKdfParams 0 1 h s) BS.empty 32)
+  case unmapped of
+    GotCryptoError (CryptoFailed _) -> pure ()
+    other -> assertFailure ("expected Failed ssh unmapped, got: " ++ show other)
+  nonBytes <- runEffect env (const (Just (KeyDer "der")))
+    (FxDerive ssh (Just baseOid) Nothing (encodeSshKdfParams 3 1 h s) BS.empty 32)
+  case nonBytes of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey ssh non-bytes, got: " ++ show other)
+  noKey <- runEffect env res (FxDerive ssh Nothing Nothing (encodeSshKdfParams 3 1 h s) BS.empty 32)
+  case noKey of
+    GotCryptoError (CryptoBadKey _ _) -> pure ()
+    other -> assertFailure ("expected BadKey ssh no-key, got: " ++ show other)
 
 caseDriverByteOps :: IO ()
 caseDriverByteOps = withBackend $ \env -> do
