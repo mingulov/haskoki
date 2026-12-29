@@ -17,11 +17,12 @@ module Haskoki.Ctl.Token
 
 import Control.Exception (IOException, finally, try)
 import Control.Monad (unless, when)
-import Data.Char (isControl)
+import Data.Char (isControl, isSpace)
 import Data.List (isPrefixOf, isSuffixOf, nub, stripPrefix)
 import Data.Maybe (fromMaybe)
 import Foreign (Ptr, allocaBytes, nullPtr)
 import Foreign.C (CChar, CInt (..), CSize (..), CString, peekCString, withCString)
+import Foreign.Marshal.Array (withArray)
 import GHC.IO.Encoding (getFileSystemEncoding)
 import System.Directory
   ( copyFile
@@ -51,7 +52,7 @@ import Haskoki.Ctl.Look (pristinePath)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Session (checkPinLength, effectivePolicy)
-import Haskoki.Types (paddedCollision)
+import Haskoki.Types (padLabel32, paddedCollision)
 
 data Tk
 
@@ -71,6 +72,10 @@ foreign import ccall safe "ctl_token.h hsk_tk_create"
   tkCreate
     :: Ptr Tk -> CString -> CString -> CInt
     -> Ptr CChar -> CSize -> Ptr CChar -> CSize -> IO CInt
+foreign import ccall safe "ctl_token.h hsk_tk_create_selected"
+  tkCreateSelected
+    :: Ptr Tk -> CString -> CString -> Ptr CInt -> CInt
+    -> Ptr CChar -> CSize -> Ptr CChar -> CSize -> IO CInt
 
 -- | What to make, checked.
 data Plan = Plan
@@ -78,7 +83,8 @@ data Plan = Plan
   , pLabels :: [String] -- ^ every token, slot 0 first; "" is a blank one
   , pUserPin :: String
   , pSoPin :: String
-  , pSeed :: Bool
+  , pSeed :: Bool -- ^ --seed-keys: the usual set on the first token
+  , pSeedTokens :: [String] -- ^ --seed-token: the usual set on each, independently
   , pImports :: [FilePath]
   }
 
@@ -117,12 +123,27 @@ plan a dir = do
   userPin <- pin "--user-pin" (fromMaybe "1234" (given "--user-pin" a))
   soPin <- pin "--so-pin" (fromMaybe "5678" (given "--so-pin" a))
   when (any isControl dir) $ Left "the directory name has control characters"
-  pure (Plan dir (labels ++ replicate blank "") userPin soPin (not (null (givenAll "--seed-keys" a))) (givenAll "--import" a))
+  let seedKeys = not (null (givenAll "--seed-keys" a))
+      seedTokens = givenAll "--seed-token" a
+  when (seedKeys && not (null seedTokens)) $
+    Left "give --seed-keys or --seed-token, not both"
+  mapM_ (checkSeed labels) seedTokens
+  case [t | t <- nub seedTokens, length (filter (== t) seedTokens) > 1] of
+    t : _ -> Left ("two --seed-token options name " ++ show t)
+    [] -> Right ()
+  pure (Plan dir (labels ++ replicate blank "") userPin soPin seedKeys seedTokens (givenAll "--import" a))
   where
     printable c = c >= ' ' && c <= '~'
     pin name p = case checkPinLength (effectivePolicy defaultRules) (length p) of
       Nothing | all printable p -> Right p
       _ -> Left (name ++ ": a PIN is 4..32 printable ASCII characters")
+    checkSeed labels t
+      | null t || all isSpace t = Left "--seed-token: blank token name"
+      | t `elem` labels = Right ()
+      | otherwise = case [l | l <- labels, padLabel32 l == padLabel32 t] of
+          _ : _ : _ -> Left ("--seed-token " ++ show t ++ " is ambiguous once padded to 32 spaces")
+          [one] -> Left ("--seed-token " ++ show t ++ ": no such token (did you mean " ++ show one ++ "?)")
+          [] -> Left ("--seed-token " ++ show t ++ ": no such token (one of " ++ unwords (map show labels) ++ ")")
 
 homeLabel :: String
 homeLabel = let (l, _, _) = homeCatalogEntry in l
@@ -144,6 +165,7 @@ tokenNew = Command
       , Option "--slots" "N" False False "N tokens: NAME, NAME-2, ..."
       , Option "--blank" "N" False False "and N more slots with a blank token, for C_InitToken"
       , Option "--seed-keys" "" False False "make RSA, EC, Ed25519 and AES keys and two certificates"
+      , Option "--seed-token" "NAME" False True "the same set on this token (again for another; not with --seed-keys)"
       , Option "--import" "FILE.pem" False True "private keys and certificates to put on the token"
       , Option "--module" "LIB" False False "another libhaskoki.so than the one next to this program"
       ]
@@ -287,10 +309,21 @@ createToken tk p modulePath =
   withCString modulePath $ \cmod ->
   withCString (pUserPin p) $ \cuser ->
   allocaBytes reportLen $ \report -> do
-    r <- native (tkCreate tk cmod cuser
-                  (if pSeed p then 1 else 0) report (fromIntegral reportLen))
+    r <- case seedSlots p of
+      [] -> native (tkCreate tk cmod cuser
+              (if pSeed p then 1 else 0) report (fromIntegral reportLen))
+      idxs -> withArray (map fromIntegral idxs :: [CInt]) $ \cidx ->
+        native (tkCreateSelected tk cmod cuser cidx (fromIntegral (length idxs))
+                report (fromIntegral reportLen))
     either (pure . Left) (\() -> Right <$> peekCString report) r
-  where reportLen = 65536
+  where
+    reportLen = 65536
+
+-- | Slot positions of @--seed-token@ in token order, empty for the
+-- one-token paths. Imports still go to slot 0; the C side mints each
+-- selected token its own keys.
+seedSlots :: Plan -> [Int]
+seedSlots p = [i | (i, l) <- zip [0 ..] (pLabels p), l `elem` pSeedTokens p]
 
 -- | Owner-only, bytes of paths passed through unchanged.
 writePrivate :: FilePath -> String -> IO ()
@@ -393,8 +426,25 @@ summary p modulePath report = unlines $
   ]
   where
     objectLines = case lines report of
-      [] -> ["  objects:  none (see --seed-keys and --import)"]
-      ls -> ("  objects on \"" ++ firstLabel p ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) ls
+      [] -> ["  objects:  none (see --seed-keys, --seed-token and --import)"]
+      ls -> case grouped ls of
+        [(tok, objs)] | tok == firstLabel p ->
+          ("  objects on \"" ++ tok ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) objs
+        groups -> concat
+          [ ("  objects on \"" ++ tok ++ "\" (type, label, CKA_ID):") : map (("    " ++) . object) objs
+          | (tok, objs) <- groups ]
+    -- The C side reports "slot|kind|type|label|hex"; a four-part line
+    -- belongs to the first token. Groups stay in slot order.
+    grouped ls = reverse (foldr add [] [splitLine line | line <- ls])
+      where
+        add (tok, obj) [] = [(tok, [obj])]
+        add (tok, obj) ((t, os) : rest)
+          | tok == t = (t, obj : os) : rest
+          | otherwise = (t, os) : add (tok, obj) rest
+    splitLine line = case splitBar line of
+      [s, kind, ty, label, hex] | Just n <- readMaybe s :: Maybe Int
+        , n >= 0, n < length (pLabels p) -> (pLabels p !! n, kind ++ "|" ++ ty ++ "|" ++ label ++ "|" ++ hex)
+      _ -> (firstLabel p, line)
     object line = case splitBar line of
       [kind, ty, label, hex] ->
         pad 12 kind ++ pad 8 ty ++ pad 16 label ++ " " ++ hex

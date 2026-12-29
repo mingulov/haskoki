@@ -572,15 +572,15 @@ typedef struct {
   size_t len, used;
 } tk_report;
 
-static void report_line(tk_report *r, const char *kind, const char *type,
-                        const tk_item *it) {
+static void report_line(tk_report *r, int slot, const char *kind,
+                        const char *type, const tk_item *it) {
   char hex[2 * TK_MAX_ID + 1];
   for (size_t i = 0; i < it->idlen; i++)
     snprintf(hex + 2 * i, 3, "%02x", it->id[i]);
   hex[2 * it->idlen] = 0;
   if (r->used < r->len) {
-    int n = snprintf(r->report + r->used, r->len - r->used, "%s|%s|%s|%s\n",
-                     kind, type, it->label, hex);
+    int n = snprintf(r->report + r->used, r->len - r->used, "%d|%s|%s|%s|%s\n",
+                     slot, kind, type, it->label, hex);
     if (n > 0)
       r->used += (size_t)n;
   }
@@ -610,7 +610,7 @@ static int create_object(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tmpl *t,
 }
 
 static int store_item(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_item *it,
-                      tk_report *r, char *err, size_t errlen) {
+                      tk_report *r, int slot, char *err, size_t errlen) {
   int rc;
   if (it->cert != NULL) {
     tmpl c = {0};
@@ -619,7 +619,7 @@ static int store_item(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_item *it,
     rc = create_object(f, s, &c, it->label, err, errlen);
     tmpl_free(&c);
     if (rc == 0)
-      report_line(r, "certificate", "X.509", it);
+      report_line(r, slot, "certificate", "X.509", it);
     return rc;
   }
   tmpl prv = {0}, pub = {0};
@@ -630,18 +630,18 @@ static int store_item(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_item *it,
   const char *type = key_templates(it->key, &prv, &pub);
   rc = create_object(f, s, &prv, it->label, err, errlen);
   if (rc == 0) {
-    report_line(r, "private key", type, it);
+    report_line(r, slot, "private key", type, it);
     rc = create_object(f, s, &pub, it->label, err, errlen);
   }
   if (rc == 0)
-    report_line(r, "public key", type, it);
+    report_line(r, slot, "public key", type, it);
   tmpl_free(&prv);
   tmpl_free(&pub);
   return rc;
 }
 
 static int make_aes(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_report *r,
-                    char *err, size_t errlen) {
+                    int slot, char *err, size_t errlen) {
   CK_MECHANISM mech = {CKM_AES_KEY_GEN, NULL_PTR, 0};
   CK_OBJECT_HANDLE h;
   tk_item it = {0};
@@ -663,7 +663,7 @@ static int make_aes(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE s, tk_report *r,
   if (rv != CKR_OK)
     return say(err, errlen, "C_GenerateKey: the module answered CKR 0x%08lx",
                (unsigned long)rv);
-  report_line(r, "secret key", "AES", &it);
+  report_line(r, slot, "secret key", "AES", &it);
   return 0;
 }
 
@@ -725,10 +725,97 @@ int hsk_tk_create(hsk_tk *tk, const char *module,
   CALL("C_Login", f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR)user_pin,
                              (CK_ULONG)strlen(user_pin)));
   for (int j = 0; j < tk->n; j++)
-    if (store_item(f, s, &tk->items[j], &r, err, errlen) != 0)
+    if (store_item(f, s, &tk->items[j], &r, 0, err, errlen) != 0)
       goto fail;
-  if (seed_aes && make_aes(f, s, &r, err, errlen) != 0)
+  if (seed_aes && make_aes(f, s, &r, 0, err, errlen) != 0)
     goto fail;
+  initialised = 0;
+  CALL("C_Finalize", f->C_Finalize(NULL_PTR));
+  return 0;
+fail:
+  if (initialised)
+    f->C_Finalize(NULL_PTR);
+  return -1;
+}
+
+int hsk_tk_create_selected(hsk_tk *tk, const char *module,
+                           const char *user_pin, const int *seed_slots,
+                           int n_seed_slots, char *report, size_t reportlen,
+                           char *err, size_t errlen) {
+  tk_report r = {report, reportlen, 0};
+  CK_FUNCTION_LIST_PTR f = load_module(module, err, errlen);
+  CK_SLOT_ID slots[32];
+  CK_ULONG count = 32;
+  CK_SESSION_HANDLE s;
+  int initialised = 0;
+  if (reportlen > 0)
+    report[0] = 0;
+  if (f == NULL)
+    return -1;
+  if (seed_slots == NULL || n_seed_slots <= 0)
+    return say(err, errlen, "no token selected");
+  CALL("C_Initialize", f->C_Initialize(NULL_PTR));
+  initialised = 1;
+  CALL("C_GetSlotList", f->C_GetSlotList(CK_TRUE, slots, &count));
+  if (count == 0) {
+    say(err, errlen, "the module shows no token");
+    goto fail;
+  }
+  for (int i = 0; i < n_seed_slots; i++) {
+    if (seed_slots[i] < 0 || (CK_ULONG)seed_slots[i] >= count) {
+      say(err, errlen, "no token in slot %d", seed_slots[i]);
+      goto fail;
+    }
+  }
+  /* Imports keep their place on the first token. */
+  CALL("C_OpenSession",
+       f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                        NULL_PTR, NULL_PTR, &s));
+  CALL("C_Login", f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR)user_pin,
+                             (CK_ULONG)strlen(user_pin)));
+  for (int j = 0; j < tk->n; j++)
+    if (store_item(f, s, &tk->items[j], &r, 0, err, errlen) != 0)
+      goto fail;
+  CALL("C_CloseSession", f->C_CloseSession(s));
+  /* Each selected token mints its own seed set. */
+  for (int i = 0; i < n_seed_slots; i++) {
+    int at = seed_slots[i];
+    hsk_tk *fresh = hsk_tk_new();
+    if (fresh == NULL) {
+      say(err, errlen, "out of memory");
+      goto fail;
+    }
+    if (hsk_tk_seed_keys(fresh, err, errlen) != 0) {
+      hsk_tk_free(fresh);
+      goto fail;
+    }
+    CK_RV orv = f->C_OpenSession(slots[at],
+                                 CKF_SERIAL_SESSION | CKF_RW_SESSION, NULL_PTR,
+                                 NULL_PTR, &s);
+    if (orv != CKR_OK) {
+      hsk_tk_free(fresh);
+      say(err, errlen, "C_OpenSession: the module answered CKR 0x%08lx",
+          (unsigned long)orv);
+      goto fail;
+    }
+    CK_RV lrv = f->C_Login(s, CKU_USER, (CK_UTF8CHAR_PTR)user_pin,
+                           (CK_ULONG)strlen(user_pin));
+    if (lrv != CKR_OK) {
+      hsk_tk_free(fresh);
+      say(err, errlen, "C_Login: the module answered CKR 0x%08lx",
+          (unsigned long)lrv);
+      goto fail;
+    }
+    int rc = 0;
+    for (int j = 0; j < fresh->n && rc == 0; j++)
+      rc = store_item(f, s, &fresh->items[j], &r, at, err, errlen);
+    if (rc == 0)
+      rc = make_aes(f, s, &r, at, err, errlen);
+    hsk_tk_free(fresh);
+    f->C_CloseSession(s);
+    if (rc != 0)
+      goto fail;
+  }
   initialised = 0;
   CALL("C_Finalize", f->C_Finalize(NULL_PTR));
   return 0;

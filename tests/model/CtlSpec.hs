@@ -43,6 +43,7 @@ spec = testGroup "Haskoki-ctl"
   , testCase "config init refuses a missing output operand" caseConfigInitMissingOperand
   , testCase "config init keeps --force overwrite positions" caseConfigInitForcePositions
   , testCase "option-shaped flag values report usage" caseFlagOptionShaped
+  , testCase "seed-token targets are validated before writes" caseSeedTokenValidation
   ]
 
 fixture :: FilePath -> FilePath
@@ -203,6 +204,32 @@ caseConfigInitForcePositions = do
     assertEqual "--force after output overwrites" 0 (ceCode r3)
     r4 <- runCtl ["config", "init", "--force", "--output", outPath]
     assertEqual "--force before output overwrites" 0 (ceCode r4)
+
+-- | Repeated @--seed-token@ (#125): unknown, repeated and blank
+-- targets and the combination with @--seed-keys@ refuse with exit 1
+-- before the directory is touched. The option itself is new: without
+-- it the parser reports exit 2.
+caseSeedTokenValidation :: IO ()
+caseSeedTokenValidation = do
+  let dir = "/tmp/haskoki-125-no-such-dir-xyz"
+      new args = runCtl (["token", "new", "--dir", dir] ++ args)
+      refused label args want = do
+        r <- new args
+        assertEqual (label ++ ": exit 1, got " ++ show r) 1 (ceCode r)
+        assertEqual (label ++ ": nothing on stdout") "" (ceOut r)
+        assertBool (label ++ ": " ++ ceErr r) (want `isInfixOf` ceErr r)
+  refused "seed-keys with seed-token"
+    ["--label", "a", "--label", "b", "--seed-keys", "--seed-token", "a"] "--seed-token"
+  refused "unknown target"
+    ["--label", "a", "--seed-token", "b"] "\"b\""
+  refused "repeated target"
+    ["--label", "a", "--label", "b", "--seed-token", "a", "--seed-token", "a"] "\"a\""
+  refused "blank target"
+    ["--label", "a", "--seed-token", ""] "blank"
+  refused "spaces target"
+    ["--label", "a", "--seed-token", "   "] "blank"
+  missing <- doesFileExist dir
+  assertBool "no file left behind" (not missing)
 
 -- | The shared flag lookup applies the @config init@ rule: an
 -- option-shaped token in a value position is a missing operand

@@ -325,6 +325,88 @@ mkdir empty
 refused "C_CreateObject" --dir empty --import small.key
 [ -d empty ] && [ -z "$(ls -A empty)" ] || fail "the given empty directory changed"
 
+# --- distinct seeds on selected tokens (#125) --------------------------------
+refused "no such token" --dir s125a --label primary --label standby --seed-token spare
+refused 'two --seed-token options name "primary"' --dir s125b --label primary --label standby \
+  --seed-token primary --seed-token primary
+refused "blank token name" --dir s125c --label primary --seed-token ""
+refused "not both" --dir s125d --label primary --label standby --seed-keys --seed-token primary
+for d in s125a s125b s125c s125d; do
+  [ ! -e "$d" ] || fail "refusal left $d behind"
+done
+"$CTL" token new --dir failover --label primary --label standby --label spare \
+  --seed-token primary --seed-token standby > failover.out || fail "seed-token refused"
+grep -q 'objects on "primary"' failover.out || fail "no primary section"
+grep -q 'objects on "standby"' failover.out || fail "no standby section"
+! grep -q 'objects on "spare"' failover.out || fail "spare was seeded"
+"$CTL" token show --dir failover > failover.show || fail "token show of failover"
+grep -qF 'slot 2: token "spare", no objects' failover.show || fail "spare has objects"
+[ "$(grep -c 'id 01' failover.show)" -eq 6 ] || fail "ID 01 not on both tokens"
+[ "$(grep -c 'id 02' failover.show)" -eq 6 ] || fail "ID 02 not on both tokens"
+[ "$(grep -c 'id 03' failover.show)" -eq 4 ] || fail "ID 03 not on both tokens"
+[ "$(grep -c 'id 04' failover.show)" -eq 2 ] || fail "ID 04 not on both tokens"
+if command -v pkcs11-tool > /dev/null 2>&1; then
+  (
+    . "$WORK/failover/env.sh"
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label primary --login \
+      --pin "$HASKOKI_USER_PIN" --read-object --type cert --label seed-ec -o p125.der > /dev/null ||
+      exit 1
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label standby --login \
+      --pin "$HASKOKI_USER_PIN" --read-object --type cert --label seed-ec -o s125.der > /dev/null ||
+      exit 1
+  ) || fail "cannot read both EC certificates"
+  "$OSSL" x509 -inform DER -in p125.der -pubkey -noout > p125.pub || fail "pubkey primary"
+  "$OSSL" x509 -inform DER -in s125.der -pubkey -noout > s125.pub || fail "pubkey standby"
+  cmp -s p125.pub s125.pub && fail "both tokens share one EC key"
+  cp p125.der p125.orig; cp s125.der s125.orig
+  printf 'signed for failover' > msg125
+  (
+    . "$WORK/failover/env.sh"
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label primary --login \
+      --pin "$HASKOKI_USER_PIN" --sign -m ECDSA-SHA256 --signature-format openssl \
+      --id 02 -i msg125 -o sig125p > /dev/null || exit 1
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label standby --login \
+      --pin "$HASKOKI_USER_PIN" --sign -m ECDSA-SHA256 --signature-format openssl \
+      --id 02 -i msg125 -o sig125s > /dev/null || exit 1
+  ) || fail "cannot sign on both tokens"
+  q dgst -sha256 -verify p125.pub -signature sig125p msg125
+  q dgst -sha256 -verify s125.pub -signature sig125s msg125
+  "$OSSL" dgst -sha256 -verify s125.pub -signature sig125p msg125 > /dev/null 2>&1 &&
+    fail "primary signature verifies with standby key"
+  "$OSSL" dgst -sha256 -verify p125.pub -signature sig125s msg125 > /dev/null 2>&1 &&
+    fail "standby signature verifies with primary key"
+  echo "distinct seeds verify only with their own key: ok"
+  "$CTL" live --dir failover set --slot 0 token_present false > /dev/null ||
+    fail "cannot remove primary"
+  (
+    . "$WORK/failover/env.sh"
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label standby --login \
+      --pin "$HASKOKI_USER_PIN" --list-objects > standby125.out || exit 1
+    grep -Eq "label: +seed-ec\$" standby125.out || exit 1
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label standby --login \
+      --pin "$HASKOKI_USER_PIN" --sign -m ECDSA-SHA256 --signature-format openssl \
+      --id 02 -i msg125 -o sig125f > /dev/null || exit 1
+  ) || fail "standby unusable after primary removed"
+  q dgst -sha256 -verify s125.pub -signature sig125f msg125
+  echo "standby survives primary removal: ok"
+  "$CTL" live --dir failover clear > /dev/null || fail "cannot clear live rule"
+  "$CTL" token reset --dir failover || fail "token reset of failover"
+  (
+    . "$WORK/failover/env.sh"
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label primary --login \
+      --pin "$HASKOKI_USER_PIN" --read-object --type cert --label seed-ec -o p125.new > /dev/null ||
+      exit 1
+    pkcs11-tool --module "$HASKOKI_MODULE" --token-label standby --login \
+      --pin "$HASKOKI_USER_PIN" --read-object --type cert --label seed-ec -o s125.new > /dev/null ||
+      exit 1
+  ) || fail "cannot reread certificates after reset"
+  cmp -s p125.orig p125.new || fail "reset regenerated primary"
+  cmp -s s125.orig s125.new || fail "reset regenerated standby"
+  echo "reset restores both tokens without regeneration: ok"
+else
+  echo "NOT RUN: #125 pkcs11-tool legs (no pkcs11-tool)"
+fi
+
 # --- token show and reset ----------------------------------------------------
 "$CTL" token show --dir full > show.out || fail "token show"
 cat show.out

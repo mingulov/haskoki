@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The step of action.yml: get a release bundle, check it against the
 # release's SHA256SUMS, make a token with keys and give its variables to the
-# later steps of the job. VERSION and LABELS (a token name on each line) are
-# the action's inputs. HASKOKI_RELEASES is another place for the releases
-# (our own CI tests the bundle that it has just built).
+# later steps of the job. VERSION, LABELS and SEED_LABELS (a token name on
+# each line) are the action's inputs. HASKOKI_RELEASES is another place for
+# the releases (our own CI tests the bundle that it has just built).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,6 +34,16 @@ args=()
 while IFS= read -r label; do
   [ -z "$label" ] || args+=(--label "$label")
 done <<< "${LABELS:-}"
-"$bundle/bin/haskoki-ctl" token new --dir "$work/token" --seed-keys ${args[@]+"${args[@]}"}
+seeds=()
+while IFS= read -r label; do
+  [ -z "$label" ] || seeds+=(--seed-token "$label")
+done <<< "${SEED_LABELS:-}"
+if [ "${#seeds[@]}" -gt 0 ]; then
+  "$bundle/bin/haskoki-ctl" token new --help | grep -qF -- '--seed-token' ||
+    { echo "haskoki: seed-labels needs haskoki 0.10.0.0 or later (this bundle has no --seed-token)" >&2; exit 1; }
+  "$bundle/bin/haskoki-ctl" token new --dir "$work/token" ${args[@]+"${args[@]}"} ${seeds[@]+"${seeds[@]}"}
+else
+  "$bundle/bin/haskoki-ctl" token new --dir "$work/token" --seed-keys ${args[@]+"${args[@]}"}
+fi
 cat "$work/token/token.env" >> "${GITHUB_ENV:?}"
 echo "$bundle/bin" >> "${GITHUB_PATH:?}"
