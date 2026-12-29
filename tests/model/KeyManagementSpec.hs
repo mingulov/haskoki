@@ -171,6 +171,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real DH PKCS params generate with readback" caseRealDhPkcsParamgen
   , testCase "Real DSA params generate with readback" caseRealDsaParamgen
   , testCase "DSA paramgen refuses key-usage flags" caseDsaParamgenRefusesUsage
+  , testCase "keygen refuses a supplied CKA_VALUE" caseKeygenRefusesValue
   , testCase "Real DSA keypair generates and signs" caseRealDsaKeygen
   , testCase "Real DH keypairs generate and agree" caseRealDhKeygen
   , testCase "Keygen defaults absent usage flags (derive false)" caseKeygenUsageDefaults

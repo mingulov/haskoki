@@ -161,7 +161,10 @@ inventory() {
       >"$run/sign-$TAG-lone.out" 2>&1; then
     echo "lone ID signed without a key"; return 1
   fi
-  grep -q 'Private key not found' "$run/sign-$TAG-lone.out" \
+  # Older OpenSC says "Private key not found", 0.27 "Private/secret
+  # key not found": same refusal, either message proves the lone ID
+  # has no signing key.
+  grep -q -E 'Private(/secret)? key not found' "$run/sign-$TAG-lone.out" \
     || { echo "lone sign failed for the wrong reason"; return 1; }
   # Independent public metadata from exported DER.
   for cert in current expired lone; do

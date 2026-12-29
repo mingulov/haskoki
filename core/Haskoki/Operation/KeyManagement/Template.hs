@@ -126,6 +126,9 @@ checkKeyTemplate wantClass wantKey tmpl
   | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
       Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
         ("history attribute not allowed in key template: " ++ show t))
+  | any ((== AttrValue) . fst) tmpl =
+      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        "a generated key takes no CKA_VALUE")
   | otherwise =
   case validateTemplate (ensureTemplateClass wantClass tmpl) of
   Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT

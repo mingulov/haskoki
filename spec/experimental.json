@@ -288,7 +288,7 @@
         {"artifact": "haskoki-model-tests/RecipeSshKdfSpec", "case_id": "S01"},
         {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "S02"},
         {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "S03"},
-        {"artifact": "tests/c/consumer_ssh.c", "case_id": "S04"}
+        {"artifact": "tests/c/consumer_sshkdf.c", "case_id": "S04"}
       ]
     }
   ],

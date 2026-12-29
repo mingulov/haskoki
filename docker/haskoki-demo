@@ -518,6 +518,7 @@ load_profiles() {
   . "$PROFILES"
   [ -n "${SMOKE_MARKER:-}" ] || { echo "haskoki-demo: SMOKE_MARKER empty" >&2; return 1; }
   [ -n "${SMOKE_MATCH:-}" ] || { echo "haskoki-demo: SMOKE_MATCH empty" >&2; return 1; }
+  : "${SMOKE_MATCH_PROXY:=$SMOKE_MATCH}"
   [ -n "${FULL_MARKER:-}" ] || { echo "haskoki-demo: FULL_MARKER empty" >&2; return 1; }
   : "${FULL_MATCH:-}"
   : "${CHECK_TIMEOUT:=180}"
@@ -895,6 +896,7 @@ cmd_check() {
 
   if [ "$profile" = "smoke" ]; then
     marker="$SMOKE_MARKER"; match="$SMOKE_MATCH"
+    [ "$mode" = "proxy" ] && match="$SMOKE_MATCH_PROXY"
   else
     marker="$FULL_MARKER"; match="$FULL_MATCH"
   fi

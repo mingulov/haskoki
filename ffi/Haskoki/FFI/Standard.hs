@@ -2083,11 +2083,13 @@ haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CIn
     Right () -> ()
     Left (_ :: SomeException) -> ()
   where
-    -- Only a terminal code waits: a reported CKR_PENDING would
-    -- answer pending for a retired job (the submit already says
-    -- pending), so it is dropped and the completion keeps the
-    -- real status.
+    -- Only a terminal code waits: a reported retry code would
+    -- answer pending (the submit already says pending) or short
+    -- buffer for a retired job, stranding the client's retry at
+    -- not-initialized, so both are dropped and the completion
+    -- keeps the real status.
     wantReport = reports /= 0 && CULong report /= stdRvOf CKR_PENDING
+      && CULong report /= ckrBufferTooSmall
     remember = do
       inst <- deRefStablePtr ctx
       if pName == nullPtr then pure () else do
@@ -2311,10 +2313,11 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
                       case [rec | rec <- jobs, jrPersistentId rec == fromIntegral pid] of
                         (rec : _) -> pure (CULong . fromIntegral <$> jrReport rec, jrFlip rec)
                         [] -> pure (Nothing, False)
-              current <- readIORef (siAsyncBindings inst)
-              installed <- evaluate (Map.insert (sid, function)
-                (StdAsyncBinding function handle output (fromIntegral capacity) mRep flip_) current)
-              writeIORef (siAsyncBindings inst) installed
+              -- Atomic like the submit install: a stale
+              -- write-back drops a sibling binding or effect.
+              atomicModifyIORef' (siAsyncBindings inst) $ \current ->
+                (Map.insert (sid, function)
+                  (StdAsyncBinding function handle output (fromIntegral capacity) mRep flip_) current, ())
               pure ckrOk) `onException` cancel
 
 -- ---------------------------------------------------------------------------
@@ -6447,10 +6450,11 @@ startStdJob inst sid view func input pOut cap = mask_ $
       else if not isLive
         then pure ckrGeneralError
         else (do
-          bindings <- readIORef (siAsyncBindings inst)
-          installed <- evaluate (Map.insert (sid, func)
-            (StdAsyncBinding func handle pOut cap Nothing False) bindings)
-          writeIORef (siAsyncBindings inst) installed
+          -- Atomic with the sibling installs and the GetID effect
+          -- adjust: a stale write-back drops a binding or a flip.
+          atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
+            (Map.insert (sid, func)
+              (StdAsyncBinding func handle pOut cap Nothing False) bindings, ())
           pure rv) `onException` cancel
 
 -- | Digest multipart update.

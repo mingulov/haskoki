@@ -1628,6 +1628,30 @@ static void pending_polls_matrix(void) {
     }
     fixture_close(session);
   }
+  /* Short buffer is the other retry code: reporting it for a retired
+   * job would strand the client's retry at not-initialized, so the
+   * completion answers the real status like the pending leg. */
+  {
+    live_set("report = [\"C_Digest:1:CKR_BUFFER_TOO_SMALL\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    if (submit(session, &output, 32, "subshort-digest")) {
+      Result result;
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subshort-poll",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_PENDING);
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subshort-complete",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_OK);
+      live_set("async_pending_polls = 1\n");
+      refuse_complete(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "subshort-retired");
+      digest_init(session, "subshort-reinit");
+    }
+    fixture_close(session);
+  }
   /* The digest submitter defers the same way: pending at submit,
    * the injected error at completion, operation retired. */
   {
@@ -2367,6 +2391,7 @@ typedef struct {
   int submits;
   int lost;
   int wrong;
+  int unflipped;
 } race_arg_t;
 
 /* Assertion-free: worker threads only count, the main thread judges. */
@@ -2400,6 +2425,13 @@ static void *race_thread(void *arg) {
       rv = api->C_AsyncComplete(sess, digest_name, &result.data);
     if (rv == CKR_OPERATION_NOT_INITIALIZED) ra->lost++;
     else if (rv != CKR_OK) ra->wrong++;
+    /* A lost flip still completes OK: only the delivered bytes
+     * prove every binding kept its submit-time effect. */
+    else if (len != sizeof(sha256_abc) ||
+             memcmp(out, sha256_abc, sizeof(sha256_abc) - 1) != 0 ||
+             out[sizeof(sha256_abc) - 1] !=
+               (CK_BYTE)(sha256_abc[sizeof(sha256_abc) - 1] ^ 1))
+      ra->unflipped++;
   }
   if (api->C_CloseSession(sess) != CKR_OK) ra->wrong++;
   return NULL;
@@ -2411,7 +2443,7 @@ static void race_submit_phase(void) {
    * not-initialized for a job the submit accepted. */
   pthread_t threads[8];
   race_arg_t args[8];
-  int i, submits = 0, lost = 0, wrong = 0;
+  int i, submits = 0, lost = 0, wrong = 0, unflipped = 0;
   live_set("output = [\"C_Digest:flip\"]\n");
   for (i = 0; i < 8; i++) {
     args[i].index = i;
@@ -2419,6 +2451,7 @@ static void race_submit_phase(void) {
     args[i].submits = 0;
     args[i].lost = 0;
     args[i].wrong = 0;
+    args[i].unflipped = 0;
     if (pthread_create(&threads[i], NULL, race_thread, &args[i]) != 0) {
       check("race", "race-spawn", 0);
       break;
@@ -2430,11 +2463,13 @@ static void race_submit_phase(void) {
     submits += args[i].submits;
     lost += args[i].lost;
     wrong += args[i].wrong;
+    unflipped += args[i].unflipped;
   }
   check("race", "race-threads", created == 8);
   check("race", "race-submits", submits == 200);
   check("race", "race-no-lost-binding", lost == 0);
   check("race", "race-deliveries", wrong == 0);
+  check("race", "race-no-lost-flip", unflipped == 0);
   live_set("async_pending_polls = 1\n");
 }
 

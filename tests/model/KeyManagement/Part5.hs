@@ -8,6 +8,7 @@ module KeyManagement.Part5
   , caseRealDhPkcsParamgen
   , caseRealDsaParamgen
   , caseDsaParamgenRefusesUsage
+  , caseKeygenRefusesValue
   , caseRealDsaKeygen
   , caseRealDhKeygen
   , caseRealEcKeygen384
@@ -368,6 +369,18 @@ caseDsaParamgenRefusesUsage = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "usage params code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("usage params must deny, got: " ++ show other)
+
+-- | A generated key takes no CKA_VALUE: supplying key material to
+-- C_GenerateKey refuses inconsistent.
+caseKeygenRefusesValue :: IO ()
+caseKeygenRefusesValue = do
+  m0 <- seedModel
+  st <- getSession m0
+  case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty
+      ((AttrValue, ValBytes (BS.replicate 16 0x51)) : aesTmpl 16) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "value keygen code" CKR_TEMPLATE_INCONSISTENT code
+    other -> assertFailure ("value keygen must deny, got: " ++ show other)
 
 caseRealDsaKeygen :: IO ()
 caseRealDsaKeygen = withRealEnv $ \env -> do

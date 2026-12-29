@@ -3,7 +3,7 @@
 # Transitive pins frozen to the last shipped image set
 # so the lock changes enforcement only,
 # not bytes: hypothesis/iniconfig/typer held below current PyPI tip.
-pkcs11-check==0.3.5
+pkcs11-check==0.5.0
 hypothesis==6.168.4
 iniconfig==2.3.0
 typer==0.27.2

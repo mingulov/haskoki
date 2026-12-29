@@ -579,4 +579,3 @@ int main(int argc, char **argv) {
   printf("PASS: ike2 consumer\n");
   return 0;
 }
-

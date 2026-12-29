@@ -12,9 +12,11 @@ example.
 Experimental PKCS#11 3.3 additions ship at frozen OASIS working pin
 `b5ecd251` (2026-11-18), outside the stable interface and coverage: no new
 function table, no conformance claim. With `experimental_mechanisms = true`,
-two fixed-output KMAC rows serve (`CKM_KMAC128`/`CKM_KMAC256`, single-part
-and multipart sign/verify); every other prospective id stays undiscoverable
-and refused, and the coverage report names each row and its reason.
+six rows serve: `CKM_KMAC128`/`CKM_KMAC256` (single-part and multipart
+sign/verify), `CKM_IKE2_PRF_MULTI_KEY_DERIVE`/`CKM_IKE2_PRF_RESUME_DERIVE`
+(derive), `CKM_ML_DSA_EXTERNAL_MU_GEN` (digest) and `CKM_HASKOKI_SSH_KDF`
+(derive); every other prospective id stays undiscoverable and refused,
+and the coverage report names each row and its reason.
 `CKM_ML_DSA_EXTERNAL_MU` stays supported by its stable number `0x403C`.
 
 ```sh
