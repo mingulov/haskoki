@@ -2131,12 +2131,12 @@ caseDriverIke = withBackend $ \env -> do
       prf = MechanismId 0x402f
       ike1 = MechanismId 0x4030
       ext = MechanismId 0x4031
-      fPlus = encodeIkeParams 4 0 0 0 seed32 BS.empty
-      fPrfDk = encodeIkeParams 4 1 0 0 ni nr
-      fPrfK = encodeIkeParams 4 0 0 0 ni nr
-      fIke1 = encodeIkeParams 4 0 7 405 ni nr
-      fExt = encodeIkeParams 4 0 0 405 seed32 BS.empty
-      fExtNox = encodeIkeParams 4 0 0 0 BS.empty BS.empty
+      fPlus = encodeIkeParams 4 0 0 0 seed32 BS.empty 0
+      fPrfDk = encodeIkeParams 4 1 0 0 ni nr 0
+      fPrfK = encodeIkeParams 4 0 0 0 ni nr 0
+      fIke1 = encodeIkeParams 4 0 7 405 ni nr 0
+      fExt = encodeIkeParams 4 0 0 405 seed32 BS.empty 0
+      fExtNox = encodeIkeParams 4 0 0 0 BS.empty BS.empty 0
   p32 <- deriveAs Nothing plus fPlus 32
   assertEqual "ike prf+" (hex "e3703ee905295e6c0141c98f382e17e9df07a5d0e7fb5d1d5eb45e117022cbb1") p32
   p48 <- deriveAs Nothing plus fPlus 48

@@ -6,6 +6,8 @@ module Haskoki.Operation.Derive.Resolution
   , resolveBase
   , resolveBaseAnyMark
   , ikeBaseOk
+  , hkdfBaseOk
+  , resolvePrevKey
   , resolveAuxKey
   , byteOpsBaseOkState
   , ikeCeiling
@@ -26,6 +28,9 @@ import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , ckkEcMontgomery
+  , ckkGenericSecret
+  , ckkHkdf
+  , ckoSecretKey
   , keyBytesOf
   , mechAllowed
   )
@@ -39,6 +44,7 @@ import Haskoki.Recipe.Kdf
   )
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
+  , hmacKeyTypes
   , ikeBaseKeyOk
   , maxIkeOutput
   )
@@ -137,6 +143,41 @@ ikeBaseOk :: ObjectState -> Bool
 ikeBaseOk ost = case Map.lookup AttrKeyType (osAttrs ost) of
   Just (ValULong kty) -> ikeBaseKeyOk kty
   _ -> False
+
+-- | An HKDF base object: a secret key of generic-secret, HKDF,
+-- or HMAC type (the registry's hmac-sha2 route; anything else is
+-- a key-type contradiction).
+hkdfBaseOk :: ObjectState -> Bool
+hkdfBaseOk ost =
+  Map.lookup AttrClass (osAttrs ost) == Just (ValULong ckoSecretKey) &&
+  case Map.lookup AttrKeyType (osAttrs ost) of
+    Just (ValULong kty) ->
+      kty == ckkGenericSecret || kty == ckkHkdf || kty `elem` hmacKeyTypes
+    _ -> False
+
+-- | Resolve an IKEv1-PRF previous key (0 = absent): known
+-- handle, session-visible, a secret key of any type, stored
+-- material present. Unlike the aux key it carries no derive
+-- mark: the base authorizes the derivation, the previous key
+-- is derivation input (spec 6.64.3). Answers the material;
+-- denials mirror 'resolveBase'.
+resolvePrevKey
+  :: Model -> SessionState -> Word64 -> Either KeyDeny ByteString
+resolvePrevKey _ _ 0 = Right BS.empty
+resolvePrevKey model st prevN =
+  case resolveHandle model (ExternalHandle (fromIntegral prevN)) of
+    Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
+      "unknown or destroyed previous-key handle")
+    Just ost
+      | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
+          "previous key not visible in this session")
+      | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoSecretKey) ->
+          Left (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+            "previous key is not a secret key")
+      | otherwise -> case keyBytesOf ost of
+          Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
+            "previous key lacks material")
+          Just mat -> Right mat
 
 -- | Resolve a params-carried aux handle (0 = absent),
 -- held to the same visibility, type, permission, allowed

@@ -524,11 +524,13 @@ finishWork model st pw res
           , rejCause = Nothing
           }
       where
+        -- The unwrapped material must fit the template's key
+        -- domain, like a derived target: unknown types keep the
+        -- legacy seam (unjudgeable here), served types refuse.
         typeLenOk = case Map.lookup AttrKeyType (poAttrs po) of
-          Just (ValULong k)
-            | k == ckkAes -> BS.length mat `elem` [16, 24, 32]
-            | k == ckkDes3 -> BS.length mat == 24
-            | k == ckkAesXts -> BS.length mat `elem` [32, 64]
+          Just (ValULong k) -> case secretKeyDomain k of
+            Just d -> domainAdmits d (BS.length mat)
+            Nothing -> True
           _ -> True
         valueLenOk = case Map.lookup AttrValueLen (poAttrs po) of
           Just (ValULong n) -> n == fromIntegral (BS.length mat)

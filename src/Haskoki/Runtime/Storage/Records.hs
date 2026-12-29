@@ -152,6 +152,9 @@ instance Show JobBody where
 -- persistent id (never a recycled row number), the home token and
 -- the token generation the id is valid under (reset kills old
 -- ids), the function name, the execution state, and the body.
+-- A submit-time live report code and flip ride along when the
+-- submit matched them, so whoever completes the job answers the
+-- injected effect instead of silently dropping it.
 data JobRecord = JobRecord
   { jrPersistentId :: !Word64
   , jrToken :: !TokenId
@@ -159,4 +162,6 @@ data JobRecord = JobRecord
   , jrFunction :: !String
   , jrState :: !JobExecState
   , jrBody :: !JobBody
+  , jrReport :: !(Maybe Word64)
+  , jrFlip :: !Bool
   } deriving (Eq, Show)

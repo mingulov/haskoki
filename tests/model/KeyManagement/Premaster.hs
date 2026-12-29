@@ -557,9 +557,9 @@ caseDeriveAllowedMechanisms = do
   _ <- plans "listed aux concat-key" concatKeyMech concatBaseH
     (encodeByteOpsParams listedAuxN 0 BS.empty) (kid 64)
   refuses "unlisted aux IKEv1-PRF" ike1Mech ikeBaseH
-    (encodeIkeParams 4 0 7 otherAuxN ikeNi ikeNr) (kid 32)
+    (encodeIkeParams 4 0 7 otherAuxN ikeNi ikeNr 0) (kid 32)
   _ <- plans "listed aux IKEv1-PRF" ike1Mech ikeBaseH
-    (encodeIkeParams 4 0 7 ikeAuxListedN ikeNi ikeNr) (kid 32)
+    (encodeIkeParams 4 0 7 ikeAuxListedN ikeNi ikeNr 0) (kid 32)
   pure ()
 
 -- | Derived DES-family material takes FIPS 46-3 odd-parity
@@ -2249,7 +2249,16 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
   assertReadFalse "rsa-pub" m3 st rsaPubH
   assertReadFalse "rsa-priv" m3 st rsaPrivH
   -- An explicit CKA_DERIVE=TRUE still wins, and the key derives.
-  (m4, expH) <- genAesKey answer m3 st (minimalSecret ++ [(AttrDerive, ValBool True)])
+  -- HKDF takes a generic-secret base, so the deriving key mints
+  -- generic (the AES legs above keep their own type).
+  let minimalGeneric =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrValueLen, ValULong 32)
+        , (AttrToken, ValBool False)
+        ]
+  (m4, expH) <- genKeyWith answer m3 st genericSecretKeyGenMech
+    (minimalGeneric ++ [(AttrDerive, ValBool True)])
   Just expOst <- pure (resolveHandle m4 expH)
   assertEqual "explicit true stored" (Just (ValBool True))
     (Map.lookup AttrDerive (osAttrs expOst))
@@ -2378,9 +2387,16 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
       assertEqual "unwrapped base code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("unwrapped base must refuse: " ++ show other)
   -- An explicit CKA_DERIVE=TRUE on the unwrap template still
-  -- stores true, reads true and derives.
+  -- stores true, reads true and derives. HKDF takes a
+  -- generic-secret base, so this unwrap mints generic.
+  let tmplG =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrValueLen, ValULong 32)
+        , (AttrToken, ValBool False)
+        ]
   (m6, expH) <- case planUnwrapKey defaultRules m5 st aesCbcMech iv16 wrapH blob
-      (tmpl ++ [(AttrDerive, ValBool True)]) of
+      (tmplG ++ [(AttrDerive, ValBool True)]) of
     KeyEffect pw fx -> do
       res <- answer m5 fx
       c <- finishCommit m5 st pw res 1
@@ -3525,12 +3541,12 @@ caseDeriveSingle = withSynth $ \answer -> do
   st <- getSession m0
   let baseTmpl =
         [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkAes)
+        , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrValueLen, ValULong 32)
         , (AttrToken, ValBool False)
         , (AttrDerive, ValBool True)
         ]
-  (m1, baseH) <- genAesKey answer m0 st baseTmpl
+  (m1, baseH) <- genKeyWith answer m0 st genericSecretKeyGenMech baseTmpl
   let soloTmpl =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)

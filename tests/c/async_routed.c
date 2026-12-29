@@ -1326,6 +1326,40 @@ static void protected_cancel_session_only(void) {
   fixture_close(session);
 }
 
+/* A stale detached id needs no write: the source detached, another
+ * session joined and completed, and the cancel under write
+ * protection still clears the find cursor and answers OK. A retry
+ * answers OK too instead of refusing again. */
+static void protected_cancel_stale_terminal(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  Result result;
+  reset_output(&bound, 32);
+  if (submit(source, &old, 32, "stale-submit")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "stale-detach");
+    join_ok(target, id, &bound, 32, "stale-join");
+    reset_result(&result, NULL);
+    complete_pair(target, &bound, &result, "stale-delivery");
+    live_set("write_protected = true\n");
+    if (expect_rv("C_FindObjectsInit", "stale-find-init",
+                  api->C_FindObjectsInit(source, NULL, 0), CKR_OK)) {
+      expect_rv("C_SessionCancel", "stale-cancel-ok",
+                api->C_SessionCancel(source, CKF_DIGEST | CKF_FIND_OBJECTS),
+                CKR_OK);
+      expect_rv("C_FindObjectsInit", "stale-cursor-dropped",
+                api->C_FindObjectsInit(source, NULL, 0), CKR_OK);
+      api->C_FindObjectsFinal(source);
+      expect_rv("C_SessionCancel", "stale-cancel-retry-ok",
+                api->C_SessionCancel(source, CKF_DIGEST | CKF_FIND_OBJECTS),
+                CKR_OK);
+    }
+    live_set("write_protected = false\n");
+  }
+  fixture_close(target);
+  fixture_close(source);
+}
+
 /* A cancel whose durable write fails stays failed on retry: the retry
  * re-drives the write instead of reporting OK. The file cap fails
  * every store commit (a held descriptor outlives chmod); the window
@@ -1509,6 +1543,111 @@ static void pending_polls_matrix(void) {
                              &sout, "selfail-sign-retired");
         sign_init(session, CKM_SHA256_HMAC, key, "selfail-sign-reinit");
       }
+    }
+    fixture_close(session);
+  }
+  /* A submit-time report rule must not surface while the job owns
+   * the caller's buffer: the submit stays pending and the
+   * completion reports the injected error, retiring the sign
+   * operation so a fresh init works. */
+  {
+    live_set("report = [\"C_Sign:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "subreport-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
+                      "subreport-sign")) {
+        Result result;
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "subreport-pending",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_PENDING);
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "subreport-complete",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_DEVICE_ERROR);
+        live_set("async_pending_polls = 1\n");
+        refuse_sign_complete(session, sign_name, CKR_OPERATION_NOT_INITIALIZED,
+                             &sout, "subreport-sign-retired");
+        sign_init(session, CKM_SHA256_HMAC, key, "subreport-sign-reinit");
+      }
+    }
+    fixture_close(session);
+  }
+  /* A submit-time flip without a report defers the same way: the
+   * completion delivers with the last byte flipped. */
+  {
+    live_set("output = [\"C_Sign:flip\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "subflip-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
+                      "subflip-sign")) {
+        Result result;
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "subflip-pending",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_PENDING);
+        reset_result(&result, NULL);
+        if (expect_rv("C_AsyncComplete", "subflip-complete",
+                      api->C_AsyncComplete(session, sign_name, &result.data),
+                      CKR_OK)) {
+          check("C_AsyncComplete", "subflip-bytes",
+                memcmp(sout.bytes, hmac_abc, sizeof(hmac_abc) - 1) == 0 &&
+                sout.bytes[sizeof(hmac_abc) - 1] ==
+                  (CK_BYTE)(hmac_abc[sizeof(hmac_abc) - 1] ^ 1));
+        }
+        live_set("async_pending_polls = 1\n");
+      }
+    }
+    fixture_close(session);
+  }
+  /* A submit-time report of a retry code is not a terminal
+   * verdict: the completion answers the real status instead of
+   * looking pending after retiring the job. */
+  {
+    live_set("report = [\"C_Digest:1:CKR_PENDING\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    if (submit(session, &output, 32, "subpending-digest")) {
+      Result result;
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subpending-poll",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_PENDING);
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subpending-complete",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_OK);
+      live_set("async_pending_polls = 1\n");
+      refuse_complete(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "subpending-retired");
+      digest_init(session, "subpending-reinit");
+    }
+    fixture_close(session);
+  }
+  /* The digest submitter defers the same way: pending at submit,
+   * the injected error at completion, operation retired. */
+  {
+    live_set("report = [\"C_Digest:1:CKR_DEVICE_ERROR\"]\n");
+    CK_SESSION_HANDLE session = fixture_session(1);
+    Output output;
+    if (submit(session, &output, 32, "subreport-digest")) {
+      Result result;
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subreport-digest-pending",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_PENDING);
+      reset_result(&result, NULL);
+      expect_rv("C_AsyncComplete", "subreport-digest-complete",
+                api->C_AsyncComplete(session, digest_name, &result.data),
+                CKR_DEVICE_ERROR);
+      live_set("async_pending_polls = 1\n");
+      refuse_complete(session, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                      &output, "subreport-digest-retired");
+      digest_init(session, "subreport-digest-reinit");
     }
     fixture_close(session);
   }
@@ -1778,6 +1917,72 @@ done:
   fixture_close(source_two);
   fixture_close(ordinary);
   fixture_close(observer);
+  fixture_close(target);
+  if (source != CK_INVALID_HANDLE) fixture_close(source);
+}
+
+static void sqlite_join_effect_matrix(void) {
+  /* A submit-time live report rides the detached record: whoever
+   * completes the job answers the injected error, not a silent OK. */
+  live_set("report = [\"C_Digest:1:CKR_DEVICE_ERROR\"]\n");
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  Result result;
+  reset_output(&bound, 32);
+  if (!submit(source, &old, 32, "effect-source")) goto done;
+  CK_ULONG id = detach(source, &old, ID_SENTINEL, "effect-detach");
+  fixture_close(source);
+  source = CK_INVALID_HANDLE;
+  join_ok(target, id, &bound, 32, "effect-join");
+  reset_result(&result, NULL);
+  Result before = result;
+  Output saved = bound;
+  expect_rv("C_AsyncComplete", "effect-poll",
+            api->C_AsyncComplete(target, digest_name, &result.data),
+            CKR_PENDING);
+  same_result("effect-poll", &result, &before);
+  same_output("C_AsyncComplete", "effect-poll", &bound, &saved);
+  expect_rv("C_AsyncComplete", "effect-complete",
+            api->C_AsyncComplete(target, digest_name, &result.data),
+            CKR_DEVICE_ERROR);
+  refuse_complete(target, digest_name, CKR_OPERATION_NOT_INITIALIZED,
+                  &bound, "effect-retired");
+done:
+  live_set("async_pending_polls = 1\n");
+  fixture_close(target);
+  if (source != CK_INVALID_HANDLE) fixture_close(source);
+}
+
+static void sqlite_join_flip_matrix(void) {
+  /* A submit-time flip rides the record the same way: the joined
+   * delivery lands with the last byte flipped. */
+  live_set("output = [\"C_Digest:flip\"]\n");
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  Output old, bound;
+  Result result;
+  reset_output(&bound, 32);
+  if (!submit(source, &old, 32, "flipx-source")) goto done;
+  CK_ULONG id = detach(source, &old, ID_SENTINEL, "flipx-detach");
+  fixture_close(source);
+  source = CK_INVALID_HANDLE;
+  join_ok(target, id, &bound, 32, "flipx-join");
+  reset_result(&result, NULL);
+  expect_rv("C_AsyncComplete", "flipx-poll",
+            api->C_AsyncComplete(target, digest_name, &result.data),
+            CKR_PENDING);
+  reset_result(&result, NULL);
+  if (expect_rv("C_AsyncComplete", "flipx-complete",
+                api->C_AsyncComplete(target, digest_name, &result.data),
+                CKR_OK)) {
+    check("C_AsyncComplete", "flipx-bytes",
+          memcmp(bound.bytes, sha256_abc, sizeof(sha256_abc) - 1) == 0 &&
+          bound.bytes[sizeof(sha256_abc) - 1] ==
+            (CK_BYTE)(sha256_abc[sizeof(sha256_abc) - 1] ^ 1));
+  }
+done:
+  live_set("async_pending_polls = 1\n");
   fixture_close(target);
   if (source != CK_INVALID_HANDLE) fixture_close(source);
 }
@@ -2154,6 +2359,83 @@ static void parallel_seed_phase(int nthreads) {
     expect_rv("C_SeedRandom", leg, args[i].worst, CKR_OK);
   }
   check("seed", "parallel", created == nthreads);
+}
+
+typedef struct {
+  int index;
+  int iters;
+  int submits;
+  int lost;
+  int wrong;
+} race_arg_t;
+
+/* Assertion-free: worker threads only count, the main thread judges. */
+static void *race_thread(void *arg) {
+  race_arg_t *ra = (race_arg_t *)arg;
+  CK_SESSION_HANDLE sess = CK_INVALID_HANDLE;
+  CK_MECHANISM mechanism = {CKM_SHA256, NULL, 0};
+  if (api->C_OpenSession(home_slot,
+                         CKF_SERIAL_SESSION | CKF_RW_SESSION | CKF_ASYNC_SESSION,
+                         NULL, NULL, &sess) != CKR_OK) {
+    ra->wrong++;
+    return NULL;
+  }
+  int i;
+  for (i = 0; i < ra->iters; i++) {
+    CK_BYTE input[3] = {'a', 'b', 'c'};
+    CK_BYTE out[32];
+    CK_ULONG len = sizeof(out);
+    Result result;
+    CK_RV rv;
+    int t;
+    if (api->C_DigestInit(sess, &mechanism) != CKR_OK) { ra->wrong++; continue; }
+    if (api->C_Digest(sess, input, sizeof(input), out, &len) != CKR_PENDING) {
+      ra->wrong++;
+      continue;
+    }
+    ra->submits++;
+    reset_result(&result, NULL);
+    rv = CKR_PENDING;
+    for (t = 0; t < 10 && rv == CKR_PENDING; t++)
+      rv = api->C_AsyncComplete(sess, digest_name, &result.data);
+    if (rv == CKR_OPERATION_NOT_INITIALIZED) ra->lost++;
+    else if (rv != CKR_OK) ra->wrong++;
+  }
+  if (api->C_CloseSession(sess) != CKR_OK) ra->wrong++;
+  return NULL;
+}
+
+static void race_submit_phase(void) {
+  /* Concurrent submits under a flip rule must never lose a live
+   * binding: every completion delivers, none answers
+   * not-initialized for a job the submit accepted. */
+  pthread_t threads[8];
+  race_arg_t args[8];
+  int i, submits = 0, lost = 0, wrong = 0;
+  live_set("output = [\"C_Digest:flip\"]\n");
+  for (i = 0; i < 8; i++) {
+    args[i].index = i;
+    args[i].iters = 25;
+    args[i].submits = 0;
+    args[i].lost = 0;
+    args[i].wrong = 0;
+    if (pthread_create(&threads[i], NULL, race_thread, &args[i]) != 0) {
+      check("race", "race-spawn", 0);
+      break;
+    }
+  }
+  int created = i;
+  for (i = 0; i < created; i++) pthread_join(threads[i], NULL);
+  for (i = 0; i < created; i++) {
+    submits += args[i].submits;
+    lost += args[i].lost;
+    wrong += args[i].wrong;
+  }
+  check("race", "race-threads", created == 8);
+  check("race", "race-submits", submits == 200);
+  check("race", "race-no-lost-binding", lost == 0);
+  check("race", "race-deliveries", wrong == 0);
+  live_set("async_pending_polls = 1\n");
 }
 
 static void sign_hmac_attached(void) {
@@ -2757,6 +3039,7 @@ static void memory_leg(void) {
   cancellations();
   session_churn();
   concurrent_completers();
+  race_submit_phase();
   selector_pages();
   sign_hmac_attached();
   sign_sizing_and_sync_controls();
@@ -2775,6 +3058,8 @@ static void sqlite_leg(void) {
   lifecycle("sqlite-before-init");
   fixture_initialize("sqlite");
   sqlite_join_matrix();
+  sqlite_join_effect_matrix();
+  sqlite_join_flip_matrix();
   actual_output_capacity();
   pending_polls_matrix();
   sign_sqlite_unsaveable();
@@ -2783,6 +3068,7 @@ static void sqlite_leg(void) {
   cross_process_cancel_keeps_join();
   protected_cancel_retries_refusal();
   protected_cancel_session_only();
+  protected_cancel_stale_terminal();
   failed_write_cancel_retries_write();
   fixture_finalize("sqlite");
   lifecycle("sqlite-after-finalize");

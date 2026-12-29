@@ -371,15 +371,21 @@ caseMatrix = do
   (pc, m1) <- runCommit m0 (logoutReq b)
   assertEqual "logout code" CKR_OK (pcCode pc)
   mapM_ (checkSurvival m0 m1) oos
-  -- Touched sessions differ from their setup records in the login
-  -- alone (the login delta carries no revision bump); the
-  -- other-slot session is byte-identical.
+  -- Touched sessions go back to public with a bumped revision (the
+  -- login delta re-contexts like an ops change, so reservations
+  -- pinned before the logout go stale instead of delivering into a
+  -- logged-out session (#123)); everything else is identical, and
+  -- the other-slot session is byte-identical.
   stA1 <- mustSession m1 a
   stB1 <- mustSession m1 b
-  assertEqual "A back to public, nothing else"
-    (stA0 { ssLogin = LoginPublic }) stA1
-  assertEqual "B back to public, nothing else"
-    (stB0 { ssLogin = LoginPublic }) stB1
+  assertEqual "A back to public" LoginPublic (ssLogin stA1)
+  assertBool "A revision bumped" (ssRevision stA1 > ssRevision stA0)
+  assertEqual "A nothing else"
+    (stA0 { ssLogin = ssLogin stA1, ssRevision = ssRevision stA1 }) stA1
+  assertEqual "B back to public" LoginPublic (ssLogin stB1)
+  assertBool "B revision bumped" (ssRevision stB1 > ssRevision stB0)
+  assertEqual "B nothing else"
+    (stB0 { ssLogin = ssLogin stB1, ssRevision = ssRevision stB1 }) stB1
   assertEqual "C fully untouched" stC0 =<< mustSession m1 c
   assertEqual "C stays logged in" (Just LoginUser) (sessionLoginOf m1 c)
   assertEqual "slot 0 logged out" (Just False) (tokenLoggedIn m1 slot0)

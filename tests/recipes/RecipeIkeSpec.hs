@@ -110,11 +110,11 @@ caseLookup = do
 
 caseCodec :: IO ()
 caseCodec = do
-  let frame = encodeIkeParams 4 1 7 405 (BS.replicate 16 1) (BS.replicate 16 2)
-  assertEqual "roundtrip" (Just (4, 1, 7, 405, BS.replicate 16 1, BS.replicate 16 2))
+  let frame = encodeIkeParams 4 1 7 405 (BS.replicate 16 1) (BS.replicate 16 2) 709
+  assertEqual "roundtrip" (Just (4, 1, 7, 405, BS.replicate 16 1, BS.replicate 16 2, 709))
     (decodeIkeParams frame)
-  let plus = encodeIkeParams 4 0 0 0 (BS.replicate 32 9) BS.empty
-  assertEqual "prf+ roundtrip" (Just (4, 0, 0, 0, BS.replicate 32 9, BS.empty))
+  let plus = encodeIkeParams 4 0 0 0 (BS.replicate 32 9) BS.empty 0
+  assertEqual "prf+ roundtrip" (Just (4, 0, 0, 0, BS.replicate 32 9, BS.empty, 0))
     (decodeIkeParams plus)
 
 resolveIke :: Word64 -> IO IkeRecipe
@@ -133,46 +133,54 @@ caseParams = do
       nr = BS.replicate 16 2
   -- Valid shapes.
   assertBool "prf+ valid"
-    (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 BS.empty))
+    (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 BS.empty 0))
   assertBool "prf valid key order"
-    (ikeParamsValid rPrf (encodeIkeParams 4 0 0 0 ni nr))
+    (ikeParamsValid rPrf (encodeIkeParams 4 0 0 0 ni nr 0))
   assertBool "prf valid data-as-key"
-    (ikeParamsValid rPrf (encodeIkeParams 4 1 0 0 ni nr))
+    (ikeParamsValid rPrf (encodeIkeParams 4 1 0 0 ni nr 0))
   assertBool "ike1 valid"
-    (ikeParamsValid r1 (encodeIkeParams 4 0 7 405 ni nr))
+    (ikeParamsValid r1 (encodeIkeParams 4 0 7 405 ni nr 0))
   assertBool "ext valid without aux"
-    (ikeParamsValid rExt (encodeIkeParams 4 0 0 0 seed32 BS.empty))
+    (ikeParamsValid rExt (encodeIkeParams 4 0 0 0 seed32 BS.empty 0))
   assertBool "ext valid with aux"
-    (ikeParamsValid rExt (encodeIkeParams 4 0 0 405 seed32 BS.empty))
+    (ikeParamsValid rExt (encodeIkeParams 4 0 0 405 seed32 BS.empty 0))
   assertBool "prf 0 structurally valid (planner denies PARAM_INVALID)"
-    (ikeParamsValid rPlus (encodeIkeParams 0 0 0 0 seed32 BS.empty))
+    (ikeParamsValid rPlus (encodeIkeParams 0 0 0 0 seed32 BS.empty 0))
   -- Refused shapes.
   assertBool "prf code range"
-    (not (ikeParamsValid rPlus (encodeIkeParams 14 0 0 0 seed32 BS.empty)))
+    (not (ikeParamsValid rPlus (encodeIkeParams 14 0 0 0 seed32 BS.empty 0)))
   assertBool "prf+ aux refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 405 seed32 BS.empty)))
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 405 seed32 BS.empty 0)))
   assertBool "prf+ flags refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 1 0 0 seed32 BS.empty)))
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 1 0 0 seed32 BS.empty 0)))
   assertBool "prf+ second blob refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 ni)))
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 ni 0)))
   assertBool "prf flags range"
-    (not (ikeParamsValid rPrf (encodeIkeParams 4 2 0 0 ni nr)))
+    (not (ikeParamsValid rPrf (encodeIkeParams 4 2 0 0 ni nr 0)))
   assertBool "prf aux refused"
-    (not (ikeParamsValid rPrf (encodeIkeParams 4 0 0 405 ni nr)))
+    (not (ikeParamsValid rPrf (encodeIkeParams 4 0 0 405 ni nr 0)))
   assertBool "ike1 aux required"
-    (not (ikeParamsValid r1 (encodeIkeParams 4 0 7 0 ni nr)))
+    (not (ikeParamsValid r1 (encodeIkeParams 4 0 7 0 ni nr 0)))
   assertBool "ike1 flags refused"
-    (not (ikeParamsValid r1 (encodeIkeParams 4 1 7 405 ni nr)))
+    (not (ikeParamsValid r1 (encodeIkeParams 4 1 7 405 ni nr 0)))
+  assertBool "ike1 prev accepted"
+    (ikeParamsValid r1 (encodeIkeParams 4 0 7 405 ni nr 709))
+  assertBool "prf prev refused"
+    (not (ikeParamsValid rPrf (encodeIkeParams 4 0 0 0 ni nr 709)))
+  assertBool "prf+ prev refused"
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 BS.empty 709)))
+  assertBool "ext prev refused"
+    (not (ikeParamsValid rExt (encodeIkeParams 4 0 0 405 seed32 BS.empty 709)))
   assertBool "ext flags refused"
-    (not (ikeParamsValid rExt (encodeIkeParams 4 1 0 0 seed32 BS.empty)))
+    (not (ikeParamsValid rExt (encodeIkeParams 4 1 0 0 seed32 BS.empty 0)))
   assertBool "ext keynum refused"
-    (not (ikeParamsValid rExt (encodeIkeParams 4 0 3 0 seed32 BS.empty)))
+    (not (ikeParamsValid rExt (encodeIkeParams 4 0 3 0 seed32 BS.empty 0)))
   assertBool "truncation refused"
-    (not (ikeParamsValid rPlus (BS.take 5 (encodeIkeParams 4 0 0 0 seed32 BS.empty))))
+    (not (ikeParamsValid rPlus (BS.take 5 (encodeIkeParams 4 0 0 0 seed32 BS.empty 0))))
   assertBool "trailing refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 BS.empty <> "x")))
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 BS.empty 0 <> "x")))
   assertBool "ceiling refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 (BS.replicate 70000 1) BS.empty)))
+    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 (BS.replicate 70000 1) BS.empty 0)))
 
 casePrfCodes :: IO ()
 casePrfCodes = do
@@ -251,16 +259,16 @@ extMech :: MechanismId
 extMech = MechanismId ckm_IKE1_EXTENDED_DERIVE
 
 plusFrame :: BS.ByteString
-plusFrame = encodeIkeParams 4 0 0 0 (BS.replicate 32 9) BS.empty
+plusFrame = encodeIkeParams 4 0 0 0 (BS.replicate 32 9) BS.empty 0
 
 prfFrame :: BS.ByteString
-prfFrame = encodeIkeParams 4 1 0 0 (BS.replicate 16 1) (BS.replicate 16 2)
+prfFrame = encodeIkeParams 4 1 0 0 (BS.replicate 16 1) (BS.replicate 16 2) 0
 
 ike1Frame :: BS.ByteString
-ike1Frame = encodeIkeParams 4 0 7 405 (BS.replicate 16 1) (BS.replicate 16 2)
+ike1Frame = encodeIkeParams 4 0 7 405 (BS.replicate 16 1) (BS.replicate 16 2) 0
 
 extFrame :: BS.ByteString
-extFrame = encodeIkeParams 4 0 0 0 (BS.replicate 20 3) BS.empty
+extFrame = encodeIkeParams 4 0 0 0 (BS.replicate 20 3) BS.empty 0
 
 expectDeny :: String -> ReturnCode -> KeyPlan -> IO ()
 expectDeny label code plan = case plan of
@@ -329,15 +337,15 @@ casePlan = do
   -- An unmapped PRF selector refuses with the spec code.
   expectDeny "unmapped prf" CKR_MECHANISM_PARAM_INVALID
     (planDerive defaultRules m testSession plusMech baseHandle
-      (encodeDeriveParams (encodeIkeParams 0 0 0 0 (BS.replicate 32 9) BS.empty) [derivedTmpl 32]))
+      (encodeDeriveParams (encodeIkeParams 0 0 0 0 (BS.replicate 32 9) BS.empty 0) [derivedTmpl 32]))
   -- IKE1 without aux refuses typed.
   expectDeny "ike1 no aux" CKR_ARGUMENTS_BAD
     (planDerive defaultRules mh testSession ike1Mech baseHandle
-      (encodeDeriveParams (encodeIkeParams 4 0 7 0 (BS.replicate 16 1) (BS.replicate 16 2)) [derivedTmpl 32]))
+      (encodeDeriveParams (encodeIkeParams 4 0 7 0 (BS.replicate 16 1) (BS.replicate 16 2) 0) [derivedTmpl 32]))
   -- An unknown aux handle refuses typed.
   expectDeny "unknown aux" CKR_KEY_HANDLE_INVALID
     (planDerive defaultRules mh testSession ike1Mech baseHandle
-      (encodeDeriveParams (encodeIkeParams 4 0 7 999 (BS.replicate 16 1) (BS.replicate 16 2)) [derivedTmpl 32]))
+      (encodeDeriveParams (encodeIkeParams 4 0 7 999 (BS.replicate 16 1) (BS.replicate 16 2) 0) [derivedTmpl 32]))
 
 caseDriverMap :: IO ()
 caseDriverMap = do
@@ -363,49 +371,51 @@ caseNative = do
       nr = BS.replicate 16 2
   -- prf+: the PRF id plus the seed bytes.
   assertEqual "prf+ translates"
-    (Just (encodeIkeParams 4 0 0 0 seed BS.empty))
+    (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
     (ikePrfPlusStructToCanonical ckm_SHA256_HMAC seed)
   assertEqual "prf+ bare digest marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 seed BS.empty))
+    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
     (ikePrfPlusStructToCanonical ckm_SHA256 seed)
   assertEqual "prf+ unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 seed BS.empty))
+    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
     (ikePrfPlusStructToCanonical ckm_AES_ECB seed)
   -- ike-prf: flags ride, rekey refuses.
   assertEqual "prf translates"
-    (Just (encodeIkeParams 4 1 0 0 ni nr))
+    (Just (encodeIkeParams 4 1 0 0 ni nr 0))
     (ikePrfStructToCanonical ckm_SHA256_HMAC True False ni nr 0)
   assertEqual "prf rekey refuses" Nothing
     (ikePrfStructToCanonical ckm_SHA256_HMAC False True ni nr 77)
   assertEqual "prf rekey handle refuses" Nothing
     (ikePrfStructToCanonical ckm_SHA256_HMAC False False ni nr 77)
   assertEqual "prf unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 ni nr))
+    (Just (encodeIkeParams 0 0 0 0 ni nr 0))
     (ikePrfStructToCanonical ckm_AES_ECB False False ni nr 0)
-  -- ike1: the keygxy handle rides, prevkey refuses.
+  -- ike1: the keygxy handle rides; flag and previous-key
+  -- handle must agree (both absent or both present).
   assertEqual "ike1 translates"
-    (Just (encodeIkeParams 4 0 7 405 ni nr))
+    (Just (encodeIkeParams 4 0 7 405 ni nr 0))
     (ike1PrfStructToCanonical ckm_SHA256_HMAC False 405 0 ni nr 7)
   assertEqual "ike1 zero keygxy refuses" Nothing
     (ike1PrfStructToCanonical ckm_SHA256_HMAC False 0 0 ni nr 7)
-  assertEqual "ike1 prevkey refuses" Nothing
+  assertEqual "ike1 prevkey translates"
+    (Just (encodeIkeParams 4 0 7 405 ni nr 406))
     (ike1PrfStructToCanonical ckm_SHA256_HMAC True 405 406 ni nr 7)
   assertEqual "ike1 prev handle refuses" Nothing
     (ike1PrfStructToCanonical ckm_SHA256_HMAC False 405 406 ni nr 7)
   assertEqual "ike1 unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 7 405 ni nr))
+    (Just (encodeIkeParams 0 0 7 405 ni nr 0))
     (ike1PrfStructToCanonical ckm_AES_ECB False 405 0 ni nr 7)
   -- extended: the keygxy handle is optional.
   assertEqual "ext translates"
-    (Just (encodeIkeParams 4 0 0 0 seed BS.empty))
+    (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
     (ike1ExtStructToCanonical ckm_SHA256_HMAC False 0 seed)
   assertEqual "ext aux translates"
-    (Just (encodeIkeParams 4 0 0 405 seed BS.empty))
+    (Just (encodeIkeParams 4 0 0 405 seed BS.empty 0))
     (ike1ExtStructToCanonical ckm_SHA256_HMAC True 405 seed)
   assertEqual "ext flag/handle mismatch refuses" Nothing
     (ike1ExtStructToCanonical ckm_SHA256_HMAC True 0 seed)
   assertEqual "ext handle/flag mismatch refuses" Nothing
     (ike1ExtStructToCanonical ckm_SHA256_HMAC False 405 seed)
   assertEqual "ext unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 seed BS.empty))
+    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
     (ike1ExtStructToCanonical ckm_AES_ECB False 0 seed)

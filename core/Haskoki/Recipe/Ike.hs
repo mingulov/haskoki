@@ -21,13 +21,15 @@ base key (generic-secret or HMAC-typed) plus per-row inputs:
   when neither input is present (the oracle reference
   rule; refused on a sealed base).
 
-The canonical frame (@ike-params\/1@) is the PRF code byte
+The canonical frame (@ike-params\/2@) is the PRF code byte
 (0 = unmapped selector, structurally valid so the planner
 can deny it with the spec code; 1..13 served), a flags byte
 (bit 0 = data-as-key, IKE-PRF only), the key-number byte
 (IKEv1-PRF only), the aux external handle (u64be, 0 =
 absent), and two length-prefixed blobs (seed \/ nonces \/
-cookies \/ extra, unused slots empty).
+cookies \/ extra, unused slots empty), and the previous-key
+external handle (u64be, 0 = absent, IKEv1-PRF only: chained
+derivation prefixes its material to the PRF input).
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Recipe.Ike
@@ -42,6 +44,7 @@ module Haskoki.Recipe.Ike
   , ikeParamsValid
   , ikePrfCodeFor
   , ikeBaseKeyOk
+  , hmacKeyTypes
   , maxIkeOutput
   , maxIkeMaterial
   ) where
@@ -72,7 +75,7 @@ data IkeRecipe = IkeRecipe
 
 -- | The IKE frame codec.
 ikeCodec :: ParameterCodec
-ikeCodec = ParameterCodec "ike-params" 1
+ikeCodec = ParameterCodec "ike-params" 2
 
 -- | The codec rides every recipe row.
 ikeCodecFor :: IkeRecipe -> ParameterCodec
@@ -98,16 +101,17 @@ decodeSized bs = do
     else Just (BS.splitAt n r0)
 
 -- | Encode the canonical frame.
-encodeIkeParams :: Word8 -> Word8 -> Word8 -> Word64 -> ByteString -> ByteString -> ByteString
-encodeIkeParams prf flags keynum aux b1 b2 =
+encodeIkeParams :: Word8 -> Word8 -> Word8 -> Word64 -> ByteString -> ByteString -> Word64 -> ByteString
+encodeIkeParams prf flags keynum aux b1 b2 prev =
   BS.singleton prf <> BS.singleton flags <> BS.singleton keynum
     <> u64be (fromIntegral aux)
     <> u64be (BS.length b1) <> b1
     <> u64be (BS.length b2) <> b2
+    <> u64be (fromIntegral prev)
 
 -- | Decode the canonical frame ('Nothing' on truncation,
 -- trailing bytes, or over-ceiling material).
-decodeIkeParams :: ByteString -> Maybe (Word8, Word8, Word8, Word64, ByteString, ByteString)
+decodeIkeParams :: ByteString -> Maybe (Word8, Word8, Word8, Word64, ByteString, ByteString, Word64)
 decodeIkeParams bs = case BS.uncons bs of
   Nothing -> Nothing
   Just (prf, r0) -> case BS.uncons r0 of
@@ -117,25 +121,27 @@ decodeIkeParams bs = case BS.uncons bs of
       Just (keynum, r2) -> do
         (auxN, r3) <- decodeWord64 r2
         (b1, r4) <- decodeSized r3
-        (b2, rest) <- decodeSized r4
+        (b2, r5) <- decodeSized r4
+        (prevN, rest) <- decodeWord64 r5
         if not (BS.null rest) then Nothing
           else if BS.length b1 + BS.length b2 > maxIkeMaterial
             then Nothing
-            else Just (prf, flags, keynum, fromIntegral auxN, b1, b2)
+            else Just (prf, flags, keynum, fromIntegral auxN, b1, b2, fromIntegral prevN)
 
 -- | Frame validation: the per-kind matrix (PRF 0..13 with 0
 -- structurally valid for the planner's spec denial; aux,
--- flags, key-number, and blob-slot rules per kind).
+-- flags, key-number, blob-slot, and previous-key rules per
+-- kind; only IKEv1-PRF carries a previous key).
 ikeParamsValid :: IkeRecipe -> ByteString -> Bool
 ikeParamsValid r bs = case decodeIkeParams bs of
   Nothing -> False
-  Just (prf, flags, keynum, aux, _b1, b2)
+  Just (prf, flags, keynum, aux, _b1, b2, prev)
     | prf > 13 -> False
     | otherwise -> case ikKind r of
-        Ike2PrfPlus -> flags == 0 && keynum == 0 && aux == 0 && BS.null b2
-        IkePrf -> flags <= 1 && keynum == 0 && aux == 0
+        Ike2PrfPlus -> flags == 0 && keynum == 0 && aux == 0 && BS.null b2 && prev == 0
+        IkePrf -> flags <= 1 && keynum == 0 && aux == 0 && prev == 0
         Ike1Prf -> flags == 0 && aux /= 0
-        Ike1Extended -> flags == 0 && keynum == 0 && BS.null b2
+        Ike1Extended -> flags == 0 && keynum == 0 && BS.null b2 && prev == 0
 
 -- | The PRF selector onto the code: @CKM_\<stem\>_HMAC@ over
 -- the served digest space (codes 1..13 via 'kdfCodeDigest').
@@ -155,17 +161,19 @@ ikePrfCodeFor (MechanismId mid) =
 ikeBaseKeyOk :: Word64 -> Bool
 ikeBaseKeyOk kty =
   kty == mustKeyTypeId "CKK_GENERIC_SECRET" || kty `elem` hmacKeyTypes
-  where
-    hmacKeyTypes =
-      [ mustKeyTypeId ("CKK_" <> stem <> "_HMAC")
-      | stem <-
-          [ "BLAKE2B_512", "BLAKE2B_160", "BLAKE2B_256", "BLAKE2B_384"
-          , "SHA224", "SHA256", "SHA384", "SHA512"
-          , "SHA512_224", "SHA512_256"
-          , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512"
-          , "SHA_1", "MD5", "RIPEMD160"
-          ]
+
+-- | All HMAC key types (KDF input holders, shared with HKDF).
+hmacKeyTypes :: [Word64]
+hmacKeyTypes =
+  [ mustKeyTypeId ("CKK_" <> stem <> "_HMAC")
+  | stem <-
+      [ "BLAKE2B_512", "BLAKE2B_160", "BLAKE2B_256", "BLAKE2B_384"
+      , "SHA224", "SHA256", "SHA384", "SHA512"
+      , "SHA512_224", "SHA512_256"
+      , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512"
+      , "SHA_1", "MD5", "RIPEMD160"
       ]
+  ]
 
 -- | The four covered mechanisms.
 ikeRecipes :: [IkeRecipe]

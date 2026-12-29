@@ -34,6 +34,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Operation.State (CipherDir (..))
+import Haskoki.Recipe.Ike (IkeKind (..), ikeRecipeFor, ikKind)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..))
 import Haskoki.Types
@@ -733,13 +734,15 @@ data CryptoEffect
       }
   deriving (Eq)
 
--- | 'Show' redacts exactly the wrap inputs: 'FxWrap' and
--- 'FxAuthWrap' carry padded target key material in 'fxInput', so
--- that field renders its kind and length only ('redactShown').
--- Every other variant carries operation data (plaintext,
--- ciphertexts, signatures, parameters), which renders normally:
--- secrets are distinguished from ordinary data, not blanket
--- hidden. Explicit inspection pattern-matches the exported
+-- | 'Show' redacts exactly the key-material inputs: 'FxWrap'
+-- and 'FxAuthWrap' carry padded target key material in
+-- 'fxInput', and 'FxDerive' on IKEv1-PRF carries previous-key
+-- material there, so those render kind and length only
+-- ('redactShown'). Every other variant carries operation data
+-- (plaintext, ciphertexts, signatures, parameters), which
+-- renders normally: secrets are distinguished from ordinary
+-- data, not blanket hidden. Explicit inspection
+-- pattern-matches the exported
 -- constructors (never 'Show').
 instance Show CryptoEffect where
   show (FxDigest mech input) =
@@ -821,7 +824,7 @@ instance Show CryptoEffect where
   show (FxDerive mech key key2 params input len) = showFx "FxDerive"
     [ ("fxMech", show mech), ("fxKey", show key)
     , ("fxKey2", show key2)
-    , ("fxParams", show params), ("fxInput", show input)
+    , ("fxParams", show params), ("fxInput", showDeriveInput mech input)
     , ("fxLen", show len)
     ]
   show (FxDeriveMulti mech key keys params input len) = showFx "FxDeriveMulti"
@@ -842,6 +845,14 @@ instance Show CryptoEffect where
     [ ("fxMech", show mech), ("fxKey", show key)
     , ("fxParams", show params), ("fxInput", show input)
     ]
+
+-- | IKEv1-PRF carries previous-key material in 'fxInput',
+-- so that row renders kind and length only; every other
+-- derive carries ordinary info strings, which render normally.
+showDeriveInput :: MechanismId -> ByteString -> String
+showDeriveInput mech input = case ikeRecipeFor mech of
+  Just r | ikKind r == Ike1Prf -> redactShown "prevkey" (BS.length input)
+  _ -> show input
 
 -- | Record-style rendering for one effect variant.
 showFx :: String -> [(String, String)] -> String

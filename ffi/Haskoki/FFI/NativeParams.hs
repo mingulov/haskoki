@@ -692,7 +692,7 @@ ckpCodeByPrf = Map.fromList
 -- canonical @pss-params/1@ image. Unknown ids and unrepresentable
 -- salt lengths refuse ('Nothing'); the recipe bounds the rest.
 -- | Pure IKEv2 prf+ translation: the native PRF id plus
--- the chased seed bytes onto the canonical @ike-params\/1@
+-- the chased seed bytes onto the canonical @ike-params\/2@
 -- image. The PRF id maps through 'ikePrfCodeFor'; an
 -- unmapped selector marks the reserved code 0 (structurally
 -- valid - the planner denies it with the spec code). The
@@ -700,7 +700,7 @@ ckpCodeByPrf = Map.fromList
 -- flag\/handle before this runs).
 ikePrfPlusStructToCanonical :: Word64 -> ByteString -> Maybe ByteString
 ikePrfPlusStructToCanonical prf seed =
-  Just (encodeIkeParams (prfCode prf) 0 0 0 seed BS.empty)
+  Just (encodeIkeParams (prfCode prf) 0 0 0 seed BS.empty 0)
 
 -- | Pure IKE-PRF translation: flags, nonces, and the rekey
 -- handle onto the canonical image. Rekey (flag or handle)
@@ -710,16 +710,17 @@ ikePrfPlusStructToCanonical prf seed =
 ikePrfStructToCanonical :: Word64 -> Bool -> Bool -> ByteString -> ByteString -> Word64 -> Maybe ByteString
 ikePrfStructToCanonical prf dataAsKey rekey ni nr hNew = do
   guard (not rekey && hNew == 0)
-  Just (encodeIkeParams (prfCode prf) (if dataAsKey then 1 else 0) 0 0 ni nr)
+  Just (encodeIkeParams (prfCode prf) (if dataAsKey then 1 else 0) 0 0 ni nr 0)
 
 -- | Pure IKEv1-PRF translation: the PRF id, the keygxy
--- handle, the cookies, and the key number onto the
--- canonical image. A missing keygxy or any prevkey (flag
--- or handle) refuses.
+-- handle, the cookies, the key number, and the previous
+-- key onto the canonical image. A missing keygxy refuses;
+-- flag and previous-key handle must agree (both absent or
+-- both present).
 ike1PrfStructToCanonical :: Word64 -> Bool -> Word64 -> Word64 -> ByteString -> ByteString -> Word8 -> Maybe ByteString
 ike1PrfStructToCanonical prf hasPrev hKeygxy hPrev ckyi ckyr keynum = do
-  guard (hKeygxy /= 0 && not hasPrev && hPrev == 0)
-  Just (encodeIkeParams (prfCode prf) 0 keynum hKeygxy ckyi ckyr)
+  guard (hKeygxy /= 0 && hasPrev == (hPrev /= 0))
+  Just (encodeIkeParams (prfCode prf) 0 keynum hKeygxy ckyi ckyr hPrev)
 
 -- | Pure IKEv1-extended translation: the PRF id, the
 -- optional keygxy handle, and the extra bytes onto the
@@ -728,7 +729,7 @@ ike1PrfStructToCanonical prf hasPrev hKeygxy hPrev ckyi ckyr keynum = do
 ike1ExtStructToCanonical :: Word64 -> Bool -> Word64 -> ByteString -> Maybe ByteString
 ike1ExtStructToCanonical prf hasKeygxy hKeygxy extra = do
   guard (hasKeygxy == (hKeygxy /= 0))
-  Just (encodeIkeParams (prfCode prf) 0 0 hKeygxy extra BS.empty)
+  Just (encodeIkeParams (prfCode prf) 0 0 hKeygxy extra BS.empty 0)
 
 -- | The native PRF id onto the frame code: served HMAC
 -- selectors map, everything else marks the reserved 0.
@@ -1366,7 +1367,7 @@ asBool _ = Nothing
 
 -- | Normalize one IKEv2 prf+ struct: the native
 -- @CK_IKE2_PRF_PLUS_DERIVE_PARAMS@ image at
--- @pParams@/@paramsLen@ onto the canonical @ike-params\\/1@
+-- @pParams@/@paramsLen@ onto the canonical @ike-params\\/2@
 -- image. Wrong-sized images, non-0\/1 flag bytes, the
 -- seed-key leg (flag or handle), and refused seed chases
 -- refuse ('Nothing').
@@ -1386,7 +1387,7 @@ normalizeIkePrfPlusParams pParams paramsLen
 
 -- | Normalize one IKE-PRF struct: the native
 -- @CK_IKE_PRF_DERIVE_PARAMS@ image at @pParams@/@paramsLen@
--- onto the canonical @ike-params\\/1@ image. Wrong-sized
+-- onto the canonical @ike-params\\/2@ image. Wrong-sized
 -- images, non-0\/1 flag bytes, the rekey leg, and refused
 -- nonce chases refuse ('Nothing').
 normalizeIkePrfParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
@@ -1409,9 +1410,10 @@ normalizeIkePrfParams pParams paramsLen
 
 -- | Normalize one IKEv1-PRF struct: the native
 -- @CK_IKE1_PRF_DERIVE_PARAMS@ image at @pParams@/@paramsLen@
--- onto the canonical @ike-params\\/1@ image. Wrong-sized
--- images, non-0\/1 flag bytes, a missing keygxy, any
--- prevkey, and refused cookie chases refuse ('Nothing').
+-- onto the canonical @ike-params\\/2@ image. Wrong-sized
+-- images, non-0\/1 flag bytes, a missing keygxy, a
+-- flag\/handle prevkey mismatch, and refused cookie chases
+-- refuse ('Nothing').
 normalizeIke1PrfParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
 normalizeIke1PrfParams pParams paramsLen
   | paramsLen /= fromIntegral ike1PrfNativeSize = pure Nothing
@@ -1433,7 +1435,7 @@ normalizeIke1PrfParams pParams paramsLen
 
 -- | Normalize one IKEv1-extended struct: the native
 -- @CK_IKE1_EXTENDED_DERIVE_PARAMS@ image at
--- @pParams@/@paramsLen@ onto the canonical @ike-params\\/1@
+-- @pParams@/@paramsLen@ onto the canonical @ike-params\\/2@
 -- image. Wrong-sized images, non-0\/1 flag bytes, a
 -- flag\/handle mismatch, and refused extra-data chases
 -- refuse ('Nothing').

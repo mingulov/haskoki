@@ -341,7 +341,7 @@ import Haskoki.FFI.Async
   , canonicalAsyncFunctionName
   , haskokiAsyncCancel
   , haskokiAsyncComplete
-  , haskokiAsyncGetId
+  , haskokiAsyncGetIdEffect
   , haskokiAsyncJoin
   , haskokiAsyncPoll
   , haskokiAsyncStart
@@ -415,13 +415,14 @@ import Haskoki.Snapshot
   , unsealSnapshot
   )
 import Haskoki.Object (ImportCheck (..), encodeTemplate, importCheck, maxTemplateEntries, objectVisible, parseTemplate, resolveHandle)
+import Haskoki.Object.Mechanisms (mechanismOfHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , dualOf
   , commonKey
   , commonMech
-  , DualState (..)
   , DigestStream (..)
+  , DualState (..)
   , MsgFamily (..)
   , MsgState (..)
   , RecoverSpec (..)
@@ -467,6 +468,7 @@ import Haskoki.Recipe.Ecdh (ecdhRecipeFor)
 import Haskoki.Recipe.EncryptData (EncryptDataRecipe (..), encryptDataRecipeFor)
 import Haskoki.Recipe.Kdf (KdfRecipe (..), kdfRecipeFor)
 import Haskoki.Recipe.MessageAead (AeadMessage (..), IvSource (..), IvState (ivsLast), decodeAeadMessage, encodeAeadMessage, isMessageAead, oneShotIv)
+import Haskoki.Recipe.MuGen (muRecipeFor)
 import Haskoki.Recipe.Sp800108 (Sp800Recipe (..), sp800RecipeFor)
 import Haskoki.Recipe.TlsKdf (TlsKdfKind (..), TlsKdfRecipe (..), tlsKdfRecipeFor)
 import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsRecipeFor)
@@ -838,11 +840,16 @@ renderLedgerEvent e = case e of
 
 -- | One caller-owned output allocation. Input bytes are copied by the worker;
 -- neither its input pointer nor the caller's length-word address is retained.
+-- A submit-time live report or flip waits here for the terminal
+-- completion: the submit must stay pending while the job owns the
+-- caller's buffer.
 data StdAsyncBinding = StdAsyncBinding
   { sabFunction :: !JobFunction
   , sabHandle :: !(StablePtr JobHandle)
   , sabOutput :: !(Ptr Word8)
   , sabCapacity :: !Word64
+  , sabReport :: !(Maybe CULong)
+  , sabFlip :: !Bool
   }
 
 foreign export ccall "haskoki_std_open" haskokiStdOpen
@@ -2001,16 +2008,15 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
       -- ids and touches memory only, so write protection must not
       -- block it; a refused cancel requeues the ids instead, so the
       -- retry refuses again instead of answering OK with nothing
-      -- canceled.
+      -- canceled. Each id's state and attachment are read first: an
+      -- id that needs no write drops silently even under write
+      -- protection, and only ids whose cancellation still needs a
+      -- write meet the writability gate.
       pids <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
         (Map.delete (sid, function) m, Map.findWithDefault [] (sid, function) m)
       case pids of
         [] -> pure ckrOk
-        _ -> do
-          protected <- storeWriteProtected inst sid
-          if protected
-            then requeue pids >> pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
-            else cancelRecords dc pids
+        _ -> cancelRecords dc pids
   where
     cancelRecords dc pids = do
       -- Each id takes the store's write lock itself, like join: one
@@ -2018,11 +2024,18 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
       -- batch-wide lock would leave every id after the first
       -- unprotected. A refused lock fails the id, which requeues
       -- for the retry like any other failed write (#97 follow-up).
+      -- Probing and writing stay under the same per-id lock, so a
+      -- job another process completes mid-batch is seen terminal
+      -- instead of canceled.
+      protected <- storeWriteProtected inst sid
+      blocked <- newIORef False
       failed <- fmap catMaybes $ forM pids $ \pid ->
-        withWriteLock inst (const (Just pid)) (cancelOne dc pid)
+        withWriteLock inst (const (Just pid)) (cancelOne dc protected blocked pid)
       unless (null failed) (requeue failed)
-      pure (if null failed then ckrOk else ckrGeneralError)
-    cancelOne dc pid = do
+      refused <- readIORef blocked
+      pure (if refused then stdRvOf CKR_TOKEN_WRITE_PROTECTED
+            else if null failed then ckrOk else ckrGeneralError)
+    cancelOne dc protected blocked pid = do
       eJobs <- storeLoadJobs (dcStore dc)
       case eJobs of
         Left _ -> pure (Just pid)
@@ -2030,10 +2043,10 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
           case [r | r <- jobs, jrPersistentId r == pid] of
             [] -> pure Nothing
             (rec : _) -> case jrState rec of
-              JobQueued -> cancelIfIdle dc pid rec
-              JobReady -> cancelIfIdle dc pid rec
+              JobQueued -> cancelIfIdle dc protected blocked pid rec
+              JobReady -> cancelIfIdle dc protected blocked pid rec
               _ -> pure Nothing
-    cancelIfIdle dc pid rec = do
+    cancelIfIdle dc protected blocked pid rec = do
       mAtt <- lookupAttachment dc pid
       case mAtt of
         Just (AttActive _ _) -> pure Nothing
@@ -2047,11 +2060,55 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
           elsewhere <- storeMarkedElsewhere (dcStore dc) (WorkingOn pid)
           if elsewhere
             then pure Nothing
-            else do
-              merr <- markStateCancel dc pid rec JobCanceled
-              pure (pid <$ merr)
+            else if protected
+              then writeIORef blocked True >> pure (Just pid)
+              else do
+                merr <- markStateCancel dc pid rec JobCanceled
+                pure (pid <$ merr)
     requeue pids = atomicModifyIORef' (siAsyncDetached inst) $ \m ->
       (Map.insertWith (++) (sid, function) pids m, ())
+
+foreign export ccall "haskoki_std_async_remember" haskokiStdAsyncRemember
+  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt -> IO ()
+
+-- | A submit answered pending under a live report or flip rule: the
+-- rule waits on the just-installed binding for the terminal
+-- completion. Unknown submitters and missing bindings are not ours
+-- and stay untouched; exceptions never cross into C.
+haskokiStdAsyncRemember
+  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt -> IO ()
+haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CInt flip) = do
+  r <- try remember
+  pure $ case r of
+    Right () -> ()
+    Left (_ :: SomeException) -> ()
+  where
+    -- Only a terminal code waits: a reported CKR_PENDING would
+    -- answer pending for a retired job (the submit already says
+    -- pending), so it is dropped and the completion keeps the
+    -- real status.
+    wantReport = reports /= 0 && CULong report /= stdRvOf CKR_PENDING
+    remember = do
+      inst <- deRefStablePtr ctx
+      if pName == nullPtr then pure () else do
+        name <- BS.packCString pName
+        let mFunc
+              | name == canonicalAsyncFunctionName JobSign = Just JobSign
+              | name == canonicalAsyncFunctionName JobDigest = Just JobDigest
+              | otherwise = Nothing
+        case mFunc of
+          Nothing -> pure ()
+          Just func -> do
+            m <- snapshotModel (siEnv inst)
+            case ssId <$> lookupSession m (SessionId (fromIntegral h)) of
+              Nothing -> pure ()
+              -- Atomic: a submitting sibling installs its binding
+              -- between our read and write otherwise, and the stale
+              -- write drops it (the submitter answered pending for a
+              -- binding that no longer exists).
+              Just sid -> atomicModifyIORef' (siAsyncBindings inst) $ \m ->
+                (Map.adjust (\b -> b { sabReport = if wantReport then Just (CULong report) else sabReport b
+                                    , sabFlip = sabFlip b || flip /= 0 }) (sid, func) m, ())
 
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
@@ -2080,11 +2137,14 @@ haskokiStdAsyncComplete ctx h name result =
               JobSign -> () <$ terminateOperation inst sid OpSign
               JobDigest -> () <$ terminateOperation inst sid OpDigest
               _ -> pure ()
+            -- A submit-time live report waited for this delivery:
+            -- the completion answers it instead of the real code.
+            reported rv = pure (fromMaybe rv (sabReport binding))
             terminal rv = do
               retire
               retireOp
               pokeByteOff result 8 (sabOutput binding)
-              pure rv
+              reported rv
         polled <- haskokiAsyncPoll view handle code
         if polled == stdRvOf CKR_PENDING then pure polled
         else if polled /= ckrOk then terminal polled
@@ -2099,8 +2159,15 @@ haskokiStdAsyncComplete ctx h name result =
             -- one is deliberately translated to the public ABI version zero.
             copyBytes result private 40
             pokeByteOff result 0 (0 :: CULong)
+            -- A submit-time flip lands on the delivered bytes, like
+            -- the submit-time output rule it defers.
+            when (sabFlip binding) $ do
+              CULong len <- peekByteOff result 16
+              when (len > 0) $ do
+                b <- peekByteOff (sabOutput binding) (fromIntegral len - 1) :: IO Word8
+                pokeByteOff (sabOutput binding) (fromIntegral len - 1) (b `xor` 1)
             removeStdAsyncBinding inst sid function
-            pure ckrOk
+            reported ckrOk
           else if completed == ckrBufferTooSmall then do
             need <- peekByteOff private 16 :: IO CULong
             pokeByteOff result 8 (sabOutput binding)
@@ -2184,8 +2251,12 @@ haskokiStdAsyncGetId ctx h name pId =
             if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
               then pure ckrGeneralError
               else do
-                rv <- haskokiAsyncGetId view (sabHandle binding)
+                -- The binding's submit-time live effect rides the
+                -- record, so whoever completes the job answers it.
+                let mRep = (\(CULong w) -> fromIntegral w) <$> sabReport binding
+                rv <- haskokiAsyncGetIdEffect view (sabHandle binding)
                   (CULong (jobFunctionCode (sabFunction binding))) (castPtr pId)
+                  mRep (sabFlip binding)
                 when (rv == ckrOk) $ do
                   removeStdAsyncBinding inst sid function
                   pid <- peek pId
@@ -2226,9 +2297,23 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
             else (do
               -- Reread after the worker: installation itself may fail. A
               -- failed handoff must not leave an untracked live attachment.
+              -- The record's submit-time live effect (if any) belongs
+              -- to the fresh binding, so whoever completes the job
+              -- answers it. A vanished record means there is no
+              -- completion to apply it to, so a miss reads as none.
+              (mRep, flip_) <- case acDetach c of
+                Nothing -> pure (Nothing, False)
+                Just dc -> do
+                  eJobs <- storeLoadJobs (dcStore dc)
+                  case eJobs of
+                    Left _ -> pure (Nothing, False)
+                    Right jobs ->
+                      case [rec | rec <- jobs, jrPersistentId rec == fromIntegral pid] of
+                        (rec : _) -> pure (CULong . fromIntegral <$> jrReport rec, jrFlip rec)
+                        [] -> pure (Nothing, False)
               current <- readIORef (siAsyncBindings inst)
               installed <- evaluate (Map.insert (sid, function)
-                (StdAsyncBinding function handle output (fromIntegral capacity)) current)
+                (StdAsyncBinding function handle output (fromIntegral capacity) mRep flip_) current)
               writeIORef (siAsyncBindings inst) installed
               pure ckrOk) `onException` cancel
 
@@ -3762,12 +3847,32 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
                   restoreStreaming mac defaultQuotas m cleared Pkcs11_3_2 keys body
             case restored of
               Left e -> pure (stdRvOf (restoreCode e))
-              Right (st', Nothing) -> commitRestore inst sid m st st'
-              Right (st', Just pending) ->
-                allocateStream inst pending >>= \case
-                  Nothing -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
-                  Just rid -> commitRestore inst sid m st
-                    (attachStream rid pending st')
+              Right (st', Nothing)
+                | restoredServed inst st' -> commitRestore inst sid m st st'
+                | otherwise -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
+              Right (st', Just pending)
+                | not (restoredServed inst st') ->
+                    pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                | otherwise -> allocateStream inst pending >>= \case
+                    Nothing -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                    Just rid -> commitRestore inst sid m st
+                      (attachStream rid pending st')
+
+-- | Whether the destination registry serves every restored
+-- operation's mechanism: a snapshot saved with experimental rows
+-- enabled refuses against an opted-out instance instead of
+-- smuggling the operation past the opt-out.
+restoredServed :: StdInstance -> SessionState -> Bool
+restoredServed inst st = all served (singles ++ duals)
+  where
+    reg = rulesRegistry (envRules (siEnv inst))
+    served mech = isJust (lookupBehavior reg mech)
+    ops = ssOps st
+    singles =
+      [commonMech (commonOf a) | k <- activeSlots ops, Just a <- [lookupSingle ops k]]
+    duals = case dualOf ops of
+      Nothing -> []
+      Just d -> [commonMech (duDigest d), commonMech (duCipher d)]
 
 -- | A backend context holding a saved digest's state.
 allocateStream :: StdInstance -> PendingStream -> IO (Maybe EngineResourceId)
@@ -4496,6 +4601,41 @@ haskokiStdGetObjectSize ctx (CULong h) (CULong o) pSize =
 
 -- | Open a find cursor: a live cursor refuses re-init, then the
 -- template plans a one-shot engine find whose handles are
+-- | Drop found handles the live discovery rules hide: mechanism
+-- objects obey the same per-slot 'mechanismHidden' predicate as
+-- 'C_GetMechanismList', so a find never offers a mechanism the
+-- list withholds. Handles are positional, so filtering outputs
+-- keeps every surviving assignment stable.
+filterFindHandles :: StdInstance -> Model -> SessionId -> [Word64] -> IO [Word64]
+filterFindHandles inst model sid hs = case lookupSession model sid of
+  Nothing -> pure hs
+  Just st -> do
+    settings <- liveSettings inst (Just (ssSlot st))
+    let (page, _) = takeShownFindHandles settings model (length hs)
+                      (map (ExternalHandle . fromIntegral) hs)
+    pure (map (fromIntegral . unExternalHandle) page)
+
+-- | The pure core: walk the raw cursor, collecting shown
+-- handles until the page is full, and return the untouched
+-- tail. Ordinary handles and unhidden mechanism objects pass;
+-- each page evaluates each walked handle once, so paging
+-- stays linear.
+takeShownFindHandles :: LiveSettings -> Model -> Int -> [ExternalHandle] -> ([ExternalHandle], [ExternalHandle])
+takeShownFindHandles _ _ n hs | n <= 0 = ([], hs)
+takeShownFindHandles _ _ _ [] = ([], [])
+takeShownFindHandles settings model n (h : hs)
+  | shown h =
+      let (page, rest) = takeShownFindHandles settings model (n - 1) hs
+      in (h : page, rest)
+  | otherwise = takeShownFindHandles settings model n hs
+  where
+    shown h =
+      case mechanismOfHandle model h of
+        Nothing -> True
+        Just ost -> case Map.lookup AttrMechanismType (osAttrs ost) of
+          Just (ValULong code) -> not (mechanismHidden settings code)
+          _ -> True
+
 -- stashed for 'haskokiStdFind'.
 haskokiStdFindInit
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
@@ -4522,8 +4662,9 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
                     Left fault -> pure (faultRv fault)
                     Right ()
                       | pcCode pc == CKR_OK -> do
+                          shown <- filterFindHandles inst m0 sid hs
                           atomicModifyIORef' (siFind inst)
-                            (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) hs) m, ()))
+                            (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
                           pure ckrOk
                       | otherwise -> pure (stdRvOf (pcCode pc))
               Reject rej -> do
@@ -4543,17 +4684,28 @@ haskokiStdFind ctx (CULong h) (CULong maxCount) pHandles pCount =
         if pHandles == nullPtr && maxCount /= 0
           then pure ckrArgsBad
           else withStdSession inst (CULong h) $ \sid -> do
-            mHandles <- atomicModifyIORef' (siFind inst) $ \m ->
-              case Map.lookup sid m of
-                Nothing -> (m, Nothing)
+            m <- snapshotModel (siEnv inst)
+            settings <- liveSettings inst (ssSlot <$> lookupSession m sid)
+            -- Walk the raw cursor until the page is full: a page
+            -- of only hidden handles must not read as exhaustion
+            -- while a visible match is still queued, and the saved
+            -- tail stays untouched (filtering the whole cursor per
+            -- page nests a predicate per page and scans
+            -- quadratically). One snapshot per call, one atomic
+            -- cursor step.
+            mHandles <- atomicModifyIORef' (siFind inst) $ \cursors ->
+              case Map.lookup sid cursors of
+                Nothing -> (cursors, Nothing)
                 Just hs ->
-                  let (page, rest) = splitAt (fromIntegral maxCount) hs
-                  in (Map.insert sid rest m, Just page)
+                  let (page, rest) = takeShownFindHandles settings m
+                                       (fromIntegral maxCount) hs
+                  in (Map.insert sid rest cursors, Just page)
             case mHandles of
               Nothing -> pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
               Just page -> do
-                pokeArray pHandles (map (\(ExternalHandle w) -> CULong (fromIntegral w)) page)
-                poke pCount (CULong (fromIntegral (length page)))
+                let out = map (CULong . fromIntegral . unExternalHandle) page
+                pokeArray pHandles out
+                poke pCount (CULong (fromIntegral (length out)))
                 pure ckrOk
 
 -- | Close a find cursor (closing a non-open search refuses).
@@ -6297,7 +6449,7 @@ startStdJob inst sid view func input pOut cap = mask_ $
         else (do
           bindings <- readIORef (siAsyncBindings inst)
           installed <- evaluate (Map.insert (sid, func)
-            (StdAsyncBinding func handle pOut cap) bindings)
+            (StdAsyncBinding func handle pOut cap Nothing False) bindings)
           writeIORef (siAsyncBindings inst) installed
           pure rv) `onException` cancel
 
@@ -7706,17 +7858,21 @@ runLinkedPeer inst sid cKind dKind dFunc bytes = do
 -- | Whether the peer side of a dual update may take input: the
 -- peer slot must hold a classic multipart operation and be
 -- unstaged. A message-only (or otherwise foreign) occupant is
--- not a classic peer, and a concluded (staged) peer is not
--- update-eligible; refusing here keeps the joint call atomic --
--- the cipher side never advances ahead of a peer refusal.
--- Checked BEFORE either dialogue touches cipher state.
+-- not a classic peer, a concluded (staged) peer is not
+-- update-eligible, and the external-mu row is never a peer (it
+-- buffers: a joint update could advance the cipher and then
+-- refuse on the digest buffer bound); refusing here keeps the
+-- joint call atomic -- the cipher side never advances ahead of
+-- a peer refusal. Checked BEFORE either dialogue touches
+-- cipher state.
 dualPeerEligible :: SessionOps -> SlotKind -> Bool
 dualPeerEligible ops dKind = case lookupSingle ops dKind of
   Just dActive ->
     isNothing (stagedOf (commonOf dActive)) && peerClassic dKind dActive
   Nothing -> False
   where
-    peerClassic SlotDigest a = isJust (activeDigest a)
+    peerClassic SlotDigest a =
+      isJust (activeDigest a) && isNothing (muRecipeFor (commonMech (commonOf a)))
     peerClassic SlotSign a = isJust (activeSign a)
     peerClassic SlotVerify a = isJust (activeVerify a)
     peerClassic _ _ = False

@@ -54,6 +54,7 @@ mechanismSets (MechanismId mid)
   | mid == 0x1c || mid == 0x1d || mid == 0x1f = [1, 2, 3] -- ML-DSA trio
   | mid >= 0x23 && mid <= 0x2c = [1, 2, 3] -- HashML-DSA
   | mid == 0x403c = [1, 2, 3] -- ML-DSA external mu
+  | mid == 0x403b = [1, 2, 3] -- ML-DSA external-mu producer
   | mid == 0x2d || mid == 0x2e || mid == 0x34 = [1 .. 12] -- SLH-DSA trio
   | mid >= 0x36 && mid <= 0x3f = [1 .. 12] -- HashSLH-DSA
   | otherwise = []

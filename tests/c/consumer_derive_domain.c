@@ -133,6 +133,28 @@ static CK_OBJECT_HANDLE mksecret(CK_SESSION_HANDLE s, const char *label,
   return h;
 }
 
+/* A typed secret base with the derive mark (HKDF base-type legs). */
+static CK_OBJECT_HANDLE mktyped(CK_SESSION_HANDLE s, const char *label,
+                                CK_KEY_TYPE kt, CK_BYTE *val, CK_ULONG vlen) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_ATTRIBUTE t[] = {
+    { CKA_CLASS, &cls, sizeof(cls) },
+    { CKA_KEY_TYPE, &kt, sizeof(kt) },
+    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) },
+    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+    { CKA_PRIVATE, &bTrue, sizeof(bTrue) },
+    { CKA_DERIVE, &bTrue, sizeof(bTrue) },
+    { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+    { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+    { CKA_VALUE, val, vlen }
+  };
+  CK_OBJECT_HANDLE h = 0;
+  CK_RV rv = f->C_CreateObject(s, t, 9, &h);
+  CHECK(rv == CKR_OK && h != 0, "import %s (rv=0x%lx)",
+        label, (unsigned long)rv);
+  return h;
+}
+
 /* A throwaway data object: its handle samples the object-handle
  * counter (handles are allocated sequentially). */
 static CK_OBJECT_HANDLE mkprobe(CK_SESSION_HANDLE s) {
@@ -477,6 +499,83 @@ int main(int argc, char **argv) {
   /* Past the digest width: the mechanism ceiling keeps its code. */
   expect_refused(sess, &msha, sbase, 1, CKK_GENERIC_SECRET, 33, 1,
                  CKR_KEY_SIZE_RANGE, "sha256 GENERIC/33");
+
+  /* HKDF takes a generic-secret, HKDF, or HMAC base (the
+   * registry's hmac-sha2 route); anything else is a key-type
+   * contradiction. */
+  {
+    CK_HKDF_PARAMS hkdf;
+    CK_MECHANISM mhkdf;
+    CK_BYTE info[] = { 'h', 'k' };
+    CK_OBJECT_CLASS seccls = CKO_SECRET_KEY;
+    CK_KEY_TYPE genkt = CKK_GENERIC_SECRET;
+    CK_KEY_TYPE aeskt = CKK_AES;
+    CK_KEY_TYPE hmackt = CKK_SHA256_HMAC;
+    CK_KEY_TYPE hkdfkt = CKK_HKDF;
+    CK_ULONG len32 = 32;
+    CK_BYTE ikm[32];
+    CK_OBJECT_HANDLE abase, hbase, kbase, h = CANARY;
+    CK_ATTRIBUTE dt[] = {
+      { CKA_CLASS, &seccls, sizeof(seccls) },
+      { CKA_KEY_TYPE, &genkt, sizeof(genkt) },
+      { CKA_VALUE_LEN, &len32, sizeof(len32) },
+      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+      { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
+      { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+    };
+    for (i = 0; i < sizeof(ikm); i++) {
+      ikm[i] = (CK_BYTE)(0x30 + i);
+    }
+    mhkdf.mechanism = CKM_HKDF_DERIVE;
+    mhkdf.pParameter = &hkdf;
+    mhkdf.ulParameterLen = sizeof(hkdf);
+    hkdf.bExtract = CK_FALSE;
+    hkdf.bExpand = CK_TRUE;
+    hkdf.prfHashMechanism = CKM_SHA256;
+    hkdf.ulSaltType = CKF_HKDF_SALT_NULL;
+    hkdf.pSalt = NULL_PTR;
+    hkdf.ulSaltLen = 0;
+    hkdf.hSaltKey = 0;
+    hkdf.pInfo = info;
+    hkdf.ulInfoLen = sizeof(info);
+    abase = mktyped(sess, "dom-hkdf-aes", aeskt, ikm, 16);
+    hbase = mktyped(sess, "dom-hkdf-hmac", hmackt, ikm, sizeof(ikm));
+    kbase = mktyped(sess, "dom-hkdf-hkdf", hkdfkt, ikm, sizeof(ikm));
+    h = CANARY;
+    rv = f->C_DeriveKey(sess, &mhkdf, abase, dt, 6, &h);
+    CHECK(rv == CKR_KEY_TYPE_INCONSISTENT && h == CANARY,
+          "HKDF refuses an AES base (rv=0x%lx)", (unsigned long)rv);
+    h = 0;
+    rv = f->C_DeriveKey(sess, &mhkdf, hbase, dt, 6, &h);
+    CHECK(rv == CKR_OK && h != 0, "HKDF takes an HMAC base (rv=0x%lx)",
+          (unsigned long)rv);
+    if (h != 0) {
+      rv = f->C_DestroyObject(sess, h);
+      CHECK(rv == CKR_OK, "HKDF HMAC child destroyed");
+    }
+    h = 0;
+    rv = f->C_DeriveKey(sess, &mhkdf, kbase, dt, 6, &h);
+    CHECK(rv == CKR_OK && h != 0, "HKDF takes an HKDF base (rv=0x%lx)",
+          (unsigned long)rv);
+    if (h != 0) {
+      rv = f->C_DestroyObject(sess, h);
+      CHECK(rv == CKR_OK, "HKDF child destroyed");
+    }
+    h = 0;
+    rv = f->C_DeriveKey(sess, &mhkdf, cbase, dt, 6, &h);
+    CHECK(rv == CKR_OK && h != 0, "HKDF takes a generic base (rv=0x%lx)",
+          (unsigned long)rv);
+    if (h != 0) {
+      rv = f->C_DestroyObject(sess, h);
+      CHECK(rv == CKR_OK, "HKDF generic child destroyed");
+    }
+    rv = f->C_DestroyObject(sess, abase);
+    CHECK(rv == CKR_OK, "HKDF AES base destroyed");
+    rv = f->C_DestroyObject(sess, hbase);
+    CHECK(rv == CKR_OK, "HKDF HMAC base destroyed");
+    rv = f->C_DestroyObject(sess, kbase);
+    CHECK(rv == CKR_OK, "HKDF base destroyed");
+  }
 
   rv = f->C_DestroyObject(sess, cbase);
   CHECK(rv == CKR_OK, "concat base destroyed");

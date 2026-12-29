@@ -65900,14 +65900,14 @@ CKM_IKE2_PRF_PLUS_DERIVE|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE2_PRF_PLUS_DERIVE|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -65927,7 +65927,7 @@ CKM_IKE2_PRF_PLUS_DERIVE|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_IKE2_PRF_PLUS_DERIVE|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_IKE2_PRF_PLUS_DERIVE|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_IKE2_PRF_PLUS_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE2_PRF_PLUS_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE_PRF_DERIVE|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|digest-init|empty|keyless|CryptoUnsupported<=fx>
@@ -66046,14 +66046,14 @@ CKM_IKE_PRF_DERIVE|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_IKE_PRF_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE_PRF_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE_PRF_DERIVE|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -66073,7 +66073,7 @@ CKM_IKE_PRF_DERIVE|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_IKE_PRF_DERIVE|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_IKE_PRF_DERIVE|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_IKE_PRF_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE_PRF_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE1_PRF_DERIVE|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|digest-init|empty|keyless|CryptoUnsupported<=fx>
@@ -66192,14 +66192,14 @@ CKM_IKE1_PRF_DERIVE|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_IKE1_PRF_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_PRF_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE1_PRF_DERIVE|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -66219,7 +66219,7 @@ CKM_IKE1_PRF_DERIVE|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_IKE1_PRF_DERIVE|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_IKE1_PRF_DERIVE|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_IKE1_PRF_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE1_PRF_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE1_EXTENDED_DERIVE|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|digest-init|empty|keyless|CryptoUnsupported<=fx>
@@ -66338,14 +66338,14 @@ CKM_IKE1_EXTENDED_DERIVE|auth-unwrap|malformed|nokey|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|auth-unwrap|malformed|missing|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|auth-unwrap|malformed|present|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|auth-unwrap|malformed|present-der|CryptoUnsupported<=fx>
-CKM_IKE1_EXTENDED_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
-CKM_IKE1_EXTENDED_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|empty|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|empty|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|empty|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|malformed|nokey|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|malformed|missing|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|malformed|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive|malformed|present-der|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_IKE1_EXTENDED_DERIVE|kem-encaps|empty|nokey|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|kem-encaps|empty|missing|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|kem-encaps|empty|present|CryptoUnsupported<=fx>
@@ -66365,7 +66365,7 @@ CKM_IKE1_EXTENDED_DERIVE|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|digest-chain|init|present|CryptoUnsupported<=fx>
 CKM_IKE1_EXTENDED_DERIVE|digest-chain|feed|present|GotCryptoError CryptoResourceGone "digestUpdate" (EngineResourceId {unEngineResourceId = 4294967295})
 CKM_IKE1_EXTENDED_DERIVE|digest-chain|consume|present|GotCryptoError CryptoResourceGone "digestFinal" (EngineResourceId {unEngineResourceId = 4294967295})
-CKM_IKE1_EXTENDED_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: IKE derive takes no info string"
+CKM_IKE1_EXTENDED_DERIVE|derive-2key|empty|present|GotCryptoError CryptoFailed "driver: non-IKEv1-PRF derive takes no info string"
 CKM_HSS_KEY_PAIR_GEN|digest|empty|keyless|CryptoUnsupported<=fx>
 CKM_HSS_KEY_PAIR_GEN|digest|malformed|keyless|CryptoUnsupported<=fx>
 CKM_HSS_KEY_PAIR_GEN|digest-init|empty|keyless|CryptoUnsupported<=fx>

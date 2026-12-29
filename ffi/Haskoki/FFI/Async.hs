@@ -136,6 +136,7 @@ module Haskoki.FFI.Async
   , haskokiAsyncOpenOn
   , haskokiAsyncOpenOnWith
   , haskokiAsyncGetId
+  , haskokiAsyncGetIdEffect
   , haskokiAsyncJoin
   ) where
 
@@ -239,6 +240,7 @@ import Haskoki.Runtime.Async
   )
 import Haskoki.Runtime.Detached
   ( DetachCtx
+  , DetachEffect (..)
   , DetachOutcome (..)
   , JoinOutcome (..)
   , JoinRequest (..)
@@ -2269,7 +2271,16 @@ openAsyncCtxOnWith acq cfg box
 haskokiAsyncGetId
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
   -> Ptr Word64 -> IO CULong
-haskokiAsyncGetId ctx h (CULong func) pIdOut = withCtx ctx $ \c ->
+haskokiAsyncGetId ctx h func pIdOut =
+  haskokiAsyncGetIdEffect ctx h func pIdOut Nothing False
+
+-- | 'haskokiAsyncGetId' with a submit-time live effect for the
+-- record. Haskell-internal (the C trampoline keeps the plain
+-- shape, which carries no effect).
+haskokiAsyncGetIdEffect
+  :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
+  -> Ptr Word64 -> Maybe Word64 -> Bool -> IO CULong
+haskokiAsyncGetIdEffect ctx h (CULong func) pIdOut mRep flip_ = withCtx ctx $ \c ->
   if pIdOut == nullPtr
     then pure (rvOf CKR_ARGUMENTS_BAD)
     else withLiveJob c h $ \jid -> case acDetach c of
@@ -2281,7 +2292,7 @@ haskokiAsyncGetId ctx h (CULong func) pIdOut = withCtx ctx $ \c ->
           poke pIdOut 0
           pure (rvOf CKR_ARGUMENTS_BAD)
         Just jfunc -> do
-          out <- detachJob dc (acTable c) jid jfunc
+          out <- detachJob dc (acTable c) jid jfunc (DetachEffect mRep flip_)
           case out of
             DetachOk pid -> do
               poke pIdOut pid

@@ -62,19 +62,32 @@ static int g_isProxy = 0;
 
 static char g_cfg_path[256];
 
-static void write_config(int experimental) {
-  char body[256];
+static void write_config(int experimental, const char *live) {
+  char body[512];
   char tmpl[] = "/tmp/haskoki-mechobj-XXXXXX";
   int fd;
   size_t want;
-  snprintf(body, sizeof(body),
-           "schema_version = 1\n"
-           "experimental_mechanisms = %s\n"
-           "[storage]\n"
-           "kind = \"memory\"\n"
-           "[trace]\n"
-           "enabled = false\n",
-           experimental ? "true" : "false");
+  if (live != NULL) {
+    snprintf(body, sizeof(body),
+             "schema_version = 1\n"
+             "experimental_mechanisms = %s\n"
+             "[storage]\n"
+             "kind = \"memory\"\n"
+             "[trace]\n"
+             "enabled = false\n"
+             "[control]\n"
+             "file = \"%s\"\n",
+             experimental ? "true" : "false", live);
+  } else {
+    snprintf(body, sizeof(body),
+             "schema_version = 1\n"
+             "experimental_mechanisms = %s\n"
+             "[storage]\n"
+             "kind = \"memory\"\n"
+             "[trace]\n"
+             "enabled = false\n",
+             experimental ? "true" : "false");
+  }
   if (g_cfg_path[0] == '\0') {
     fd = mkstemp(tmpl);
     if (fd < 0) {
@@ -214,6 +227,7 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
       CK_ULONG nsets;
     } spots[] = {
       { 0x1dUL, 0x2818UL, { 1, 2, 3 }, 3 }, /* ML-DSA */
+      { 0x403bUL, 0, { 1, 2, 3 }, 3 }, /* mu producer: flags from info, all 3 sets */
       { 0x17UL, 0x30000000UL, { 1, 2, 3 }, 3 }, /* ML-KEM */
       { 0x2eUL, 0x2818UL, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, 12 },
       { 0x1082UL, 0, { 0 }, 0 }, /* AES-CBC: flags from info, no sets */
@@ -326,7 +340,7 @@ int main(int argc, char **argv) {
   topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   g_isProxy = topo && strcmp(topo, "proxy") == 0;
   printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
-  write_config(0);
+  write_config(0, NULL);
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());
@@ -378,7 +392,7 @@ int main(int argc, char **argv) {
     /* Phase 2 (direct only): re-initialize opted in. */
     rv = tab32->C_Finalize(NULL_PTR);
     CHECKC(rv == CKR_OK, "re-init finalize ok (rv=0x%lx)", (unsigned long)rv);
-    write_config(1);
+    write_config(1, NULL);
     rv = legacy->C_Initialize(NULL_PTR);
     CHECKC(rv == CKR_OK, "opt-in C_Initialize ok (rv=0x%lx)",
            (unsigned long)rv);
@@ -392,6 +406,153 @@ int main(int argc, char **argv) {
       return 2;
     }
     run_experimental_phase(tab32, slot, sess);
+
+    /* Phase 3 (direct only): the live allowlist filters mechanism
+     * objects exactly like the mechanism list. */
+    {
+      char livtmpl[] = "/tmp/haskoki-mechobj-live-XXXXXX";
+      const char *livebody = "mechanisms = [\"CKM_SHA256\"]\n";
+      int lfd = mkstemp(livtmpl);
+      if (lfd >= 0 && write(lfd, livebody, strlen(livebody)) ==
+                        (ssize_t)strlen(livebody)) {
+        CK_MECHANISM_TYPE one = CKM_SHA256;
+        CK_OBJECT_HANDLE found[400];
+        CK_ULONG n, ln = 0;
+        CK_MECHANISM_TYPE list[400];
+        close(lfd);
+        rv = tab32->C_Finalize(NULL_PTR);
+        CHECKC(rv == CKR_OK, "allowlist finalize ok (rv=0x%lx)",
+               (unsigned long)rv);
+        write_config(1, livtmpl);
+        rv = legacy->C_Initialize(NULL_PTR);
+        CHECKC(rv == CKR_OK, "allowlist C_Initialize ok (rv=0x%lx)",
+               (unsigned long)rv);
+        if (rv == CKR_OK) {
+          slot = pick_slot(tab32);
+          sess = open_session(tab32, slot);
+          if (sess != 0) {
+            ln = 400;
+            rv = tab32->C_GetMechanismList(slot, list, &ln);
+            CHECKC(rv == CKR_OK && ln == 1 && list[0] == CKM_SHA256,
+                   "allowlist lists one (rv=0x%lx n=%lu)",
+                   (unsigned long)rv, (unsigned long)ln);
+            n = find_mech_objects(tab32, sess, (CK_MECHANISM_TYPE)(~0UL),
+                                  found, 400);
+            CHECKC(n == 1, "allowlist finds one object (n=%lu)",
+                   (unsigned long)n);
+            n = find_mech_objects(tab32, sess, one, found, 400);
+            CHECKC(n == 1, "allowlist finds the allowed row (n=%lu)",
+                   (unsigned long)n);
+            /* A policy change between pages filters the next page:
+             * clear the file, open a broad search, page once, then
+             * narrow the file and page again. */
+            {
+              CK_OBJECT_CLASS mcls = CKO_MECHANISM;
+              CK_ATTRIBUTE mtmpl[1];
+              CK_OBJECT_HANDLE p1[10], p2[400];
+              CK_ULONG n1 = 0, n2 = 0;
+              CK_MECHANISM_TYPE got = 0;
+              CK_ULONG glen = sizeof(got);
+              int wfd = open(livtmpl, O_WRONLY | O_TRUNC);
+              if (wfd >= 0) {
+                const char *empty = "";
+                if (write(wfd, empty, 0) == 0) {
+                  close(wfd);
+                  mtmpl[0].type = CKA_CLASS;
+                  mtmpl[0].pValue = &mcls;
+                  mtmpl[0].ulValueLen = sizeof(mcls);
+                  if (tab32->C_FindObjectsInit(sess, mtmpl, 1) == CKR_OK &&
+                      tab32->C_FindObjects(sess, p1, 10, &n1) == CKR_OK &&
+                      n1 == 10) {
+                    int nfd = open(livtmpl, O_WRONLY | O_TRUNC);
+                    if (nfd >= 0 &&
+                        write(nfd, livebody, strlen(livebody)) ==
+                          (ssize_t)strlen(livebody)) {
+                      close(nfd);
+                      if (tab32->C_FindObjects(sess, p2, 400, &n2) == CKR_OK &&
+                          n2 == 1 &&
+                          read_attr(tab32, sess, p2[0], CKA_MECHANISM_TYPE,
+                                    (CK_BYTE *)&got, &glen) &&
+                          got == CKM_SHA256) {
+                        CHECKC(1, "narrowed page holds the allowed row");
+                      } else {
+                        CHECKC(0, "narrowed page holds one sha256 (n=%lu)",
+                               (unsigned long)n2);
+                      }
+                    } else {
+                      CHECKC(0, "allowlist file narrows");
+                      if (nfd >= 0)
+                        close(nfd);
+                    }
+                  } else {
+                    CHECKC(0, "broad page reads ten (n=%lu)",
+                           (unsigned long)n1);
+                  }
+                  tab32->C_FindObjectsFinal(sess);
+                  /* One handle at a time past the narrowing: the next
+                   * page skips hidden rows instead of reading empty. */
+                  {
+                    int cfd = open(livtmpl, O_WRONLY | O_TRUNC);
+                    if (cfd >= 0) {
+                      close(cfd);
+                      if (tab32->C_FindObjectsInit(sess, mtmpl, 1) == CKR_OK &&
+                          tab32->C_FindObjects(sess, p1, 10, &n1) == CKR_OK &&
+                          n1 == 10) {
+                        int sfd = open(livtmpl, O_WRONLY | O_TRUNC);
+                        if (sfd >= 0 &&
+                            write(sfd, livebody, strlen(livebody)) ==
+                              (ssize_t)strlen(livebody)) {
+                          CK_OBJECT_HANDLE solo[1];
+                          CK_ULONG ns = 0, ne = 0;
+                          CK_MECHANISM_TYPE sgot = 0;
+                          CK_ULONG sglen = sizeof(sgot);
+                          close(sfd);
+                          if (tab32->C_FindObjects(sess, solo, 1, &ns) == CKR_OK &&
+                              ns == 1 &&
+                              read_attr(tab32, sess, solo[0],
+                                        CKA_MECHANISM_TYPE, (CK_BYTE *)&sgot,
+                                        &sglen) &&
+                              sgot == CKM_SHA256 &&
+                              tab32->C_FindObjects(sess, solo, 1, &ne) == CKR_OK &&
+                              ne == 0) {
+                            CHECKC(1, "single pages skip hidden rows");
+                          } else {
+                            CHECKC(0, "single pages skip hidden (ns=%lu ne=%lu)",
+                                   (unsigned long)ns, (unsigned long)ne);
+                          }
+                        } else {
+                          CHECKC(0, "single file narrows");
+                          if (sfd >= 0)
+                            close(sfd);
+                        }
+                      } else {
+                        CHECKC(0, "single broad page reads ten (n=%lu)",
+                               (unsigned long)n1);
+                      }
+                      tab32->C_FindObjectsFinal(sess);
+                    } else {
+                      CHECKC(0, "single file clears");
+                    }
+                  }
+                } else {
+                  CHECKC(0, "allowlist file clears");
+                  close(wfd);
+                }
+              } else {
+                CHECKC(0, "allowlist file opens");
+              }
+            }
+          } else {
+            CHECKC(0, "allowlist session opens");
+          }
+        }
+        unlink(livtmpl);
+      } else {
+        CHECKC(0, "allowlist file writes");
+        if (lfd >= 0)
+          close(lfd);
+      }
+    }
   } else {
     printf("invent: proxy server runs the default config; "
            "experimental legs skipped\n");

@@ -137,6 +137,7 @@ import Haskoki.Runtime.Detached
   , JoinOutcome (..)
   , JoinRequest (..)
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , joinJob
   )
@@ -509,7 +510,7 @@ caseCloserKilledInStoreWait = do
   dc <- mkFfiDetached store
   ctx <- mkFfiGen dc
   j0 <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)
@@ -875,7 +876,7 @@ caseStoreFailureInRetirement = do
   dc <- mkFfiDetached failing
   ctx <- mkFfiGen dc
   j0 <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)

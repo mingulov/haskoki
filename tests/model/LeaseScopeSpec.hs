@@ -110,6 +110,7 @@ import Haskoki.Runtime.Detached
   , JoinOutcome (..)
   , JoinRequest (..)
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , joinJob
   , joinPolicyName
@@ -427,7 +428,7 @@ caseRivalTableJoinRefuses = do
   jA0 <- case eA0 of
     Right j -> pure j
     Left deny -> assertFailure ("A start denied: " ++ show deny)
-  eDet <- detachJob dc tableA jA0 JobDigest
+  eDet <- detachJob dc tableA jA0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("A detach failed: " ++ show other)

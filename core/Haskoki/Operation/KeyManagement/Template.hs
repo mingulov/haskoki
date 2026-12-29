@@ -14,6 +14,7 @@ module Haskoki.Operation.KeyManagement.Template
   , applyRules
   , DerivedDomain (..)
   , secretKeyDomain
+  , domainAdmits
   , derivedObjectDomain
   , checkDerivedTarget
   , sealedByteOpChildOk
@@ -308,6 +309,14 @@ derivedObjectDomain attrs = case Map.lookup AttrClass attrs of
         ("derived object class " ++ show c ++ " is not a secret key or data object"))
   _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "derived object lacks a class")
 
+-- | Whether a key domain admits @n@ material bytes. Shared by
+-- the derive destination check and the unwrap finisher, so both
+-- agree on every served type.
+domainAdmits :: DerivedDomain -> Int -> Bool
+domainAdmits DomainAnyLength n = n >= 1
+domainAdmits (DomainLengths ns) n = n `elem` ns
+domainAdmits (DomainRange lo hi) n = n >= lo && n <= hi
+
 -- | THE shared derive destination check: the object's resolved
 -- type admits @n@ material bytes, and a declared @CKA_VALUE_LEN@
 -- agrees with @n@. Planners call it on every
@@ -320,7 +329,7 @@ derivedObjectDomain attrs = case Map.lookup AttrClass attrs of
 checkDerivedTarget :: Map AttributeType AttributeValue -> Int -> Either KeyDeny ()
 checkDerivedTarget attrs n = do
   d <- derivedObjectDomain attrs
-  if not (admits d)
+  if not (domainAdmits d n)
     then Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
       ("derived length " ++ show n ++ " is outside the "
         ++ show (Map.lookup AttrKeyType attrs) ++ " domain " ++ show d))
@@ -329,10 +338,6 @@ checkDerivedTarget attrs n = do
         ("derived material length " ++ show n ++ " differs from CKA_VALUE_LEN "
           ++ show m))
       _ -> Right ()
-  where
-    admits DomainAnyLength = n >= 1
-    admits (DomainLengths ns) = n `elem` ns
-    admits (DomainRange lo hi) = n >= lo && n <= hi
 
 -- | Child key types a sealed byte-op input may mint: generic
 -- secrets, the HMAC families and vetted ciphers whose mechanisms

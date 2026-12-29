@@ -116,6 +116,7 @@ import Haskoki.Runtime.Detached
   , JoinOutcome (..)
   , JoinRequest (..)
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , joinJob
   , retireLiveTableFor
@@ -518,7 +519,7 @@ caseStoreThrowInRetirementStillCloses = do
   dc <- mkFfiDetached throwing
   ctx <- mkFfiGen dc
   j0 <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)
@@ -634,11 +635,11 @@ caseCommitThrowReportsOnlyUncommitted = do
   ctx <- mkFfiGen dc
   j0 <- startFfiDigest ctx "abc" 32 1
   j1 <- startFfiDigest ctx "def" 32 1
-  eDet0 <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet0 <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid0 <- case eDet0 of
     DetachOk p -> pure p
     other -> assertFailure ("first detach failed: " ++ show other)
-  eDet1 <- detachJob dc (acTable ctx) j1 JobDigest
+  eDet1 <- detachJob dc (acTable ctx) j1 JobDigest noDetachEffect
   pid1 <- case eDet1 of
     DetachOk p -> pure p
     other -> assertFailure ("second detach failed: " ++ show other)
@@ -717,7 +718,7 @@ caseFailedCommitStillReleasesRetiredJob = do
   dc <- mkFfiDetached store
   ctx <- mkFfiGen dc
   j <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j JobDigest
+  eDet <- detachJob dc (acTable ctx) j JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)

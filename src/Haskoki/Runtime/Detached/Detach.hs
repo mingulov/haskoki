@@ -2,6 +2,8 @@
 -}
 module Haskoki.Runtime.Detached.Detach
   ( DetachOutcome (..)
+  , DetachEffect (..)
+  , noDetachEffect
   , detachCode
   , detachJob
   , decodeResultBody
@@ -90,17 +92,28 @@ termCode (TermDelivered _) = CKR_OK
 termCode TermCanceled = CKR_FUNCTION_CANCELED
 termCode (TermFailed code _) = code
 
+-- | A submit-time live effect the detached record carries, so
+-- whoever completes the job answers it.
+data DetachEffect = DetachEffect
+  { deReport :: !(Maybe Word64)
+  , deFlip :: !Bool
+  }
+
+-- | No live effect (plain detaches and trampoline GetIDs).
+noDetachEffect :: DetachEffect
+noDetachEffect = DetachEffect Nothing False
+
 -- | Detach a live job (GetID): validate under the attachment-change
 -- lease, prepare the pointer-free record, commit it durably, revoke
 -- the old binding, and only then return the persistent id. Any
 -- failure aborts the lease with the job untouched (the abort is
 -- owned by 'withDetachLease', never paired by hand).
-detachJob :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> IO DetachOutcome
-detachJob dc table jid func =
+detachJob :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> DetachEffect -> IO DetachOutcome
+detachJob dc table jid func eff =
   withDetachLease table jid $ \mView -> case mView of
     Nothing -> pure DetachUnknown
     Just view -> do
-      out <- detachUnder dc table jid func view
+      out <- detachUnder dc table jid func eff view
       case out of
         DetachOk _ -> clearOpaque dc table jid
         _ -> pure ()
@@ -108,9 +121,9 @@ detachJob dc table jid func =
 
 -- | The detach body under a held lease (aborts on every refusal).
 detachUnder
-  :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> LeaseView
+  :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> DetachEffect -> LeaseView
   -> IO DetachOutcome
-detachUnder dc table jid func view = do
+detachUnder dc table jid func eff view = do
   let snap = lvSnapshot view
   -- Marks apply to non-terminal jobs only (ruling 3).
   mOpaque <- case jobSnapshotState snap of
@@ -136,15 +149,15 @@ detachUnder dc table jid func view = do
           SnapPending _
             | jobSnapshotFunction snap == JobSign ->
                 pure (DetachUnsaveable "sign jobs are attached-only")
-          SnapPending n -> detachPending dc table jid view snap n
+          SnapPending n -> detachPending dc table jid eff view snap n
           SnapReady _
             | jobSnapshotFunction snap == JobSign ->
                 pure (DetachUnsaveable "sign jobs are attached-only")
-          SnapReady bs -> detachReady dc table jid view snap bs
+          SnapReady bs -> detachReady dc table jid eff view snap bs
 
 -- | Detach a pending job: recipe record, durable, then revoked.
-detachPending :: DetachCtx -> AsyncTable -> JobId -> LeaseView -> JobSnapshot -> Int -> IO DetachOutcome
-detachPending dc table jid view snap ticks =
+detachPending :: DetachCtx -> AsyncTable -> JobId -> DetachEffect -> LeaseView -> JobSnapshot -> Int -> IO DetachOutcome
+detachPending dc table jid eff view snap ticks =
   case recipeFromWork
     (jobSnapshotFunction snap)
     (jobSnapshotWork snap)
@@ -154,13 +167,13 @@ detachPending dc table jid view snap ticks =
       pure (DetachUnsaveable "no detach recipe for this work shape")
     Just recipe -> do
       let (name, params) = encodeRecipe recipe
-      commitDetach dc table jid view JobQueued (JobPending name params)
+      commitDetach dc table jid eff view JobQueued (JobPending name params)
 
 -- | Detach a ready job: prepared-result record (recipe plus owned
 -- result bytes, so rejoin can replay the reservation AND seed the
 -- held result without re-running the effect), durable, then revoked.
-detachReady :: DetachCtx -> AsyncTable -> JobId -> LeaseView -> JobSnapshot -> ByteString -> IO DetachOutcome
-detachReady dc table jid view snap bs =
+detachReady :: DetachCtx -> AsyncTable -> JobId -> DetachEffect -> LeaseView -> JobSnapshot -> ByteString -> IO DetachOutcome
+detachReady dc table jid eff view snap bs =
   case recipeFromWork
     (jobSnapshotFunction snap)
     (jobSnapshotWork snap)
@@ -169,7 +182,7 @@ detachReady dc table jid view snap bs =
     Nothing ->
       pure (DetachUnsaveable "no detach recipe for this work shape")
     Just recipe ->
-      commitDetach dc table jid view JobReady
+      commitDetach dc table jid eff view JobReady
         (JobResult CKR_OK (encodeResultBody recipe bs))
 
 -- | Frame a prepared result: recipe name + recipe params + owned
@@ -206,8 +219,8 @@ decodeResultBody body = do
 -- absent means nothing was written (abort and report, old
 -- attachment preserved).
 commitDetach
-  :: DetachCtx -> AsyncTable -> JobId -> LeaseView -> JobExecState -> JobBody -> IO DetachOutcome
-commitDetach dc table jid view execState body = do
+  :: DetachCtx -> AsyncTable -> JobId -> DetachEffect -> LeaseView -> JobExecState -> JobBody -> IO DetachOutcome
+commitDetach dc table jid eff view execState body = do
   eToks <- storeLoadTokens (dcStore dc)
   case eToks of
     Left err ->
@@ -233,6 +246,8 @@ commitDetach dc table jid view execState body = do
                       , jrFunction = jobFunctionName (jobSnapshotFunction (lvSnapshot view))
                       , jrState = execState
                       , jrBody = body
+                      , jrReport = deReport eff
+                      , jrFlip = deFlip eff
                       }
                     puts = case mSup of
                       Nothing -> [rec]

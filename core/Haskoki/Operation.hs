@@ -87,7 +87,7 @@ import Data.Maybe (isJust, isNothing)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model, ObjectState (..), SessionState (..))
-import Haskoki.Object (objectVisible, resolveHandle)
+import Haskoki.Object (isKeyClass, objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
 import Haskoki.Operation.KeyManagement (ckkMlDsa, ckoPublicKey, keyBytesOf, keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
@@ -618,6 +618,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (objectVisible st ost) ->
           Left (mkDeny CKR_KEY_HANDLE_INVALID
             "key not visible in this session")
+      | not (isKeyClass (osAttrs ost)) ->
+          Left (mkDeny CKR_KEY_HANDLE_INVALID
+            "object is not a key")
       | not (keyTypeCompatible (iaMech args) (iaOp args) ost) ->
           Left (mkDeny CKR_KEY_TYPE_INCONSISTENT
             "key type does not serve this mechanism")

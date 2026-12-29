@@ -36149,7 +36149,7 @@
           ],
           "operation": "derive",
           "output_rule": "ike/v1",
-          "parameter_codec": "ike-params/1"
+          "parameter_codec": "ike-params/2"
         }
       ],
       "source_refs": [
@@ -36229,7 +36229,7 @@
           ],
           "operation": "derive",
           "output_rule": "ike/v1",
-          "parameter_codec": "ike-params/1"
+          "parameter_codec": "ike-params/2"
         }
       ],
       "source_refs": [
@@ -36309,7 +36309,7 @@
           ],
           "operation": "derive",
           "output_rule": "ike/v1",
-          "parameter_codec": "ike-params/1"
+          "parameter_codec": "ike-params/2"
         }
       ],
       "source_refs": [
@@ -36389,7 +36389,7 @@
           ],
           "operation": "derive",
           "output_rule": "ike/v1",
-          "parameter_codec": "ike-params/1"
+          "parameter_codec": "ike-params/2"
         }
       ],
       "source_refs": [

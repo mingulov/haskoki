@@ -1168,10 +1168,10 @@ caseIkePlans = do
         , (AttrValueLen, ValULong (fromIntegral n))
         , (AttrToken, ValBool False)
         ]
-      fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty
-      fPrf = encodeIkeParams 4 1 0 0 ikeNi ikeNr
-      fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr
-      fExt = encodeIkeParams 4 0 0 auxN ikeSeed32 BS.empty
+      fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
+      fPrf = encodeIkeParams 4 1 0 0 ikeNi ikeNr 0
+      fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr 0
+      fExt = encodeIkeParams 4 0 0 auxN ikeSeed32 BS.empty 0
   -- Each row plans with its frame; the two-key rows bind fxKey2.
   mapM_ (\(mech, frame, n, needsAux) ->
     case planDerive defaultRules m2 st mech baseH
@@ -1193,13 +1193,13 @@ caseIkePlans = do
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- The reserved PRF code denies with the spec-exact code.
   case planDerive defaultRules m2 st ikePrfMech baseH
-      (encodeDeriveParams (encodeIkeParams 0 1 0 0 ikeNi ikeNr) [kid 32]) of
+      (encodeDeriveParams (encodeIkeParams 0 1 0 0 ikeNi ikeNr 0) [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "prf code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("prf 0 must deny, got: " ++ show other)
   -- An unknown aux handle denies typed.
   case planDerive defaultRules m2 st ike1Mech baseH
-      (encodeDeriveParams (encodeIkeParams 4 0 7 999999 ikeNi ikeNr) [kid 32]) of
+      (encodeDeriveParams (encodeIkeParams 4 0 7 999999 ikeNi ikeNr 0) [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aux code" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("bad aux must deny, got: " ++ show other)
@@ -1247,11 +1247,11 @@ caseRealIkeVector = withRealEnv $ \env -> do
           other -> assertFailure ("derive must plan: " ++ show other) >> undefined
         Just ost <- pure (resolveHandle m' h)
         pure (keyBytesOf ost)
-      fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty
-      fPrfDk = encodeIkeParams 4 1 0 0 ikeNi ikeNr
-      fPrfK = encodeIkeParams 4 0 0 0 ikeNi ikeNr
-      fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr
-      fExt = encodeIkeParams 4 0 0 auxN ikeSeed32 BS.empty
+      fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
+      fPrfDk = encodeIkeParams 4 1 0 0 ikeNi ikeNr 0
+      fPrfK = encodeIkeParams 4 0 0 0 ikeNi ikeNr 0
+      fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr 0
+      fExt = encodeIkeParams 4 0 0 auxN ikeSeed32 BS.empty 0
   gotPlus <- derive ikePlusMech fPlus 32
   assertEqual "ike prf+ KAT"
     (Just (hex "e3703ee905295e6c0141c98f382e17e9df07a5d0e7fb5d1d5eb45e117022cbb1")) gotPlus
@@ -1647,8 +1647,8 @@ caseSealedIkeTruncRefuse = do
         , (AttrValueLen, ValULong (fromIntegral n))
         , (AttrToken, ValBool False)
         ]
-      trunc = encodeIkeParams 4 0 0 0 BS.empty BS.empty
-      withExtra = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty
+      trunc = encodeIkeParams 4 0 0 0 BS.empty BS.empty 0
+      withExtra = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
       refuses label base frame tmpl =
         case planDerive defaultRules m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
           KeyDenied (KeyDeny got _) ->

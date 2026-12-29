@@ -2948,10 +2948,10 @@ caseIke = withSynth "11" $ \env -> do
       ni = BS.pack (replicate 16 1)
       nr = BS.pack (replicate 16 2)
       seed32 = ni <> nr
-      fPlus = encodeIkeParams 4 0 0 0 seed32 BS.empty
-      fPrf = encodeIkeParams 4 1 0 0 ni nr
-      fIke1 = encodeIkeParams 4 0 7 405 ni nr
-      fExt = encodeIkeParams 4 0 0 405 seed32 BS.empty
+      fPlus = encodeIkeParams 4 0 0 0 seed32 BS.empty 0
+      fPrf = encodeIkeParams 4 1 0 0 ni nr 0
+      fIke1 = encodeIkeParams 4 0 7 405 ni nr 0
+      fExt = encodeIkeParams 4 0 0 405 seed32 BS.empty 0
       deriveAs mech oid mAux params outLen =
         runEffect env res (FxDerive mech (Just oid) mAux params BS.empty outLen)
           >>= expectBytes
@@ -2970,11 +2970,11 @@ caseIke = withSynth "11" $ \env -> do
   assertBool "rows separated" (a1 /= b1 && a1 /= c1 && a1 /= e1 && b1 /= c1 && c1 /= e1)
   cOdd <- deriveAs plus oddOid Nothing fPlus 32
   assertBool "secrets separated" (a1 /= cOdd)
-  cSeed <- deriveAs plus secOid Nothing (encodeIkeParams 4 0 0 0 (BS.pack [9 .. 40]) BS.empty) 32
+  cSeed <- deriveAs plus secOid Nothing (encodeIkeParams 4 0 0 0 (BS.pack [9 .. 40]) BS.empty 0) 32
   assertBool "seeds separated" (a1 /= cSeed)
-  cOrd <- deriveAs prf secOid Nothing (encodeIkeParams 4 0 0 0 ni nr) 32
+  cOrd <- deriveAs prf secOid Nothing (encodeIkeParams 4 0 0 0 ni nr 0) 32
   assertBool "role order separated" (b1 /= cOrd)
-  cNum <- deriveAs ike1 secOid (Just auxOid) (encodeIkeParams 4 0 8 405 ni nr) 32
+  cNum <- deriveAs ike1 secOid (Just auxOid) (encodeIkeParams 4 0 8 405 ni nr 0) 32
   assertBool "key numbers separated" (c1 /= cNum)
   -- Typed refusals.
   expectFailed "junk params"

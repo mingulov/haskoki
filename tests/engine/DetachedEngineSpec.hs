@@ -144,6 +144,7 @@ import Haskoki.Runtime.Detached
   , completeJoined
   , detachCode
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , joinJob
   , markJobOpaque
@@ -429,7 +430,7 @@ newCapture cap = do
 
 detachOk :: DetachCtx -> LiveGen -> JobId -> JobFunction -> IO Word64
 detachOk dc gen jid func = do
-  out <- detachJob dc (lgTable gen) jid func
+  out <- detachJob dc (lgTable gen) jid func noDetachEffect
   case out of
     DetachOk pid -> pure pid
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -500,7 +501,7 @@ caseSynthSign = withSynth $ \be -> do
   signInit gen
   dc <- mkDetached store
   j0 <- startPlannedCall gen JobSign F_Sign "Hi There" 32 1
-  out <- detachJob dc (lgTable gen) j0 JobSign
+  out <- detachJob dc (lgTable gen) j0 JobSign noDetachEffect
   case out of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected unsaveable, got " ++ show other)
@@ -657,7 +658,7 @@ caseNativeUnsaveable = withNative $ \be -> do
   dc <- mkDetached store
   j0 <- startPlannedCall gen JobDigest F_Digest "abc" 32 1
   markJobOpaque dc (lgTable gen) j0 "live EVP_MD_CTX in the native adapter"
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case out of
     DetachUnsaveable reason ->
       assertEqual "reason" "live EVP_MD_CTX in the native adapter" reason
@@ -776,7 +777,7 @@ caseNoAddresses = withSynth $ \be -> do
   jDigest <- startPlannedCall gen JobDigest F_Digest "abc" 32 1
   _ <- detachOk dc gen jDigest JobDigest
   jSign <- startPlannedCall gen JobSign F_Sign "Hi There" 32 1
-  outSign <- detachJob dc (lgTable gen) jSign JobSign
+  outSign <- detachJob dc (lgTable gen) jSign JobSign noDetachEffect
   case outSign of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected sign unsaveable, got " ++ show other)

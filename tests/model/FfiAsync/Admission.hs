@@ -100,6 +100,7 @@ import Haskoki.Runtime.Detached
   , JoinedComplete (..)
   , completeJoined
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , inspectReverse
   , joinJob
@@ -137,7 +138,7 @@ caseCloseOneKeepsOther = do
   -- A starts and detaches; both contexts allocate from job zero.
   jA0 <- startFfiDigest ctxA "abc" 32 1
   assertEqual "A starts at zero" (JobId 0) jA0
-  eDet <- detachJob dc (acTable ctxA) jA0 JobDigest
+  eDet <- detachJob dc (acTable ctxA) jA0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)
@@ -236,7 +237,7 @@ caseCloseWaitsForEntered = do
   dc <- mkFfiDetached store
   ctx <- mkFfiGen dc
   j0 <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)

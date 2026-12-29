@@ -86,6 +86,8 @@ module Haskoki.Runtime.Detached
   , codeFunction
     -- * Detach (GetID)
   , DetachOutcome (..)
+  , DetachEffect (..)
+  , noDetachEffect
   , detachJob
   , detachCode
     -- * Join (rejoin)

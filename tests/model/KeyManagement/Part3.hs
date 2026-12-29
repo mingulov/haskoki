@@ -78,8 +78,10 @@ import Haskoki.Operation.KeyManagement
   , ckoPublicKey
   , ckoSecretKey
   , finishWork
+  , genericSecretKeyGenMech
   , keyBytesOf
   , pendingFromAttrs
+  , planGenerateKey
   )
 import Haskoki.Outcome
   ( NativeOutput (..)
@@ -121,15 +123,27 @@ childTmpl n =
   , (AttrToken, ValBool False)
   ]
 
+-- HKDF takes a generic-secret base; every deriveBase user
+-- derives HKDF, so the shared base mints generic.
 deriveBase :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> IO (Model, ExternalHandle)
-deriveBase answer m st = genAesKey answer m st
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkAes)
-  , (AttrValueLen, ValULong 32)
-  , (AttrToken, ValBool False)
-  , (AttrDerive, ValBool True)
-  ]
+deriveBase answer m st =
+  case planGenerateKey defaultRules m st genericSecretKeyGenMech BS.empty tmpl of
+    KeyEffect pw fx -> do
+      res <- answer m fx
+      c <- finishCommit m st pw res 1
+      h <- handleOf (pcOutputs c !! 0)
+      m' <- expectRight (publishDelta m (pcDelta c))
+      pure (m', h)
+    other -> assertFailure ("keygen plan is not an effect: " ++ show other) >> undefined
+  where
+    tmpl =
+      [ (AttrClass, ValULong ckoSecretKey)
+      , (AttrKeyType, ValULong ckkGenericSecret)
+      , (AttrValueLen, ValULong 32)
+      , (AttrToken, ValBool False)
+      , (AttrDerive, ValBool True)
+      ]
 
 runDerive :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> ExternalHandle -> ByteString -> Int

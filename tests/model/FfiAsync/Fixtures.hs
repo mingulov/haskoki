@@ -193,6 +193,7 @@ import Haskoki.Runtime.Detached
   , JoinOutcome (..)
   , JoinRequest (..)
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , joinJob
   , openDetached
@@ -842,7 +843,7 @@ joinedCleanupReopen acq openBox = do
     Nothing -> assertFailure "context has no detach view"
   initFfiDigestSession (acEnv ctx) (acSession ctx)
   j0 <- startFfiDigest ctx "abc" 32 1
-  eDet <- detachJob dc (acTable ctx) j0 JobDigest
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
   pid <- case eDet of
     DetachOk p -> pure p
     other -> assertFailure ("detach failed: " ++ show other)

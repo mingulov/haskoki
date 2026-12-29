@@ -320,10 +320,10 @@ mech|0x00004021|CKM_CHACHA20_POLY1305||aead|chacha20poly1305-params/1|bytes:32-3
 mech|0x0000402A|CKM_HKDF_DERIVE||derive|hkdf-params/3|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x0000402B|CKM_HKDF_DATA||derive|hkdf-params/3|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x0000402C|CKM_HKDF_KEY_GEN||keygen|no-params/1|bytes:1-255|generate-key:A37
-mech|0x0000402E|CKM_IKE2_PRF_PLUS_DERIVE||derive|ike-params/1|mechanism-specific:0-0|derive:A20,A37,A39
-mech|0x0000402F|CKM_IKE_PRF_DERIVE||derive|ike-params/1|mechanism-specific:0-0|derive:A20,A37,A39
-mech|0x00004030|CKM_IKE1_PRF_DERIVE||derive|ike-params/1|mechanism-specific:0-0|derive:A20,A37,A39
-mech|0x00004031|CKM_IKE1_EXTENDED_DERIVE||derive|ike-params/1|mechanism-specific:0-0|derive:A20,A37,A39
+mech|0x0000402E|CKM_IKE2_PRF_PLUS_DERIVE||derive|ike-params/2|mechanism-specific:0-0|derive:A20,A37,A39
+mech|0x0000402F|CKM_IKE_PRF_DERIVE||derive|ike-params/2|mechanism-specific:0-0|derive:A20,A37,A39
+mech|0x00004030|CKM_IKE1_PRF_DERIVE||derive|ike-params/2|mechanism-specific:0-0|derive:A20,A37,A39
+mech|0x00004031|CKM_IKE1_EXTENDED_DERIVE||derive|ike-params/2|mechanism-specific:0-0|derive:A20,A37,A39
 mech|0x00004038|CKM_ECDH_X_AES_KEY_WRAP||wrap|wrapcomp-ecdh-params/1|bits:255-448|unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x00004039|CKM_ECDH_COF_AES_KEY_WRAP||wrap|wrapcomp-ecdh-params/1|bits:160-571|unwrap:A20,A37,A39;wrap:A20,A37,A39
 mech|0x0000403A|CKM_PUB_KEY_FROM_PRIV_KEY||derive|no-params/1|mechanism-specific:0-0|derive:A20,A37,A39

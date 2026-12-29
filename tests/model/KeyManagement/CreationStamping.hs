@@ -816,10 +816,10 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
       mapM_ (\po -> assertDerivedHistory "ssl3-keymat" (poAttrs po) False True False False) pos
     other -> assertFailure ("ssl3-keymat must plan, got: " ++ show other)
   poIke <- derivePending "ike-plus" m7 st ikePlusMech plainH
-    (encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty) [kid 32]
+    (encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0) [kid 32]
   assertDerivedHistory "ike-plus" poIke False True False False
   poIkeAux <- derivePending "ike1-aux" m7 st ike1Mech plainH
-    (encodeIkeParams 4 0 7 auxN ikeNi ikeNr) [kid 32]
+    (encodeIkeParams 4 0 7 auxN ikeNi ikeNr 0) [kid 32]
   assertDerivedHistory "ike1-aux" poIkeAux False True False False
   poSp800 <- derivePending "sp800" m7 st sp800CounterMech plainH
     (sp800Frame 4 32 32 BS.empty sp800Fixed)

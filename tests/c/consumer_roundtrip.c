@@ -4483,6 +4483,7 @@ int main(int argc, char **argv) {
     CK_BBOOL bFalse = CK_FALSE;
     CK_BBOOL bTrue = CK_TRUE;
     CK_OBJECT_HANDLE wrapKey = 0, targetKey = 0, sealedKey = 0;
+    CK_OBJECT_HANDLE hkdfBase = 0;
     CK_OBJECT_HANDLE unwrapped = 0, derived = 0, derived2 = 0;
     CK_BYTE iv[16];
     CK_BYTE blob[64];
@@ -4548,6 +4549,25 @@ int main(int argc, char **argv) {
       CHECKC(rv == CKR_OK && targetKey != 0, "wrap target mints");
       rv = f->C_GenerateKey(wsess, &kgm, stmpl, 6, &sealedKey);
       CHECKC(rv == CKR_OK && sealedKey != 0, "derive base mints");
+      /* HKDF takes a generic-secret base (spec 6.62); the sealed
+       * AES key keeps the wrap legs, a generic base feeds HKDF. */
+      {
+        CK_KEY_TYPE gskt = CKK_GENERIC_SECRET;
+        CK_MECHANISM gsgen;
+        CK_ATTRIBUTE gtmpl[] = {
+          { CKA_CLASS, &ckcls, sizeof(ckcls) },
+          { CKA_KEY_TYPE, &gskt, sizeof(gskt) },
+          { CKA_VALUE_LEN, &tlen, sizeof(tlen) },
+          { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+          { CKA_DERIVE, &bTrue, sizeof(bTrue) },
+          { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+        };
+        gsgen.mechanism = CKM_GENERIC_SECRET_KEY_GEN;
+        gsgen.pParameter = NULL_PTR;
+        gsgen.ulParameterLen = 0;
+        rv = f->C_GenerateKey(wsess, &gsgen, gtmpl, 6, &hkdfBase);
+        CHECKC(rv == CKR_OK && hkdfBase != 0, "HKDF base mints");
+      }
     }
     wm.mechanism = CKM_AES_CBC;
     wm.pParameter = iv;
@@ -5391,8 +5411,29 @@ int main(int argc, char **argv) {
       hkdf.ulInfoLen = sizeof(infoA);
       rv = f->C_DeriveKey(wsess, NULL_PTR, sealedKey, ktmpl, 5, &derived);
       CHECKC(rv == CKR_ARGUMENTS_BAD, "DeriveKey NULL mech refused");
-      rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &derived);
+      rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &derived);
       CHECKC(rv == CKR_OK && derived != 0, "HKDF derive ok");
+      /* The registry's hmac-sha2 route: an HMAC key feeds HKDF too. */
+      {
+        CK_KEY_TYPE hkt = CKK_SHA256_HMAC;
+        CK_MECHANISM hgen;
+        CK_OBJECT_HANDLE hmacBase = 0, hderived = 0;
+        CK_ATTRIBUTE htmpl[] = {
+          { CKA_CLASS, &ckcls, sizeof(ckcls) },
+          { CKA_KEY_TYPE, &hkt, sizeof(hkt) },
+          { CKA_VALUE_LEN, &tlen, sizeof(tlen) },
+          { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+          { CKA_DERIVE, &bTrue, sizeof(bTrue) },
+          { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+        };
+        hgen.mechanism = CKM_SHA256_KEY_GEN;
+        hgen.pParameter = NULL_PTR;
+        hgen.ulParameterLen = 0;
+        rv = f->C_GenerateKey(wsess, &hgen, htmpl, 6, &hmacBase);
+        CHECKC(rv == CKR_OK && hmacBase != 0, "HKDF HMAC base mints");
+        rv = f->C_DeriveKey(wsess, &dhkdf, hmacBase, ktmpl, 5, &hderived);
+        CHECKC(rv == CKR_OK && hderived != 0, "HKDF from HMAC base ok");
+      }
       get[0].type = CKA_VALUE;
       get[0].pValue = valA;
       get[0].ulValueLen = sizeof(valA);
@@ -5401,7 +5442,7 @@ int main(int argc, char **argv) {
              "derived VALUE reads 32 bytes");
       hkdf.pInfo = infoB;
       hkdf.ulInfoLen = sizeof(infoB);
-      rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &derived2);
+      rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &derived2);
       CHECKC(rv == CKR_OK && derived2 != 0 && derived2 != derived,
              "second info derives distinct key");
       get[0].type = CKA_VALUE;
@@ -5417,7 +5458,7 @@ int main(int argc, char **argv) {
       hkdf.ulSaltLen = sizeof(salt3);
       {
         CK_OBJECT_HANDLE ext = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &ext);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &ext);
         CHECKC(rv == CKR_OK && ext != 0, "extract-and-expand ok");
         get[0].type = CKA_VALUE;
         get[0].pValue = valE;
@@ -5432,7 +5473,7 @@ int main(int argc, char **argv) {
       hkdf.ulSaltLen = 0;
       {
         CK_OBJECT_HANDLE ext0 = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &ext0);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &ext0);
         CHECKC(rv == CKR_OK && ext0 != 0, "extract with NULL salt ok");
       }
       /* A missing length defaults to the hash length (32). */
@@ -5445,7 +5486,7 @@ int main(int argc, char **argv) {
         };
         CK_OBJECT_HANDLE def = 0;
         CK_BYTE valD[32];
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, noLen, 4, &def);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, noLen, 4, &def);
         CHECKC(rv == CKR_OK && def != 0, "missing length defaults ok");
         get[0].type = CKA_VALUE;
         get[0].pValue = valD;
@@ -5474,7 +5515,7 @@ int main(int argc, char **argv) {
           for (leg = 0; leg < 2; leg++) {
             CK_OBJECT_HANDLE h = 0;
             hkdf.prfHashMechanism = pairs[pi][leg];
-            rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &h);
+            rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &h);
             CHECKC(rv == CKR_OK && h != 0, "HKDF hash and HMAC PRF served");
             get[0].type = CKA_VALUE;
             get[0].pValue = out[leg];
@@ -5490,7 +5531,7 @@ int main(int argc, char **argv) {
       {
         CK_OBJECT_HANDLE h512 = 0;
         CK_BYTE val512[32];
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &h512);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &h512);
         CHECKC(rv == CKR_OK && h512 != 0, "SHA-512 PRF served");
         get[0].type = CKA_VALUE;
         get[0].pValue = val512;
@@ -5502,10 +5543,10 @@ int main(int argc, char **argv) {
       hkdf.prfHashMechanism = CKM_SHA3_256;
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 PRF refused typed");
         hkdf.prfHashMechanism = CKM_SHA3_256_HMAC;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 HMAC PRF refused");
         CHECKC(bad == 0, "refused derive writes no handle");
       }
@@ -5516,7 +5557,7 @@ int main(int argc, char **argv) {
       {
         CK_OBJECT_HANDLE prk = 0;
         CK_BYTE valP[64];
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &prk);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &prk);
         CHECKC(rv == CKR_OK && prk != 0, "extract-only ok");
         get[0].type = CKA_VALUE;
         get[0].pValue = valP;
@@ -5531,7 +5572,7 @@ int main(int argc, char **argv) {
       hkdf.hSaltKey = sealedKey;
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "salt-key refused typed");
       }
       hkdf.hSaltKey = 0;
@@ -5541,7 +5582,7 @@ int main(int argc, char **argv) {
       hkdf.bExpand = CK_FALSE;
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_ARGUMENTS_BAD, "no stage selected refused");
       }
       hkdf.bExpand = CK_TRUE;
@@ -5554,7 +5595,7 @@ int main(int argc, char **argv) {
         hkdf.ulSaltType = 0;
         hkdf.pSalt = NULL_PTR;
         hkdf.ulSaltLen = 3;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &part);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &part);
         CHECKC(rv == CKR_OK && part != 0, "expand ignores the salt fields");
         get[0].type = CKA_VALUE;
         get[0].pValue = valE;
@@ -5568,7 +5609,7 @@ int main(int argc, char **argv) {
         hkdf.ulSaltLen = 0;
         hkdf.pInfo = NULL_PTR;
         part = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &part);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &part);
         CHECKC(rv == CKR_OK && part != 0, "extract ignores the info fields");
         hkdf.pInfo = infoB;
         hkdf.ulInfoLen = sizeof(infoB);
@@ -5578,7 +5619,7 @@ int main(int argc, char **argv) {
       hkdf.ulSaltType = 0x99;
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_ARGUMENTS_BAD, "unknown salt type refused");
       }
       hkdf.ulSaltType = CKF_HKDF_SALT_DATA;
@@ -5586,7 +5627,7 @@ int main(int argc, char **argv) {
       hkdf.ulSaltLen = 3;
       {
         CK_OBJECT_HANDLE bad = 0;
-        rv = f->C_DeriveKey(wsess, &dhkdf, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         /* The malformed call is refused in both topologies; the
          * backend's ARGUMENTS_BAD now surfaces unchanged through
          * the proxy (v0.2.0 refused shim-side with PARAM_INVALID). */
@@ -5624,7 +5665,7 @@ int main(int argc, char **argv) {
         hkdf.hSaltKey = 0;
         hkdf.pInfo = infoA;
         hkdf.ulInfoLen = sizeof(infoA);
-        rv = f->C_DeriveKey(wsess, &ddat, sealedKey, dattmpl, 3, &dobj);
+        rv = f->C_DeriveKey(wsess, &ddat, hkdfBase, dattmpl, 3, &dobj);
         CHECKC(rv == CKR_OK && dobj != 0, "HKDF-DATA derive ok");
         rv = f->C_GetAttributeValue(wsess, dobj, gdat, 1);
         CHECKC(rv == CKR_OK && gdat[0].ulValueLen == 32,
@@ -5634,12 +5675,12 @@ int main(int argc, char **argv) {
                "HKDF-DATA class reads DATA");
         /* The standard names the hash; pkcs11-check looks at that here. */
         hkdf.prfHashMechanism = CKM_SHA256_HMAC;
-        rv = f->C_DeriveKey(wsess, &ddat, sealedKey, dattmpl, 3, &bad);
+        rv = f->C_DeriveKey(wsess, &ddat, hkdfBase, dattmpl, 3, &bad);
         CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
                "HKDF-DATA with an HMAC PRF refused");
         hkdf.prfHashMechanism = CKM_SHA256;
         /* Key-class templates deny typed. */
-        rv = f->C_DeriveKey(wsess, &ddat, sealedKey, ktmpl, 5, &bad);
+        rv = f->C_DeriveKey(wsess, &ddat, hkdfBase, ktmpl, 5, &bad);
         CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT && bad == 0,
                "HKDF-DATA with key template refused typed");
       }

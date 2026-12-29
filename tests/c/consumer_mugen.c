@@ -68,6 +68,8 @@ static int g_isProxy = 0;
   } while (0)
 
 static char g_cfg_path[256];
+static CK_BYTE g_saved[4096];
+static CK_ULONG g_savedlen = 0;
 
 static void write_config(int experimental) {
   char body[256];
@@ -322,6 +324,105 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
       }
     }
   }
+
+  /* Mu is no dual peer: a joint update refuses before either side
+   * runs, and both inits survive the refusal. */
+  {
+    CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+    CK_KEY_TYPE kt = CKK_AES;
+    CK_BBOOL no = CK_FALSE;
+    CK_BYTE aeskey[16] = {0};
+    CK_BYTE iv[16] = {0};
+    CK_ATTRIBUTE t[] = {
+      { CKA_CLASS, &cls, sizeof(cls) },
+      { CKA_KEY_TYPE, &kt, sizeof(kt) },
+      { CKA_TOKEN, &no, sizeof(no) },
+      { CKA_VALUE, aeskey, sizeof(aeskey) }
+    };
+    CK_OBJECT_HANDLE aes = 0;
+    CK_MECHANISM em = { CKM_AES_CBC_PAD, iv, sizeof(iv) };
+    CK_BYTE part[16] = {1};
+    CK_BYTE enc[32];
+    CK_ULONG enclen = sizeof(enc);
+    CK_BYTE dig[64];
+    CK_ULONG diglen = sizeof(dig);
+    rv = f->C_CreateObject(sess, t, 4, &aes);
+    if (rv == CKR_OK && aes != 0) {
+      memset(&p, 0, sizeof(p));
+      p.hKey = 0;
+      p.pTR = tr;
+      p.ulTRLen = sizeof(tr);
+      m.mechanism = MECH_MU_GEN;
+      m.pParameter = &p;
+      m.ulParameterLen = sizeof(p);
+      if (f->C_DigestInit(sess, &m) == CKR_OK &&
+          f->C_EncryptInit(sess, &em, aes) == CKR_OK) {
+        enclen = sizeof(enc);
+        rv = f->C_DigestEncryptUpdate(sess, part, sizeof(part), enc, &enclen);
+        CHECKC(rv == CKR_OPERATION_NOT_INITIALIZED,
+               "mu dual refuses (rv=0x%lx)", (unsigned long)rv);
+        diglen = sizeof(dig);
+        CHECKC(f->C_Digest(sess, (CK_BYTE_PTR)"m", 1, dig, &diglen) == CKR_OK,
+               "mu init survives");
+        enclen = sizeof(enc);
+        CHECKC(f->C_EncryptUpdate(sess, part, sizeof(part), enc, &enclen) == CKR_OK,
+               "cipher init survives");
+        enclen = sizeof(enc);
+        rv = f->C_EncryptFinal(sess, enc, &enclen);
+        CHECKC(rv == CKR_OK, "cipher final ends it (rv=0x%lx)",
+               (unsigned long)rv);
+      } else {
+        CHECKC(0, "dual inits establish");
+      }
+      f->C_DestroyObject(sess, aes);
+    } else {
+      CHECKC(0, "aes key creates (rv=0x%lx)", (unsigned long)rv);
+    }
+  }
+
+  /* Mu state saves and restores within the opt-in; the bytes are
+   * kept for the opt-out leg in main. */
+  {
+    CK_ULONG need = 0;
+    CK_BYTE fin[64];
+    CK_ULONG flen;
+    memset(&p, 0, sizeof(p));
+    p.hKey = 0;
+    p.pTR = tr;
+    p.ulTRLen = sizeof(tr);
+    m.mechanism = MECH_MU_GEN;
+    m.pParameter = &p;
+    m.ulParameterLen = sizeof(p);
+    rv = f->C_DigestInit(sess, &m);
+    CHECKC(rv == CKR_OK, "mu save-leg inits (rv=0x%lx)", (unsigned long)rv);
+    if (rv != CKR_OK) { g_savedlen = 0; }
+    else {
+      rv = f->C_DigestUpdate(sess, (CK_BYTE_PTR)"m", 1);
+      CHECKC(rv == CKR_OK, "mu save-leg updates (rv=0x%lx)", (unsigned long)rv);
+    }
+    if (rv != CKR_OK) { g_savedlen = 0; }
+    else {
+      rv = f->C_GetOperationState(sess, NULL_PTR, &need);
+      CHECKC(rv == CKR_OK, "mu save-leg sizes (rv=0x%lx need=%lu)",
+             (unsigned long)rv, (unsigned long)need);
+    }
+    if (rv == CKR_OK && need <= sizeof(g_saved)) {
+      g_savedlen = sizeof(g_saved);
+      if (f->C_GetOperationState(sess, g_saved, &g_savedlen) == CKR_OK) {
+        CHECKC(f->C_SetOperationState(sess, g_saved, g_savedlen, 0, 0) == CKR_OK,
+               "mu state restores opted in");
+        flen = sizeof(fin);
+        CHECKC(f->C_DigestFinal(sess, fin, &flen) == CKR_OK && flen == 64,
+               "restored mu finalizes");
+      } else {
+        CHECKC(0, "mu state saves");
+        g_savedlen = 0;
+      }
+    } else {
+      CHECKC(0, "mu state sizes");
+      g_savedlen = 0;
+    }
+  }
   (void)slot;
 }
 
@@ -411,6 +512,32 @@ int main(int argc, char **argv) {
       return 2;
     }
     run_experimental_phase(tab32, slot, sess);
+
+    /* Phase 3 (direct only): a mu snapshot saved opted in refuses
+     * against an opted-out instance. */
+    if (g_savedlen > 0) {
+      rv = tab32->C_Finalize(NULL_PTR);
+      CHECKC(rv == CKR_OK, "opt-out finalize ok (rv=0x%lx)",
+             (unsigned long)rv);
+      write_config(0);
+      rv = legacy->C_Initialize(NULL_PTR);
+      CHECKC(rv == CKR_OK, "opt-out C_Initialize ok (rv=0x%lx)",
+             (unsigned long)rv);
+      if (rv == CKR_OK) {
+        slot = pick_slot(tab32);
+        sess = open_session(tab32, slot);
+        if (sess != 0) {
+          rv = tab32->C_SetOperationState(sess, g_saved, g_savedlen, 0, 0);
+          CHECKC(rv == CKR_SAVED_STATE_INVALID,
+                 "mu snapshot refused opted out (rv=0x%lx)",
+                 (unsigned long)rv);
+        } else {
+          CHECKC(0, "opt-out session opens");
+        }
+      }
+    } else {
+      CHECKC(0, "mu snapshot kept for the opt-out leg");
+    }
   } else {
     printf("invent: proxy server runs the default config; "
            "experimental legs skipped\n");

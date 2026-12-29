@@ -279,6 +279,8 @@ caseCancelTakesWriteLock =
           , jrFunction = "digest"
           , jrState = JobQueued
           , jrBody = JobPending "haskoki-call/v1" "seed"
+          , jrReport = Nothing
+          , jrFlip = False
           }
     res <- storeCommit store emptyDelta { sdPutJobs = [rec 41, rec 42] }
     case res of

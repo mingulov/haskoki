@@ -395,13 +395,19 @@ casePlan = do
   expectDeny "unknown handle" CKR_KEY_HANDLE_INVALID
     (planDerive defaultRules m testSession ecdhMech (ExternalHandle 999) (blob p256Pub [derivedTmpl 32]))
   -- HKDF still plans (ECDH extension changes nothing there).
-  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
+  -- HKDF takes a generic-secret base, so this leg plans
+  -- against a generic model, not the EC base above.
+  case planDerive defaultRules (mkBaseModel ckkGenericSecret (BS.replicate 32 9) True)
+      testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmpl 32]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("hkdf must still plan, got " ++ show other)
   -- Missing CKA_VALUE_LEN defaults to the full agreement secret
   -- (PKCS#11 v3.2 ECDH: "if it has one" a length); the default is
   -- stamped on the pending object so readback matches explicit.
+  -- HKDF legs below plan against a generic model (HKDF takes a
+  -- generic-secret base, not the EC base above).
+  let gm0 = mkBaseModel ckkGenericSecret (BS.replicate 32 9) True
   case planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "default total" 32 total
@@ -422,7 +428,7 @@ casePlan = do
   -- length, so they keep INCOMPLETE without one. HKDF instead
   -- defaults to the hash length: the mechanism doc says VALUE_LEN
   -- "should be set" (non-mandatory), and callers omit it.
-  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
+  case planDerive defaultRules gm0 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf default total" 32 total
@@ -431,7 +437,7 @@ casePlan = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("hkdf must default the length, got " ++ show other)
   -- The default follows the PRF hash length, not SHA-256.
-  case planDerive defaultRules m testSession (MechanismId ckm_HKDF_DERIVE)
+  case planDerive defaultRules gm0 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 6 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf512 default total" 64 total

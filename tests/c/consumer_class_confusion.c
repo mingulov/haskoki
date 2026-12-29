@@ -300,6 +300,40 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* A data object is not a key: every keyed init refuses it. */
+  {
+    CK_OBJECT_CLASS datacls = CKO_DATA;
+    CK_BYTE payload[] = "not a key";
+    CK_OBJECT_HANDLE data = 0;
+    CK_ATTRIBUTE dt[] = {
+      { CKA_CLASS, &datacls, sizeof(datacls) },
+      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+      { CKA_PRIVATE, &bFalse, sizeof(bFalse) },
+      { CKA_VALUE, payload, sizeof(payload) }
+    };
+    CK_MECHANISM ecb = { CKM_AES_ECB, NULL_PTR, 0 };
+    CK_MECHANISM hmac = { CKM_SHA256_HMAC, NULL_PTR, 0 };
+    rv = f->C_CreateObject(sess, dt, 4, &data);
+    CHECK(rv == CKR_OK && data != 0, "data object created (rv=0x%lx)",
+          (unsigned long)rv);
+    if (rv == CKR_OK && data != 0) {
+      rv = f->C_EncryptInit(sess, &ecb, data);
+      CHECK(rv == CKR_KEY_HANDLE_INVALID, "EncryptInit refuses data (rv=0x%lx)",
+            (unsigned long)rv);
+      rv = f->C_DecryptInit(sess, &ecb, data);
+      CHECK(rv == CKR_KEY_HANDLE_INVALID, "DecryptInit refuses data (rv=0x%lx)",
+            (unsigned long)rv);
+      rv = f->C_SignInit(sess, &hmac, data);
+      CHECK(rv == CKR_KEY_HANDLE_INVALID, "SignInit refuses data (rv=0x%lx)",
+            (unsigned long)rv);
+      rv = f->C_VerifyInit(sess, &hmac, data);
+      CHECK(rv == CKR_KEY_HANDLE_INVALID, "VerifyInit refuses data (rv=0x%lx)",
+            (unsigned long)rv);
+      rv = f->C_DestroyObject(sess, data);
+      CHECK(rv == CKR_OK, "data destroyed");
+    }
+  }
+
   if (aesH != 0) {
     rv = f->C_DestroyObject(sess, aesH);
     CHECK(rv == CKR_OK, "aes destroyed");

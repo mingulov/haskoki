@@ -210,9 +210,12 @@ decodeReturnCode s = case s of
   "CKR_UNWRAPPING_KEY_HANDLE_INVALID" -> Just CKR_UNWRAPPING_KEY_HANDLE_INVALID
   _ -> Nothing
 
--- | Canonical job document bytes.
+-- | Canonical job document bytes. The live effect rides two
+-- optional fields, omitted when absent: old readers ignore
+-- unknown fields and old records decode without them, so
+-- neither direction needs a format bump.
 encodeJobRecord :: JobRecord -> String
-encodeJobRecord j = renderJson $ JObject
+encodeJobRecord j = renderJson $ JObject $
   [ ("format_version", JNumber (fromIntegral recordFormatVersion))
   , ("persistent_id", JString (encodeHexWord64 (jrPersistentId j)))
   , ("token_id", JString (encodeHex16 (unTokenId (jrToken j))))
@@ -220,7 +223,8 @@ encodeJobRecord j = renderJson $ JObject
   , ("function", JString (jrFunction j))
   , ("state", JString (execStateName (jrState j)))
   , ("body", encodeJobBody (jrBody j))
-  ]
+  ] ++ [("report", JString (encodeHexWord64 code)) | Just code <- [jrReport j]]
+    ++ [("flip", JNumber 1) | jrFlip j]
 
 -- | Canonical job-body sub-document.
 encodeJobBody :: JobBody -> Json
@@ -251,6 +255,14 @@ decodeJobRecord s = do
     st <- nameExecState stName
     bodyJson <- lookupField "body" kvs >>= asObject
     body <- decodeJobBody bodyJson
+    mRep <- case lookupField "report" kvs of
+      Nothing -> pure Nothing
+      Just repJson -> Just <$> (asString repJson >>= decodeHexWord64)
+    mFlip <- case lookupField "flip" kvs of
+      Nothing -> pure False
+      Just (JNumber 1) -> pure True
+      Just (JNumber 0) -> pure False
+      Just _ -> Nothing
     pure JobRecord
       { jrPersistentId = pid
       , jrToken = TokenId tid
@@ -258,6 +270,8 @@ decodeJobRecord s = do
       , jrFunction = fun
       , jrState = st
       , jrBody = body
+      , jrReport = mRep
+      , jrFlip = mFlip
       }
 
 -- | Decode a job-body sub-document.

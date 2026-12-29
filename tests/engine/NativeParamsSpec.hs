@@ -1100,7 +1100,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
           normalizeIkePrfPlusParams p (fromIntegral ikePrfPlusNativeSize)
-      check "prf+" plusMid outPlus (encodeIkeParams 4 0 0 0 seed BS.empty)
+      check "prf+" plusMid outPlus (encodeIkeParams 4 0 0 0 seed BS.empty 0)
       outPrf <- BS.useAsCStringLen ni $ \(ip, ilen) ->
         BS.useAsCStringLen nr $ \(rp, rlen) ->
           allocaBytes ikePrfNativeSize $ \p -> do
@@ -1113,7 +1113,7 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (4 * w + pw) (CULong (fromIntegral rlen))
             pokeByteOff p (5 * w + pw) (CULong 0)
             normalizeIkePrfParams p (fromIntegral ikePrfNativeSize)
-      check "prf" prfMid outPrf (encodeIkeParams 4 1 0 0 ni nr)
+      check "prf" prfMid outPrf (encodeIkeParams 4 1 0 0 ni nr 0)
       outIke1 <- BS.useAsCStringLen ckyi $ \(ip, ilen) ->
         BS.useAsCStringLen ckyr $ \(rp, rlen) ->
           allocaBytes ike1PrfNativeSize $ \p -> do
@@ -1127,7 +1127,7 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (6 * w + pw) (CULong (fromIntegral rlen))
             pokeByteOff p (8 * w) (7 :: Word8)
             normalizeIke1PrfParams p (fromIntegral ike1PrfNativeSize)
-      check "ike1" ike1Mid outIke1 (encodeIkeParams 4 0 7 405 ckyi ckyr)
+      check "ike1" ike1Mid outIke1 (encodeIkeParams 4 0 7 405 ckyi ckyr 0)
       outExt <- BS.useAsCStringLen extra $ \(ep, elen) ->
         allocaBytes ike1ExtNativeSize $ \p -> do
           pokeByteOff p 0 (CULong prf)
@@ -1136,8 +1136,8 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (3 * w) (castPtr ep)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral elen))
           normalizeIke1ExtParams p (fromIntegral ike1ExtNativeSize)
-      check "ext" extMid outExt (encodeIkeParams 4 0 0 405 extra BS.empty)
-  , testCase "ike key-carrying legs refuse" $ do
+      check "ext" extMid outExt (encodeIkeParams 4 0 0 405 extra BS.empty 0)
+  , testCase "ike key-carrying legs" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
           prf = mustGeneratedId "CKM_SHA256_HMAC"
@@ -1176,7 +1176,8 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (6 * w + pw) (CULong (fromIntegral slen))
           pokeByteOff p (8 * w) (1 :: Word8)
           normalizeIke1PrfParams p (fromIntegral ike1PrfNativeSize)
-      lbl "prevkey" prev
+      assertEqual "prevkey translates"
+        (Just (encodeIkeParams 4 0 1 405 seed seed 9)) prev
       noKeygxy <- BS.useAsCStringLen seed $ \(sp, slen) ->
         allocaBytes ike1PrfNativeSize $ \p -> do
           pokeByteOff p 0 (CULong prf)

@@ -231,9 +231,10 @@ planDerive rules model st mech baseH blob
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
       -- The same KDF as 'hkdfDeriveMech' (same base acceptance:
-      -- any visible key with the derive mark and stored
-      -- material); only the output class differs (data objects,
-      -- never keys) and data templates take no length default.
+      -- a generic-secret, HKDF, or HMAC key with the derive mark and
+      -- stored material); only the output class differs (data
+      -- objects, never keys) and data templates take no length
+      -- default.
       Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
         Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
           "malformed HKDF info segment")
@@ -242,12 +243,15 @@ planDerive rules model st mech baseH blob
                 "HKDF PRF has no servable hash length")
               Just hashLen -> case resolveBase model st mech baseH of
                 Left deny -> KeyDenied deny
-                Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
-                  finishData sized (255 * hashLen)
-                  "derived total exceeds the HKDF-Expand ceiling"
-                  (FxDerive mech (Just (osId ost)) Nothing
-                    (BS.singleton prf <> BS.singleton mode <> salt) info)
-                  CKR_KEY_SIZE_RANGE
+                Right (ost, _)
+                  | not (hkdfBaseOk ost) -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                      "HKDF base key is not a generic-secret, HKDF, or HMAC key")
+                  | otherwise -> withHkdfLens mode hashLen tmpls $ \sized ->
+                      finishData sized (255 * hashLen)
+                      "derived total exceeds the HKDF-Expand ceiling"
+                      (FxDerive mech (Just (osId ost)) Nothing
+                        (BS.singleton prf <> BS.singleton mode <> salt) info)
+                      CKR_KEY_SIZE_RANGE
   | mech == hkdfDeriveMech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -259,16 +263,19 @@ planDerive rules model st mech baseH blob
                 "HKDF PRF has no servable hash length")
               Just hashLen -> case resolveBase model st mech baseH of
                 Left deny -> KeyDenied deny
-                Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
-                  finish (osAttrs ost) Nothing sized (255 * hashLen)
-                  "derived total exceeds the HKDF-Expand ceiling"
-                  (FxDerive mech (Just (osId ost)) Nothing
-                    (BS.singleton prf <> BS.singleton mode <> salt) info)
-                  -- A missing length defaults to the PRF hash
-                  -- length: the mechanism doc says VALUE_LEN "should
-                  -- be set" (non-mandatory), like the ECDH default.
-                  (Just hashLen)
-                  CKR_KEY_SIZE_RANGE
+                Right (ost, _)
+                  | not (hkdfBaseOk ost) -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                      "HKDF base key is not a generic-secret, HKDF, or HMAC key")
+                  | otherwise -> withHkdfLens mode hashLen tmpls $ \sized ->
+                      finish (osAttrs ost) Nothing sized (255 * hashLen)
+                      "derived total exceeds the HKDF-Expand ceiling"
+                      (FxDerive mech (Just (osId ost)) Nothing
+                        (BS.singleton prf <> BS.singleton mode <> salt) info)
+                      -- A missing length defaults to the PRF hash
+                      -- length: the mechanism doc says VALUE_LEN "should
+                      -- be set" (non-mandatory), like the ECDH default.
+                      (Just hashLen)
+                      CKR_KEY_SIZE_RANGE
   | Just r <- pubPrivRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -556,7 +563,7 @@ planDerive rules model st mech baseH blob
               -- Unreachable post-validation; typed, never a crash.
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "IKE frame rejected after validation")
-              Just (prf, _, _, auxN, extra, _)
+              Just (prf, _, _, auxN, extra, _, prevN)
                 -- IKEv1 extended without aux key or extra data
                 -- truncates the base when one PRF output is enough
                 -- (raw base bytes out, the PRF never runs): a sealed
@@ -572,34 +579,42 @@ planDerive rules model st mech baseH blob
                     "IKE PRF mechanism is not a served HMAC")
                 | otherwise -> case resolveAuxKey ikeBaseOk "IKE" model st mech auxN of
                     Left deny -> KeyDenied deny
-                    Right mAux -> case ikeCeiling (ikKind r) prf of
-                      -- Unreachable post-validation (codes 1..13
-                      -- map); typed, never a crash.
-                      Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
-                        "IKE PRF code without a digest width")
-                      Just ceilingN -> case auxAttrsOf model mAux of
-                        -- Unreachable: the aux resolved above, in
-                        -- this same model.
+                    Right mAux -> case resolvePrevKey model st prevN of
+                      Left deny -> KeyDenied deny
+                      Right prevMat -> case ikeCeiling (ikKind r) prf of
+                        -- Unreachable post-validation (codes 1..13
+                        -- map); typed, never a crash.
                         Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
-                          "IKE aux lost after resolution")
-                        Just mAuxAttrs
-                          -- IKE PRF output is always one PRF output:
-                          -- an explicit length must match it (only
-                          -- IKEv1 PRF truncates). Malformed lengths
-                          -- fall through to the template check.
-                          | ikKind r == IkePrf, any (otherLen ceilingN) tmpls ->
-                              KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
-                                "IKE PRF output is always the PRF length")
-                          | otherwise -> finishMerged
-                          (Right . stampDerived (osAttrs ost) (maybeToList mAuxAttrs)) tmpls
-                          (if truncates then BS.length mat else ceilingN)
-                          "derived total exceeds the IKE ceiling"
-                          (FxDerive mech (Just (osId ost)) mAux ikeBlob BS.empty)
-                          -- The single-shot rows give one PRF output.
-                          (if ikKind r == IkePrf || ikKind r == Ike1Prf
-                            then FixedLenDefault ceilingN else NoLenDefault)
-                          CKR_KEY_SIZE_RANGE
-                          Nothing
+                          "IKE PRF code without a digest width")
+                        Just ceilingN -> case auxAttrsOf model mAux of
+                          -- Unreachable: the aux resolved above, in
+                          -- this same model.
+                          Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
+                            "IKE aux lost after resolution")
+                          Just mAuxAttrs
+                            -- IKE PRF output is always one PRF output:
+                            -- an explicit length must match it (only
+                            -- IKEv1 PRF truncates). Malformed lengths
+                            -- fall through to the template check.
+                            | ikKind r == IkePrf, any (otherLen ceilingN) tmpls ->
+                                KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
+                                  "IKE PRF output is always the PRF length")
+                            | otherwise -> finishMerged
+                            (Right . stampDerived (osAttrs ost) (maybeToList mAuxAttrs)) tmpls
+                            (if truncates then BS.length mat else ceilingN)
+                            "derived total exceeds the IKE ceiling"
+                            -- The previous-key material rides the info
+                            -- segment (SECRET bytes, IKEv1-PRF only;
+                            -- empty elsewhere): the backend prefixes
+                            -- it to the PRF input. Nothing logs Fx
+                            -- info bytes (USDT carries mechanism ids,
+                            -- the live trace carries rule matches).
+                            (FxDerive mech (Just (osId ost)) mAux ikeBlob prevMat)
+                            -- The single-shot rows give one PRF output.
+                            (if ikKind r == IkePrf || ikKind r == Ike1Prf
+                              then FixedLenDefault ceilingN else NoLenDefault)
+                            CKR_KEY_SIZE_RANGE
+                            Nothing
                 where
                   truncates = ikKind r == Ike1Extended && auxN == 0 && BS.null extra
                     && not (any (longerThan prfWidth) tmpls)

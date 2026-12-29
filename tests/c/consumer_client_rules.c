@@ -224,6 +224,29 @@ static void ike(void) {
            "ike1 prf short length truncates");
   CHECK(read_attr(h, CKA_VALUE, out, sizeof(out)) == 16,
         "ike1 prf truncated length");
+  /* Chained derivation: the previous key's material prefixes the
+   * PRF input, and the same chain derives the same bytes twice. */
+  {
+    CK_IKE1_PRF_DERIVE_PARAMS chained = {CKM_SHA256_HMAC, CK_TRUE, 0, 0, ni, 8,
+                                         ni, 8, 1};
+    CK_MECHANISM mChained = {CKM_IKE1_PRF_DERIVE, &chained, sizeof(chained)};
+    CK_OBJECT_HANDLE skeyid = 0, first = 0, second = 0;
+    CK_BYTE got1[64], got2[64];
+    CK_ULONG n1 = 0, n2 = 0;
+    CHECK_RV(f->C_DeriveKey(s, &mPrf1, base, t, COUNT(t), &skeyid), CKR_OK,
+             "ike1 prf chain head");
+    chained.hKeygxy = base;
+    chained.hPrevKey = skeyid;
+    CHECK_RV(f->C_DeriveKey(s, &mChained, base, t, COUNT(t), &first), CKR_OK,
+             "ike1 prf chained derive");
+    n1 = read_attr(first, CKA_VALUE, got1, sizeof(got1));
+    CHECK(n1 == 32, "ike1 prf chained length");
+    CHECK_RV(f->C_DeriveKey(s, &mChained, base, t, COUNT(t), &second), CKR_OK,
+             "ike1 prf chained derive repeats");
+    n2 = read_attr(second, CKA_VALUE, got2, sizeof(got2));
+    CHECK(n1 == n2 && n2 == 32 && memcmp(got1, got2, 32) == 0,
+          "ike1 prf chained bytes stable");
+  }
 }
 
 /* A private key that leaves the token wrapped comes back usable, and
@@ -678,6 +701,44 @@ static void unwrapped_length(void) {
     CHECK_RV(f->C_FindObjectsFinal(s), CKR_OK, "unwrapped length: find final");
     CHECK(found == (rows[i].want != 0), "unwrapped length: row %zu: %lu found", i, found);
   }
+}
+
+/* Unwrapped material must fit the template's key type: 16 bytes
+ * are no DES key, however they arrive. */
+static void unwrap_type_mismatch(void) {
+  static const CK_BYTE kek[32] = {9};
+  static const CK_BYTE key16[16] = {1, 2, 3, 4, 5, 6, 7, 8,
+                                    9, 10, 11, 12, 13, 14, 15, 16};
+  CK_MECHANISM kwp = {CKM_AES_KEY_WRAP_KWP, NULL, 0};
+  CK_MECHANISM pkcs = {CKM_RSA_PKCS, NULL, 0};
+  CK_MECHANISM genmech = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL, 0};
+  CK_ULONG bits = 2048;
+  CK_ATTRIBUTE pt[] = {{CKA_MODULUS_BITS, &bits, sizeof(bits)},
+                       {CKA_WRAP, &bTrue, sizeof(bTrue)}};
+  CK_ATTRIBUTE st[] = {{CKA_UNWRAP, &bTrue, sizeof(bTrue)}};
+  CK_OBJECT_HANDLE w = import_key(CKK_AES, kek, sizeof(kek));
+  CK_OBJECT_HANDLE src = import_key(CKK_AES, key16, sizeof(key16));
+  CK_OBJECT_HANDLE gen = import_key(CKK_GENERIC_SECRET, key16, sizeof(key16));
+  CK_OBJECT_HANDLE rpub = 0, rprv = 0;
+  CHECK_RV(f->C_GenerateKeyPair(s, &genmech, pt, COUNT(pt), st, COUNT(st),
+                                &rpub, &rprv),
+           CKR_OK, "unwrap mismatch: rsa pair");
+  CK_KEY_TYPE des = CKK_DES;
+  CK_ATTRIBUTE ut[] = {{CKA_CLASS, &secret, sizeof(secret)},
+                       {CKA_KEY_TYPE, &des, sizeof(des)}};
+  static CK_BYTE blob[4096];
+  CK_ULONG n = sizeof(blob);
+  CK_OBJECT_HANDLE back = 0;
+  CHECK_RV(f->C_WrapKey(s, &kwp, w, src, blob, &n), CKR_OK,
+           "unwrap mismatch: kwp wrap");
+  CHECK_RV(f->C_UnwrapKey(s, &kwp, w, blob, n, ut, COUNT(ut), &back),
+           CKR_WRAPPED_KEY_LEN_RANGE, "unwrap mismatch: kwp 16 bytes are no DES");
+  n = sizeof(blob);
+  CHECK_RV(f->C_WrapKey(s, &pkcs, rpub, gen, blob, &n), CKR_OK,
+           "unwrap mismatch: pkcs wrap");
+  back = 0;
+  CHECK_RV(f->C_UnwrapKey(s, &pkcs, rprv, blob, n, ut, COUNT(ut), &back),
+           CKR_WRAPPED_KEY_LEN_RANGE, "unwrap mismatch: pkcs 16 bytes are no DES");
 }
 
 /* Certificates and data objects answer the attributes that have a default
@@ -1279,6 +1340,7 @@ int main(int argc, char **argv) {
   set_token();
   x509_range();
   unwrapped_length();
+  unwrap_type_mismatch();
   object_defaults();
   template_codes();
   mac_length();

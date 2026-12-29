@@ -274,12 +274,13 @@ caseDeriveBound = do
       , (AttrEncrypt, ValBool True)
       ]
 
--- | Plant a usable AES derive-base key; shared by the derive cases.
+-- | Plant a usable generic-secret derive-base key (HKDF
+-- takes generic bases); shared by the derive cases.
 createBase :: Model -> SessionId -> IO (ExternalHandle, Model)
 createBase model sid = do
   let baseTmpl =
         [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkAes)
+        , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrValueLen, ValULong 32)
         , (AttrToken, ValBool False)
         , (AttrDerive, ValBool True)

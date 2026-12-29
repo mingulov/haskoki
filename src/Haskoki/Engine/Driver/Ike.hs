@@ -6,6 +6,7 @@ module Haskoki.Engine.Driver.Ike
   , ikeParamsFor
   , isIkeMech
   , ikeNeedsAux
+  , ikeTakesPrev
   , runIke
   , Ike2Exec (..)
   , ike2ParamsFor
@@ -76,7 +77,7 @@ ikeParamsFor :: MechanismId -> ByteString -> Maybe IkeExec
 ikeParamsFor mech params = do
   r <- ikeRecipeFor mech
   guard (ikeParamsValid r params)
-  (prf, flags, keynum, _aux, b1, b2) <- decodeIkeParams params
+  (prf, flags, keynum, _aux, b1, b2, _prev) <- decodeIkeParams params
   guard (prf /= 0)
   stem <- kdfCodeDigest (fromIntegral prf)
   alg <- rsaDigest stem
@@ -95,15 +96,23 @@ isIkeMech mech = case ikeRecipeFor mech of
 ikeNeedsAux :: IkeExec -> Bool
 ikeNeedsAux ex = ieKind ex == Ike1Prf
 
+-- | The IKE rows taking previous-key material through the
+-- info segment: IKEv1-PRF only (chained derivation).
+ikeTakesPrev :: IkeExec -> Bool
+ikeTakesPrev ex = ieKind ex == Ike1Prf
+
 -- | IKE effects over the HMAC route: prf+ iteration,
 -- the single-shot PRF in either role order, the IKEv1
 -- single shot over the aux keygxy input, and the
 -- counter-less extended iteration (truncating the base
 -- when neither aux nor extra is present - the oracle
--- reference rule). Off-range lengths are 'CryptoFailed';
--- non-bytes keys are 'CryptoBadKey'.
-runIke :: CryptoBackend b => BackendEnv b -> IkeExec -> KeyMaterial -> Maybe KeyMaterial -> Int -> IO CryptoResult
-runIke env ex key mAux outLen = case key of
+-- reference rule). The previous-key material prefixes the
+-- IKEv1-PRF input (empty for every other row - the planner
+-- resolves it, the dispatch hands it over). Off-range
+-- lengths are 'CryptoFailed'; non-bytes keys are
+-- 'CryptoBadKey'.
+runIke :: CryptoBackend b => BackendEnv b -> IkeExec -> KeyMaterial -> Maybe KeyMaterial -> ByteString -> Int -> IO CryptoResult
+runIke env ex key mAux prev outLen = case key of
   KeyBytes kb -> case auxOf mAux of
     Left err -> pure (GotCryptoError err)
     Right auxB -> case ieKind ex of
@@ -135,7 +144,7 @@ runIke env ex key mAux outLen = case key of
           "IKEv1-PRF derive binds no keygxy key"))
         Just gx
           | outLen >= 1, Just h <- digestOutLen (ieAlg ex), outLen <= h -> do
-              let msg = gx <> ieBlob1 ex <> ieBlob2 ex <> BS.singleton (ieKeyNum ex)
+              let msg = prev <> gx <> ieBlob1 ex <> ieBlob2 ex <> BS.singleton (ieKeyNum ex)
               r <- macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kb) msg
               pure $ case r of
                 EngineFail err -> GotCryptoError (toCryptoError err)

@@ -216,6 +216,11 @@ typedef struct {
   int64_t entry_attr; /* this call's number for attributes */
   int64_t entry_mech; /* this call's number for mechanisms */
   int64_t entry_rev; /* the control revision the call entered under */
+  /* C-only: who submitted, for a submit-time report/flip that a
+   * pending job defers to its terminal completion. Haskell never
+   * touches these; they ride past the implementation untouched. */
+  const char *submit_name;
+  uint64_t submit_handle;
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
 
@@ -231,6 +236,8 @@ _Static_assert(__builtin_offsetof(live_effect, entry_hide) == 256, "live entry h
 _Static_assert(__builtin_offsetof(live_effect, entry_attr) == 264, "live entry attr");
 _Static_assert(__builtin_offsetof(live_effect, entry_mech) == 272, "live entry mech");
 _Static_assert(__builtin_offsetof(live_effect, entry_rev) == 280, "live entry rev");
+_Static_assert(__builtin_offsetof(live_effect, submit_name) == 288, "live submit name");
+_Static_assert(__builtin_offsetof(live_effect, submit_handle) == 296, "live submit handle");
 
 /* One trace row: the rule hit a call of this function. */
 extern void haskoki_std_live_fired(void *std, const char *name,
@@ -238,6 +245,9 @@ extern void haskoki_std_live_fired(void *std, const char *name,
                                    int64_t origin, const char *selector,
                                    int64_t ordinal, int64_t index,
                                    int64_t rev);
+extern void haskoki_std_async_remember(void *std, const char *name,
+                                       uint64_t handle, int reports,
+                                       uint64_t report, int flip);
 
 static atomic_int g_live_on;
 /* What the C_Initialize that is running answers after its work. */
@@ -260,6 +270,20 @@ static void live_before(const live_effect *e) {
 }
 
 static CK_RV live_report(const live_effect *e, CK_RV rv) {
+  if (rv == CKR_PENDING) {
+    /* The job owns the caller's buffer until completion: a
+     * submit-time report or flip waits for the terminal delivery
+     * instead of stranding the buffer behind a terminal code. A
+     * flip without a report defers the same way. */
+    if ((e->reports || e->output == LIVE_FLIP) && haskoki_live_interval()) {
+      void *std = haskoki_std_get();
+      if (std != NULL)
+        haskoki_std_async_remember(std, e->submit_name, e->submit_handle,
+                                   e->reports ? 1 : 0, e->report,
+                                   e->output == LIVE_FLIP ? 1 : 0);
+    }
+    return rv;
+  }
   return e->reports ? (CK_RV)e->report : rv;
 }
 
@@ -296,6 +320,8 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
   const CK_MECHANISM_TYPE *type = mechanism != NULL ? &mechanism->mechanism : NULL;
   void *std;
   memset(e, 0, sizeof(*e));
+  e->submit_name = name;
+  e->submit_handle = (uint64_t)handle;
   if (!atomic_load(&g_live_on)) return CKR_OK;
   if (haskoki_in_notify() || !haskoki_live_interval()) return CKR_OK;
   if (haskoki_state_lock() != CKR_OK) return CKR_OK;
@@ -310,17 +336,8 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
   return rv;
 }
 
-/* A successful call that gave out bytes, changed. Nothing is written but
- * the length word and the bytes that the call itself wrote. */
-static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BYTE *out,
-                         CK_ULONG *len) {
-  if (rv != CKR_OK || out == NULL || len == NULL || *len == 0) return rv;
-  switch (e->output) {
-    case LIVE_LONGER: *len += (CK_ULONG)e->amount; break;
-    case LIVE_LENGTH: *len = (CK_ULONG)e->amount; break;
-    case LIVE_FLIP: out[*len - 1] ^= 1; break;
-    default: return rv;
-  }
+/* The trace row for a matched output rule. */
+static void live_fire(const char *name, const live_effect *e) {
   if (haskoki_live_interval() && haskoki_state_lock() == CKR_OK) {
     void *std = haskoki_live_interval() ? haskoki_std_get() : NULL;
     if (std != NULL)
@@ -329,6 +346,26 @@ static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BY
                              e->rule_rev);
     (void)haskoki_state_unlock();
   }
+}
+
+/* A successful call that gave out bytes, changed. Nothing is written but
+ * the length word and the bytes that the call itself wrote. A flip on a
+ * pending submit waits for the terminal delivery, but the rule matched
+ * now, so the trace row still belongs to the submit. */
+static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BYTE *out,
+                         CK_ULONG *len) {
+  if (rv == CKR_PENDING && e->output == LIVE_FLIP && out != NULL && len != NULL) {
+    live_fire(name, e);
+    return rv;
+  }
+  if (rv != CKR_OK || out == NULL || len == NULL || *len == 0) return rv;
+  switch (e->output) {
+    case LIVE_LONGER: *len += (CK_ULONG)e->amount; break;
+    case LIVE_LENGTH: *len = (CK_ULONG)e->amount; break;
+    case LIVE_FLIP: out[*len - 1] ^= 1; break;
+    default: return rv;
+  }
+  live_fire(name, e);
   return rv;
 }
 

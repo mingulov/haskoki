@@ -522,6 +522,8 @@ demoJobPending pid tok gen = JobRecord
   , jrFunction = "C_Digest"
   , jrState = JobQueued
   , jrBody = JobPending "sha256-owned-input/v1" (BS.pack (map fromIntegral [1 .. 32 :: Int]))
+  , jrReport = Nothing
+  , jrFlip = False
   }
 
 -- | A prepared-result job fixture: verdict plus fully owned
@@ -534,6 +536,8 @@ demoJobResult pid tok gen = JobRecord
   , jrFunction = "C_Sign"
   , jrState = JobReady
   , jrBody = JobResult CKR_OK (BS.pack (map fromIntegral [101 .. 140 :: Int]))
+  , jrReport = Nothing
+  , jrFlip = False
   }
 
 -- | Seed one token with two token objects; return the records.

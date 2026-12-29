@@ -212,6 +212,7 @@ import Haskoki.Runtime.Detached
   , JoinRequest (..)
   , cancelJoined
   , detachJob
+  , noDetachEffect
   , inspectAttachment
   , inspectReverse
   , joinJob
@@ -2383,9 +2384,9 @@ caseScopedRetireExactlyOnce = do
       tidB = asyncTableId tableB
   assertBool "table identities distinct" (tidA /= tidB)
   Right s0 <- startFixtureJob tableS (digestHandRequest sid 1)
-  DetachOk pid1 <- detachJob dc tableS s0 JobDigest
+  DetachOk pid1 <- detachJob dc tableS s0 JobDigest noDetachEffect
   Right s1 <- startFixtureJob tableS (digestHandRequest sid 1)
-  DetachOk pid2 <- detachJob dc tableS s1 JobDigest
+  DetachOk pid2 <- detachJob dc tableS s1 JobDigest noDetachEffect
   let joinOn table pid = joinJob dc env table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
@@ -2429,7 +2430,7 @@ caseRivalRefusalPreservesOwner = do
   enableAsyncSession tableB sid
   enableAsyncSession tableS sid
   Right s0 <- startFixtureJob tableS (digestHandRequest sid 1)
-  DetachOk pid <- detachJob dc tableS s0 JobDigest
+  DetachOk pid <- detachJob dc tableS s0 JobDigest noDetachEffect
   let joinOn table = joinJob dc env table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest

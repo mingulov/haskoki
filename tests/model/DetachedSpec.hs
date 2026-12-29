@@ -93,6 +93,7 @@ import Haskoki.Runtime.Detached
   , completeJoined
   , detachCode
   , detachJob
+  , noDetachEffect
   , detachStats
   , inspectAttachment
   , inspectReverse
@@ -442,7 +443,7 @@ caseFirstDetach = do
   dc <- mkDetached store
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   pid <- case out of
     DetachOk p -> pure p
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -521,10 +522,10 @@ caseDetachRefusals = do
   let run = countingRunner runs
   j0 <- startDigestJob gen "abc" 32 2
   -- Unknown job.
-  u <- detachJob dc (lgTable gen) (JobId 77) JobDigest
+  u <- detachJob dc (lgTable gen) (JobId 77) JobDigest noDetachEffect
   assertEqual "detach unknown" DetachUnknown u
   -- Wrong function: refused, job intact.
-  w <- detachJob dc (lgTable gen) j0 JobSign
+  w <- detachJob dc (lgTable gen) j0 JobSign noDetachEffect
   assertEqual "detach wrong function"
     (DetachWrongFunction JobDigest JobSign) w
   p <- pollJob run (lgEnv gen) (lgTable gen) JobDigest j0
@@ -532,10 +533,10 @@ caseDetachRefusals = do
   -- Terminal job: refused with the winner's state.
   j1 <- startDigestJob gen "abc" 32 5
   _ <- cancelJob (lgTable gen) j1
-  t <- detachJob dc (lgTable gen) j1 JobDigest
+  t <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
   assertEqual "detach canceled" (DetachAlready TermCanceled) t
   -- Correct detach still works after the refusals.
-  ok <- detachJob dc (lgTable gen) j0 JobDigest
+  ok <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case ok of
     DetachOk _ -> pure ()
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -573,7 +574,7 @@ caseDetachStoreFailure = do
   dc <- mkDetached faulty
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case out of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
@@ -617,7 +618,7 @@ caseRejoinHappy = do
   runs <- newIORef 0
   let run = countingRunner runs
   j0 <- startDigestJob genA "abc" 32 2
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   -- Restart: new store handle, new provider generation, same world.
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
@@ -672,7 +673,7 @@ caseRejoinReady = do
   j0 <- startDigestJob genA "abc" 32 1
   p <- pollJob run (lgEnv genA) (lgTable genA) JobDigest j0
   assertEqual "drive ready" PollReady p
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   jobsA <- loadJobs storeA
   case [r | r <- jobsA, jrPersistentId r == pid] of
     [rec] -> do
@@ -715,7 +716,7 @@ caseJoinWrongFunction = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 1
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -749,7 +750,7 @@ caseJoinShort = do
   runs <- newIORef 0
   j0 <- startDigestJob genA "abc" 32 1
   _ <- pollJob (countingRunner runs) (lgEnv genA) (lgTable genA) JobDigest j0
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -791,7 +792,7 @@ caseJoinActualCapacity = forM_ [32, 64] $ \original -> do
   runs <- newIORef 0
   let run = countingRunner runs
   j0 <- startDigestJob genA "abc" original 2
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -845,7 +846,7 @@ caseJoinFirstWins = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 1
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -885,7 +886,7 @@ caseJoinAfterDelivered = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 1
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -920,7 +921,7 @@ caseJoinAfterCancel = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 5
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -950,7 +951,7 @@ caseJoinStaleGeneration = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 1
-  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   -- Reset the token (generation 0 -> 1) WITHOUT dropping the job:
   -- reset drops jobs atomically, so re-seat the job record at the
   -- old generation to model a stale id surviving a backup restore.
@@ -990,6 +991,8 @@ caseJoinStaleGeneration = do
         , jrFunction = "digest"
         , jrState = JobQueued
         , jrBody = JobPending "haskoki-call/v1" "bogus-but-shaped"
+        , jrReport = Nothing
+        , jrFlip = False
         }
   res <- storeCommit storeB emptyDelta { sdPutJobs = [staleRec] }
   case res of
@@ -1023,6 +1026,8 @@ caseJoinUnknownVersion = do
         , jrFunction = "digest"
         , jrState = JobQueued
         , jrBody = JobPending "bogus/v9" "xx"
+        , jrReport = Nothing
+        , jrFlip = False
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of
@@ -1047,7 +1052,7 @@ caseJoinSessionCapacity = do
   gen <- openLiveGen
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   let sid = ssId (lgSession gen)
   -- Unknown session.
   badSess <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
@@ -1114,8 +1119,8 @@ caseJoinFreshSession = do
   jReady <- startDigestJob genA "abc" 32 1
   p <- pollJob run (lgEnv genA) (lgTable genA) JobDigest jReady
   assertEqual "drive ready" PollReady p
-  DetachOk pidP <- detachJob dcA (lgTable genA) jPending JobDigest
-  DetachOk pidR <- detachJob dcA (lgTable genA) jReady JobDigest
+  DetachOk pidP <- detachJob dcA (lgTable genA) jPending JobDigest noDetachEffect
+  DetachOk pidR <- detachJob dcA (lgTable genA) jReady JobDigest noDetachEffect
   storeB <- reopenWorld world storeA
   genB <- openLiveGen
   dcB <- mkDetached storeB
@@ -1191,7 +1196,7 @@ caseJoinMismatchedInit = do
   gen <- openLiveGen
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   -- A second session with a SHA-512 init for a SHA-256 job.
   wrong <- openSecondSessionMech sha512Mech gen
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
@@ -1265,7 +1270,7 @@ caseJoinAuthRequired = do
     Nothing -> assertFailure "live token missing"
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
     , jqFunction = JobDigest
@@ -1299,7 +1304,7 @@ caseOpaqueUnsaveable = do
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
   markJobOpaque dc (lgTable gen) j0 "live EVP_MD_CTX (test double)"
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case out of
     DetachUnsaveable reason ->
       assertEqual "reason carried" "live EVP_MD_CTX (test double)" reason
@@ -1312,7 +1317,7 @@ caseOpaqueUnsaveable = do
   -- The mark is kept until retirement: every retry refuses too,
   -- and the live job is still intact after each one.
   forM_ [1 :: Int .. 3] $ \_ -> do
-    again <- detachJob dc (lgTable gen) j0 JobDigest
+    again <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
     case again of
       DetachUnsaveable reason ->
         assertEqual "reason kept" "live EVP_MD_CTX (test double)" reason
@@ -1334,11 +1339,11 @@ caseOpaqueKeyedByTable = do
   jB <- startDigestJob genB "abc" 32 2
   assertEqual "both are job zero" (jA, jB) (JobId 0, JobId 0)
   markJobOpaque dc (lgTable genA) jA "table A native context"
-  outB <- detachJob dc (lgTable genB) jB JobDigest
+  outB <- detachJob dc (lgTable genB) jB JobDigest noDetachEffect
   case outB of
     DetachOk _ -> pure ()
     other -> assertFailure ("B/0 must detach, got " ++ show other)
-  outA <- detachJob dc (lgTable genA) jA JobDigest
+  outA <- detachJob dc (lgTable genA) jA JobDigest noDetachEffect
   assertEqual "A/0 refuses" (DetachUnsaveable "table A native context") outA
   storeClose store
 
@@ -1353,7 +1358,7 @@ caseOpaqueRetireKeepsOther = do
   jB <- startDigestJob genB "abc" 32 2
   -- Make the context serve table A (a join claims through it).
   jX <- startDigestJob genA "abc" 32 2
-  DetachOk pidX <- detachJob dc (lgTable genA) jX JobDigest
+  DetachOk pidX <- detachJob dc (lgTable genA) jX JobDigest noDetachEffect
   JoinOk _ <- joinJob dc (lgEnv genA) (lgTable genA) JoinRequest
     { jqPid = pidX
     , jqFunction = JobDigest
@@ -1363,9 +1368,9 @@ caseOpaqueRetireKeepsOther = do
   markJobOpaque dc (lgTable genA) jA "A mark"
   markJobOpaque dc (lgTable genB) jB "B mark"
   _ <- retireLiveTableFor dc (asyncTableId (lgTable genA))
-  outB <- detachJob dc (lgTable genB) jB JobDigest
+  outB <- detachJob dc (lgTable genB) jB JobDigest noDetachEffect
   assertEqual "B mark survives A retirement" (DetachUnsaveable "B mark") outB
-  outA <- detachJob dc (lgTable genA) jA JobDigest
+  outA <- detachJob dc (lgTable genA) jA JobDigest noDetachEffect
   case outA of
     DetachUnsaveable _ -> assertFailure "A mark must drop with A"
     _ -> pure ()
@@ -1381,7 +1386,7 @@ caseOpaqueSharedAcrossContexts = do
   dcB <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 2
   markJobOpaque dcA (lgTable gen) j0 "set via A"
-  out <- detachJob dcB (lgTable gen) j0 JobDigest
+  out <- detachJob dcB (lgTable gen) j0 JobDigest noDetachEffect
   assertEqual "seen via B" (DetachUnsaveable "set via A") out
   storeClose store
 
@@ -1395,7 +1400,7 @@ caseOpaqueTerminalAlready = do
   j0 <- startDigestJob gen "abc" 32 5
   markJobOpaque dc (lgTable gen) j0 "stale mark"
   _ <- cancelJob (lgTable gen) j0
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   assertEqual "terminal wins over mark" (DetachAlready TermCanceled) out
   storeClose store
 
@@ -1407,7 +1412,7 @@ caseRetireCancels = do
   gen <- openLiveGen
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 5
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   let req = JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
@@ -1459,7 +1464,7 @@ caseAmbiguousPresent = do
   dc <- mkDetached faulty
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   pid <- case out of
     DetachOk p -> pure p
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -1499,7 +1504,7 @@ caseAmbiguousInsertPresent = do
   dc <- mkDetached fake
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   pid <- case out of
     DetachOk p -> pure p
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -1537,7 +1542,7 @@ caseAmbiguousAbsent = do
   dc <- mkDetached fake
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case out of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
@@ -1609,7 +1614,7 @@ caseJoinRaceTwoSessions = do
     let sidA = ssId stA
         sidB = ssId stB
     j0 <- startDigestJob gen "abc" 32 1
-    DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+    DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
     go <- newEmptyMVar
     out1 <- newEmptyMVar
     out2 <- newEmptyMVar
@@ -1676,9 +1681,9 @@ caseJoinRaceTwoTables = do
   -- The source detaches twice; the join targets stay fresh so
   -- both allocate their first live job as job zero.
   s0 <- startDigestJob genS "abc" 32 1
-  DetachOk pid1 <- detachJob dc (lgTable genS) s0 JobDigest
+  DetachOk pid1 <- detachJob dc (lgTable genS) s0 JobDigest noDetachEffect
   s1 <- startDigestJob genS "abc" 32 1
-  DetachOk pid2 <- detachJob dc (lgTable genS) s1 JobDigest
+  DetachOk pid2 <- detachJob dc (lgTable genS) s1 JobDigest noDetachEffect
   assertBool "persistent ids distinct" (pid1 /= pid2)
   -- Race pid1 across the two tables.
   go <- newEmptyMVar
@@ -1764,9 +1769,9 @@ caseRetireScopedKeepsOther = do
   dc <- mkDetached store
   -- Source jobs live on the generation's own table.
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   j1 <- startDigestJob gen "abc" 32 1
-  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest
+  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
   let joinOn table pid = joinJob dc (lgEnv gen) table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
@@ -1828,7 +1833,7 @@ caseJoinStartRefusalRollsBack = do
       table = lgTable gen
       tid = asyncTableId table
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc table j0 JobDigest
+  DetachOk pid <- detachJob dc table j0 JobDigest noDetachEffect
   -- Fill the single live slot after the detach freed it.
   jFill <- startDigestJob gen "abc" 32 1
   (live0, _term0, next0) <- tableStats table
@@ -1887,7 +1892,7 @@ caseJoinInterruptionRollsBack = do
       table = lgTable gen
       tid = asyncTableId table
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc table j0 JobDigest
+  DetachOk pid <- detachJob dc table j0 JobDigest noDetachEffect
   entered <- newEmptyMVar
   proceed <- newEmptyMVar
   done <- newEmptyMVar
@@ -2004,8 +2009,8 @@ caseTwoContextsDistinctIds = do
   dcB <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 2
   j1 <- startDigestJob gen "def" 32 2
-  DetachOk pidA <- detachJob dcA (lgTable gen) j0 JobDigest
-  DetachOk pidB <- detachJob dcB (lgTable gen) j1 JobDigest
+  DetachOk pidA <- detachJob dcA (lgTable gen) j0 JobDigest noDetachEffect
+  DetachOk pidB <- detachJob dcB (lgTable gen) j1 JobDigest noDetachEffect
   assertEqual "sibling contexts share one counter" [1, 2] (sort [pidA, pidB])
   assertEqual "no shared id" 2 (length (nub [pidA, pidB]))
   jobs <- loadJobs store
@@ -2026,8 +2031,8 @@ caseTwoTokensStoreWideCounter = do
   dcB <- mkDetachedFor store (trId tok2)
   j0 <- startDigestJob gen "abc" 32 2
   j1 <- startDigestJob gen "def" 32 2
-  DetachOk pidA <- detachJob dcA (lgTable gen) j0 JobDigest
-  DetachOk pidB <- detachJob dcB (lgTable gen) j1 JobDigest
+  DetachOk pidA <- detachJob dcA (lgTable gen) j0 JobDigest noDetachEffect
+  DetachOk pidB <- detachJob dcB (lgTable gen) j1 JobDigest noDetachEffect
   assertEqual "tokens share one counter" [1, 2] (sort [pidA, pidB])
   jobs <- loadJobs store
   case ( [r | r <- jobs, jrPersistentId r == pidA]
@@ -2047,7 +2052,7 @@ caseStaleIdNeverReused = do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   j0 <- startDigestJob genA "abc" 32 1
-  DetachOk pid1 <- detachJob dcA (lgTable genA) j0 JobDigest
+  DetachOk pid1 <- detachJob dcA (lgTable genA) j0 JobDigest noDetachEffect
   let replacement = TokenRecord
         { trId = tokHome
         , trSlot = slotHome
@@ -2065,7 +2070,7 @@ caseStaleIdNeverReused = do
   genB <- openLiveGen
   dcB <- mkDetached storeB
   j1 <- startDigestJob genB "def" 32 1
-  DetachOk pid2 <- detachJob dcB (lgTable genB) j1 JobDigest
+  DetachOk pid2 <- detachJob dcB (lgTable genB) j1 JobDigest noDetachEffect
   assertEqual "mark kept across reset" 2 pid2
   stale <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid1
@@ -2100,7 +2105,7 @@ caseFailedInsertBurnsId = do
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 2
   j1 <- startDigestJob gen "def" 32 2
-  out <- detachJob dc (lgTable gen) j0 JobDigest
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   case out of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
@@ -2109,7 +2114,7 @@ caseFailedInsertBurnsId = do
   mark <- loadCounter store
   assertEqual "reservation burned before the failed insert"
     (Just (encodeHexWord64 2)) mark
-  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest
+  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
   assertEqual "gap, never a reuse" 2 pid2
   jobs <- loadJobs store
   assertEqual "burned id names no record" [2] (map jrPersistentId jobs)
@@ -2135,6 +2140,8 @@ caseTokenMismatchBeforeReplan = do
         , jrFunction = "digest"
         , jrState = JobQueued
         , jrBody = JobPending "bogus/v9" "xx"
+        , jrReport = Nothing
+        , jrFlip = False
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of
@@ -2171,6 +2178,8 @@ caseTokenMismatchTerminalUnknown = do
         , jrFunction = "digest"
         , jrState = JobDelivered
         , jrBody = JobResult CKR_OK "xx"
+        , jrReport = Nothing
+        , jrFlip = False
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of
@@ -2206,7 +2215,7 @@ caseRetireRollsBackClaim = do
       table = lgTable gen
       tid = asyncTableId table
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc table j0 JobDigest
+  DetachOk pid <- detachJob dc table j0 JobDigest noDetachEffect
   entered <- newEmptyMVar
   proceed <- newEmptyMVar
   done <- newEmptyMVar
@@ -2305,9 +2314,9 @@ caseRetiredTableRefusesLateClaim = do
   assertBool "table identities distinct" (tidA /= tidB)
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   j1 <- startDigestJob gen "abc" 32 1
-  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest
+  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
   let joinOn table pid = joinJob dc (lgEnv gen) table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
@@ -2410,7 +2419,7 @@ caseTwoContextsQueuedRefused = do
       sid = ssId (lgSession gen)
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest
+  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest noDetachEffect
   outA <- joinJob (tcDcA tc) (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -2447,7 +2456,7 @@ caseTwoContextsReadyRefused = do
   j0 <- startDigestJob gen "abc" 32 1
   p0 <- pollJob (countingRunner runs) (lgEnv gen) tableA JobDigest j0
   assertEqual "drive ready" PollReady p0
-  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest
+  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest noDetachEffect
   durableState (tcStore tc) pid >>= assertEqual "record ready" JobReady
   outA <- joinJob (tcDcA tc) (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
@@ -2479,7 +2488,7 @@ caseTwoContextsParkedTransfer = do
       sid = ssId (lgSession gen)
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest
+  DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest noDetachEffect
   entered <- newEmptyMVar
   proceed <- newEmptyMVar
   done <- newEmptyMVar
@@ -2531,7 +2540,7 @@ caseTwoContextsJoinRace = do
     let sid = ssId st
     enableAsyncSession tableB sid
     j0 <- startDigestJob gen "abc" 32 1
-    DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest
+    DetachOk pid <- detachJob (tcDcA tc) tableA j0 JobDigest noDetachEffect
     statsA0 <- tableStats tableA
     statsB0 <- tableStats tableB
     go <- newEmptyMVar
@@ -2586,7 +2595,7 @@ caseLoserCannotRetireOrCancel = do
       dcB = tcDcB tc
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -2645,7 +2654,7 @@ caseRetiredUnservedRefuses = do
   enableAsyncSession tableX sid
   let tidX = asyncTableId tableX
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   retired <- retireLiveTableFor dc tidX
   assertEqual "nothing to retire" [] retired
   statsX0 <- tableStats tableX
@@ -2684,7 +2693,7 @@ caseRetireRacesPreClaimJoin = do
   enableAsyncSession tableX sid
   let tidX = asyncTableId tableX
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest
+  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   writeIORef armed True
   done <- newEmptyMVar
   _ <- forkIO $ do
@@ -2762,7 +2771,7 @@ caseCancelledClaimFreesId = do
       dcB = tcDcB tc
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   before <- snapTwo tc
   (done, _proceed, joinerTid) <-
     parkJoin dcA (lgEnv gen) tableA (digestJoin pid sid)
@@ -2826,9 +2835,9 @@ caseNonOwnerRetireSparesOwner = do
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
   jFresh <- startDigestJob gen "def" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   -- An idle id nobody joins: only dcA's refused set can refuse it.
-  DetachOk pidFresh <- detachJob dcA tableA jFresh JobDigest
+  DetachOk pidFresh <- detachJob dcA tableA jFresh JobDigest noDetachEffect
   before <- snapTwo tc
   (done, proceed, _) <-
     parkJoin dcB (lgEnv gen) tableB (digestJoin pid sid)
@@ -2896,7 +2905,7 @@ caseCrossTokenIsolated = do
       dcT1 = tcDcA tc
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcT1 tableA j0 JobDigest
+  DetachOk pid <- detachJob dcT1 tableA j0 JobDigest noDetachEffect
   JoinOk jA <- joinJob dcT1 (lgEnv gen) tableA (digestJoin pid sid)
   before <- snapTwo tc
   out <- joinJob dcT2 (lgEnv gen) tableB (digestJoin pid sid)
@@ -2938,9 +2947,9 @@ caseReopenAfterRetire = do
   jA0 <- startDigestJob gen "abc" 32 1
   jB0 <- startDigestJob gen "def" 32 1
   jC0 <- startDigestJob gen "ghi" 32 1
-  DetachOk pidA <- detachJob dcA tableA jA0 JobDigest
-  DetachOk pidB <- detachJob dcB tableA jB0 JobDigest
-  DetachOk pidC <- detachJob dcA tableA jC0 JobDigest
+  DetachOk pidA <- detachJob dcA tableA jA0 JobDigest noDetachEffect
+  DetachOk pidB <- detachJob dcB tableA jB0 JobDigest noDetachEffect
+  DetachOk pidC <- detachJob dcA tableA jC0 JobDigest noDetachEffect
   JoinOk _ <- joinJob dcA (lgEnv gen) tableA (digestJoin pidA sid)
   JoinOk _ <- joinJob dcB (lgEnv gen) tableB (digestJoin pidB sid)
   retA <- retireLiveTable dcA
@@ -3013,7 +3022,7 @@ caseIdExhaustion = do
   setMark maxBound
   commits0 <- ssCommits <$> storeStats store
   stats0 <- tableStats table
-  out <- detachJob dc table j0 JobDigest
+  out <- detachJob dc table j0 JobDigest noDetachEffect
   expectFull "at maxBound" out
   commits1 <- ssCommits <$> storeStats store
   stats1 <- tableStats table
@@ -3029,11 +3038,11 @@ caseIdExhaustion = do
   setMark (maxBound - 1)
   j1 <- startDigestJob gen "def" 32 2
   j2 <- startDigestJob gen "ghi" 32 2
-  DetachOk pidLast <- detachJob dc table j1 JobDigest
+  DetachOk pidLast <- detachJob dc table j1 JobDigest noDetachEffect
   assertEqual "the last id is issued" (maxBound - 1) pidLast
   commits2 <- ssCommits <$> storeStats store
   stats2 <- tableStats table
-  out2 <- detachJob dc table j2 JobDigest
+  out2 <- detachJob dc table j2 JobDigest noDetachEffect
   expectFull "after the last id" out2
   commits3 <- ssCommits <$> storeStats store
   stats3 <- tableStats table
@@ -3083,11 +3092,11 @@ caseOpaqueClearedAfterDetach = do
   -- A mark raised during a failing insert is kept.
   writeIORef target (Just jFail)
   writeIORef failNext True
-  outFail <- detachJob dc table jFail JobDigest
+  outFail <- detachJob dc table jFail JobDigest noDetachEffect
   case outFail of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
-  again <- detachJob dc table jFail JobDigest
+  again <- detachJob dc table jFail JobDigest noDetachEffect
   assertEqual "the kept mark refuses the retry"
     (DetachUnsaveable "raced in") again
   p <- pollJob (countingRunner runs) (lgEnv gen) table JobDigest jFail
@@ -3095,7 +3104,7 @@ caseOpaqueClearedAfterDetach = do
   -- A mark raised during a succeeding insert does not survive it.
   writeIORef target (Just jOk)
   commits0 <- ssCommits <$> storeStats store
-  out <- detachJob dc table jOk JobDigest
+  out <- detachJob dc table jOk JobDigest noDetachEffect
   pid <- case out of
     DetachOk x -> pure x
     other -> assertFailure ("detach must succeed: " ++ show other)
@@ -3106,7 +3115,7 @@ caseOpaqueClearedAfterDetach = do
   detachStats dc >>= assertEqual "one idle entry" (0, 1, 0)
   markCensus (storeClaims store) tokHome
     >>= assertEqual "only the failed insert's mark remains" 1
-  next <- detachJob dc table jOk JobDigest
+  next <- detachJob dc table jOk JobDigest noDetachEffect
   assertEqual "the revoked job is unknown, not unsaveable" DetachUnknown next
   storeClose store
 
@@ -3136,13 +3145,13 @@ caseRetireAllOwnersLeavesNoMarks = do
   jIdleA <- startDigestJob gen "def" 32 2
   jIdleX <- startDigestJob gen "ghi" 32 2
   jX <- startDigestJob genX "jkl" 32 2
-  DetachOk pidA <- detachJob dcA tableA jIdleA JobDigest
-  DetachOk pidX <- detachJob dcA tableA jIdleX JobDigest
+  DetachOk pidA <- detachJob dcA tableA jIdleA JobDigest noDetachEffect
+  DetachOk pidX <- detachJob dcA tableA jIdleX JobDigest noDetachEffect
   markJobOpaque dcA tableA jA "native A"
   markJobOpaque dcB tableX jX "native X"
-  outA <- detachJob dcA tableA jA JobDigest
+  outA <- detachJob dcA tableA jA JobDigest noDetachEffect
   assertEqual "A refuses" (DetachUnsaveable "native A") outA
-  outX <- detachJob dcB tableX jX JobDigest
+  outX <- detachJob dcB tableX jX JobDigest noDetachEffect
   assertEqual "X refuses" (DetachUnsaveable "native X") outX
   marks >>= assertEqual "both marks held" 2
   -- Neither marked nor served: a retire through it drops nothing.
@@ -3203,7 +3212,7 @@ caseDetachKeepsRacedJoin = do
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
   writeIORef armed True
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   mOut <- readIORef raced
   jB <- case mOut of
     Just (JoinOk j) -> pure j
@@ -3250,7 +3259,7 @@ caseTwoContextsClaimAfterGate = do
   enableAsyncSession tableB sid
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   writeIORef armed True
   done <- newEmptyMVar
   _ <- forkIO $ do
@@ -3382,7 +3391,7 @@ caseJoinedPollFailed = do
       dcB = tcDcB tc
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -3437,7 +3446,7 @@ caseJoinedCompleteCanceled = do
       dcB = tcDcB tc
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -3467,7 +3476,7 @@ caseSignDetachUnsaveable = do
   seedHmacKey gen
   signInit gen
   j0 <- startSignJob gen "hello" 64 1
-  out <- detachJob dc (lgTable gen) j0 JobSign
+  out <- detachJob dc (lgTable gen) j0 JobSign noDetachEffect
   case out of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected unsaveable, got " ++ show other)
@@ -3504,7 +3513,7 @@ caseRedetachRetires = do
       dcB = tcDcB tc
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid1 <- detachJob dcA tableA j0 JobDigest noDetachEffect
   assertEqual "first id" 1 pid1
   outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid1 sid)
   jA <- case outA of
@@ -3514,7 +3523,7 @@ caseRedetachRetires = do
   bodyBefore <- case [jrBody r | r <- jobsBefore, jrPersistentId r == pid1] of
     [b] -> pure b
     other -> assertFailure ("expected one record, got " ++ show other)
-  DetachOk pid2 <- detachJob dcA tableA jA JobDigest
+  DetachOk pid2 <- detachJob dcA tableA jA JobDigest noDetachEffect
   assertEqual "second id" 2 pid2
   av1 <- inspectAttachment dcA pid1
   assertEqual "superseded id terminal"
@@ -3582,7 +3591,7 @@ caseRedetachAmbiguousPresent = do
   let table = lgTable gen
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc table j0 JobDigest
+  DetachOk pid1 <- detachJob dc table j0 JobDigest noDetachEffect
   outA <- joinJob dc (lgEnv gen) table (digestJoin pid1 sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -3592,7 +3601,7 @@ caseRedetachAmbiguousPresent = do
     [b] -> pure b
     other -> assertFailure ("expected one record, got " ++ show other)
   writeIORef commits []
-  out <- detachJob dc table jA JobDigest
+  out <- detachJob dc table jA JobDigest noDetachEffect
   pid2 <- case out of
     DetachOk p -> pure p
     other -> assertFailure ("expected DetachOk, got " ++ show other)
@@ -3639,13 +3648,13 @@ caseRedetachCommitRefused = do
   let table = lgTable gen
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc table j0 JobDigest
+  DetachOk pid1 <- detachJob dc table j0 JobDigest noDetachEffect
   outA <- joinJob dc (lgEnv gen) table (digestJoin pid1 sid)
   jA <- case outA of
     JoinOk j -> pure j
     other -> assertFailure ("join failed: " ++ show other)
   writeIORef commits []
-  out <- detachJob dc table jA JobDigest
+  out <- detachJob dc table jA JobDigest noDetachEffect
   case out of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
@@ -3688,7 +3697,7 @@ caseSupersededLoadBurnsNoId = do
   let table = lgTable gen
       sid = ssId (lgSession gen)
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc table j0 JobDigest
+  DetachOk pid1 <- detachJob dc table j0 JobDigest noDetachEffect
   outA <- joinJob dc (lgEnv gen) table (digestJoin pid1 sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -3696,7 +3705,7 @@ caseSupersededLoadBurnsNoId = do
   markBefore <- loadCounter backing
   writeIORef reserves 0
   writeIORef armed True
-  out <- detachJob dc table jA JobDigest
+  out <- detachJob dc table jA JobDigest noDetachEffect
   case out of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
@@ -3733,7 +3742,7 @@ caseJoinedPollTerminalMarks = do
   runs <- newIORef 0
   -- Canceled outside the wrapper, then observed via a joined poll.
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dcA tableA j0 JobDigest
+  DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
   outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
   jA <- case outA of
     JoinOk j -> pure j
@@ -3751,7 +3760,7 @@ caseJoinedPollTerminalMarks = do
   durableState store pid >>= assertEqual "durable canceled" JobCanceled
   -- Delivered outside the wrapper, then observed via a joined poll.
   j1 <- startDigestJob gen "abc" 32 1
-  DetachOk pid2 <- detachJob dcA tableA j1 JobDigest
+  DetachOk pid2 <- detachJob dcA tableA j1 JobDigest noDetachEffect
   outA2 <- joinJob dcA (lgEnv gen) tableA (digestJoin pid2 sid)
   jA2 <- case outA2 of
     JoinOk j -> pure j

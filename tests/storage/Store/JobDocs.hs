@@ -44,6 +44,8 @@ testJobDocGolden = do
         , jrFunction = "digest"
         , jrState = JobQueued
         , jrBody = JobPending "haskoki-call/v1" params
+        , jrReport = Nothing
+        , jrFlip = False
         }
       pendingGolden = "{\"body\":{\"kind\":\"recipe\",\"params\":\"AgAAAAEAAAAAAAAAINEAAAAAAAACUAAAAANhYmM=\",\"recipe\":\"haskoki-call/v1\"},\"format_version\":1,\"function\":\"digest\",\"persistent_id\":\"0000000000000007\",\"state\":\"queued\",\"token_generation\":\"0000000000000000\",\"token_id\":\"0000000000000001\"}"
   assertEqual "pending golden bytes" pendingGolden (encodeJobRecord pending)
@@ -55,7 +57,15 @@ testJobDocGolden = do
         , jrFunction = "digest"
         , jrState = JobReady
         , jrBody = JobResult CKR_OK (BS.pack [0 .. 31])
+        , jrReport = Nothing
+        , jrFlip = False
         }
       resultGolden = "{\"body\":{\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"code\":\"CKR_OK\",\"kind\":\"result\"},\"format_version\":1,\"function\":\"digest\",\"persistent_id\":\"0000000000000007\",\"state\":\"ready\",\"token_generation\":\"0000000000000000\",\"token_id\":\"0000000000000001\"}"
   assertEqual "result golden bytes" resultGolden (encodeJobRecord result)
   assertEqual "result golden decodes" (Just result) (decodeJobRecord resultGolden)
+  -- A submit-time live effect rides two optional fields and
+  -- round-trips; old goldens without them still decode.
+  let eff = pending { jrReport = Just 0x30, jrFlip = True }
+      effGolden = "{\"body\":{\"kind\":\"recipe\",\"params\":\"AgAAAAEAAAAAAAAAINEAAAAAAAACUAAAAANhYmM=\",\"recipe\":\"haskoki-call/v1\"},\"flip\":1,\"format_version\":1,\"function\":\"digest\",\"persistent_id\":\"0000000000000007\",\"report\":\"0000000000000030\",\"state\":\"queued\",\"token_generation\":\"0000000000000000\",\"token_id\":\"0000000000000001\"}"
+  assertEqual "effect golden bytes" effGolden (encodeJobRecord eff)
+  assertEqual "effect golden decodes" (Just eff) (decodeJobRecord effGolden)

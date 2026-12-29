@@ -295,6 +295,7 @@ import Haskoki.Engine.Driver.Ike
   , ike2ParamsFor
   , ikeNeedsAux
   , ikeParamsFor
+  , ikeTakesPrev
   , isIke2Mech
   , isIke2ResumeMech
   , isIkeMech
@@ -1120,16 +1121,16 @@ runEffect env resolve fx = case fx of
     | isTlsKdfMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: TLS-KDF mechanism parameters rejected by the recipe"))
     | Just ex <- ikeParamsFor mech params
-    , BS.null info -> withKey resolve mkey $ \key -> case (ikeNeedsAux ex, mkey2) of
+    , ikeTakesPrev ex || BS.null info -> withKey resolve mkey $ \key -> case (ikeNeedsAux ex, mkey2) of
         -- Unreachable post-plan (the planner resolves the aux
         -- handle); typed, never a crash.
         (True, Nothing) -> pure (GotCryptoError (CryptoBadKey "driver"
           "IKE derive binds no aux key"))
-        (_, Nothing) -> runIke env ex key Nothing outLen
-        (_, Just _) -> withKey resolve mkey2 $ \aux -> runIke env ex key (Just aux) outLen
+        (_, Nothing) -> runIke env ex key Nothing info outLen
+        (_, Just _) -> withKey resolve mkey2 $ \aux -> runIke env ex key (Just aux) info outLen
     | isIkeMech mech
     , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
-        "driver: IKE derive takes no info string"))
+        "driver: non-IKEv1-PRF derive takes no info string"))
     | isIkeMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: IKE mechanism parameters rejected by the recipe"))
     | Just ex <- ike2ParamsFor mech params
