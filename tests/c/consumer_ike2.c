@@ -156,7 +156,7 @@ static CK_SESSION_HANDLE open_session(CK_FUNCTION_LIST_3_2_PTR f,
 
 static CK_OBJECT_HANDLE make_secret(CK_FUNCTION_LIST_3_2_PTR f,
                                     CK_SESSION_HANDLE sess, const char *val,
-                                    const char *tag) {
+                                    const char *tag, int scoped) {
   CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
   CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
   CK_BBOOL yes = CK_TRUE;
@@ -170,8 +170,14 @@ static CK_OBJECT_HANDLE make_secret(CK_FUNCTION_LIST_3_2_PTR f,
   };
   CK_OBJECT_HANDLE h = 0;
   CK_RV rv = f->C_CreateObject(sess, t, 5, &h);
-  CHECK(rv == CKR_OK && h != 0, "%s creates (rv=0x%lx)", tag,
-        (unsigned long)rv);
+  /* The experimental phase runs direct-only; its setup lines are
+   * topology-scoped like the journey checks. */
+  if (scoped)
+    CHECKC(rv == CKR_OK && h != 0, "%s creates (rv=0x%lx)", tag,
+           (unsigned long)rv);
+  else
+    CHECK(rv == CKR_OK && h != 0, "%s creates (rv=0x%lx)", tag,
+          (unsigned long)rv);
   return h;
 }
 
@@ -197,11 +203,17 @@ static void run_default_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
   m.mechanism = MECH_IKE2_MULTI;
   m.pParameter = &mp;
   m.ulParameterLen = sizeof(mp);
-  CHECK(f->C_DeriveKey(sess, &m, base, dt, 1, &out) == CKR_MECHANISM_INVALID,
-        "default derive refuses multi");
-  m.mechanism = MECH_IKE2_RESUME;
-  CHECK(f->C_DeriveKey(sess, &m, base, dt, 1, &out) == CKR_MECHANISM_INVALID,
-        "default derive refuses resume");
+  /* The shim cannot encode vendor-mech params, so the proxied
+   * derive never reaches the backend's refusal; direct only. */
+  if (!g_isProxy) {
+    CHECKC(f->C_DeriveKey(sess, &m, base, dt, 1, &out) == CKR_MECHANISM_INVALID,
+           "default derive refuses multi");
+    m.mechanism = MECH_IKE2_RESUME;
+    CHECKC(f->C_DeriveKey(sess, &m, base, dt, 1, &out) == CKR_MECHANISM_INVALID,
+           "default derive refuses resume");
+  } else {
+    printf("invent: proxy skips vendor-mech derive legs\n");
+  }
 }
 
 /* CLI-verified vectors (M02/R02 inputs): base "secret", SK pair,
@@ -306,9 +318,9 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
              (info.flags & CKF_DERIVE) != 0,
          "opt-in multi info (rv=0x%lx)", (unsigned long)rv);
 
-  base = make_secret(f, sess, "secret", "base key");
-  sk0 = make_secret(f, sess, "sk0key", "sk0 key");
-  sk1 = make_secret(f, sess, "sk1key", "sk1 key");
+  base = make_secret(f, sess, "secret", "base key", 1);
+  sk0 = make_secret(f, sess, "sk0key", "sk0 key", 1);
+  sk1 = make_secret(f, sess, "sk1key", "sk1 key", 1);
   if (base == 0 || sk0 == 0 || sk1 == 0)
     return;
   memset(ni, 1, sizeof(ni));
@@ -527,7 +539,7 @@ int main(int argc, char **argv) {
   if (sess == 0) {
     return 2;
   }
-  base = make_secret(tab32, sess, "secret", "default base");
+  base = make_secret(tab32, sess, "secret", "default base", 0);
   if (base == 0) {
     return 2;
   }

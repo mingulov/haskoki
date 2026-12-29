@@ -420,21 +420,22 @@ int main(int argc, char **argv) {
     return 2;
   }
   pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  CHECK(pGetList != NULL, "dlsym C_GetFunctionList");
+  CHECKC(pGetList != NULL, "dlsym C_GetFunctionList");
   if (pGetList == NULL) {
     return 1;
   }
   rv = pGetList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
+  CHECKC(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
   if (rv != CKR_OK || f == NULL) {
     return 1;
   }
-  CHECK(f->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize ok");
+  CHECKC(f->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize ok");
 
   hmac_streaming_scenario(f);
   hmac_combined_scenario(f);
 
-  CHECK(f->C_Finalize(NULL_PTR) == CKR_OK, "C_Finalize ok");
+  /* Topology-scoped like the journey: the proxied leg self-skips. */
+  CHECKC(f->C_Finalize(NULL_PTR) == CKR_OK, "C_Finalize ok");
 
   dlclose(handle);
   unlink(g_cfg_path);

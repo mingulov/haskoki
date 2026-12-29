@@ -154,8 +154,14 @@ static void run_default_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
   m.mechanism = MECH_MU_GEN;
   m.pParameter = &p;
   m.ulParameterLen = sizeof(p);
-  CHECK(f->C_DigestInit(sess, &m) == CKR_MECHANISM_INVALID,
-        "default digest-init refuses mu-gen");
+  /* The shim cannot encode vendor-mech params, so the proxied init
+   * never reaches the backend's refusal; direct only. */
+  if (!g_isProxy) {
+    CHECKC(f->C_DigestInit(sess, &m) == CKR_MECHANISM_INVALID,
+           "default digest-init refuses mu-gen");
+  } else {
+    printf("invent: proxy skips vendor-mech digest-init leg\n");
+  }
 }
 
 /* hashlib-oracle vector V1 (G02): TR 64x07, ctx "ctx", M "hello world". */
