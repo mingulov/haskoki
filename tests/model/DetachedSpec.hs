@@ -196,6 +196,7 @@ spec = testGroup "Detached jobs"
   , testCase "stale pre-reset id never names new work" (counted "m5-detached-jobs" "stale-pre-reset-id-never-names-new-work" caseStaleIdNeverReused)
   , testCase "failed insertion burns its id, never reuses it" (counted "m5-detached-jobs" "failed-insertion-burns-its-id-never-reuses-it" caseFailedInsertBurnsId)
   , testCase "token mismatch refuses before replan" (counted "m5-detached-jobs" "token-mismatch-refuses-before-replan" caseTokenMismatchBeforeReplan)
+  , testCase "terminal foreign record is unknown, never healed" (counted "m5-detached-jobs" "terminal-foreign-record-is-unknown-never-healed" caseTokenMismatchTerminalUnknown)
   , testCase "retire rolls a racing claim back; the join cannot commit" (counted "m5-detached-jobs" "retire-rolls-a-racing-claim-back-the-join-cannot-commit" caseRetireRollsBackClaim)
   , testCase "retired table refuses a late claim; siblings keep joining" (counted "m5-detached-jobs" "retired-table-refuses-a-late-claim-siblings-keep-joining" caseRetiredTableRefusesLateClaim)
   , testCase "two contexts: second join of a queued id is refused" (counted "m5-detached-jobs" "two-contexts-second-join-of-a-queued-id-is-refused" caseTwoContextsQueuedRefused)
@@ -2148,6 +2149,42 @@ caseTokenMismatchBeforeReplan = do
   assertEqual "token mismatch refuses first" JoinUnknown out
   av <- inspectAttachment dc 41
   assertEqual "nothing claimed" Nothing av
+  jobs <- loadJobs store
+  assertEqual "record intact" 1 (length jobs)
+  storeClose store
+
+-- A wrong-token join of a TERMINAL record is unknown to this
+-- token (#124): the token check runs before the attachment gate,
+-- so the foreign terminal never heals into this token's claim
+-- map. Pre-fix the gate healed first and reported the terminal
+-- fate with a cross-bucket write.
+caseTokenMismatchTerminalUnknown :: IO ()
+caseTokenMismatchTerminalUnknown = do
+  (_world, store) <- mkWorld
+  tok2 <- seatSecondToken store
+  gen <- openLiveGen
+  dc <- mkDetached store
+  let rec = JobRecord
+        { jrPersistentId = 42
+        , jrToken = trId tok2
+        , jrTokenGeneration = Generation 0
+        , jrFunction = "digest"
+        , jrState = JobDelivered
+        , jrBody = JobResult CKR_OK "xx"
+        }
+  res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
+  case res of
+    Committed -> pure ()
+    other -> assertFailure ("hand-commit failed: " ++ show other)
+  out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
+    { jqPid = 42
+    , jqFunction = JobDigest
+    , jqSession = ssId (lgSession gen)
+    , jqCapacity = 32
+    }
+  assertEqual "terminal foreign record unknown" JoinUnknown out
+  av <- inspectAttachment dc 42
+  assertEqual "no cross-bucket heal" Nothing av
   jobs <- loadJobs store
   assertEqual "record intact" 1 (length jobs)
   storeClose store

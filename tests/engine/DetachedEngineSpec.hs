@@ -1135,7 +1135,8 @@ withSurfaceStore envLock tag wrap action = do
     assertBool "Standard SQLite opened" (isLiveStable ctx)
     inst <- deRefStablePtr ctx
     ss <- maybe (assertFailure "missing Standard store") pure (siStore inst)
-    dc <- maybe (assertFailure "missing Standard detach context") pure (siDetach inst)
+    dc <- maybe (assertFailure "missing Standard detach context") pure
+      (Map.lookup (stdToken ss) (siDetach inst))
     action ctx inst (stdStore ss) dc
 
 surfaceName :: ByteString -> (Ptr Word8 -> IO a) -> IO a
@@ -1283,12 +1284,12 @@ caseAsyncJoinBoundary envLock = do
       refuse "positive short" target "C_Digest" pid 31 CKR_BUFFER_TOO_SMALL
       refuse "invalid standard session" 999999 "C_Digest" pid 32 CKR_SESSION_HANDLE_INVALID
       refuse "ordinary session" ordinary "C_Digest" pid 32 CKR_ARGUMENTS_BAD
-      refuse "ordinary non-home view has no store" wrongSlot "C_Digest" pid 32 CKR_GENERAL_ERROR
+      refuse "other token reports unknown" wrongSlot "C_Digest" pid 32 CKR_SAVED_STATE_INVALID
       writeIORef staleGeneration True
       refuse "stale token generation" target "C_Digest" pid 32 CKR_SAVED_STATE_INVALID
       writeIORef staleGeneration False
-      -- Reach the worker's wrong-slot validation using a store-bound view,
-      -- without changing Standard's home-slot binding rule.
+      -- Reach the worker's wrong-slot validation using a store-bound view
+      -- borrowed against another slot's session.
       (_, wc) <- surfaceView inst wrongSlot
       let borrowed = wc { acDetach = Just dc }
       bracket

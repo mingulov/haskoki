@@ -1,0 +1,61 @@
+{- | Store job-document codec cases.
+-}
+{-# LANGUAGE OverloadedStrings #-}
+module Store.JobDocs
+  ( testJobDocGolden
+  ) where
+
+import qualified Data.ByteString as BS
+import Test.Tasty.HUnit (assertEqual)
+import Haskoki.Runtime.Storage
+  ( JobBody (..)
+  , JobExecState (..)
+  , JobRecord (..)
+  , decodeJobRecord
+  , encodeJobRecord
+  )
+import Haskoki.Types
+  ( Generation (..)
+  , ReturnCode (..)
+  , TokenId (..)
+  )
+
+-- | The 0.9 job-document bytes are pinned: a hand-written pending
+-- digest record (token 1, generation 0, recipe "haskoki-call/v1"
+-- with the documented 29-byte frame: function 2, one tick,
+-- capacity 32, SHA-256 over "abc") and a ready result record
+-- decode to their records and re-encode byte-identically. Encoder
+-- drift would strand 0.9 stores, so it must break this test
+-- instead (#124 keeps the format untouched: no migration).
+testJobDocGolden :: IO ()
+testJobDocGolden = do
+  let params = BS.pack
+        [ 0x02
+        , 0x00, 0x00, 0x00, 0x01
+        , 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20
+        , 0xD1
+        , 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x50
+        , 0x00, 0x00, 0x00, 0x03, 0x61, 0x62, 0x63
+        ]
+      pending = JobRecord
+        { jrPersistentId = 7
+        , jrToken = TokenId 1
+        , jrTokenGeneration = Generation 0
+        , jrFunction = "digest"
+        , jrState = JobQueued
+        , jrBody = JobPending "haskoki-call/v1" params
+        }
+      pendingGolden = "{\"body\":{\"kind\":\"recipe\",\"params\":\"AgAAAAEAAAAAAAAAINEAAAAAAAACUAAAAANhYmM=\",\"recipe\":\"haskoki-call/v1\"},\"format_version\":1,\"function\":\"digest\",\"persistent_id\":\"0000000000000007\",\"state\":\"queued\",\"token_generation\":\"0000000000000000\",\"token_id\":\"0000000000000001\"}"
+  assertEqual "pending golden bytes" pendingGolden (encodeJobRecord pending)
+  assertEqual "pending golden decodes" (Just pending) (decodeJobRecord pendingGolden)
+  let result = JobRecord
+        { jrPersistentId = 7
+        , jrToken = TokenId 1
+        , jrTokenGeneration = Generation 0
+        , jrFunction = "digest"
+        , jrState = JobReady
+        , jrBody = JobResult CKR_OK (BS.pack [0 .. 31])
+        }
+      resultGolden = "{\"body\":{\"bytes\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\",\"code\":\"CKR_OK\",\"kind\":\"result\"},\"format_version\":1,\"function\":\"digest\",\"persistent_id\":\"0000000000000007\",\"state\":\"ready\",\"token_generation\":\"0000000000000000\",\"token_id\":\"0000000000000001\"}"
+  assertEqual "result golden bytes" resultGolden (encodeJobRecord result)
+  assertEqual "result golden decodes" (Just result) (decodeJobRecord resultGolden)

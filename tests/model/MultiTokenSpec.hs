@@ -176,7 +176,7 @@ openManualInstance slots = do
   dirty <- newIORef []
   usdtRetain <- newIORef Map.empty
   newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
-    serving dirty hub (closeBackend be) table Nothing views bindings
+    serving dirty hub (closeBackend be) table Map.empty views bindings
     detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing)
   where
     seatOne env slot = do

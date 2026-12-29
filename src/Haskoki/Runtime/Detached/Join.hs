@@ -176,13 +176,16 @@ denyCode StartOverCapacity = CKR_HOST_MEMORY
 denyCode StartBadCapacity = CKR_ARGUMENTS_BAD
 denyCode StartIncompatibleWork = CKR_ARGUMENTS_BAD
 
--- | Rejoin a detached job: validate (id, function, token
--- identity\/generation, version, session, auth, capacity - in that
--- order, before attaching anything), replay the recipe against the
--- current model for a fresh reservation, start the live job (seeded
--- when the record holds a prepared result), record the attachment,
--- and report the new live job. At most one active attachment per
--- persistent job, ever.
+-- | Rejoin a detached job: validate (id, attachment gate,
+-- function, token identity\/generation, version, session, auth,
+-- capacity - in that order, before attaching anything), replay the
+-- recipe against the current model for a fresh reservation, start
+-- the live job (seeded when the record holds a prepared result),
+-- record the attachment, and report the new live job. At most one
+-- active attachment per persistent job, ever. The gate ignores
+-- foreign records (#124): a wrong-token id is unknown even when
+-- its record is terminal, and a foreign terminal never heals
+-- into this token's claim map.
 joinJob :: DetachCtx -> Env -> AsyncTable -> JoinRequest -> IO JoinOutcome
 joinJob dc env table req = do
   eJobs <- storeLoadJobs (dcStore dc)
@@ -220,35 +223,40 @@ joinRecord dc env table req rec = do
 -- joins.
 attachmentGate
   :: DetachCtx -> AsyncTable -> Word64 -> JobRecord -> IO (Maybe JoinOutcome)
-attachmentGate dc table pid rec = do
-  mAtt <- lookupAttachment dc pid
-  case mAtt of
-    Just (AttTerminal s) -> pure (Just (JoinTerminal s))
-    Just (AttClaim {}) ->
-      pure (Just (JoinAlreadyAttached joinPolicyName))
-    Just (AttActive owner jid)
-      | owner /= asyncTableId table ->
+attachmentGate dc table pid rec
+  -- Foreign records never resolve through this token's claim map:
+  -- the token check below refuses them unknown, and no claim read
+  -- or terminal heal crosses buckets (#124).
+  | jrToken rec /= dcToken dc = pure Nothing
+  | otherwise = do
+      mAtt <- lookupAttachment dc pid
+      case mAtt of
+        Just (AttTerminal s) -> pure (Just (JoinTerminal s))
+        Just (AttClaim {}) ->
           pure (Just (JoinAlreadyAttached joinPolicyName))
-      | otherwise -> do
-          mSnap <- snapshotJob table jid
-          case mSnap of
-            Just snap | snapLive (jobSnapshotState snap) ->
+        Just (AttActive owner jid)
+          | owner /= asyncTableId table ->
               pure (Just (JoinAlreadyAttached joinPolicyName))
-            other -> do
-              let st = case other of
-                    Just snap -> case jobSnapshotState snap of
-                      SnapTerminal t -> execStateOf t
-                      _ -> JobCanceled
-                    Nothing -> JobCanceled
-              _ <- markState dc pid rec st
-              pure (Just (JoinTerminal st))
-    -- Idle here says nothing about other processes: the record does.
-    _ -> case jrState rec of
-      JobDelivered -> healTerminal JobDelivered
-      JobCanceled -> healTerminal JobCanceled
-      JobFailed -> healTerminal JobFailed
-      JobQueued -> pure Nothing
-      JobReady -> pure Nothing
+          | otherwise -> do
+              mSnap <- snapshotJob table jid
+              case mSnap of
+                Just snap | snapLive (jobSnapshotState snap) ->
+                  pure (Just (JoinAlreadyAttached joinPolicyName))
+                other -> do
+                  let st = case other of
+                        Just snap -> case jobSnapshotState snap of
+                          SnapTerminal t -> execStateOf t
+                          _ -> JobCanceled
+                        Nothing -> JobCanceled
+                  _ <- markState dc pid rec st
+                  pure (Just (JoinTerminal st))
+        -- Idle here says nothing about other processes: the record does.
+        _ -> case jrState rec of
+          JobDelivered -> healTerminal JobDelivered
+          JobCanceled -> healTerminal JobCanceled
+          JobFailed -> healTerminal JobFailed
+          JobQueued -> pure Nothing
+          JobReady -> pure Nothing
   where
     healTerminal :: JobExecState -> IO (Maybe JoinOutcome)
     healTerminal st = do
@@ -282,7 +290,9 @@ mustFunction rec = case nameJobFunction (S.jrFunction rec) of
 -- only - the stored record carries no login (durable state never
 -- persists the active login), so authentication reads the live
 -- model in 'joinValidated' instead. Runs before session, body,
--- capacity, claim, replan, and start.
+-- capacity, claim, replan, and start. (The attachment gate runs
+-- first but ignores foreign records, so a wrong-token id always
+-- reaches this check.)
 checkToken :: DetachCtx -> JobRecord -> IO (Either JoinOutcome ())
 checkToken dc rec = do
   eToks <- storeLoadTokens (dcStore dc)

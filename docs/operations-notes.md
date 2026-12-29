@@ -409,8 +409,9 @@ at the same time. Memory tokens belong to one process, as before.
   keep others waiting, only storing it does.
 - A killed process leaves nothing behind that disturbs the others. What
   it had not finished did not happen.
-- A detached job can be joined by any process, by one at a time. When the
-  process that joined it dies, another one can join it.
+- A detached job can be joined by any process, by one at a time, on a
+  session of the token that saved it. When the process that joined it
+  dies, another one can join it.
 - Write protection (`write_protected`, the control file) holds for the
   processes that have it in their configuration. Give all processes the
   same configuration.
@@ -1142,6 +1143,14 @@ Join reports `CKR_SAVED_STATE_INVALID`, since the canceled saved
 state can never be restored. A join on a write-protected token
 reports `CKR_GENERAL_ERROR`. Cancel with other flags, and closing
 the source session, leave the record joinable.
+Detached digest jobs are bound to the durable token identity and
+generation stamped at GetID, independently of labels: every
+configured token's sessions save and resume that token's jobs, from
+any process with the store. A join from another token's session
+reports the id unknown without consuming it; reinitializing a token
+drops only its own jobs. Competing joiners keep exactly one winner:
+the first attachment wins, the loser is refused, and a join after
+delivery reports the terminal fate.
 
 One async table of capacity `8` belongs to each standard instance;
 borrowed session views share its environment, backend, and table.

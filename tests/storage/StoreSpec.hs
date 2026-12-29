@@ -48,6 +48,7 @@ import Store.Ownership
 import Store.TokenParsing
 import Store.OpenRecon
 import Store.AttrCodec
+import Store.JobDocs
 import Store.Fixtures
 
 -- | Both backends run the shared contract, plus sqlite-only cases.
@@ -125,5 +126,8 @@ spec mkScope = testGroup "store contract"
   , testGroup "attribute codec"
       [ testCase "history attributes round-trip" testHistoryAttrsRoundTrip
       , testCase "legacy map encodes to the v0.4 golden bytes" testLegacyGoldenBytes
+      ]
+  , testGroup "job-document codec"
+      [ testCase "0.9 job documents decode and re-encode golden" testJobDocGolden
       ]
   ]

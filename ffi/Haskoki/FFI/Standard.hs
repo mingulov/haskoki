@@ -779,7 +779,7 @@ data StdInstance = StdInstance
   , siSlots :: !SlotEvents
   , siReleaseResources :: !(IO ())
   , siAsyncTable :: !AsyncTable
-  , siDetach :: !(Maybe DetachCtx)
+  , siDetach :: !(Map TokenId DetachCtx)
   , siAsyncViews :: !(IORef (Map SessionId (StablePtr AsyncCtx)))
   , siAsyncBindings :: !(IORef (Map (SessionId, JobFunction) StdAsyncBinding))
   , siAsyncDetached :: !(IORef (Map (SessionId, JobFunction) [Word64]))
@@ -1103,13 +1103,19 @@ assembleStdInstance env be opened cfg slots release invoker = do
   let mStore = protectStore env <$> opened
   cursors <- newIORef mempty
   table <- newAsyncTable 8
+  -- One detach view per seated token (#124): every token's sessions
+  -- save and resume that token's jobs. Memory mode serves no
+  -- contexts. Any refusal fails the open loudly, as the single
+  -- home-token open did before.
   detach <- case mStore of
-    Nothing -> pure Nothing
+    Nothing -> pure Map.empty
     Just ss -> do
-      eDetach <- openDetached (stdStore ss) (stdToken ss)
-      case eDetach of
-        Left deny -> ioError (userError ("standard detached context: " ++ show deny))
-        Right dc -> pure (Just dc)
+      let tids = Set.toList (Set.fromList (Map.elems (stdTokenIds ss)))
+      fmap Map.fromList $ forM tids $ \tid -> do
+        eDetach <- openDetached (stdStore ss) tid
+        case eDetach of
+          Left deny -> ioError (userError ("standard detached context: " ++ show deny))
+          Right dc -> pure (tid, dc)
   (serving, unbacked) <- newServingView mStore cfg
   dirty <- newIORef unbacked
   views <- newIORef Map.empty
@@ -1608,7 +1614,7 @@ haskokiStdClose ctx = guardedUnit $
         views <- readIORef (siAsyncViews inst)
         (do
           finishAll (map (cancelStdAsyncJobs inst) (Map.keys views))
-          forM_ (siDetach inst) $ \dc -> do
+          forM_ (Map.elems (siDetach inst)) $ \dc -> do
             _ <- retireLiveTable dc
             pure ()) `finally` forM_ (Map.keys views) (freeStdAsyncView inst))
         `finally` closeOwned
@@ -1970,8 +1976,14 @@ recordStdAsyncDetached inst sid function pid =
 -- the retry refuses again (#97 follow-up).
 cancelStdAsyncDetached :: StdInstance -> SessionId -> JobFunction -> IO CULong
 cancelStdAsyncDetached inst sid function = mask_ $ do
-  case siDetach inst of
-    -- No durable records exist: drop any tracked ids, as before.
+  model <- snapshotModel (siEnv inst)
+  -- The session's own token owns its detached ids (#124). No
+  -- session or no context for its token means no durable records
+  -- exist: drop any tracked ids, as before.
+  let mDc = do
+        st <- lookupSession model sid
+        Map.lookup (slotTokenId inst (ssSlot st)) (siDetach inst)
+  case mDc of
     Nothing -> do
       _ <- atomicModifyIORef' (siAsyncDetached inst) $ \m ->
         (Map.delete (sid, function) m, ())
@@ -3374,7 +3386,10 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
               Immediate pc
                 | pcCode pc == CKR_OK -> mask_ $ do
                     live <- newIORef Set.empty
-                    let detached = case siDetach inst of
+                    -- The session borrows its own slot's token view
+                    -- (#124); without one the session stays
+                    -- attached-only, as non-home sessions did before.
+                    let detached = case Map.lookup (slotTokenId inst slotId) (siDetach inst) of
                           Just dc | detachSlot dc == slotId -> Just dc
                           _ -> Nothing
                         rollbackModel = do

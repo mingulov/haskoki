@@ -176,7 +176,7 @@ import Haskoki.Runtime.Detached
   , inspectReverse
   , sameDetachCtx
   )
-import Haskoki.Runtime.Storage (Store (..), StoreError (..))
+import Haskoki.Runtime.Storage (JobRecord (..), Store (..), StoreError (..))
 import Haskoki.Runtime.Lifecycle
   ( Env
   , defaultInitArgs
@@ -200,6 +200,7 @@ import Haskoki.Types
   , ReturnCode (..)
   , SessionId (..)
   , SlotId (..)
+  , TokenId (..)
   , unSessionId
   )
 
@@ -1192,7 +1193,7 @@ caseAsyncBorrowedOwnership envLock = do
   cfg <- stdAsyncConfig envLock "borrowed-memory" False
   backend <- withStdAsync cfg $ \ctx inst -> do
     assertBool "memory retains no store" (isNothing (siStore inst))
-    assertBool "memory retains no detach context" (isNothing (siDetach inst))
+    assertBool "memory retains no detach contexts" (Map.null (siDetach inst))
     a <- openStdAsyncSession ctx 0 True
     b <- openStdAsyncSession ctx 0 True
     ordinary <- openStdAsyncSession ctx 0 False
@@ -1265,24 +1266,41 @@ caseAsyncBorrowedOwnership envLock = do
     assertBool "SQLite Standard opened" (castStablePtrToPtr ctx /= nullPtr)
     inst <- deRefStablePtr ctx
     ss <- maybe (assertFailure "missing owned store") pure (siStore inst)
-    dc <- maybe (assertFailure "missing instance detach context") pure (siDetach inst)
-    readIORef loads >>= assertEqual "openDetached once over the owned store" 1
+    dc <- maybe (assertFailure "missing home detach context") pure
+      (Map.lookup (TokenId 1) (siDetach inst))
+    dc2 <- maybe (assertFailure "missing second detach context") pure
+      (Map.lookup (TokenId 2) (siDetach inst))
+    readIORef loads >>= assertEqual "openDetached once per seated token" 2
     assertEqual "home token" (stdToken ss) (detachToken dc)
     assertEqual "home slot" (SlotId 0) (detachSlot dc)
+    assertEqual "second token" (TokenId 2) (detachToken dc2)
+    assertEqual "second slot" (SlotId 1) (detachSlot dc2)
     home <- openStdAsyncSession ctx 0 True
     other <- openStdAsyncSession ctx 1 True
     (_, ch) <- stdAsyncView inst home
     (_, co) <- stdAsyncView inst other
     dh <- maybe (assertFailure "home view has no detach context") pure (acDetach ch)
     assertBool "home borrows instance detach context" (sameDetachCtx dc dh)
-    assertBool "other slot cannot detach under home token" (isNothing (acDetach co))
-    readIORef loads >>= assertEqual "views do not reopen detach context" 1
+    do2 <- maybe (assertFailure "other view has no detach context") pure (acDetach co)
+    assertBool "other slot borrows its token context" (sameDetachCtx dc2 do2)
+    readIORef loads >>= assertEqual "views do not reopen detach contexts" 2
     allocaBytes 32 $ \pOut -> alloca $ \pLen -> do
       initStdDigest ctx other
       poke pLen 32
       stdDigestCall ctx other pOut pLen >>= assertEqual "other-slot attached start" rvPending
       completeStdBorrowed inst other pOut 32
       readBytes pOut 32 >>= assertEqual "other-slot attached KAT" sha256Abc
+      initStdDigest ctx other
+      poke pLen 32
+      stdDigestCall ctx other pOut pLen >>= assertEqual "other-slot second start" rvPending
+      (vo, _) <- stdAsyncView inst other
+      bindingO <- stdDigestBinding inst other
+      alloca $ \pIdO ->
+        haskokiAsyncGetId vo (sabHandle bindingO) fnDigest pIdO >>= assertEqual "other detaches" rvOK
+      storeLoadJobs (stdStore ss) >>= \case
+        Left err -> assertFailure (show err)
+        Right jobs -> assertBool "other detach stamped token 2"
+          (any (\r -> jrToken r == TokenId 2) jobs)
       initStdDigest ctx home
       poke pLen 32
       stdDigestCall ctx home pOut pLen >>= assertEqual "home-slot start" rvPending

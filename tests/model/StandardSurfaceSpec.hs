@@ -260,7 +260,9 @@ caseAsyncBindingLookup = do
 -- canceled id, and both rows land canceled (#97 follow-up).
 caseCancelTakesWriteLock :: IO ()
 caseCancelTakesWriteLock =
-  bracket (openStdInstance defaultConfig) haskokiStdClose $ \ctx -> do
+  bracket (openStdInstance defaultConfig) haskokiStdClose $ \ctx ->
+  alloca $ \pSession -> do
+    haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (stdRvOf CKR_OK)
     inst <- deRefStablePtr ctx
     (_world, store0) <- mkFfiStoreWith noFaults
     began <- newIORef (0 :: Int)
@@ -285,7 +287,7 @@ caseCancelTakesWriteLock =
     dc <- mkFfiDetached store
     let inst' = inst
           { siStore = Just (StdStore store (TokenId 1) Map.empty)
-          , siDetach = Just dc
+          , siDetach = Map.singleton (TokenId 1) dc
           }
     writeIORef (siAsyncDetached inst') (Map.singleton (SessionId 1, JobDigest) [41, 42])
     rv <- cancelStdAsyncDetached inst' (SessionId 1) JobDigest
