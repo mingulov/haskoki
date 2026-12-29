@@ -307,6 +307,7 @@ import Haskoki.Attribute
   , shapeMatches
   , templateAttrs
   )
+import Haskoki.Attribute.Experimental.Generated (experimentalAttributeNameById, experimentalAttributes)
 import Haskoki.Attribute.Generated (attributeNameById, generatedAttributes)
 import Haskoki.Der
   ( RsaCrt (..)
@@ -1736,7 +1737,7 @@ decodeFrameRecords :: [(Word64, ByteString)] -> Either FrameError [(AttributeTyp
 decodeFrameRecords = mapM decodeEntry
   where
     decodeEntry :: (Word64, ByteString) -> Either FrameError (AttributeType, AttributeValue)
-    decodeEntry (t, val) = case attributeNameById t >>= attributeTypeByName of
+    decodeEntry (t, val) = case attributeTypeById t of
       Nothing -> Left (FrameUnknownType t)
       Just at -> case decodeNativeValue at val of
         Nothing -> Left (FrameBadValue at)
@@ -4049,10 +4050,18 @@ nativeEncodeAttr t v = case v of
   ValBytes bs ->
     if t == AttrEcParams then ecParamsToWire bs else bs
 
--- | The number of each attribute in the header.
+-- | The attribute type of a native id, stable or
+-- enabled-experimental (absent from the pinned 3.2 header).
+attributeTypeById :: Word64 -> Maybe AttributeType
+attributeTypeById w =
+  (attributeNameById w <|> experimentalAttributeNameById w) >>= attributeTypeByName
+
+-- | The number of each attribute in the header, plus the enabled
+-- experimental attributes (absent from the pinned 3.2 header).
 attributeIds :: Map AttributeType Word64
-attributeIds = Map.fromList
+attributeIds = Map.fromList $
   [(t, w) | (w, name, _) <- generatedAttributes, Just t <- [attributeTypeByName name]]
+  ++ [(t, w) | (w, name) <- experimentalAttributes, Just t <- [attributeTypeByName name]]
 
 -- | Convert one canonical engine output value (big-endian
 -- @CK_ULONG@, one-byte booleans, raw bytes) to caller-native
@@ -4370,7 +4379,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
           (Right (Left code), _) -> unavailable code
   where
     sid = SessionId (fromIntegral h)
-    known = attributeNameById ckaId >>= attributeTypeByName
+    known = attributeTypeById ckaId
     unavailable code = poke pLen (CULong maxBound) >> pure code
     -- Tells std_GetAttributeValue to leave the rest of the template alone.
     attrStop = CULong maxBound
@@ -6154,9 +6163,12 @@ haskokiStdDigestInit ctx h (CULong mech) pParams (CULong paramsLen) =
     eParams <- decodeInputBytes pParams paramsLen
     case eParams of
       Left _ -> pure ckrArgsBad
-      Right params -> withStdAsyncIdle inst sid $ do
+      Right raw -> withStdAsyncIdle inst sid $ do
         let mid = MechanismId (fromIntegral mech)
-            -- Decoded init arguments straight to the
+        -- Caller-native structs (the external-mu row) onto the
+        -- canonical codecs; plain digests pass through.
+        params <- normalizeMechParams mid pParams paramsLen raw
+        let -- Decoded init arguments straight to the
             -- planner (no init frame to re-parse).
             dreq = DRInit sid InitDigest Nothing mid [] False params
         runCryptoSilentDecoded inst dreq

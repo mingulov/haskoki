@@ -302,6 +302,41 @@ def main():
         if hs_keys != want_keys:
             fail(f"Experimental/Generated.hs key types {hs_keys} != "
                  f"enabled rows {want_keys}")
+        frows = re.findall(
+            r"^  [\[, ] \(0x([0-9a-f]+), 0x([0-9a-f]+)\)$", hs, re.M)
+        hs_flags = sorted((f"0x{int(v, 16):08x}", int(w, 16))
+                            for v, w in frows)
+        bits = hdr_parse.ckf_bits()
+        def flag_word(m):
+            word = 0
+            for f in m["mechanism_info"]["flags"]:
+                word |= bits[f]
+            return word
+        want_flags = sorted(
+            (m["numeric_id"], flag_word(m))
+            for m in exp.get("mechanisms", [])
+            if m.get("disposition") == "enabled" and m.get("numeric_id"))
+        if hs_flags != want_flags:
+            fail(f"Experimental/Generated.hs flags {hs_flags} != "
+                 f"enabled rows {want_flags}")
+
+    # --- attribute closure: the experimental attribute module
+    # carries the enabled attribute rows ---
+    want_attrs = sorted(
+        (e["numeric_id"], e["raw_name"]) for e in exp.get("attributes", [])
+        if e.get("disposition") == "enabled")
+    exp_attr = (REPO / "core" / "Haskoki" / "Attribute" / "Experimental"
+                / "Generated.hs")
+    if not exp_attr.exists():
+        fail(f"missing {exp_attr.relative_to(REPO)} "
+             f"(run scripts/generate-experimental.py)")
+    else:
+        ahs = exp_attr.read_text()
+        arows = re.findall(r'\(0x([0-9a-f]+),\s*"(CKA_[A-Z0-9_]+)"\)', ahs)
+        hs_attrs = sorted((f"0x{int(v, 16):08x}", c) for v, c in arows)
+        if hs_attrs != want_attrs:
+            fail(f"Attribute/Experimental/Generated.hs {hs_attrs} != "
+                 f"enabled rows {want_attrs}")
 
     # --- C catalog closure: the experimental .inc carries the
     # enabled rows (id, key bounds, flags), nothing else ---

@@ -43,13 +43,16 @@ import Haskoki.Outcome
   , Rejection (..)
   , StateDelta (..)
   )
+import Haskoki.Registry.Experimental (experimentalEnabled)
 import Haskoki.Request (OutputIntent (..), OutputRegion (..))
+import Haskoki.Rules (Rules (..))
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
+import Haskoki.Object.Mechanisms (mechanismObjects)
 import Haskoki.Object.PlanReject
 import Haskoki.Object.Profiles (profileObjects)
 import Haskoki.Object.StorageAttrs
@@ -64,18 +67,19 @@ import Haskoki.Object.PlanCerts
 -- visible object; a contradictory template is rejected, never
 -- silently emptied. Matches without a current binding gain fresh
 -- ones in the same combined delta (discovery mints bindings; it
--- never reuses a dead handle). The built-in profile objects come last,
--- with their fixed handles. Sealed components never match: a
--- template naming the value or any private component only matches
--- unsealed objects, so find cannot serve as a guess-oracle against
--- sealed material (sealed objects stay discoverable by their other
--- attributes). The read-back @y@ is minimal (no leading zeros), so
--- a find with a creation-time @y@ that had leading zero bytes still
--- misses. The view projections run only when the template names an
--- attribute they change.
+-- never reuses a dead handle). The built-in profile objects come
+-- last, with their fixed handles, then the built-in mechanism
+-- objects under the experimental opt-in. Sealed components never
+-- match: a template naming the value or any private component
+-- only matches unsealed objects, so find cannot serve as a
+-- guess-oracle against sealed material (sealed objects stay
+-- discoverable by their other attributes). The read-back @y@ is
+-- minimal (no leading zeros), so a find with a creation-time @y@
+-- that had leading zero bytes still misses. The view projections
+-- run only when the template names an attribute they change.
 planFindObjects
-  :: Model -> SessionState -> [(AttributeType, AttributeValue)] -> PlanResult
-planFindObjects model st tmpl = case checkDuplicates tmpl of
+  :: Rules -> Model -> SessionState -> [(AttributeType, AttributeValue)] -> PlanResult
+planFindObjects rules model st tmpl = case checkDuplicates tmpl of
   Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
     ("contradictory attribute: " ++ show t)
   Right q ->
@@ -86,9 +90,15 @@ planFindObjects model st tmpl = case checkDuplicates tmpl of
           , matchesTemplate q ost
           ]
         (binds, stored) = assign (mNextHandle model) matches
+        mechs
+          | experimentalEnabled (rulesRegistry rules) =
+              [ NativeOutput (RegionHandle "object") (encodeHandle h)
+              | (h, ost) <- mechanismObjects model (ssSlot st), matchesTemplate q ost ]
+          | otherwise = []
         outs = stored ++
           [ NativeOutput (RegionHandle "object") (encodeHandle h)
           | (h, ost) <- profileObjects model (ssSlot st), matchesTemplate q ost ]
+          ++ mechs
     in Immediate PreparedCommit
       { pcCode = CKR_OK
       , pcDelta = StateDelta binds

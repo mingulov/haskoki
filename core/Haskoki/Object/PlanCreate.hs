@@ -113,6 +113,9 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
     | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_PROFILE")) ->
         templateReject CKR_ATTRIBUTE_VALUE_INVALID
           "the token itself makes the profile objects"
+    | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_MECHANISM")) ->
+        templateReject CKR_ATTRIBUTE_VALUE_INVALID
+          "the token itself makes the mechanism objects"
     | not (isKeyClass attrs)
     , Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
         templateReject CKR_TEMPLATE_INCONSISTENT

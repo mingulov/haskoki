@@ -642,7 +642,7 @@ casePubPrivEcFindByReadback = do
         Just v -> pure v
         Nothing -> assertFailure "params template undecodable" >> undefined
       assertEqual "template decodes to the curve name" (ValBytes "P-256") tmplVal
-      hits <- case planFindObjects m2 st
+      hits <- case planFindObjects defaultRules m2 st
         [ (AttrClass, ValULong ckoPublicKey)
         , (AttrKeyType, ValULong ckkEc)
         , (AttrEcParams, tmplVal)

@@ -2419,7 +2419,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
       Reject rej -> assertFailure (tag ++ ": read rejected: " ++ show (rejCode rej))
         >> undefined
       Execute _ _ -> assertFailure (tag ++ ": read must not execute") >> undefined
-    findWith m st0 q = case planFindObjects m st0 q of
+    findWith m st0 q = case planFindObjects defaultRules m st0 q of
       Immediate fc -> mapM handleOf (pcOutputs fc)
       Reject rej -> assertFailure ("find rejected: " ++ show (rejCode rej)) >> undefined
       Execute _ _ -> assertFailure "find must not execute" >> undefined

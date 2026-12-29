@@ -61,18 +61,51 @@ without `CKA_KEY_TYPE` makes a generic secret key.
 
 ## Experimental mechanisms proposed for PKCS #11 v3.3
 
-With `experimental_mechanisms = true`, two fixed-output KMAC rows serve:
-`CKM_KMAC128` (`0x1E`) and `CKM_KMAC256` (`0x22`), single-part and multipart
-sign/verify over `CK_KMAC_PARAMS`. The params-carried key handle must equal
-the init handle; the tag length runs 1..256 bytes (0 selects XOF mode and is
-refused); the customization is NULL+0 or up to 512 bytes; verification takes
-only the exact length. Keys run 4..512 bytes; anything else refuses at init
-with `CKR_KEY_SIZE_RANGE`. Keys are `CKK_GENERIC_SECRET` or `CKK_KMAC`
-(create the latter
-with `C_CreateObject` and `CKA_VALUE`; the draft defines no KMAC generator).
-Without the opt-in both ids stay out of discovery and refuse with
-`CKR_MECHANISM_INVALID`. Every other prospective id (SHAKE digest, external-mu
-producer, composite, IKEv2, FrodoKEM) is undiscoverable and refused either way;
+With `experimental_mechanisms = true`, the enabled proposed rows serve:
+
+- `CKM_KMAC128` (`0x1E`) and `CKM_KMAC256` (`0x22`): single-part and multipart
+  sign/verify over `CK_KMAC_PARAMS`. The params-carried key handle must equal
+  the init handle; the tag length runs 1..256 bytes (0 selects XOF mode and is
+  refused); the customization is NULL+0 or up to 512 bytes; verification takes
+  only the exact length. Keys run 4..512 bytes; anything else refuses at init
+  with `CKR_KEY_SIZE_RANGE`. Keys are `CKK_GENERIC_SECRET` or `CKK_KMAC`
+  (create the latter
+  with `C_CreateObject` and `CKA_VALUE`; the draft defines no KMAC generator).
+- `CKM_IKE2_PRF_MULTI_KEY_DERIVE` (`0x54`): one multi-key IKEv2 PRF/PRF+
+  derivation per call over the base plus a caller SK array of generic-secret
+  or HMAC keys (`CK_IKE2_MULTI_KEY_PARAMS`: HMAC PRF id, PRF+ flag, SK handle
+  array, initiator/responder nonces). The derived total caps at 255 PRF
+  outputs. Without `CKA_VALUE_LEN` in the template the call refuses with
+  `CKR_TEMPLATE_INCOMPLETE`.
+- `CKM_IKE2_PRF_RESUME_DERIVE` (`0x55`): one fixed-width resumption derivation
+  per call over the base plus nonces (`CK_IKE2_RESUME_PARAMS`: HMAC PRF id and
+  the two nonces); a `CKA_VALUE_LEN` contradicts the row and refuses with
+  `CKR_TEMPLATE_INCONSISTENT`.
+- `CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`): the FIPS 204 μ producer as a digest
+  over `CK_MU_GEN_PARAMS`: exactly one of an ML-DSA public-key handle (any
+  served set; a private handle refuses with
+  `CKR_KEY_FUNCTION_NOT_PERMITTED`) or an explicit 64-byte TR, plus a context
+  of 0..255 bytes. Single-part and multipart serve; dual digest operations
+  refuse.
+- `CKM_HASKOKI_SSH_KDF` (`0x80535348`, a vendor id: no OASIS allocation
+  exists): the proposed SSH key derivation over `CK_SSH_KDF_PARAMS` (hash
+  mechanism, derived-key type 1..6, exchange hash, session id) from a
+  `CKK_GENERIC_SECRET` base holding the raw shared secret. Client/server IV
+  selectors yield readable material (`CKO_DATA` or a forced-readable generic
+  secret); ENC/MAC selectors fill `CKA_ENCRYPT`/`CKA_DECRYPT` or
+  `CKA_SIGN`/`CKA_VERIFY` (an explicit false refuses with
+  `CKR_TEMPLATE_INCONSISTENT`) and take an explicit key type or default to
+  generic. The total caps at 255 hash blocks.
+- Read-only `CKO_MECHANISM` objects, one per served mechanism, carrying
+  `CKA_MECHANISM_TYPE`, `CKA_FLAGS` (the `CK_MECHANISM_INFO.flags` mirror)
+  and `CKA_SUPPORTED_PARAMETER_SETS` (the actual sets: ML-DSA/ML-KEM 1..3,
+  SLH-DSA 1..12, empty elsewhere). Find them by class or mechanism type;
+  creation, copy, set and destroy refuse.
+
+Without the opt-in every id above stays out of discovery and refuses with
+`CKR_MECHANISM_INVALID`, and no mechanism objects are found. Every other
+prospective id (SHAKE digest, composite, FrodoKEM) is undiscoverable and
+refused either way;
 the [coverage report](coverage.md#experimental-mechanisms-proposed-pkcs-1133)
 names each row and its reason. These names are not covered by
 [what stays stable](stable-names.md).
@@ -86,7 +119,9 @@ for this mechanism. The [working text for v3.3](https://github.com/oasis-tcs/pkc
 may change. The mechanism is outside the published v3.2 specification, and it
 is served by its stable number, not as an experiment: no opt-in is needed.
 It takes the parameter of `CKM_ML_DSA` to pick the hedge, with an empty context,
-because the context is already in mu. `CKM_ML_DSA_EXTERNAL_MU_GEN` is not served.
+because the context is already in mu. The producer row
+`CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`) serves separately behind
+`experimental_mechanisms` (see above).
 
 ## Profiles
 

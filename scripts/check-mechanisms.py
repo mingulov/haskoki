@@ -18,6 +18,7 @@ MECH = REPO / "spec" / "mechanisms.json"
 LOCK = REPO / "spec" / "sources.lock.json"
 OUT = REPO / "spec" / "mechanisms-canonical.txt"
 INC = REPO / "cbits" / "mech_catalog.inc"
+FLAGS_HS = (REPO / "core" / "Haskoki" / "Registry" / "MechanismFlags.hs")
 
 OPERATIONS = {
     "digest", "sign", "verify", "sign-recover", "verify-recover",
@@ -223,6 +224,13 @@ def main():
     got_inc = INC.read_text() if INC.exists() else None
     check(got_inc == want_inc,
           "cbits/mech_catalog.inc missing or stale (re-run "
+          "scripts/generate-mechanisms.py)")
+    # The Haskell flags projection must match the same rows
+    # byte-for-byte (CKF_* resolved against the locked header).
+    want_flags = mech_catalog.expected_flags_text()
+    got_flags = FLAGS_HS.read_text() if FLAGS_HS.exists() else None
+    check(got_flags == want_flags,
+          "Registry/MechanismFlags.hs missing or stale (re-run "
           "scripts/generate-mechanisms.py)")
     if failures:
         print("mechanisms: INVALID", file=sys.stderr)

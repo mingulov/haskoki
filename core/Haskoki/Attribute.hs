@@ -138,6 +138,9 @@ data AttributeType
   | AttrDeriveTemplate
   | AttrEncapsulateTemplate
   | AttrDecapsulateTemplate
+  | AttrMechanismType
+  | AttrFlags
+  | AttrSupportedParameterSets
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -399,6 +402,9 @@ shapeOf t = case t of
   AttrDeriveTemplate -> ShapeBytes
   AttrEncapsulateTemplate -> ShapeBytes
   AttrDecapsulateTemplate -> ShapeBytes
+  AttrMechanismType -> ShapeULong
+  AttrFlags -> ShapeULong
+  AttrSupportedParameterSets -> ShapeBytes
 
 -- | The attributes whose value is a template. The model keeps it as the
 -- bytes of 'Haskoki.Object.encodeTemplate', sorted by attribute.
@@ -564,6 +570,9 @@ attributeTypeByName name = case name of
   "CKA_DERIVE_TEMPLATE" -> Just AttrDeriveTemplate
   "CKA_ENCAPSULATE_TEMPLATE" -> Just AttrEncapsulateTemplate
   "CKA_DECAPSULATE_TEMPLATE" -> Just AttrDecapsulateTemplate
+  "CKA_MECHANISM_TYPE" -> Just AttrMechanismType
+  "CKA_FLAGS" -> Just AttrFlags
+  "CKA_SUPPORTED_PARAMETER_SETS" -> Just AttrSupportedParameterSets
   _ -> Nothing
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only

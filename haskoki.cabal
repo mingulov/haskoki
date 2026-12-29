@@ -136,6 +136,7 @@ library haskoki-core
     Haskoki.Snapshot
     Haskoki.Attribute
     Haskoki.Attribute.Generated
+    Haskoki.Attribute.Experimental.Generated
     Haskoki.Bytes
     Haskoki.Der
     Haskoki.Der.Primitives
@@ -150,6 +151,7 @@ library haskoki-core
     Haskoki.Object.PlanReject
     Haskoki.Object.PlanCerts
     Haskoki.Object.Profiles
+    Haskoki.Object.Mechanisms
     Haskoki.Object.PlanCreate
     Haskoki.Object.PlanDestroy
     Haskoki.Object.PlanMutation
@@ -190,6 +192,7 @@ library haskoki-core
     Haskoki.Registry.Experimental
     Haskoki.Registry.Experimental.Generated
     Haskoki.Registry.Generated
+    Haskoki.Registry.MechanismFlags
     Haskoki.Registry.KeyMatrix
     Haskoki.Registry.TableBuilders
     Haskoki.Registry.Tables
@@ -724,6 +727,7 @@ test-suite haskoki-model-tests
     ErrorPinSpec
     ErrorUnifySpec
     ExperimentalRegistrySpec
+    MechanismObjectsSpec
     FfiAsyncSpec
     FfiAsync.Fixtures
     FfiAsync.Open

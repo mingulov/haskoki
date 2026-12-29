@@ -503,7 +503,7 @@ planDecoded configured model dreq = case dreq of
       Left deny -> admissionDenied deny
       Right () -> planCopyObject model st h tmpl
   DRFindObjects sid tmpl -> withSessionSid model sid $ \st ->
-    planFindObjects model st tmpl
+    planFindObjects rules model st tmpl
   DRGetAttributeValue sid h wanted -> withSessionSid model sid $ \st ->
     planGetAttributes model st h wanted
   DRGetObjectSize sid h -> withSessionSid model sid $ \st ->

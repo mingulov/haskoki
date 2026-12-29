@@ -431,7 +431,7 @@ caseRealDsaKeygen = withRealEnv $ \env -> do
           _ -> assertFailure "generated DSA read arity" >> undefined
         Reject rej -> assertFailure ("generated DSA read rejected: " ++ show (rejCode rej)) >> undefined
         Execute _ _ -> assertFailure "generated DSA read must not execute" >> undefined
-      hits <- case planFindObjects m2 st
+      hits <- case planFindObjects defaultRules m2 st
         [ (AttrClass, ValULong ckoPublicKey)
         , (AttrKeyType, ValULong ckkDsa)
         , (AttrValue, ValBytes yRead)
@@ -507,7 +507,7 @@ caseRealDhKeygen = withRealEnv $ \env -> do
                 _ -> assertFailure ("generated DH read arity: " ++ label) >> undefined
               Reject rej -> assertFailure ("generated DH read rejected: " ++ label ++ ": " ++ show (rejCode rej)) >> undefined
               Execute _ _ -> assertFailure ("generated DH read must not execute: " ++ label) >> undefined
-            hits <- case planFindObjects m2 st
+            hits <- case planFindObjects defaultRules m2 st
               [ (AttrClass, ValULong ckoPublicKey)
               , (AttrKeyType, ValULong ckkDh)
               , (AttrValue, ValBytes yRead)
@@ -2228,7 +2228,7 @@ caseDeriveTemplateRefusesUniqueId = do
       [o] -> pure (outBytes o)
       outs -> assertFailure ("ID read outputs arity: " ++ show outs) >> undefined
     other -> assertFailure ("ID read must commit, got: " ++ show other) >> undefined
-  hits <- case planFindObjects m3 st [(AttrUniqueId, ValBytes uid)] of
+  hits <- case planFindObjects defaultRules m3 st [(AttrUniqueId, ValBytes uid)] of
     Immediate fc -> mapM handleOf (pcOutputs fc)
     other -> assertFailure ("ID find must commit, got: " ++ show other) >> undefined
   assertEqual "find by ID hits the base" [labelH] hits

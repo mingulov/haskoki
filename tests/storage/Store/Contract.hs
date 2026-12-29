@@ -46,6 +46,7 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Request (OutputIntent (..))
+import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , CredentialRecord (..)
@@ -801,7 +802,7 @@ enforceReloadedAbsentProtections slot objs2 = do
   expVal <- expectJust "private exponent stored"
     (Map.lookup AttrPrivateExponent rsaAttrs)
   valVal <- expectJust "mldsa value stored" (Map.lookup AttrValue mldsaAttrs)
-  let expectNoMatch tag tmpl = case planFindObjects mBound st tmpl of
+  let expectNoMatch tag tmpl = case planFindObjects defaultRules mBound st tmpl of
         Immediate pc -> assertEqual (tag ++ " matches nothing") [] (pcOutputs pc)
         _ -> assertFailure (tag ++ ": find refused")
   expectNoMatch "seed oracle" [(AttrSeed, seedVal)]
@@ -817,7 +818,7 @@ enforceReloadedAbsentProtections slot objs2 = do
   case planGetAttributes mBound st hRsa [AttrModulus] of
     Immediate pc -> assertEqual "modulus reads" 1 (length (pcOutputs pc))
     _ -> assertFailure "modulus read refused"
-  case planFindObjects mBound st [(AttrLabel, ValBytes "mldsa-legacy")] of
+  case planFindObjects defaultRules mBound st [(AttrLabel, ValBytes "mldsa-legacy")] of
     Immediate pc -> assertEqual "label finds the key" 1 (length (pcOutputs pc))
     _ -> assertFailure "label find refused"
 

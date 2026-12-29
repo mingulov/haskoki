@@ -114,6 +114,7 @@ import Haskoki.Object
   , resolveHandle
   )
 import Haskoki.Operation.KeyManagement (ckoPrivateKey, ckoPublicKey, ckkRsa)
+import Haskoki.Rules (defaultRules)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , ModelFault (..)
@@ -968,7 +969,7 @@ doSet m st h tmpl = case planSetAttributes m st h tmpl of
 
 -- | One-shot find returning the bound handles (doCreate-shaped).
 doFind :: Model -> SessionState -> [(AttributeType, AttributeValue)] -> IO (Model, [ExternalHandle])
-doFind m st tmpl = case planFindObjects m st tmpl of
+doFind m st tmpl = case planFindObjects defaultRules m st tmpl of
   Immediate c -> do
     m' <- expectRight (publishDelta m (pcDelta c))
     hs <- mapM handleOf (pcOutputs c)

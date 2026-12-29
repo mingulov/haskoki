@@ -21,6 +21,10 @@ Writes (deterministic bytes, no timestamps):
   cbits/mech_catalog.inc          real-tested mechanism rows for the
                                   standard C surface (C_GetMechanismList /
                                   C_GetMechanismInfo), ascending id
+  core/Haskoki/Registry/MechanismFlags.hs
+                                  the same real-tested rows as (id, flags
+                                  word) pairs for the CKA_FLAGS mirror on
+                                  the read-only mechanism objects
 
 STDLIB ONLY. Run on HOST python3 from anywhere:
   python3 scripts/generate-mechanisms.py
@@ -51,6 +55,7 @@ REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "spec"
 MECH_PATH = SPEC / "mechanisms.json"
 HS_PATH = REPO / "core" / "Haskoki" / "Registry" / "Generated.hs"
+FLAGS_PATH = REPO / "core" / "Haskoki" / "Registry" / "MechanismFlags.hs"
 
 # Only the locked header supplies ABI declarations.
 SOURCE_ID, SOURCE_PATH = hdr_parse.selected_header()
@@ -363,6 +368,12 @@ def main():
         surf = REPO / "cbits" / "standard_surface.c"
         surf.touch()
         print(f"touched {surf} (catalog changed)")
+    # The Haskell flags projection for the mechanism objects (the
+    # same real-tested rows, CKF_* names resolved to bits against
+    # the locked header).
+    FLAGS_PATH.write_text(mech_catalog.render_flags(
+        mech_catalog.real_tested_rows(doc["mechanisms"]),
+        hdr_parse.ckf_bits()))
     # Family histogram to stdout (review aid, not a file).
     hist = {}
     specials = []

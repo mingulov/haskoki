@@ -3561,8 +3561,9 @@ caseStorageDefaultsExplicitWins = do
 -- reports them unavailable and never matches a default in find.
 caseStorageDefaultsNonStorage :: IO ()
 caseStorageDefaultsNonStorage = mapM_ one
+  -- CKO_MECHANISM objects are token-made since the 3.3 discovery
+  -- row (creation refuses); HW_FEATURE carries the case.
   [ ("CKO_HW_FEATURE", mustClassId "CKO_HW_FEATURE")
-  , ("CKO_MECHANISM", mustClassId "CKO_MECHANISM")
   ]
   where
     one (name, cls) = do

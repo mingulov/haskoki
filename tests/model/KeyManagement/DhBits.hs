@@ -92,7 +92,7 @@ caseDhValueBits = withRealEnv $ \env -> do
         assertEqual (label ++ " public value") (powMod 2 x (toInt prime)) y
         assertEqual (label ++ " CKA_VALUE_BITS") (toInteger (bitLength x)) bits
         for_ want $ \n -> assertEqual (label ++ " bits") (fromIntegral n) (bitLength x)
-        case planFindObjects m1 st [(AttrValueBits, ValULong (fromIntegral bits))] of
+        case planFindObjects defaultRules m1 st [(AttrValueBits, ValULong (fromIntegral bits))] of
           Immediate cm -> assertEqual (label ++ " found") 1 (length (pcOutputs cm))
           other -> assertFailure (label ++ " find: " ++ show other)
         case planSetAttributes m1 st privH (bitsT 100) of

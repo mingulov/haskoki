@@ -108,6 +108,9 @@ attrName t = case t of
   AttrDeriveTemplate -> "derive_template"
   AttrEncapsulateTemplate -> "encapsulate_template"
   AttrDecapsulateTemplate -> "decapsulate_template"
+  AttrMechanismType -> "mechanism_type"
+  AttrFlags -> "flags"
+  AttrSupportedParameterSets -> "supported_parameter_sets"
 
 -- | Name back to type; unknown names fail.
 nameAttr :: String -> Maybe AttributeType
@@ -196,6 +199,9 @@ nameAttr s = case s of
   "derive_template" -> Just AttrDeriveTemplate
   "encapsulate_template" -> Just AttrEncapsulateTemplate
   "decapsulate_template" -> Just AttrDecapsulateTemplate
+  "mechanism_type" -> Just AttrMechanismType
+  "flags" -> Just AttrFlags
+  "supported_parameter_sets" -> Just AttrSupportedParameterSets
   _ -> Nothing
 
 -- | Encode one attribute value: bools as JSON booleans, unsigned
@@ -296,6 +302,9 @@ decodeAttrValue t j = case t of
   AttrDeriveTemplate -> bytesOf j
   AttrEncapsulateTemplate -> bytesOf j
   AttrDecapsulateTemplate -> bytesOf j
+  AttrMechanismType -> ulongOf j
+  AttrFlags -> ulongOf j
+  AttrSupportedParameterSets -> bytesOf j
   where
     boolOf (JBool b) = Just (ValBool b)
     boolOf _ = Nothing

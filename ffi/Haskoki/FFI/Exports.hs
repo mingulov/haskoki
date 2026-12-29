@@ -72,6 +72,7 @@ import qualified Haskoki.Engine.Backend as B
 import Haskoki.Engine.Driver (drainReleases, encodeResult, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Decode (decodeInputBytes, decodeIntent)
+import Haskoki.FFI.NativeParams (normalizeMechParams)
 import Haskoki.FFI.Encode
   ( BoundBuffer (..)
   , EncodeReport (..)
@@ -364,7 +365,10 @@ haskokiCryptoDigestInit ctx hSession (CULong mech) pParams (CULong paramsLen) =
       eParams <- decodeInputBytes pParams paramsLen
       case eParams of
         Left _ -> pure (rvOf CKR_ARGUMENTS_BAD)
-        Right params -> do
+        Right raw -> do
+          -- Caller-native structs (the external-mu row) onto the
+          -- canonical codecs; plain digests pass through.
+          params <- normalizeMechParams (MechanismId (fromIntegral mech)) pParams paramsLen raw
           m <- snapshotModel (ccEnv c)
           let req = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
                 (encodeInitInput (MechanismId (fromIntegral mech)) [] False params) []

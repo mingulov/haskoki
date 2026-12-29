@@ -41,6 +41,22 @@ def fail(msg):
     sys.exit(1)
 
 
+CKF_RE = re.compile(r"#define\s+(CKF_[A-Z0-9_]+)\s+(0x[0-9A-Fa-f]+)(?:UL|ULL|L|U)?\s*(?:/\*.*\*/)?\s*$")
+
+
+def ckf_bits():
+    """Map CKF_* mechanism-flag names to bit values from the locked header."""
+    _source_id, path = selected_header()
+    bits = {}
+    for line in path.read_text().splitlines():
+        m = CKF_RE.match(line)
+        if m:
+            bits[m.group(1)] = int(m.group(2), 16)
+    if not bits:
+        fail(f"no CKF_* defines in {path}")
+    return bits
+
+
 def selected_header():
     """Return (source_id, pkcs11.h path) for the single selection."""
     try:

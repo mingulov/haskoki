@@ -237,7 +237,7 @@ expectReject want res = case res of
 -- | Find handles matching a template; fail unless the find commits.
 doFind :: Model -> SessionState -> [(AttributeType, AttributeValue)]
   -> IO [ExternalHandle]
-doFind m st tmpl = case planFindObjects m st tmpl of
+doFind m st tmpl = case planFindObjects defaultRules m st tmpl of
   Immediate c -> mapM handleOf (pcOutputs c)
   Reject rej -> assertFailure ("find must commit, got: " ++ show (rejCode rej)) >> undefined
   Execute _ _ -> assertFailure "find must not execute" >> undefined

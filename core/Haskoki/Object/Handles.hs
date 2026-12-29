@@ -20,6 +20,7 @@ import Haskoki.Model
   , Model (..)
   , ObjectState (..)
   )
+import Haskoki.Object.Mechanisms (mechanismOfHandle)
 import Haskoki.Object.Profiles (profileOfHandle)
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -41,10 +42,12 @@ decodeHandle bs = case decodeValue AttrClass bs of
   _ -> Nothing
 
 -- | Guarded resolution: the binding must exist, and its object too.
--- The built-in profile objects have fixed handles without a binding.
--- Anything else is 'Nothing' (the caller maps it to
--- @CKR_OBJECT_HANDLE_INVALID@).
+-- The built-in profile and mechanism objects have fixed handles
+-- without a binding. Anything else is 'Nothing' (the caller maps
+-- it to @CKR_OBJECT_HANDLE_INVALID@).
 resolveHandle :: Model -> ExternalHandle -> Maybe ObjectState
 resolveHandle m h = case Map.lookup h (mHandles m) of
-  Nothing -> profileOfHandle m h
+  Nothing -> case profileOfHandle m h of
+    Just ost -> Just ost
+    Nothing -> mechanismOfHandle m h
   Just b -> Map.lookup (hbObject b) (mObjects m)
