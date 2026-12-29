@@ -1232,6 +1232,23 @@ See `maxRetainedTombstones` and `maxRetainedBytes` in
 in [Operations.hs](../src/Haskoki/Runtime/Async/Operations.hs), with
 count/byte bounds in [AsyncSpec](../tests/model/AsyncSpec.hs).
 
+## Live generation allowlists
+
+The live `gen_rsa_sizes` and `gen_ec_curves` settings (top level or
+per slot, [control file](live-control.md#generation-allowlists))
+restrict `C_GenerateKeyPair` with `CKM_RSA_PKCS_KEY_PAIR_GEN` and
+`CKM_EC_KEY_PAIR_GEN` to the listed RSA modulus sizes (even, 1024 to
+4096) and prime curves. A well-formed but excluded size answers
+`CKR_KEY_SIZE_RANGE`, an excluded curve `CKR_CURVE_NOT_SUPPORTED`,
+after normal template validation and before either object is created,
+so a refused call leaves no objects; malformed templates keep their
+usual codes. `C_GetMechanismInfo` reports the list's minimum and
+maximum in bits while it stands; the range cannot encode holes, so an
+interior size inside the reported bounds is still refused. Existing
+keys, imports, other mechanisms and the extra-bits EC variant are
+unaffected. Removing the lists restores normal generation and
+discovery.
+
 ## Release limits for operators
 
 Demo and test purpose only: no certification, FIPS, Common Criteria,

@@ -1320,6 +1320,185 @@ static void only_mechanisms(void) {
   CHECK(g_api->C_SignInit(s, &hmac, key) == CKR_OK && sign(s) == CKR_OK, "only: all are back");
 }
 
+static CK_ULONG privkeys_on(CK_SESSION_HANDLE h) {
+  CK_OBJECT_CLASS priv = CKO_PRIVATE_KEY;
+  CK_ATTRIBUTE only_priv = {CKA_CLASS, &priv, sizeof(priv)};
+  CK_OBJECT_HANDLE found[64];
+  CK_ULONG total = 0;
+  if (g_api->C_FindObjectsInit(h, &only_priv, 1) != CKR_OK) die("find init");
+  for (;;) {
+    CK_ULONG got = 0;
+    if (g_api->C_FindObjects(h, found, 64, &got) != CKR_OK) die("find");
+    if (got == 0) break;
+    total += got;
+  }
+  if (g_api->C_FindObjectsFinal(h) != CKR_OK) die("find final");
+  return total;
+}
+
+static CK_RV gen_ec(CK_SESSION_HANDLE h, const CK_BYTE *params, CK_ULONG n,
+                   CK_OBJECT_HANDLE *pub, CK_OBJECT_HANDLE *priv) {
+  CK_MECHANISM gen = {CKM_EC_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_EC_PARAMS, (void *)params, n}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_SENSITIVE, &no, sizeof(no)},
+                          {CKA_EXTRACTABLE, &yes, sizeof(yes)}};
+  *pub = *priv = 0;
+  return g_api->C_GenerateKeyPair(h, &gen, pubT, 2, privT, 3, pub, priv);
+}
+
+static CK_RV gen_rsa(CK_SESSION_HANDLE h, CK_ULONG bits, CK_OBJECT_HANDLE *pub,
+                     CK_OBJECT_HANDLE *priv) {
+  CK_MECHANISM gen = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0};
+  CK_BBOOL no = CK_FALSE;
+  CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_MODULUS_BITS, &bits, sizeof(bits)}};
+  CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)}};
+  *pub = *priv = 0;
+  return g_api->C_GenerateKeyPair(h, &gen, pubT, 2, privT, 1, pub, priv);
+}
+
+/* Generation allowlists: slot 0 generates a subset, slot 1 all (#127). */
+static void gen_allowances(void) {
+  static const CK_BYTE p256[] = {0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE,
+                                 0x3D, 0x03, 0x01, 0x07};
+  static const CK_BYTE p384[] = {0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22};
+  static const CK_BYTE p521[] = {0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23};
+  static const CK_BYTE junk[] = {0xFF, 0x01, 0x02};
+  CK_MECHANISM_INFO info;
+  CK_OBJECT_HANDLE mac = 0, pub = 0, priv = 0, moved = 0, aes = 0;
+  CK_ULONG before;
+  CK_BYTE d[66];
+  CK_ATTRIBUTE rd = {CKA_VALUE, d, sizeof(d)};
+
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 160 && info.ulMaxKeySize == 571,
+        "gen: stock EC bounds");
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_RSA_PKCS_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 1024 && info.ulMaxKeySize == 4096,
+        "gen: stock RSA bounds");
+  CHECK(create_mac_key(g_s[0], &mac) == CKR_OK, "gen: an existing key");
+
+  live("[slot.0]\ngen_ec_curves = [\"P-256\", \"P-384\"]\ngen_rsa_sizes = [\"1024\", \"2048\"]\n");
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 256 && info.ulMaxKeySize == 384,
+        "gen: narrowed EC bounds");
+  CHECK(g_api->C_GetMechanismInfo(1, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 160 && info.ulMaxKeySize == 571,
+        "gen: the other slot keeps its EC bounds");
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_RSA_PKCS_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 1024 && info.ulMaxKeySize == 2048,
+        "gen: narrowed RSA bounds");
+  CHECK(g_api->C_GetMechanismInfo(1, CKM_RSA_PKCS_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 1024 && info.ulMaxKeySize == 4096,
+        "gen: the other slot keeps its RSA bounds");
+
+  before = privkeys_on(g_s[0]);
+  CHECK(gen_ec(g_s[0], p521, sizeof(p521), &pub, &priv) == CKR_CURVE_NOT_SUPPORTED &&
+            pub == 0 && priv == 0 && privkeys_on(g_s[0]) == before,
+        "gen: P-521 is refused with no objects");
+  CHECK(gen_rsa(g_s[0], 1536, &pub, &priv) == CKR_KEY_SIZE_RANGE && pub == 0 &&
+            priv == 0 && privkeys_on(g_s[0]) == before,
+        "gen: an interior RSA size is refused with no objects");
+  CHECK(gen_ec(g_s[0], p256, sizeof(p256), &pub, &priv) == CKR_OK &&
+            privkeys_on(g_s[0]) == before + 1,
+        "gen: P-256 works");
+  CHECK(gen_rsa(g_s[0], 2048, &pub, &priv) == CKR_OK &&
+            privkeys_on(g_s[0]) == before + 2,
+        "gen: RSA-2048 works");
+  CHECK(gen_ec(g_s[1], p521, sizeof(p521), &pub, &priv) == CKR_OK,
+        "gen: the other slot still takes P-521");
+
+  CHECK(sign_init(g_s[0], mac) == CKR_OK && sign(g_s[0]) == CKR_OK,
+        "gen: an existing key still signs");
+  CHECK(g_api->C_GetAttributeValue(g_s[1], priv, &rd, 1) == CKR_OK &&
+            rd.ulValueLen == sizeof(d),
+        "gen: the P-521 value exports");
+  {
+    CK_OBJECT_CLASS privcls = CKO_PRIVATE_KEY;
+    CK_KEY_TYPE eckt = CKK_EC;
+    CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+    CK_MECHANISM ecdsa = {CKM_ECDSA, NULL_PTR, 0};
+    CK_BYTE digest[32], sig[256];
+    CK_ULONG siglen = sizeof(sig);
+    CK_ATTRIBUTE imp[] = {{CKA_CLASS, &privcls, sizeof(privcls)},
+                          {CKA_KEY_TYPE, &eckt, sizeof(eckt)},
+                          {CKA_TOKEN, &no, sizeof(no)},
+                          {CKA_SIGN, &yes, sizeof(yes)},
+                          {CKA_EC_PARAMS, (void *)p521, sizeof(p521)},
+                          {CKA_VALUE, d, sizeof(d)}};
+    memset(digest, 0x3c, sizeof(digest));
+    CHECK(g_api->C_CreateObject(g_s[0], imp, 6, &moved) == CKR_OK,
+          "gen: a P-521 key still imports");
+    CHECK(g_api->C_SignInit(g_s[0], &ecdsa, moved) == CKR_OK &&
+              g_api->C_Sign(g_s[0], digest, sizeof(digest), sig, &siglen) == CKR_OK &&
+              siglen == 132,
+          "gen: and signs");
+  }
+  {
+    CK_MECHANISM aesgen = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+    CK_OBJECT_CLASS seck = CKO_SECRET_KEY;
+    CK_KEY_TYPE aeskt = CKK_AES;
+    CK_ULONG vlen = 16;
+    CK_BBOOL no = CK_FALSE;
+    CK_ATTRIBUTE atmpl[] = {{CKA_CLASS, &seck, sizeof(seck)},
+                            {CKA_KEY_TYPE, &aeskt, sizeof(aeskt)},
+                            {CKA_VALUE_LEN, &vlen, sizeof(vlen)},
+                            {CKA_TOKEN, &no, sizeof(no)}};
+    CHECK(g_api->C_GenerateKey(g_s[0], &aesgen, atmpl, 4, &aes) == CKR_OK,
+          "gen: other mechanisms are unchanged");
+  }
+  {
+    CK_MECHANISM rsa = {CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0};
+    CK_BBOOL no = CK_FALSE;
+    CK_ATTRIBUTE empty[] = {{CKA_TOKEN, &no, sizeof(no)}};
+    CHECK(g_api->C_GenerateKeyPair(g_s[0], &rsa, empty, 1, empty, 1, &pub, &priv) ==
+                  CKR_TEMPLATE_INCOMPLETE &&
+              gen_ec(g_s[0], junk, sizeof(junk), &pub, &priv) == CKR_DOMAIN_PARAMS_INVALID,
+          "gen: malformed templates keep their errors");
+  }
+  {
+    CK_MECHANISM extra = {CKM_EC_KEY_PAIR_GEN_W_EXTRA_BITS, NULL_PTR, 0};
+    CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+    CK_ATTRIBUTE pubT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                           {CKA_EC_PARAMS, (void *)p521, sizeof(p521)}};
+    CK_ATTRIBUTE privT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                            {CKA_SENSITIVE, &no, sizeof(no)},
+                            {CKA_EXTRACTABLE, &yes, sizeof(yes)}};
+    pub = priv = 0;
+    CHECK(g_api->C_GenerateKeyPair(g_s[0], &extra, pubT, 2, privT, 3, &pub, &priv) == CKR_OK,
+          "gen: the extra-bits variant is not governed");
+  }
+
+  live("[slot.0]\nmechanisms = [\"CKM_SHA256\"]\ngen_ec_curves = [\"P-256\"]\n");
+  CHECK(gen_ec(g_s[0], p256, sizeof(p256), &pub, &priv) == CKR_MECHANISM_INVALID,
+        "gen: no allowlist enables a refused mechanism");
+
+  live("gen_ec_curves = [\"P-256\"]\n[slot.0]\ngen_ec_curves = [\"P-384\"]\n");
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 384 && info.ulMaxKeySize == 384 &&
+            g_api->C_GetMechanismInfo(1, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 256 && info.ulMaxKeySize == 256,
+        "gen: one list per slot");
+  CHECK(gen_ec(g_s[0], p384, sizeof(p384), &pub, &priv) == CKR_OK &&
+            gen_ec(g_s[0], p256, sizeof(p256), &pub, &priv) == CKR_CURVE_NOT_SUPPORTED,
+        "gen: the slot table wins on its slot");
+  CHECK(gen_ec(g_s[1], p256, sizeof(p256), &pub, &priv) == CKR_OK &&
+            gen_ec(g_s[1], p384, sizeof(p384), &pub, &priv) == CKR_CURVE_NOT_SUPPORTED,
+        "gen: the other slot falls back to global");
+
+  live("");
+  CHECK(g_api->C_GetMechanismInfo(0, CKM_EC_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 160 && info.ulMaxKeySize == 571 &&
+            g_api->C_GetMechanismInfo(0, CKM_RSA_PKCS_KEY_PAIR_GEN, &info) == CKR_OK &&
+            info.ulMinKeySize == 1024 && info.ulMaxKeySize == 4096,
+        "gen: clearing restores discovery");
+  CHECK(gen_ec(g_s[0], p521, sizeof(p521), &pub, &priv) == CKR_OK,
+        "gen: clearing restores generation");
+}
+
 static void long_output(void) {
   CK_MECHANISM m = {CKM_SHA256, NULL_PTR, 0};
   CK_BYTE out[48];
@@ -1354,6 +1533,10 @@ static void refused_tables(void) {
       "[slot.0]\nfail = [\"C_GetSlotList:*:CKR_HOST_MEMORY\"]\n",
       "attributes = [\"CKA_LABLE:missing\"]\n",
       "hide_mechanisms = [\"CKM_AES_GMC\"]\n",
+      "gen_rsa_sizes = []\n",
+      "gen_rsa_sizes = [\"1025\"]\n",
+      "gen_ec_curves = [\"P-999\"]\n",
+      "gen_ec_curves = []\n",
       "output = [\"C_SignInit:longer:4\"]\n",
       "fail = [\"C_Sign:5-3:CKR_DEVICE_ERROR\"]\n",
   };
@@ -1409,6 +1592,7 @@ static void two_tokens(void) {
   wrong_attributes();
   hidden_mechanisms();
   only_mechanisms();
+  gen_allowances();
   long_output();
   refused_tables();
   CHECK(g_api->C_Finalize(NULL_PTR) == CKR_OK, "two tokens: C_Finalize");

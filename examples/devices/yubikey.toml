@@ -4,8 +4,17 @@
 #
 # Not possible with a control file:
 # - Each key lives in a slot of the card, and the slot gives it its label.
-# - Only RSA 1024 to 4096 with e = 65537, P-256, P-384, Ed25519 and X25519.
-#   3072, 4096, Ed25519 and X25519 need firmware 5.7.
+# - The RSA public exponent is always 65537.
+# - 3072, 4096, Ed25519 and X25519 need firmware 5.7.
+#
+# Only these sizes and curves generate here. A client that tries P-521
+# gets CKR_CURVE_NOT_SUPPORTED and falls back to P-256; one that tries
+# RSA-1536 gets CKR_KEY_SIZE_RANGE. The range in C_GetMechanismInfo
+# cannot encode the holes: 1024 to 4096 is reported, 1536 still refused.
+# A [slot.N] table may narrow one token further while the others inherit
+# these lists. Remove them (or the file) to generate anything again.
+gen_rsa_sizes = ["1024", "2048", "3072", "4096"]
+gen_ec_curves = ["P-256", "P-384"]
 
 # Functions that it does not have.
 fail = [

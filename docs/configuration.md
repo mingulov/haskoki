@@ -141,6 +141,8 @@ delay_ms = ["*:20"]
 
 `mechanisms = ["CKM_RSA_PKCS", "CKM_SHA256"]` is not a rule but the list of what
 the token has: every other mechanism is refused with `CKR_MECHANISM_INVALID`.
+Neither are `gen_rsa_sizes` and `gen_ec_curves`: the RSA sizes and prime
+curves that `CKM_RSA_PKCS_KEY_PAIR_GEN` and `CKM_EC_KEY_PAIR_GEN` may make.
 
 A rule that cannot be meant, such as an unknown function, the calls `5-3` or
 `output` for a function that gives out no bytes, is an error, and the file is

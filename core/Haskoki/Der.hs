@@ -100,6 +100,7 @@ module Haskoki.Der
   , coveredCurveNames
   , edwardsCurveNames
   , montgomeryCurveNames
+  , primeCurveBits
   , integerToBE
   , RsaCrt (..)
   , parseRsaPrivate

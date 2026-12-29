@@ -154,6 +154,9 @@ extern uint64_t haskoki_std_write_protected(void *instance, uint64_t slot,
                                             uint64_t *out);
 extern int haskoki_std_live_hidden(void *instance, uint64_t slot,
                                    uint64_t mechanism, const char *name);
+extern int haskoki_std_live_gen_bounds(void *instance, uint64_t slot,
+                                       uint64_t mechanism, uint64_t *p_min,
+                                       uint64_t *p_max);
 extern uint64_t haskoki_std_token_user_init(void *instance, uint64_t slot,
                                             uint64_t *p_init);
 extern uint64_t haskoki_std_digest_init(void *instance, uint64_t h_session,
@@ -866,6 +869,15 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
       pInfo->ulMaxKeySize = (CK_ULONG)haskoki_mech_catalog[i].max_key;
       pInfo->flags = (CK_FLAGS)haskoki_mech_catalog[i].flags;
       rv = CKR_OK;
+      /* A generation allowlist narrows the bounds of its slot. */
+      if (haskoki_live_active()) {
+        uint64_t lo = 0, hi = 0;
+        if (haskoki_std_live_gen_bounds(inst, (uint64_t)slotID, (uint64_t)type,
+                                        &lo, &hi)) {
+          pInfo->ulMinKeySize = (CK_ULONG)lo;
+          pInfo->ulMaxKeySize = (CK_ULONG)hi;
+        }
+      }
       break;
     }
   }

@@ -316,6 +316,7 @@ import Haskoki.Der
   , montgomeryTable
   , parseRsaPrivate
   , parseRsaPublic
+  , primeCurveBits
   )
 import Haskoki.Engine.Backend
   ( BackendEnv
@@ -481,6 +482,7 @@ import Haskoki.Operation.KeyManagement
   , PendingWork
   , admitPending
   , ckoSecretKey
+  , ecKeyPairGenMech
   , finishWork
   , keyBytesOf
   , keyPairCompatible
@@ -491,6 +493,7 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKeyPair
   , planUnwrapKey
   , planWrapKey
+  , rsaKeyPairGenMech
   , workFunction
   )
 import Haskoki.Operation.KeyManagement.KeyTemplate (obeyWrapTemplate, withKeyTemplate, wrapTemplateNames)
@@ -2410,6 +2413,56 @@ haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName = do
     forM_ fr (liveRuleRow inst name (Just (fromIntegral slot))
       (if name == "C_GetMechanismInfo" then 0x70 else 0))
   pure (if hides then 1 else 0)
+
+-- | The narrowed discovery bounds of a slot for the pair
+-- generation mechanisms with an allowlist (#127): the minimum and
+-- maximum of the list in the mechanism's native units (bits for
+-- both). 'Nothing' leaves the catalog row alone.
+genBounds :: LiveSettings -> Word64 -> Maybe (Int, Int)
+genBounds s mech
+  | MechanismId mech == rsaKeyPairGenMech
+  , Just sizes <- lsGenRsaSizes s = Just (minimum (map snd sizes), maximum (map snd sizes))
+  | MechanismId mech == ecKeyPairGenMech
+  , Just curves <- lsGenEcCurves s
+  , bits <- [b | (_, name) <- curves, Just b <- [lookup name primeCurveBits]]
+  , not (null bits) = Just (minimum bits, maximum bits)
+  | otherwise = Nothing
+
+-- | The generation allowance of a slot for a pair generation call
+-- that planned cleanly (#127): the template's actual RSA size or
+-- curve must be listed. A malformed template never reaches here -
+-- the planner refused it first - so an exclusion answers the code
+-- for a well-formed but unserved choice.
+genAllowance :: LiveSettings -> MechanismId -> [(AttributeType, AttributeValue)] -> Maybe ReturnCode
+genAllowance s mech pubT
+  | mech == rsaKeyPairGenMech
+  , Just sizes <- lsGenRsaSizes s
+  , Just (ValULong bits) <- lookup AttrModulusBits pubT
+  , fromIntegral bits `notElem` map snd sizes = Just CKR_KEY_SIZE_RANGE
+  | mech == ecKeyPairGenMech
+  , Just curves <- lsGenEcCurves s
+  , Just (ValBytes params) <- lookup AttrEcParams pubT
+  , params `notElem` map snd curves = Just CKR_CURVE_NOT_SUPPORTED
+  | otherwise = Nothing
+
+foreign export ccall "haskoki_std_live_gen_bounds" haskokiStdLiveGenBounds
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> Ptr CULong -> IO CInt
+
+-- | Whether the control file narrows the discovery bounds of a
+-- mechanism on a slot (1 or 0): with the narrowed minimum and
+-- maximum, in bits, through the out-pointers. Only the two pair
+-- generation mechanisms with an allowlist narrow.
+haskokiStdLiveGenBounds
+  :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> Ptr CULong -> IO CInt
+haskokiStdLiveGenBounds ctx (CULong slot) (CULong mech) pMin pMax = do
+  inst <- deRefStablePtr ctx
+  settings <- liveSettings inst (Just (SlotId (fromIntegral slot)))
+  case genBounds settings mech of
+    Nothing -> pure 0
+    Just (lo, hi) -> do
+      poke pMin (CULong (fromIntegral lo))
+      poke pMax (CULong (fromIntegral hi))
+      pure 1
 
 -- | Bring sessions, slots and switches in line with a new version of
 -- the control file, each slot with the settings that hold for it.
@@ -6478,10 +6531,15 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
               Left ferr -> pure (frameErrorRV ferr)
               Right privT -> do
                 m <- snapshotModel (siEnv inst)
-                eHs <- runKeyPlan inst m st
-                  (planGenerateKeyPair (envRules (siEnv inst)) m st
-                    (MechanismId (fromIntegral mech)) pubT privT)
                 let mid = MechanismId (fromIntegral mech)
+                    plan = planGenerateKeyPair (envRules (siEnv inst)) m st mid pubT privT
+                settings <- liveSettings inst (Just (ssSlot st))
+                eHs <- case (plan, genAllowance settings mid pubT) of
+                  -- The planner's denial wins: a malformed template
+                  -- keeps its error, and only a clean plan meets the
+                  -- allowlist, before either object is made.
+                  (KeyEffect _ _, Just code) -> pure (Left (stdRvOf code))
+                  _ -> runKeyPlan inst m st plan
                 case eHs of
                   Left rv ->
                     usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing rv

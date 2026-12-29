@@ -31,6 +31,8 @@ Without `control.file` nothing is looked at.
 | `attributes = ["CKA_ID:length:300"]` | `C_GetAttributeValue` reports something else, see [wrong answers](#wrong-answers). |
 | `mechanisms = ["CKM_RSA_PKCS", "CKM_SHA256"]` | The token has only these: `C_GetMechanismList` gives no others, and every call with another one returns `CKR_MECHANISM_INVALID`. |
 | `hide_mechanisms = ["CKM_AES_GCM"]` | Gone from `C_GetMechanismList`, and `C_GetMechanismInfo` returns `CKR_MECHANISM_INVALID`, but it works. |
+| `gen_rsa_sizes = ["2048", "3072"]` | Only these RSA sizes generate with `CKM_RSA_PKCS_KEY_PAIR_GEN`; others answer `CKR_KEY_SIZE_RANGE`. See [generation allowlists](#generation-allowlists). |
+| `gen_ec_curves = ["P-256", "P-384"]` | Only these curves generate with `CKM_EC_KEY_PAIR_GEN`; others answer `CKR_CURVE_NOT_SUPPORTED`. |
 
 [Rules](configuration.md#rules-of-the-control-file) has the ways to write the
 function, the calls and the code, and says which rule wins.
@@ -142,11 +144,47 @@ Normal sessions, size queries and short-buffer retries stay
 synchronous. Values outside 0 to 1000 are refused wherever the
 file is read or edited.
 
+## Generation allowlists
+
+A device usually generates a subset of sizes and curves. `gen_rsa_sizes`
+and `gen_ec_curves` name that subset for `CKM_RSA_PKCS_KEY_PAIR_GEN` and
+`CKM_EC_KEY_PAIR_GEN` only, for all tokens or per slot like any other
+setting: a client that tries P-521 gets `CKR_CURVE_NOT_SUPPORTED` and
+chooses P-256 instead.
+
+```toml
+gen_rsa_sizes = ["2048", "3072"]
+gen_ec_curves = ["P-256", "P-384"]
+```
+
+Only choices the module already makes can be listed: even RSA sizes
+from 1024 to 4096, and the supported prime curves (`P-256`, `P-384`,
+`P-521`, the prime `secp` curves and the `brainpoolP` curves).
+Anything else — an unknown name, a binary `sect` curve, an Edwards
+or Montgomery curve,
+an alias such as `secp256r1` — is a mistake, and the file is ignored.
+An empty list is a mistake too: to take a mechanism away, name the
+others in `mechanisms` instead.
+
+The lists intersect with everything else: they cannot enable a
+mechanism that `mechanisms` refuses, and normal capability checks
+still hold. For a listed mechanism `C_GetMechanismInfo` reports the
+narrowed minimum and maximum in bits — 256 to 384 above — but a range
+cannot encode holes: 2048 to 3072 is reported while 2560 is still
+refused. The template itself is checked before either object is made,
+so a refused call leaves nothing behind. A malformed template keeps
+its usual error; only a well-formed but excluded choice answers
+`CKR_KEY_SIZE_RANGE` or `CKR_CURVE_NOT_SUPPORTED`. Keys that are
+already there, imports, signatures and every other mechanism,
+including the extra-bits EC variant, work as before. Removing the
+lists restores normal generation.
+
 ## The limits of a real device
 
 [examples/devices](../examples/devices) has three control files, for Google Cloud KMS,
 AWS CloudHSM and a YubiKey. Each refuses the functions and mechanisms that the
-vendor's own page does not list, so you see early what your client will miss there:
+vendor's own page does not list, and the YubiKey one narrows generation to the
+sizes and curves of its page, so you see early what your client will miss there:
 
 ```sh
 haskoki-ctl token new --dir /tmp/token
@@ -154,7 +192,7 @@ cp examples/devices/yubikey.toml /tmp/token/live.toml
 ```
 
 They were written from the pages, not from the devices. What a control file cannot
-do, such as other PIN rules or key sizes, stands in each file.
+do, such as other PIN rules, stands in each file.
 
 ## Did my rule fire?
 

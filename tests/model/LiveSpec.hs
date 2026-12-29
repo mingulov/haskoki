@@ -2,9 +2,10 @@
 watch that notices a new version. The effects on a loaded module are
 driven by @tests/c/consumer_live_control.c@.
 -}
+{-# LANGUAGE OverloadedStrings #-}
 module LiveSpec (spec) where
 
-import Data.List (isInfixOf, nub)
+import Data.List (isInfixOf, nub, sort)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -13,6 +14,7 @@ import System.IO (hClose, openTempFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.Der (curveTable, primeCurveBits)
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..), defaultConfig, parseConfig)
 import Haskoki.Runtime.Live
 
@@ -25,6 +27,7 @@ spec = testGroup "Live control"
   , testCase "the rules of 0.8 mean what they meant" caseOldRules
   , testCase "a slot table replaces what it names" caseSlots
   , testCase "answers: attributes, mechanisms, lengths" caseAnswers
+  , testCase "generation allowlists" caseGenAllow
   , testCase "command-line values" caseSet
   , testCase "the example files for real devices" caseDevices
   , testCase "sessions dropped again and again" caseDrop
@@ -92,6 +95,8 @@ exampleSettings = LiveSettings
       ]
   , lsMechanisms = Just [("CKM_AES_GCM", 0x1087), ("CKM_ECDSA", 0x1041)]
   , lsHideMechanisms = Just [("CKM_AES_GCM", 0x1087), ("0x80000001", 0x80000001)]
+  , lsGenRsaSizes = Nothing
+  , lsGenEcCurves = Nothing
   , lsSlots = Map.fromList
       [ (1, noEffects { lsFail = Just [] })
       , (12, noEffects { lsTokenPresent = Just True, lsOutput = Just [Rule "C_Digest:longer:1" "C_Digest" (Longer 1)] })
@@ -179,6 +184,18 @@ caseRefused = mapM_ refused
   , ("hide_mechanisms = [\"CKM_AES_GMC\"]", "CKM_AES_GMC")
   , ("hide_mechanisms = \"CKM_AES_GCM\"", "wrong type")
   , ("mechanisms = [\"CKM_AES_GMC\"]", "mechanisms: unknown mechanism CKM_AES_GMC")
+  , ("gen_rsa_sizes = []", "at least one entry")
+  , ("gen_rsa_sizes = [\"1025\"]", "even, 1024 to 4096")
+  , ("gen_rsa_sizes = [\"512\"]", "even, 1024 to 4096")
+  , ("gen_rsa_sizes = [\"4097\"]", "even, 1024 to 4096")
+  , ("gen_rsa_sizes = [\"many\"]", "not a number")
+  , ("gen_rsa_sizes = 2048", "wrong type")
+  , ("gen_ec_curves = []", "at least one entry")
+  , ("gen_ec_curves = [\"P-999\"]", "not a supported prime curve")
+  , ("gen_ec_curves = [\"sect283k1\"]", "not a supported prime curve")
+  , ("gen_ec_curves = [\"Ed25519\"]", "not a supported prime curve")
+  , ("gen_ec_curves = [\"secp256r1\"]", "not a supported prime curve")
+  , ("gen_ec_curves = \"P-256\"", "wrong type")
   , ("long_output = [\"C_Sign:8\"]", "unknown key: long_output")
   , ("output = [\"C_GetSlotList:flip\"]", "C_GetSlotList has no output buffer")
   , ("output = [\"C_Login*:flip\"]", "C_Login* has no output buffer")
@@ -318,6 +335,50 @@ caseAnswers = do
     [ [], ["mechanisms without CKM_ECDSA_SHA1, call 2"], ["fail C_SignInit:3:CKR_DEVICE_ERROR, call 3"]
     , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ]
     (map (map firedText . efFired) got)
+
+-- | Per-slot generation allowlists (#127): RSA sizes and prime
+-- curves parse, render back, refuse bad entries and empty lists, and
+-- a slot table replaces what it names while the rest falls back to
+-- the global lists.
+caseGenAllow :: Assertion
+caseGenAllow = do
+  let sizes = parse "gen_rsa_sizes = [\"1024\", \"2048\"]\n"
+  assertEqual "RSA sizes"
+    (Right (Just [("1024", 1024), ("2048", 2048)])) (lsGenRsaSizes <$> sizes)
+  let curves = parse "gen_ec_curves = [\"P-256\", \"P-384\"]\n"
+  assertEqual "EC curves"
+    (Right (Just [("P-256", "P-256"), ("P-384", "P-384")])) (lsGenEcCurves <$> curves)
+  case (sizes, curves) of
+    (Right s, Right c) -> do
+      assertEqual "sizes render back" (Right s) (parse (renderLive s))
+      assertEqual "curves render back" (Right c) (parse (renderLive c))
+    (Left why, _) -> assertFailure why
+    (_, Left why) -> assertFailure why
+  assertEqual "a repeated entry is harmless"
+    (Right (Just [("2048", 2048), ("2048", 2048)]))
+    (lsGenRsaSizes <$> parse "gen_rsa_sizes = [\"2048\", \"2048\"]\n")
+  let s = either error id
+        (parse "gen_rsa_sizes = [\"1024\"]\ngen_ec_curves = [\"P-256\"]\n[slot.1]\ngen_rsa_sizes = [\"2048\"]\n")
+      view f = map (\slot -> f (forSlot slot s)) [Nothing, Just 0, Just 1]
+  assertEqual "sizes replace per slot"
+    [Just [("1024", 1024)], Just [("1024", 1024)], Just [("2048", 2048)]]
+    (view lsGenRsaSizes)
+  assertEqual "curves fall back to the global list"
+    [Just [("P-256", "P-256")], Just [("P-256", "P-256")], Just [("P-256", "P-256")]]
+    (view lsGenEcCurves)
+  assertEqual "the listable curves are the prime rows of the curve table"
+    (sort [n | (n, _, _, _) <- curveTable, not ("sect" `BS.isPrefixOf` n)])
+    (sort (map fst primeCurveBits))
+  assertEqual "command-line sizes"
+    (Right (Just [("1024", 1024), ("2048", 2048)]))
+    (lsGenRsaSizes <$> setLiveKey [0, 1, 12] Nothing "gen_rsa_sizes" "1024, 2048" noEffects)
+  assertEqual "command-line curves"
+    (Right (Just [("P-384", "P-384")]))
+    (lsGenEcCurves . forSlot (Just 1)
+      <$> setLiveKey [0, 1, 12] (Just 1) "gen_ec_curves" "P-384" noEffects)
+  case setLiveKey [0, 1, 12] Nothing "gen_ec_curves" "P-999" noEffects of
+    Left _ -> pure ()
+    Right bad -> assertFailure ("accepted: " ++ show bad)
 
 caseSet :: Assertion
 caseSet = do

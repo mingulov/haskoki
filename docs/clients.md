@@ -128,6 +128,22 @@ haskoki-ctl live set mechanisms CKM_RSA_PKCS_KEY_PAIR_GEN,CKM_RSA_PKCS,CKM_SHA25
 
 Every other mechanism, here RSA-PSS and all of EC, now answers `CKR_MECHANISM_INVALID`.
 
+Key sizes narrow the same way. A token that only makes P-256 and P-384
+keys, and RSA keys of 2048 or 3072 bits:
+
+```sh
+haskoki-ctl live set gen_ec_curves P-256,P-384
+haskoki-ctl live set gen_rsa_sizes 2048,3072
+```
+
+`C_GetMechanismInfo` then reports 256 to 384 bits for
+`CKM_EC_KEY_PAIR_GEN` and 2048 to 3072 for
+`CKM_RSA_PKCS_KEY_PAIR_GEN`. Generating P-521 answers
+`CKR_CURVE_NOT_SUPPORTED`, RSA-4096 `CKR_KEY_SIZE_RANGE`, and nothing
+is created. Keys that are already there, imports and every other
+mechanism work as before. Details are on the
+[control file](live-control.md#generation-allowlists) page.
+
 ## Defaults
 
 - Three wrong PINs lock the user PIN. `haskoki-ctl store unlock` unlocks it, and

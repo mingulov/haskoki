@@ -55,6 +55,7 @@ module Haskoki.Der.Classical
   , coveredCurveNames
   , edwardsCurveNames
   , montgomeryCurveNames
+  , primeCurveBits
   , RsaCrt (..)
   , parseRsaPrivate
   , parseRsaPublic
@@ -159,6 +160,34 @@ edwardsCurveNames = [BC8.unpack n | (n, _, _, _) <- edwardsTable]
 -- | Served Montgomery engine names (the 'montgomeryTable' name column).
 montgomeryCurveNames :: [String]
 montgomeryCurveNames = [BC8.unpack n | (n, _, _) <- montgomeryTable]
+
+-- | The prime curves of 'curveTable' as (engine name, field size in
+-- bits): everything but the binary @sect*@ rows, in table order. A
+-- device simulation allows generation on a subset of these (the live
+-- @gen_ec_curves@ setting); the field size is what
+-- @C_GetMechanismInfo@ reports. The sizes are not derivable from the
+-- table widths (P-521 spans 66 bytes for 521 bits), so they are
+-- written out; the name set is pinned against 'curveTable' by
+-- LiveSpec.
+primeCurveBits :: [(ByteString, Int)]
+primeCurveBits =
+  [ ("P-256", 256)
+  , ("P-384", 384)
+  , ("P-521", 521)
+  , ("secp224r1", 224)
+  , ("secp224k1", 224)
+  , ("secp256k1", 256)
+  , ("secp192r1", 192)
+  , ("secp192k1", 192)
+  , ("secp160r1", 160)
+  , ("secp160r2", 160)
+  , ("secp160k1", 160)
+  , ("brainpoolP224r1", 224)
+  , ("brainpoolP256r1", 256)
+  , ("brainpoolP320r1", 320)
+  , ("brainpoolP384r1", 384)
+  , ("brainpoolP512r1", 512)
+  ]
 
 -- | Resolve engine curve names (@"P-256"@, ...) or raw DER OIDs to the
 -- DER OID. Anything else is unsupported ('Nothing'). The OID table

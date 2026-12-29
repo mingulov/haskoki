@@ -52,6 +52,7 @@ import Control.Exception (IOException, try)
 import Control.Monad (foldM, forM_, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.ByteString.Char8 as BC8
 import Data.Char (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, findIndex, intercalate, isPrefixOf, stripPrefix)
@@ -74,6 +75,7 @@ import System.Posix.Files
   )
 
 import Haskoki.Attribute.Generated (attributeIdByName)
+import Haskoki.Der (primeCurveBits)
 import Haskoki.Registry.Generated (generatedIdByName, generatedInventory)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
 import Haskoki.Runtime.Live.Functions
@@ -148,6 +150,10 @@ data LiveSettings = LiveSettings
     -- ^ Only these are there; all others are refused.
   , lsHideMechanisms :: !(Maybe [(String, Word64)])
     -- ^ Not in the list, but they work.
+  , lsGenRsaSizes :: !(Maybe [(String, Int)])
+    -- ^ Only these RSA sizes generate; all others are refused.
+  , lsGenEcCurves :: !(Maybe [(String, ByteString)])
+    -- ^ Only these prime curves generate; all others are refused.
   , lsSlots :: !(Map.Map Int LiveSettings)
     -- ^ The slot tables; empty in a slot table.
   } deriving (Eq, Show)
@@ -171,6 +177,8 @@ noEffects = LiveSettings
   , lsAttributes = Nothing
   , lsMechanisms = Nothing
   , lsHideMechanisms = Nothing
+  , lsGenRsaSizes = Nothing
+  , lsGenEcCurves = Nothing
   , lsSlots = Map.empty
   }
 
@@ -191,6 +199,10 @@ data Kind a where
     -- ^ From the first value to the second.
   Entries :: !(String -> Either String a) -> !(a -> String) -> Kind [a]
     -- ^ How to read one entry, and how to write it.
+  NonEmptyEntries :: !(String -> Either String a) -> !(a -> String) -> Kind [a]
+    -- ^ Entries, but an empty list is refused: there is no reading
+    -- under which it restricts nothing, and taking a mechanism away
+    -- is the @mechanisms@ setting's business.
 
 -- | Every key. A new one needs a field, an empty value in 'noEffects'
 -- and a line here.
@@ -212,6 +224,8 @@ liveKeys =
   , LiveKey "attributes" AnyTable (Entries attrRule (\(AttrRule text _ _) -> text)) lsAttributes (\v s -> s { lsAttributes = v })
   , LiveKey "mechanisms" AnyTable (Entries (mechanism "mechanisms") fst) lsMechanisms (\v s -> s { lsMechanisms = v })
   , LiveKey "hide_mechanisms" AnyTable (Entries (mechanism "hide_mechanisms") fst) lsHideMechanisms (\v s -> s { lsHideMechanisms = v })
+  , LiveKey "gen_rsa_sizes" AnyTable (NonEmptyEntries genRsaSize fst) lsGenRsaSizes (\v s -> s { lsGenRsaSizes = v })
+  , LiveKey "gen_ec_curves" AnyTable (NonEmptyEntries genEcCurve fst) lsGenEcCurves (\v s -> s { lsGenEcCurves = v })
   ]
 
 keyName :: LiveKey -> String
@@ -287,6 +301,9 @@ setting key val s = do
         | n >= toInteger low && n <= toInteger high -> Right (fromInteger n)
         | otherwise -> Left (key ++ " must be " ++ show low ++ " to " ++ show high)
       (Entries entry _, TArr texts) -> mapM entry texts
+      (NonEmptyEntries entry _, TArr texts)
+        | null texts -> Left (key ++ " needs at least one entry: take the mechanism away with mechanisms instead")
+        | otherwise -> mapM entry texts
       _ -> Left (key ++ ": wrong type of value")
 
 type Refuse = forall a. String -> Either String a
@@ -424,6 +441,30 @@ mechanism :: String -> String -> Either String (String, Word64)
 mechanism key name = maybe (Left (key ++ ": unknown mechanism " ++ name))
   (Right . (,) name) (named generatedIdByName name)
 
+-- | An entry of @gen_rsa_sizes@: a size the module generates (even,
+-- 1024 to 4096, the generation window of the planner and the
+-- mechanism catalog).
+genRsaSize :: String -> Either String (String, Int)
+genRsaSize entry = case number entry of
+  Just n | n >= 1024 && n <= 4096 && even n -> Right (entry, n)
+  Just _ -> bad "not a supported generation size (even, 1024 to 4096)"
+  Nothing -> bad "not a number"
+  where
+    bad :: Refuse
+    bad = entryError "gen_rsa_sizes" entry
+
+-- | An entry of @gen_ec_curves@: a supported prime curve, by its
+-- engine name. Anything else - an unknown name, a binary curve, an
+-- Edwards or Montgomery curve, or an alias the module does not serve
+-- - is refused.
+genEcCurve :: String -> Either String (String, ByteString)
+genEcCurve entry
+  | name `elem` map fst primeCurveBits = Right (entry, name)
+  | otherwise = Left ("gen_ec_curves entry \"" ++ entry ++ "\": not a supported prime curve (one of "
+      ++ intercalate ", " (map (BC8.unpack . fst) primeCurveBits) ++ ")")
+  where
+    name = BC8.pack entry
+
 -- | A CKA_ or CKM_ name, or its number as 0x and hexadecimal digits.
 named :: (T.Text -> Maybe Word64) -> String -> Maybe Word64
 named byName text = case text of
@@ -463,6 +504,7 @@ renderLive s = unlines (table s
       Number _ -> show v
       Range _ _ -> show v
       Entries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
+      NonEmptyEntries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
 
 -- | Replace one setting from command-line text, above the slot tables
 -- or in one of them. A list takes its entries separated by commas; an
@@ -485,6 +527,7 @@ setLiveKey slots slot key text s = do
     value :: Kind a -> Either String TomlVal
     value kind = case kind of
       Entries _ _ -> Right (TArr (map trimmed (commas text)))
+      NonEmptyEntries _ _ -> Right (TArr (map trimmed (commas text)))
       Number _ -> maybe (Left (key ++ " needs a number")) (Right . TInt . toInteger) (number word)
       Range _ _ -> maybe (Left (key ++ " needs a number")) (Right . TInt . toInteger) (number word)
       Flag -> case word of

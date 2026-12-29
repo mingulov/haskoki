@@ -203,6 +203,22 @@ haskoki-ctl live drop-sessions          # closes the sessions of a running clien
 haskoki-ctl live clear
 ```
 
+## Make fewer keys
+
+A job can also test the client against a token that generates only
+some sizes and curves:
+
+```sh
+haskoki-ctl live set gen_ec_curves P-256,P-384   # P-521 now answers CKR_CURVE_NOT_SUPPORTED
+haskoki-ctl live set gen_rsa_sizes 2048,3072    # other sizes answer CKR_KEY_SIZE_RANGE
+my-client-test                                  # it should fall back to P-256
+haskoki-ctl live clear
+```
+
+`C_GetMechanismInfo` reports the narrowed bounds; keys that are already
+there, imports and other mechanisms are unchanged. See the
+[control file](live-control.md#generation-allowlists).
+
 ## Start again from the new token
 
 ```sh
