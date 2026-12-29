@@ -1540,7 +1540,7 @@ getOneAttrViaC inst hSession (ExternalHandle o) cka =
   alloca $ \(pLen :: Ptr CULong) -> do
     poke pLen (CULong 0)
     haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
-      (CULong cka) nullPtr pLen
+      (CULong cka) nullPtr pLen 0
 
 -- | Read one attribute through the C adapter (size query) with a
 -- seeded length word; returns the CK_RV and the length word.
@@ -1550,7 +1550,7 @@ getOneAttrLen inst hSession (ExternalHandle o) cka =
   alloca $ \(pLen :: Ptr CULong) -> do
     poke pLen (CULong 99)
     rv <- haskokiStdGetOneAttr inst hSession (CULong (fromIntegral o))
-      (CULong cka) nullPtr pLen
+      (CULong cka) nullPtr pLen 0
     len <- peek pLen
     pure (rv, len)
 

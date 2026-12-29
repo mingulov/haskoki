@@ -2314,8 +2314,13 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect = do
                 (map (fromIntegral . ord) sel :: [Word8])
               fillBytes ((castPtr pEffect `plusPtr` 168) `plusPtr` length sel) 0 (64 - length sel)
               pokeByteOff (castPtr pEffect) 232 (fromIntegral (frOrdinal fr) :: Int64)
-              pokeByteOff (castPtr pEffect) 240 (fromIntegral (frIndex fr) :: Int64)
+              pokeByteOff (castPtr pEffect) 240 (maybe (-1) fromIntegral (frIndex fr) :: Int64)
               pokeByteOff (castPtr pEffect) 248 (fromIntegral (frRevision fr) :: Int64)
+            -- Every call numbers itself at entry for the trace
+            -- callbacks, which run after the delay.
+            pokeByteOff (castPtr pEffect) 256 (fromIntegral (efEntryHide effect) :: Int64)
+            pokeByteOff (castPtr pEffect) 264 (fromIntegral (efEntryAttr effect) :: Int64)
+            pokeByteOff (castPtr pEffect) 272 (fromIntegral (efEntryMech effect) :: Int64)
             forM_ (efFired effect) $ \fr -> liveRuleRow inst name slot
               (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
               fr
@@ -2392,24 +2397,25 @@ haskokiStdLiveFired ctx pName pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
     selector <- BC8.unpack <$> BS.packCString pSelector
     let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
         fr = FiredRule "output" text selector
-          (fromIntegral cIndex) (fromIntegral cOrdinal)
+          (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
           (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev)
     liveRuleRow inst name slot 0 fr
   either (\(_ :: SomeException) -> pure ()) pure r
 
 foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
-  :: StablePtr StdInstance -> CULong -> CULong -> CString -> IO CInt
+  :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> IO CInt
 
 -- | Whether the control file hides a mechanism of a slot (1 or 0). With
 -- the name of the function that asks, the trace tells which rule did it.
-haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> IO CInt
-haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName = do
+-- The ordinals are the calling call's numbers, captured at entry.
+haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> IO CInt
+haskokiStdLiveHidden ctx (CULong slot) (CULong mech) pName cHide cMech = do
   inst <- deRefStablePtr ctx
   settings <- liveSettings inst (Just (SlotId (fromIntegral slot)))
   let hides = mechanismHidden settings mech
   when (hides && pName /= nullPtr) $ forM_ (siLive inst) $ \(LiveControl watch _) -> do
     name <- BC8.unpack <$> BS.packCString pName
-    fr <- mechanismFired watch (Just (fromIntegral slot)) name mech
+    fr <- mechanismFired watch (Just (fromIntegral slot)) name mech (fromIntegral cHide) (fromIntegral cMech)
     forM_ fr (liveRuleRow inst name (Just (fromIntegral slot))
       (if name == "C_GetMechanismInfo" then 0x70 else 0))
   pure (if hides then 1 else 0)
@@ -2542,7 +2548,7 @@ liveRuleRow inst name slot code fr = do
       , teRuleKind = Just (frKind fr)
       , teRuleSelector = Just (frSelector fr)
       , teRuleOrdinal = Just (frOrdinal fr)
-      , teRuleIndex = Just (frIndex fr)
+      , teRuleIndex = frIndex fr
       , teRuleRevision = Just (frRevision fr)
       } code
     drainEnvTracer (siEnv inst)
@@ -3933,7 +3939,7 @@ foreign export ccall "haskoki_std_check_get_attr" haskokiStdCheckGetAttr
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 foreign export ccall "haskoki_std_get_one_attr" haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
-  -> Ptr CULong -> IO CULong
+  -> Ptr CULong -> Int64 -> IO CULong
 foreign export ccall "haskoki_std_get_object_size" haskokiStdGetObjectSize
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr CULong -> IO CULong
 foreign export ccall "haskoki_std_find_init" haskokiStdFindInit
@@ -4235,8 +4241,8 @@ haskokiStdCheckGetAttr ctx (CULong h) (CULong o) =
 -- answer for an attribute; storage, search and use see the real value.
 haskokiStdGetOneAttr
   :: StablePtr StdInstance -> CULong -> CULong -> CULong -> Ptr Word8
-  -> Ptr CULong -> IO CULong
-haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
+  -> Ptr CULong -> Int64 -> IO CULong
+haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr =
   withStdCtx ctx $ \inst ->
     if pLen == nullPtr
       then pure ckrArgsBad
@@ -4262,7 +4268,8 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen =
               (Right _, Just _) -> True
               _ -> False
         when changed $ forM_ ((,) <$> found <*> siLive inst) $ \((_, text), LiveControl watch _) ->
-          attributeFired watch (unSlotId <$> slot) text >>= liveRuleRow inst "C_GetAttributeValue" (unSlotId <$> slot) 0
+          attributeFired watch (unSlotId <$> slot) text (fromIntegral cAttr)
+            >>= liveRuleRow inst "C_GetAttributeValue" (unSlotId <$> slot) 0
         case (real, rule) of
           (Left rv, _) -> pure rv
           (Right _, Just AnswerMissing) -> unavailable ckrAttrTypeInvalid

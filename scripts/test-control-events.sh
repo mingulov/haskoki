@@ -211,4 +211,32 @@ else
   echo "NOT RUN: #126 legs (no pkcs11-tool or python3)"
 fi
 
+# --- concurrent hide rows keep their own ordinal (review round 5) -----------
+# Two threads race size queries behind a delay; each round's two rows must
+# carry two call numbers, in either order. Probabilistic by nature (a lucky
+# schedule serializes); the LiveSpec entry-ordinal case pins it
+# deterministically.
+RACEBIN="${TMPDIR:-/tmp}/haskoki-hide-race"
+cc -std=c11 -O2 -g -Wall -Wextra -Werror -Ispec/vendor \
+  -o "$RACEBIN" tests/c/live_hide_race.c -ldl -pthread \
+  || fail "hide-race harness did not compile"
+RACETRACE=$(mktemp "${TMPDIR:-/tmp}/hide-race-trace.XXXXXX") || exit 1
+HASKOKI_TRACE="$RACETRACE" "$RACEBIN" "$SO" || fail "hide-race harness reported failures"
+if command -v python3 > /dev/null 2>&1; then
+  TRACE="$RACETRACE" python3 -c '
+import json,os
+rows=[json.loads(l) for l in open(os.environ["TRACE"]) if l.strip()]
+hides=[r for r in rows if r.get("disposition")=="rule" and r.get("rule_kind")=="hide_mechanisms" and r.get("function")=="C_GetMechanismList"]
+assert len(hides)==20, "want 20 hide rows, got %d" % len(hides)
+for k in range(10):
+  pair=[hides[2*k]["rule_ordinal"], hides[2*k+1]["rule_ordinal"]]
+  assert pair[0]!=pair[1], "round %d shares ordinal %s" % (k, pair)
+  assert sorted(pair)==[2*k+1, 2*k+2], "round %d ordinals %s" % (k, pair)' \
+    || fail "hide rows share an ordinal"
+  echo "concurrent hide rows keep their own ordinal: ok"
+else
+  echo "NOT RUN: hide-race assertions (no python3)"
+fi
+rm -f "$RACETRACE"
+
 echo "PASS: test-control-events.sh"

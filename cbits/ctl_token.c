@@ -738,6 +738,31 @@ fail:
   return -1;
 }
 
+/* The shapes hsk_tk_seed_keys mints: label and which kinds. Imports land
+ * on the first token, so a selected slot 0 must refuse an import that
+ * repeats one of these for the same kind, with add_item's rule and words. */
+static int seed_import_clash(const hsk_tk *tk, char *err, size_t errlen) {
+  static const struct {
+    const char *label;
+    int key, cert;
+  } seeds[] = {{"seed-rsa", 1, 1}, {"seed-ec", 1, 1}, {"seed-ed25519", 1, 0}};
+  for (int i = 0; i < tk->n; i++) {
+    const tk_item *it = &tk->items[i];
+    for (size_t s = 0; s < sizeof(seeds) / sizeof(seeds[0]); s++) {
+      if (strcmp(it->label, seeds[s].label) != 0)
+        continue;
+      if ((it->key != NULL && seeds[s].key) ||
+          (it->cert != NULL && seeds[s].cert)) {
+        say(err, errlen, "two %s would get the label \"%s\"",
+            it->key != NULL && seeds[s].key ? "private keys" : "certificates",
+            it->label);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 int hsk_tk_create_selected(hsk_tk *tk, const char *module,
                            const char *user_pin, const int *seed_slots,
                            int n_seed_slots, char *report, size_t reportlen,
@@ -754,6 +779,9 @@ int hsk_tk_create_selected(hsk_tk *tk, const char *module,
     return -1;
   if (seed_slots == NULL || n_seed_slots <= 0)
     return say(err, errlen, "no token selected");
+  for (int i = 0; i < n_seed_slots; i++)
+    if (seed_slots[i] == 0 && seed_import_clash(tk, err, errlen))
+      return -1;
   CALL("C_Initialize", f->C_Initialize(NULL_PTR));
   initialised = 1;
   CALL("C_GetSlotList", f->C_GetSlotList(CK_TRUE, slots, &count));

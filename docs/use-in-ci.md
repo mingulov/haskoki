@@ -198,7 +198,7 @@ export HASKOKI_TRACE=/tmp/trace.jsonl
 haskoki-ctl live set report 'C_Sign*:3-5:CKR_DEVICE_ERROR'   # calls 3 to 5
 my-client-test
 # The intended hit, not just any rule: exits nonzero when it never fired.
-jq -e '[select(.disposition == "rule" and .rule_kind == "report")] | length == 3' /tmp/trace.jsonl
+jq -se '[.[] | select(.disposition == "rule" and .rule_kind == "report")] | length == 3' /tmp/trace.jsonl
 haskoki-ctl live drop-sessions          # closes the sessions of a running client
 haskoki-ctl live clear
 ```

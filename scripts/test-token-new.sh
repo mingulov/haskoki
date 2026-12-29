@@ -331,7 +331,26 @@ refused 'two --seed-token options name "primary"' --dir s125b --label primary --
   --seed-token primary --seed-token primary
 refused "blank token name" --dir s125c --label primary --seed-token ""
 refused "not both" --dir s125d --label primary --label standby --seed-keys --seed-token primary
-for d in s125a s125b s125c s125d; do
+# Seeding the first token refuses an import that repeats a seed label for
+# the same kind, like --seed-keys does; nothing is written. A lone
+# certificate under an ed25519 seed label stays legal (the seed set has no
+# certificate of that label), as does seeding only another token.
+q genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out seed-rsa.key
+q req -config req.cnf -x509 -new -key seed-rsa.key -subj /CN=seed -days 2 -out seed-rsa.crt
+cat seed-rsa.key seed-rsa.crt > seed-rsa.pem
+refused 'two private keys would get the label "seed-rsa"' --dir s125e --label primary \
+  --label standby --seed-token primary --import seed-rsa.pem
+cp server-cert.pem seed-ec.crt
+refused 'two certificates would get the label "seed-ec"' --dir s125f --label primary \
+  --label standby --seed-token primary --import seed-ec.crt
+cp server-cert.pem seed-ed25519.pem
+"$CTL" token new --dir s125g --label primary --label standby --seed-token primary \
+  --import seed-ed25519.pem > s125g.out || fail "lone seed-ed25519 certificate refused"
+grep -Eq "certificate +X.509 +seed-ed25519" s125g.out || fail "no lone certificate"
+grep -Eq "private key +Ed25519 +seed-ed25519" s125g.out || fail "no ed25519 seed key"
+"$CTL" token new --dir s125h --label primary --label standby --seed-token standby \
+  --import seed-rsa.pem > s125h.out || fail "seed on another token refused"
+for d in s125a s125b s125c s125d s125e s125f; do
   [ ! -e "$d" ] || fail "refusal left $d behind"
 done
 "$CTL" token new --dir failover --label primary --label standby --label spare \

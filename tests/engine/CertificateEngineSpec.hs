@@ -1023,7 +1023,7 @@ assertNumericPinned ctx h obj cka = do
     alloca $ \(pLen :: Ptr CULong) -> do
       pokeArray buf canary
       poke pLen (CULong (fromIntegral canaryLen))
-      rv <- haskokiStdGetOneAttr ctx h obj (CULong cka) buf pLen
+      rv <- haskokiStdGetOneAttr ctx h obj (CULong cka) buf pLen 0
       assertEqual ("rv " ++ show cka) rvAttrTypeInvalid rv
       CULong n <- peek pLen
       assertEqual ("pLen " ++ show cka) maxBound n
@@ -1602,7 +1602,7 @@ getAttrBytes ctx h obj cka =
   allocaBytes 8192 $ \(buf :: Ptr Word8) ->
     alloca $ \(pLen :: Ptr CULong) -> do
       poke pLen (CULong 8192)
-      rv <- haskokiStdGetOneAttr ctx h obj (CULong cka) buf pLen
+      rv <- haskokiStdGetOneAttr ctx h obj (CULong cka) buf pLen 0
       if rv == rvOK
         then do
           CULong n <- peek pLen

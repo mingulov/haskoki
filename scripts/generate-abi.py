@@ -421,10 +421,22 @@ def main():
             " */"]
     slotless = list(by_hand)  # no slot or session to tell the token
     outputs = []
+    # Implementations whose trace rows need the calling call's entry
+    # ordinals: extra declaration parameters and the wrapper's call
+    # arguments for them.
+    entry_args = {
+        "C_GetMechanismList": (["int64_t entry_hide", "int64_t entry_mech"],
+                               ["e.entry_hide", "e.entry_mech"]),
+        "C_GetMechanismInfo": (["int64_t entry_hide", "int64_t entry_mech"],
+                               ["e.entry_hide", "e.entry_mech"]),
+        "C_GetAttributeValue": (["int64_t entry_attr"], ["e.entry_attr"]),
+    }
     live.append("")
     for name in n320:
         if name not in discovery:
             _, sig = positional(name, proto32[name])
+            if name in entry_args:
+                sig = sig[:-1] + ", " + ", ".join(entry_args[name][0]) + ")"
             live.append(f"CK_DECLARE_FUNCTION(CK_RV, {impl(name)}){sig};")
     live.append("")
     for name in n320:
@@ -444,6 +456,8 @@ def main():
                      if t == "CK_MECHANISM *"]
         if len(mechanism) > 1:
             fail(f"{name}: more than one mechanism")
+        if name in entry_args:
+            args = args + ", " + ", ".join(entry_args[name][1])
         call = f"{impl(name)}({args})"
         if outs:
             if len(outs) != 1:

@@ -318,7 +318,7 @@ getAttrBytes inst h obj cka =
   allocaArray 64 $ \(buf :: Ptr Word8) ->
     alloca $ \(pLen :: Ptr CULong) -> do
       poke pLen (CULong 64)
-      rv <- haskokiStdGetOneAttr inst h obj (CULong cka) buf pLen
+      rv <- haskokiStdGetOneAttr inst h obj (CULong cka) buf pLen 0
       if rv == CULong 0
         then do
           CULong n <- peek pLen

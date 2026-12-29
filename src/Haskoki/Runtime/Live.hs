@@ -570,10 +570,17 @@ data Effect = Effect
     -- ^ The mechanism is refused: answer the code, do no work, even
     -- when the report says the call succeeded.
   , efFired :: ![FiredRule] -- ^ For the trace: the rules that this call hit.
+  , efEntryHide :: !Int -- ^ This call's number for the hide list, read
+    -- at entry: the trace callbacks run after the delay, when the
+    -- counter may already count a later call.
+  , efEntryAttr :: !Int -- ^ This call's number for the attributes
+    -- list, read at entry for the same reason.
+  , efEntryMech :: !Int -- ^ This call's number for the mechanisms
+    -- list, read at entry for the same reason.
   } deriving (Eq, Show)
 
 noEffect :: Effect
-noEffect = Effect 0 False Nothing Nothing Nothing False []
+noEffect = Effect 0 False Nothing Nothing Nothing False [] 0 0 0
 
 -- | A rule that fired, for the trace: its list, the rule as written, the
 -- selector it matched with, its position in the list, the number of the
@@ -583,7 +590,8 @@ data FiredRule = FiredRule
   { frKind :: !String
   , frText :: !String
   , frSelector :: !String
-  , frIndex :: !Int
+  , frIndex :: !(Maybe Int) -- ^ Position in the list; 'Nothing' for a
+    -- whole-list refusal, which matched no entry.
   , frOrdinal :: !Int
   , frOrigin :: !String -- ^ "global" or "slot".
   , frRevision :: !Int
@@ -617,6 +625,9 @@ effectOf s numberOf originOf revision name mech = Effect
   , efReport = snd . fst <$> report
   , efRefused = isJust refused
   , efFired = concat [text delay, text crash, text failure, maybe [] pure refused, text report]
+  , efEntryHide = numberOf lsHideMechanisms name
+  , efEntryAttr = numberOf lsAttributes "C_GetAttributeValue"
+  , efEntryMech = numberOf lsMechanisms name
   }
   where
     always _ _ = True
@@ -634,7 +645,7 @@ effectOf s numberOf originOf revision name mech = Effect
     text = maybe [] (pure . snd)
     first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, FiredRule)
     first key get fits = listToMaybe
-      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) idx n (originOf get) revision)
+      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) (Just idx) n (originOf get) revision)
       | (idx, r) <- zip [0 ..] (fromMaybe [] (get s)), names (ruleFunctions r) name
       , let n = numberOf get (ruleFunctions r), fits (ruleDoes r) n ]
     hits (Calls low high) n = n >= low && maybe True (n <=) high
@@ -642,7 +653,7 @@ effectOf s numberOf originOf revision name mech = Effect
 
 -- | The rule for a mechanism that is not in @mechanisms@.
 refusal :: Word64 -> Int -> String -> Int -> FiredRule
-refusal w n origin revision = FiredRule "mechanisms" text selector 0 n origin revision
+refusal w n origin revision = FiredRule "mechanisms" text selector Nothing n origin revision
   where
     selector = maybe ("0x" ++ showHex w "") T.unpack (mechanismName w)
     text = "without " ++ selector
@@ -785,34 +796,35 @@ originOf settings slot get =
   if isJust (slot >>= (`Map.lookup` lsSlots settings) >>= get) then "slot" else "global"
 
 -- | For the trace: a rule of @attributes@ that changed the answer.
-attributeFired :: Watch -> Maybe Int -> String -> IO FiredRule
-attributeFired (Watch _ _ ref) slot text = do
+-- The ordinal is the calling call's number, captured at entry: by the
+-- time this runs, the counter may count a later call.
+attributeFired :: Watch -> Maybe Int -> String -> Int -> IO FiredRule
+attributeFired (Watch _ _ ref) slot text ordinal = do
   seen <- readIORef ref
   let s = forSlot slot (seenSettings seen)
       idx = fromMaybe 0 (findIndex (\(AttrRule t _ _) -> t == text) (fromMaybe [] (lsAttributes s)))
       selector = takeWhile (/= ':') text
-  pure (FiredRule "attributes" text selector idx
-    (callsSoFar seen slot lsAttributes "C_GetAttributeValue")
+  pure (FiredRule "attributes" text selector (Just idx) ordinal
     (originOf (seenSettings seen) slot lsAttributes) (seenRevision seen))
 
 -- | For the trace: why the function denies this mechanism. A list that is
 -- shorter because of @mechanisms@ gives nothing, one text for each missing
--- mechanism would be hundreds.
-mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> IO (Maybe FiredRule)
-mechanismFired (Watch _ _ ref) slot name code = do
+-- mechanism would be hundreds. The ordinal is the calling call's number,
+-- captured at entry (see 'attributeFired').
+mechanismFired :: Watch -> Maybe Int -> String -> Word64 -> Int -> Int -> IO (Maybe FiredRule)
+mechanismFired (Watch _ _ ref) slot name code hideOrdinal mechOrdinal = do
   seen <- readIORef ref
   let s = forSlot slot (seenSettings seen)
       settings = seenSettings seen
   pure $ if mechanismRefused s code
     then if name == "C_GetMechanismList" then Nothing
-      else Just (refusal code (callsSoFar seen slot lsMechanisms name)
+      else Just (refusal code mechOrdinal
         (originOf settings slot lsMechanisms) (seenRevision seen))
     else case findIndex ((== code) . snd) (fromMaybe [] (lsHideMechanisms s)) of
       Nothing -> Nothing
       Just idx ->
         let (text, _) = fromMaybe [] (lsHideMechanisms s) !! idx
-        in Just (FiredRule "hide_mechanisms" text text idx
-          (callsSoFar seen slot lsHideMechanisms name)
+        in Just (FiredRule "hide_mechanisms" text text (Just idx) hideOrdinal
           (originOf settings slot lsHideMechanisms) (seenRevision seen))
 
 -- | The names of all keys, for the help of @haskoki-ctl live@.

@@ -10,8 +10,8 @@ CK_DECLARE_FUNCTION(CK_RV, on_GetInfo)(CK_INFO * p0);
 CK_DECLARE_FUNCTION(CK_RV, on_GetSlotList)(CK_BBOOL p0, CK_SLOT_ID * p1, CK_ULONG * p2);
 CK_DECLARE_FUNCTION(CK_RV, std_GetSlotInfo)(CK_SLOT_ID p0, CK_SLOT_INFO * p1);
 CK_DECLARE_FUNCTION(CK_RV, std_GetTokenInfo)(CK_SLOT_ID p0, CK_TOKEN_INFO * p1);
-CK_DECLARE_FUNCTION(CK_RV, std_GetMechanismList)(CK_SLOT_ID p0, CK_MECHANISM_TYPE * p1, CK_ULONG * p2);
-CK_DECLARE_FUNCTION(CK_RV, std_GetMechanismInfo)(CK_SLOT_ID p0, CK_MECHANISM_TYPE p1, CK_MECHANISM_INFO * p2);
+CK_DECLARE_FUNCTION(CK_RV, std_GetMechanismList)(CK_SLOT_ID p0, CK_MECHANISM_TYPE * p1, CK_ULONG * p2, int64_t entry_hide, int64_t entry_mech);
+CK_DECLARE_FUNCTION(CK_RV, std_GetMechanismInfo)(CK_SLOT_ID p0, CK_MECHANISM_TYPE p1, CK_MECHANISM_INFO * p2, int64_t entry_hide, int64_t entry_mech);
 CK_DECLARE_FUNCTION(CK_RV, std_InitToken)(CK_SLOT_ID p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3);
 CK_DECLARE_FUNCTION(CK_RV, std_InitPIN)(CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2);
 CK_DECLARE_FUNCTION(CK_RV, std_SetPIN)(CK_SESSION_HANDLE p0, CK_UTF8CHAR * p1, CK_ULONG p2, CK_UTF8CHAR * p3, CK_ULONG p4);
@@ -27,7 +27,7 @@ CK_DECLARE_FUNCTION(CK_RV, std_CreateObject)(CK_SESSION_HANDLE p0, CK_ATTRIBUTE 
 CK_DECLARE_FUNCTION(CK_RV, std_CopyObject)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3, CK_OBJECT_HANDLE * p4);
 CK_DECLARE_FUNCTION(CK_RV, std_DestroyObject)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1);
 CK_DECLARE_FUNCTION(CK_RV, std_GetObjectSize)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ULONG * p2);
-CK_DECLARE_FUNCTION(CK_RV, std_GetAttributeValue)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3);
+CK_DECLARE_FUNCTION(CK_RV, std_GetAttributeValue)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3, int64_t entry_attr);
 CK_DECLARE_FUNCTION(CK_RV, std_SetAttributeValue)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE p1, CK_ATTRIBUTE * p2, CK_ULONG p3);
 CK_DECLARE_FUNCTION(CK_RV, std_FindObjectsInit)(CK_SESSION_HANDLE p0, CK_ATTRIBUTE * p1, CK_ULONG p2);
 CK_DECLARE_FUNCTION(CK_RV, std_FindObjects)(CK_SESSION_HANDLE p0, CK_OBJECT_HANDLE * p1, CK_ULONG p2, CK_ULONG * p3);
@@ -148,7 +148,7 @@ static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismList)
   CK_RV rv = live_enter("C_GetMechanismList", LIVE_SLOT, p0, NULL, &e);
   if (rv != CKR_OK) return rv;
   if (e.refused) return live_report(&e, CKR_OK);
-  return live_report(&e, std_GetMechanismList(p0, p1, p2));
+  return live_report(&e, std_GetMechanismList(p0, p1, p2, e.entry_hide, e.entry_mech));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismInfo)
@@ -157,7 +157,7 @@ static CK_DECLARE_FUNCTION(CK_RV, live_C_GetMechanismInfo)
   CK_RV rv = live_enter("C_GetMechanismInfo", LIVE_SLOT, p0, NULL, &e);
   if (rv != CKR_OK) return rv;
   if (e.refused) return live_report(&e, CKR_OK);
-  return live_report(&e, std_GetMechanismInfo(p0, p1, p2));
+  return live_report(&e, std_GetMechanismInfo(p0, p1, p2, e.entry_hide, e.entry_mech));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_InitToken)
@@ -301,7 +301,7 @@ static CK_DECLARE_FUNCTION(CK_RV, live_C_GetAttributeValue)
   CK_RV rv = live_enter("C_GetAttributeValue", LIVE_SESSION, p0, NULL, &e);
   if (rv != CKR_OK) return rv;
   if (e.refused) return live_report(&e, CKR_OK);
-  return live_report(&e, std_GetAttributeValue(p0, p1, p2, p3));
+  return live_report(&e, std_GetAttributeValue(p0, p1, p2, p3, e.entry_attr));
 }
 
 static CK_DECLARE_FUNCTION(CK_RV, live_C_SetAttributeValue)

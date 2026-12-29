@@ -211,6 +211,9 @@ typedef struct {
   int64_t rule_ordinal;
   int64_t rule_index;
   int64_t rule_rev;
+  int64_t entry_hide; /* this call's number for hide_mechanisms */
+  int64_t entry_attr; /* this call's number for attributes */
+  int64_t entry_mech; /* this call's number for mechanisms */
 } live_effect;
 enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
 
@@ -222,6 +225,9 @@ _Static_assert(__builtin_offsetof(live_effect, rule_selector) == 168, "live sele
 _Static_assert(__builtin_offsetof(live_effect, rule_ordinal) == 232, "live ordinal");
 _Static_assert(__builtin_offsetof(live_effect, rule_index) == 240, "live index");
 _Static_assert(__builtin_offsetof(live_effect, rule_rev) == 248, "live rev");
+_Static_assert(__builtin_offsetof(live_effect, entry_hide) == 256, "live entry hide");
+_Static_assert(__builtin_offsetof(live_effect, entry_attr) == 264, "live entry attr");
+_Static_assert(__builtin_offsetof(live_effect, entry_mech) == 272, "live entry mech");
 
 /* One trace row: the rule hit a call of this function. */
 extern void haskoki_std_live_fired(void *std, const char *name,
