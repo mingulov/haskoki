@@ -19,6 +19,7 @@ import qualified ErrorDetailSpec
 import qualified ErrorInterpSpec
 import qualified ErrorPinSpec
 import qualified ErrorUnifySpec
+import qualified ExperimentalRegistrySpec
 import qualified FfiAsyncSpec
 import qualified FfiHygieneSpec
 import qualified JobStepSpec
@@ -56,6 +57,7 @@ import qualified RecipeGmacSpec
 import qualified RecipeHmacSpec
 import qualified RecipeIkeSpec
 import qualified RecipeKdfSpec
+import qualified RecipeKmacSpec
 import qualified RecipeMlDsaSpec
 import qualified RecipeOaepSpec
 import qualified RecipeOtpSpec
@@ -137,6 +139,7 @@ tests = testGroup "haskoki model + lifecycle"
   , RecipeHmacSpec.spec
   , RecipeIkeSpec.spec
   , RecipeKdfSpec.spec
+  , RecipeKmacSpec.spec
   , RecipeMlDsaSpec.spec
   , RecipeOaepSpec.spec
   , RecipeOtpSpec.spec
@@ -178,6 +181,7 @@ tests = testGroup "haskoki model + lifecycle"
   , ErrorInterpSpec.spec
   , ErrorPinSpec.spec
   , ErrorUnifySpec.spec
+  , ExperimentalRegistrySpec.spec
   , ConfigHonestySpec.spec
   , ConfigSpec.spec
   , FfiAsyncSpec.spec

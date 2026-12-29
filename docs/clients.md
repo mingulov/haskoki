@@ -59,12 +59,32 @@ ciphertext alone, and the tag goes through the structure. The IV can be the call
 without `CKA_KEY_TYPE` makes a generic secret key.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
-## Experimental external mu
+## Experimental mechanisms proposed for PKCS #11 v3.3
+
+With `experimental_mechanisms = true`, two fixed-output KMAC rows serve:
+`CKM_KMAC128` (`0x1E`) and `CKM_KMAC256` (`0x22`), single-part and multipart
+sign/verify over `CK_KMAC_PARAMS`. The params-carried key handle must equal
+the init handle; the tag length runs 1..256 bytes (0 selects XOF mode and is
+refused); the customization is NULL+0 or up to 512 bytes; verification takes
+only the exact length. Keys run 4..512 bytes; anything else refuses at init
+with `CKR_KEY_SIZE_RANGE`. Keys are `CKK_GENERIC_SECRET` or `CKK_KMAC`
+(create the latter
+with `C_CreateObject` and `CKA_VALUE`; the draft defines no KMAC generator).
+Without the opt-in both ids stay out of discovery and refuse with
+`CKR_MECHANISM_INVALID`. Every other prospective id (SHAKE digest, external-mu
+producer, composite, IKEv2, FrodoKEM) is undiscoverable and refused either way;
+the [coverage report](coverage.md#experimental-mechanisms-proposed-pkcs-1133)
+names each row and its reason. These names are not covered by
+[what stays stable](stable-names.md).
+
+<a id="experimental-external-mu"></a>
+## External mu (stable-number extension)
 
 `CKM_ML_DSA_EXTERNAL_MU` signs and verifies a caller-supplied 64-byte μ in one
 part. The OASIS PKCS 11 TC [allocated `0x403C`](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/identifier_db/raw_ids.db#L530-L531)
 for this mechanism. The [working text for v3.3](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/doc/spec/ml_dsa.md#L364-L406)
-may change. The mechanism is outside the published v3.2 specification.
+may change. The mechanism is outside the published v3.2 specification, and it
+is served by its stable number, not as an experiment: no opt-in is needed.
 It takes the parameter of `CKM_ML_DSA` to pick the hedge, with an empty context,
 because the context is already in mu. `CKM_ML_DSA_EXTERNAL_MU_GEN` is not served.
 

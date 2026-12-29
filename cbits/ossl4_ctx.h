@@ -177,6 +177,28 @@ int hsk_ossl4_hmac_update(hsk_ossl4_hmac_t *h, const unsigned char *msg,
 long hsk_ossl4_hmac_final(hsk_ossl4_hmac_t *h, unsigned char **out);
 void hsk_ossl4_hmac_free(hsk_ossl4_hmac_t *h);
 
+/* --- KMAC ------------------------------------------------------------ */
+
+/* KMAC one-shot: exact tag length, customization string. Returns
+ * the tag length with *out set, or a negative HSK_OSSL4_ERR_*
+ * code. outlen must be within 1..256. */
+long hsk_ossl4_kmac(OSSL_LIB_CTX *ctx, const char *macname,
+                    const char *propq, const unsigned char *key,
+                    size_t keylen, const unsigned char *custom,
+                    size_t customlen, const unsigned char *msg,
+                    size_t msglen, int outlen, unsigned char **out);
+
+/* Incremental KMAC over macname: init binds the key, the
+ * customization string and the exact tag length (outlen within
+ * 1..256); update and final are shared with HMAC (the final
+ * honors the length the init carried). Returns NULL on any
+ * failure. */
+hsk_ossl4_hmac_t *hsk_ossl4_kmac_init(OSSL_LIB_CTX *ctx, const char *macname,
+                                     const char *propq,
+                                     const unsigned char *key, size_t keylen,
+                                     const unsigned char *custom,
+                                     size_t customlen, int outlen);
+
 /* Poly1305 one-shot: 32-byte key, 16-byte tag. Returns the tag
  * length (16) or HSK_OSSL4_ERR_* (a non-32-byte key fails in the
  * provider init). */

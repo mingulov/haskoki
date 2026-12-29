@@ -20,6 +20,10 @@ Checks (all must pass):
   ISSUES-VALID  source-issues.json is valid and resolves the 3.0 header warning
   GENERATED-HEADER  cbits/abi_generated.h counts and X-macro tables match the inventory
   NO-31-SYMBOL  no CK_FUNCTION_LIST_3_1 symbol anywhere in spec/cbits/ffi/tests/scripts
+  EXPERIMENTAL-CALLS  abi-inventory.json experimental_calls pins the 14
+      prospective names with declarations only (no ordinals, positions,
+      prototypes or 3.3 selector)
+  NO-33-SYMBOL  no CK_FUNCTION_LIST_3_3 symbol anywhere in spec/cbits/ffi/tests/scripts
 
 A40/A41 are acceptance-criteria IDs from the design inventory CSV, kept
 verbatim. The rest are local rule names.
@@ -224,6 +228,28 @@ def main():
     else:
         err("A41", f"planning seed not found: {CSV_PATH}")
 
+    # ---- EXPERIMENTAL-CALLS: prospective names, declarations only ----
+    want_calls = ["C_DigestXofInit", "C_DigestXof", "C_DigestXofUpdate",
+                  "C_DigestXofExtract", "C_DigestXofKeyValue", "C_DigestXofFinal",
+                  "C_FindObjectsAtomic",
+                  "C_EncryptAtomic", "C_DecryptAtomic", "C_SignAtomic",
+                  "C_SignRecoverAtomic", "C_VerifyAtomic",
+                  "C_VerifyRecoverAtomic", "C_DigestAtomic"]
+    got_calls = inv.get("experimental_calls")
+    if not isinstance(got_calls, list):
+        err("EXPERIMENTAL-CALLS", "abi-inventory.json lacks experimental_calls")
+    else:
+        if [c.get("name") for c in got_calls] != want_calls:
+            err("EXPERIMENTAL-CALLS",
+                "experimental_calls must pin the 14 prospective names in order")
+        for c in got_calls:
+            if set(c) != {"name", "declaration", "chapter", "notes"}:
+                err("EXPERIMENTAL-CALLS",
+                    f"{c.get('name')}: want exactly name/declaration/chapter/notes")
+            for field in ("declaration", "chapter", "notes"):
+                if not c.get(field):
+                    err("EXPERIMENTAL-CALLS", f"{c.get('name')}: empty {field}")
+
     # ---- ISSUES-VALID: issue register ----
     by_id = {i.get("id"): i for i in issues.get("issues", [])}
     src01 = by_id.get("SRC-01")
@@ -293,6 +319,36 @@ def main():
                 if re.search(r'"(?:first_)?layout"\s*:\s*'
                              r'"CK_FUNCTION_LIST_3_1"', text):
                     err("NO-31-SYMBOL", f"structural CK_FUNCTION_LIST_3_1 in "
+                              f"{p.relative_to(PKG)}")
+            # .py self-reference (this check) and .json prose are allowed.
+
+    # ---- NO-33-SYMBOL: no 3.3 table, selector or entry points ----
+    # The prospective calls are inventoried by name only
+    # (EXPERIMENTAL-CALLS above); a 3.3 layout symbol anywhere in
+    # sources fails, and JSON must never use it structurally (an
+    # interface entry, a layout value, or an experimental call with
+    # an ordinal/position/prototype - those fields are rejected by
+    # the generator and EXPERIMENTAL-CALLS, this trips the symbol).
+    for top in ("spec", "cbits", "ffi", "tests", "scripts"):
+        d = PKG / top
+        if not d.is_dir():
+            continue
+        for p in sorted(d.rglob("*")):
+            if not p.is_file():
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            if "CK_FUNCTION_LIST_3_3" not in text:
+                continue
+            if p.suffix in (".c", ".h", ".hs", ".hsc", ".inc", ".sh"):
+                err("NO-33-SYMBOL", f"fabricated CK_FUNCTION_LIST_3_3 in "
+                          f"{p.relative_to(PKG)}")
+            elif p.suffix == ".json":
+                if re.search(r'"(?:first_)?layout"\s*:\s*'
+                             r'"CK_FUNCTION_LIST_3_3"', text):
+                    err("NO-33-SYMBOL", f"structural CK_FUNCTION_LIST_3_3 in "
                               f"{p.relative_to(PKG)}")
             # .py self-reference (this check) and .json prose are allowed.
 

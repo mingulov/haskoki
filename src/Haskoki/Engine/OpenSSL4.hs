@@ -366,8 +366,24 @@ instance CryptoBackend OpenSSL4 where
             r <- withForeignPtr (osslEnv env) $ \_ ->
               Raw.poly1305 (osslCtx env) (osslPropQ env) kb msg
             nativeOut "mac" r
+      MacKMAC128 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> do
+            r <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmac (osslCtx env) "KMAC128" (osslPropQ env) kb custom msg outLen
+            nativeOut "mac" r
+      MacKMAC256 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> do
+            r <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmac (osslCtx env) "KMAC256" (osslPropQ env) kb custom msg outLen
+            nativeOut "mac" r
       _ -> pure (EngineFail (BackendUnsupported "mac"
-        ("non-HMAC/Poly1305 spec: " ++ show spec)))
+        ("non-HMAC/Poly1305/KMAC spec: " ++ show spec)))
 
   macVerify be spec key msg tag = runGuarded be "macVerify" (macSupported be spec) $ \env ->
     case spec of
@@ -396,8 +412,28 @@ instance CryptoBackend OpenSSL4 where
             case r of
               Left code -> nativeFail "macVerify" code
               Right good -> pure (checkTag "macVerify" Nothing good tag)
+      MacKMAC128 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> do
+            r <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmac (osslCtx env) "KMAC128" (osslPropQ env) kb custom msg outLen
+            case r of
+              Left code -> nativeFail "macVerify" code
+              Right good -> pure (checkTag "macVerify" Nothing good tag)
+      MacKMAC256 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> do
+            r <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmac (osslCtx env) "KMAC256" (osslPropQ env) kb custom msg outLen
+            case r of
+              Left code -> nativeFail "macVerify" code
+              Right good -> pure (checkTag "macVerify" Nothing good tag)
       _ -> pure (EngineFail (BackendUnsupported "macVerify"
-        ("non-HMAC/Poly1305 spec: " ++ show spec)))
+        ("non-HMAC/Poly1305/KMAC spec: " ++ show spec)))
 
   hmacInit be spec key = runGuarded be "hmacInit" (macSupported be spec) $ \env ->
     case spec of
@@ -424,8 +460,37 @@ instance CryptoBackend OpenSSL4 where
                   pure (EngineFail (BackendNative "hmacInit" (-1) detail))
                 else EngineOk <$> (allocHmac env (HmacEntry h trunc) `onException`
                   (withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFree h))
+      -- KMAC streams share the HMAC registry entry with no
+      -- truncation: the C final already emits exactly the init's
+      -- length.
+      MacKMAC128 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> mask_ $ do
+            h <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmacInit (osslCtx env) "KMAC128" (osslPropQ env) kb custom outLen
+            if h == nullPtr
+              then do
+                detail <- Raw.lastError
+                pure (EngineFail (BackendNative "hmacInit" (-1) detail))
+              else EngineOk <$> (allocHmac env (HmacEntry h Nothing) `onException`
+                (withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFree h))
+      MacKMAC256 outLen custom -> do
+        mkey <- resolveKeyBytes env key
+        case mkey of
+          EngineFail err -> pure (EngineFail err)
+          EngineOk kb -> mask_ $ do
+            h <- withForeignPtr (osslEnv env) $ \_ ->
+              Raw.kmacInit (osslCtx env) "KMAC256" (osslPropQ env) kb custom outLen
+            if h == nullPtr
+              then do
+                detail <- Raw.lastError
+                pure (EngineFail (BackendNative "hmacInit" (-1) detail))
+              else EngineOk <$> (allocHmac env (HmacEntry h Nothing) `onException`
+                (withForeignPtr (osslEnv env) $ \_ -> Raw.hmacFree h))
       _ -> pure (EngineFail (BackendUnsupported "hmacInit"
-        ("non-HMAC spec: " ++ show spec)))
+        ("non-HMAC/KMAC spec: " ++ show spec)))
 
   hmacUpdate (OSSL4Backend env) rid msg =
     -- Lifetime gate first (environment-then-registry lock order),
@@ -1339,7 +1404,8 @@ ossl4StaticCapsBuild () = forceCaps BackendCaps
   , bcVersion = ""
   , bcDigests = DigestCaps { dcAlgs = Set.fromList t16DigestAlgs, dcMultipart = True, dcXof = True }
   , bcCiphers = CipherCaps { ccCiphers = Set.fromList t16CipherSpecs, ccAead = Set.fromList ["AES-128-GCM", "AES-192-GCM", "AES-256-GCM", "AES-128-CCM", "AES-192-CCM", "AES-256-CCM", "ChaCha20-Poly1305"] }
-  , bcMacs = MacCaps { mcSpecs = Set.insert "POLY1305" (osslMacSpecs t16DigestAlgs) }
+  , bcMacs = MacCaps { mcSpecs = osslMacSpecs t16DigestAlgs
+      `Set.union` Set.fromList ["POLY1305", "KMAC128", "KMAC256"] }
   , bcSigs = SigCaps { scSpecs = Set.fromList ("RSA-PSS" : osslRsaSpecNames t16RsaAlgs ++ osslEcdsaSpecNames t16EcdsaCurves t16DigestAlgs ++ osslDsaSpecNames t16DsaAlgs ++ osslEddsaSpecNames t16EdwardsCurves ++ osslMldsaSpecNames t16MldsaLevels ++ osslSlhdsaSpecNames t16SlhdsaSets), scCurves = Set.fromList t16EcdsaCurves, scPqcSign = Set.fromList (t16MldsaLevels ++ t16SlhdsaSets) }
   , bcKems = KemCaps { kcAlgs = Set.fromList t16MlkemSets }
   , bcKdfs = KdfCaps { kcKdfs = Set.fromList ["ECDH", "ECDH-COFACTOR", "DH"] }
@@ -1567,6 +1633,8 @@ osslMacSpecs algs = Set.fromList
 osslMacNotes :: [DigestAlg] -> [(String, String)]
 osslMacNotes algs =
   ("POLY1305", "standalone 16-byte tag, 32-byte one-time key") :
+  ("KMAC128", "exact 1..256-byte tag, customization string") :
+  ("KMAC256", "exact 1..256-byte tag, customization string") :
   [ note
   | alg <- algs
   , Just stem <- [digestMacStem alg]
@@ -1589,6 +1657,8 @@ probeCaps env = do
   shake256Ok <- probe1 "md" "SHAKE-256"
   macOk <- probe1 "mac" "HMAC"
   polyOk <- probe1 "mac" "POLY1305"
+  kmac128Ok <- probe1 "mac" "KMAC128"
+  kmac256Ok <- probe1 "mac" "KMAC256"
   ciphers <- probeCiphers
   pkeyOk <- probe1 "pkey" "EC"
   rsaOk <- probe1 "pkey" "RSA"
@@ -1628,7 +1698,9 @@ probeCaps env = do
     -- narrows both the digest and the HMAC sets, never silently kept.
     , bcMacs = (bcMacs base)
         { mcSpecs = (if macOk then osslMacSpecs mdAlgs else Set.empty)
-            `Set.union` (if polyOk then Set.singleton "POLY1305" else Set.empty) }
+            `Set.union` (if polyOk then Set.singleton "POLY1305" else Set.empty)
+            `Set.union` (if kmac128Ok then Set.singleton "KMAC128" else Set.empty)
+            `Set.union` (if kmac256Ok then Set.singleton "KMAC256" else Set.empty) }
     , bcSigs = (bcSigs base)
         { scSpecs = Set.unions
             [ keep pkeyOk (Set.fromList (osslEcdsaSpecNames t16EcdsaCurves mdAlgs))
@@ -1765,6 +1837,8 @@ macSupported (OSSL4Backend env) spec
   | Just name <- hmacSpecCap spec
   , Set.member name (mcSpecs (bcMacs (osslCaps env))) = Nothing
   | Just name <- poly1305SpecCap spec
+  , Set.member name (mcSpecs (bcMacs (osslCaps env))) = Nothing
+  | Just name <- kmacSpecCap spec
   , Set.member name (mcSpecs (bcMacs (osslCaps env))) = Nothing
   | otherwise = Just ("mac not in probed set: " ++ show spec)
 

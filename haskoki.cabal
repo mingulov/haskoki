@@ -187,6 +187,8 @@ library haskoki-core
     Haskoki.Output
     Haskoki.Registry
     Haskoki.Registry.ExplicitTables
+    Haskoki.Registry.Experimental
+    Haskoki.Registry.Experimental.Generated
     Haskoki.Registry.Generated
     Haskoki.Registry.KeyMatrix
     Haskoki.Registry.TableBuilders
@@ -206,6 +208,7 @@ library haskoki-core
     Haskoki.Recipe.Pbe
     Haskoki.Recipe.TlsKeyMat
     Haskoki.Recipe.Kdf
+    Haskoki.Recipe.Kmac
     Haskoki.Recipe.RsaOaep
     Haskoki.Recipe.RsaPkcs1
     Haskoki.Recipe.RsaPss
@@ -266,6 +269,7 @@ library haskoki-internal
     Haskoki.Engine.Driver.Ike
     Haskoki.Engine.Driver.Kdf
     Haskoki.Engine.Driver.KeyGen
+    Haskoki.Engine.Driver.Kmac
     Haskoki.Engine.Driver.MlDsa
     Haskoki.Engine.Driver.Pbe
     Haskoki.Engine.Driver.Poly1305
@@ -454,6 +458,7 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Ike
     Haskoki.Engine.Driver.Kdf
     Haskoki.Engine.Driver.KeyGen
+    Haskoki.Engine.Driver.Kmac
     Haskoki.Engine.Driver.MlDsa
     Haskoki.Engine.Driver.Pbe
     Haskoki.Engine.Driver.Poly1305
@@ -711,6 +716,7 @@ test-suite haskoki-model-tests
     ErrorInterpSpec
     ErrorPinSpec
     ErrorUnifySpec
+    ExperimentalRegistrySpec
     FfiAsyncSpec
     FfiAsync.Fixtures
     FfiAsync.Open
@@ -773,6 +779,7 @@ test-suite haskoki-model-tests
     RecipeHmacSpec
     RecipeIkeSpec
     RecipeKdfSpec
+    RecipeKmacSpec
     RecipeMlDsaSpec
     RecipeOaepSpec
     RecipeOtpSpec

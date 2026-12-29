@@ -141,6 +141,7 @@ module Haskoki.Engine.Driver
   , drainReleases
   , digestAlgFor
   , hmacSpecFor
+  , kmacSpecFor
   , cipherSpecFor
   , aeadSpecFor
   , rsaPkcs1SpecFor
@@ -274,6 +275,7 @@ import Haskoki.Engine.Driver.Gmac
   , runGmacVerify
   )
 import Haskoki.Engine.Driver.Hmac (hmacSpecFor, isHmacMech, runHmacStart)
+import Haskoki.Engine.Driver.Kmac (isKmacMech, kmacSpecFor)
 import Haskoki.Engine.Driver.Hotp
   ( hotpParamsFor
   , isHotpMech
@@ -491,6 +493,10 @@ runEffect env resolve fx = case fx of
         runHmacStart env spec key part
     | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
         "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
+    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
+        runHmacStart env spec key part
+    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
+        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
     | otherwise -> pure (unsupported fx)
   FxHmacFeed rid input -> toUnit <$> hmacUpdate env rid input
   FxHmacSign rid -> toBytes <$> hmacFinal env rid
@@ -500,6 +506,10 @@ runEffect env resolve fx = case fx of
         toBytes <$> macSign env spec key input
     | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
         "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
+    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
+        toBytes <$> macSign env spec key input
+    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
+        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
     | isCmacMech mech -> withKey resolve mkey $ \key ->
         runCmacSign env mech params key input
     | isDes3MacMech mech -> withKey resolve mkey $ \key ->
@@ -562,6 +572,10 @@ runEffect env resolve fx = case fx of
         toVerifyBool <$> macVerify env spec key input sig
     | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
         "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
+    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
+        toVerifyBool <$> macVerify env spec key input sig
+    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
+        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
     | isCmacMech mech -> withKey resolve mkey $ \key ->
         runCmacVerify env mech params key input sig
     | isDes3MacMech mech -> withKey resolve mkey $ \key ->

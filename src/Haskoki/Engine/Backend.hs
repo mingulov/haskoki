@@ -56,6 +56,7 @@ module Haskoki.Engine.Backend
   , digestMacStem
   , prehashDigestAlg
   , hmacSpecCap
+  , kmacSpecCap
   , poly1305SpecCap
   , rsaSigCap
   , rsaPssCap
@@ -328,6 +329,19 @@ hmacSpecCap _ = Nothing
 poly1305SpecCap :: MacSpec -> Maybe String
 poly1305SpecCap MacPoly1305 = Just "POLY1305"
 poly1305SpecCap _ = Nothing
+
+-- | Capability string required by one KMAC spec: @KMAC128@ or
+-- @KMAC256@. 'Nothing' means the spec is never servable: a
+-- non-KMAC family, an output length outside 1..256 (zero selects
+-- XOF mode), or an over-ceiling customization string.
+kmacSpecCap :: MacSpec -> Maybe String
+kmacSpecCap (MacKMAC128 n c)
+  | n >= 1 && n <= 256 && BS.length c <= 65536 = Just "KMAC128"
+  | otherwise = Nothing
+kmacSpecCap (MacKMAC256 n c)
+  | n >= 1 && n <= 256 && BS.length c <= 65536 = Just "KMAC256"
+  | otherwise = Nothing
+kmacSpecCap _ = Nothing
 
 -- | Capability string required by one RSA PKCS#1 v1.5 spec.
 -- 'Nothing' means the spec is never servable: a non-RSA family or

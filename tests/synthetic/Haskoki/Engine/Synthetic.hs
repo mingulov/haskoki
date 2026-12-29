@@ -93,6 +93,7 @@ import Haskoki.Engine.Backend
   , slhdsaSets
   , EcSpec (..)
   , hmacSpecCap
+  , kmacSpecCap
   , poly1305SpecCap
   , KdfCaps (..)
   , KemCaps (..)
@@ -744,6 +745,8 @@ macSupported (SynthBackend env) spec
   | Just name <- hmacSpecCap spec
   , Set.member name (mcSpecs (bcMacs (seCaps env))) = Nothing
   | Just name <- poly1305SpecCap spec
+  , Set.member name (mcSpecs (bcMacs (seCaps env))) = Nothing
+  | Just name <- kmacSpecCap spec
   , Set.member name (mcSpecs (bcMacs (seCaps env))) = Nothing
   | otherwise = Just ("mac not in synthetic set: " ++ show spec)
 

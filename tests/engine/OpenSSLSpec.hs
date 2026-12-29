@@ -2,9 +2,10 @@
 
 Known-answer vectors for SHA-256 (FIPS 180-4),
 HMAC-SHA-256 (RFC 4231 case 1), AES-256-CBC (NIST SP 800-38A F.2.5),
-and ECDSA P-256/SHA-256 (fixed vector generated with the system
-openssl CLI, verified there before embedding). All oracles are
-independent of synthetic-engine outputs.
+KMAC128/256 (direct EVP_MAC probe plus the pinned CLI), and ECDSA
+P-256/SHA-256 (fixed vector generated with the system openssl CLI,
+verified there before embedding). All oracles are independent of
+synthetic-engine outputs.
 
 Also: capability-miss rejection without silent fallback (including a
 guard-before-native probe on a closed backend), explicit RAW-vs-DER
@@ -56,6 +57,8 @@ spec = testGroup "openssl4 engine"
   , testCase "RSA-X.509 interop (CLI vectors)" caseRsaX509Vectors
   , testCase "RSA-X9.31 interop (CLI vectors)" caseRsaX931Vectors
   , testCase "Poly1305 KAT (CLI + pyca vector)" casePoly1305Vector
+  , testCase "KMAC128/256 KATs (probe + CLI vectors)" caseKmacVectors
+  , testCase "KMAC multipart equals one-shot" caseKmacMultipart
   , testCase "ecdsa fixed-vector verify (DER and RAW)" caseEcdsaKat
   , testCase "ecdsa sign/verify roundtrip, both encodings" caseEcdsaRoundtrip
   , testCase "ECDSA curves/digests/raw (CLI vectors)" caseEcdsaCurvesVectors

@@ -150,6 +150,7 @@ spec = testGroup "synthetic engine"
   , testCase "RSA-X.509 signatures roundtrip per key" caseX509Sign
   , testCase "RSA-X9.31 specs roundtrip per digest" caseX931Roundtrip
   , testCase "Poly1305 tags roundtrip at 16 bytes" casePoly1305Roundtrip
+  , testCase "KMAC tags roundtrip at exact lengths" caseKmacRoundtrip
   , testCase "synthetic AEAD seals deterministically" caseAeadRoundtrip
   , testCase "synthetic CCM seals deterministically" caseAeadCcmRoundtrip
   , testCase "ECDSA curves and digests roundtrip" caseEcdsaCurves
@@ -1054,6 +1055,7 @@ caseCapsFull = withSynth "11" $ \env -> do
     , "HMAC-BLAKE2B-512-GENERAL"
     , "HMAC-BLAKE2B-160-GENERAL", "HMAC-BLAKE2B-256-GENERAL", "HMAC-BLAKE2B-384-GENERAL"
     , "POLY1305"
+    , "KMAC128", "KMAC256"
     ]) (mcSpecs (bcMacs caps))
   assertBool "ecdsa-p256-sha256 advertised"
     (Set.member "ECDSA-P-256-SHA256" (scSpecs (bcSigs caps)))
@@ -1694,6 +1696,43 @@ casePoly1305Roundtrip = withSynth "11" $ \env -> do
   hmac <- expectOk "mac hmac-sha256" =<<
     macSign env (MacHMAC D_SHA256 Nothing) key32 "hello"
   assertBool "poly/hmac separated" (BS.take 16 hmac /= tag)
+
+-- | KMAC tags roundtrip at the exact requested length, bind key,
+-- message, strength and customization, separate from HMAC tags,
+-- and refuse out-of-range lengths.
+caseKmacRoundtrip :: IO ()
+caseKmacRoundtrip = withSynth "11" $ \env -> do
+  tag <- expectOk "mac kmac128" =<<
+    macSign env (MacKMAC128 32 "tag") key32 "hello"
+  assertEqual "tag width" 32 (BS.length tag)
+  tag2 <- expectOk "remac kmac128" =<<
+    macSign env (MacKMAC128 32 "tag") key32 "hello"
+  assertEqual "deterministic" tag tag2
+  ok <- expectOk "verify kmac128" =<<
+    macVerify env (MacKMAC128 32 "tag") key32 "hello" tag
+  assertBool "roundtrip" ok
+  expectAuthFailed "tampered tag" =<<
+    macVerify env (MacKMAC128 32 "tag") key32 "hello" (BS.map complement tag)
+  expectAuthFailed "wrong key" =<<
+    macVerify env (MacKMAC128 32 "tag") otherKey32 "hello" tag
+  expectAuthFailed "wrong custom" =<<
+    macVerify env (MacKMAC128 32 "other") key32 "hello" tag
+  expectSigLenRange "wrong length" =<<
+    macVerify env (MacKMAC128 16 "tag") key32 "hello" tag
+  hmac <- expectOk "mac hmac-sha256" =<<
+    macSign env (MacHMAC D_SHA256 Nothing) key32 "hello"
+  assertBool "kmac/hmac separated" (hmac /= tag)
+  t256 <- expectOk "mac kmac256" =<<
+    macSign env (MacKMAC256 32 "tag") key32 "hello"
+  assertEqual "256 width" 32 (BS.length t256)
+  assertBool "strengths separated" (t256 /= tag)
+  t16 <- expectOk "mac kmac128 short" =<<
+    macSign env (MacKMAC128 16 "tag") key32 "hello"
+  assertEqual "short width" 16 (BS.length t16)
+  expectUnsupported "zero refused" =<<
+    macSign env (MacKMAC128 0 "tag") key32 "hello"
+  expectUnsupported "over-max refused" =<<
+    macSign env (MacKMAC128 257 "tag") key32 "hello"
 
 -- | OAEP envelopes roundtrip, bind the label/hash/MGF/key, and stay
 -- unsupported for XOF hashes.

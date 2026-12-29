@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Denominator gate: headers <-> JSON byte-exact verification.
 
-Verifies the selected header plus the separate draft mechanism map:
+Verifies the selected header plus the separate stable-extension map:
   * every header CKM/CKA/CKO/CKK name is catalogued in
     spec/mechanisms.json / spec/attributes.json with a byte-exact
     numeric ID (no missing names, no invented names, no ID drift);
@@ -32,6 +32,7 @@ REPO = Path(__file__).resolve().parent.parent
 SPEC = REPO / "spec"
 MECH_PATH = SPEC / "mechanisms.json"
 ATTR_PATH = SPEC / "attributes.json"
+EXP_PATH = SPEC / "experimental.json"
 HS_PATH = REPO / "core" / "Haskoki" / "Registry" / "Generated.hs"
 
 failures = []
@@ -219,6 +220,33 @@ def main():
                 if not same:
                     fail(f"Attribute/Generated.hs rule {hcls}/{hkt} != json")
 
+    # --- experimental separation (stable side): the stable catalog
+    # shares exactly one id with the experimental inventory, the
+    # served stable-number extension 0x403c. Every other experimental
+    # id stays out of the stable counts, and no experimental name
+    # except the extension's appears in the stable generated module.
+    try:
+        exp = json.loads(EXP_PATH.read_text())
+    except Exception as e:  # noqa: BLE001 - reported, not hidden
+        fail(f"cannot parse {EXP_PATH.relative_to(REPO)}: {e}")
+        exp = {"mechanisms": []}
+    exp_ids = {m.get("numeric_id") for m in exp.get("mechanisms", [])
+               if m.get("numeric_id")}
+    stable_ids = {m["numeric_id"] for m in mechs}
+    overlap = exp_ids & stable_ids
+    if overlap != {"0x0000403c"}:
+        fail(f"stable/experimental id overlap is {sorted(overlap)}, "
+             f"want exactly ['0x0000403c']")
+    if HS_PATH.exists():
+        hs_names = set(re.findall(r'"((?:CKM_[A-Z0-9_]+))"', HS_PATH.read_text()))
+        exp_names = {m.get("raw_name") for m in exp.get("mechanisms", [])}
+        exp_names |= {a for m in exp.get("mechanisms", [])
+                      for a in m.get("aliases", [])}
+        name_overlap = (hs_names & exp_names) - {"CKM_ML_DSA_EXTERNAL_MU"}
+        if name_overlap:
+            fail(f"experimental names leak into stable Generated.hs: "
+                 f"{sorted(name_overlap)}")
+
     # --- idempotency: re-run generators, expect zero byte changes ---
     if failures:
         print("denominators: INVALID (skipping idempotency)", file=sys.stderr)
@@ -248,7 +276,7 @@ def main():
         for f in failures:
             print(f"  {f}", file=sys.stderr)
         return 1
-    print("denominators: OK (480 header CKM + 1 draft / 160 CKA / "
+    print("denominators: OK (480 header CKM + 1 stable extension / 160 CKA / "
           "13 CKO / 69 CKK; generators idempotent)")
     return 0
 

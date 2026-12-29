@@ -20,6 +20,7 @@ import Haskoki.Attribute
   , shapeMatches
   )
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById, mustClassId)
+import Haskoki.Registry.Experimental.Generated (experimentalKeyTypeNameById)
 
 -- | Why a template was rejected: two entries for one type with
 -- different values, a value with the wrong shape for its type, a
@@ -109,7 +110,13 @@ validateTemplate entries = case checkDuplicates entries of
           _ -> False
   where
     -- Numbers from CKK_VENDOR_DEFINED up belong to vendors.
-    keyTypeName k = if k >= 0x80000000 then Just "vendor" else keyTypeNameById k
+    -- Served experimental key types resolve through the
+    -- experimental table; every other unknown id refuses.
+    keyTypeName k
+      | k >= 0x80000000 = Just "vendor"
+      | otherwise = case keyTypeNameById k of
+          Just n -> Just n
+          Nothing -> experimentalKeyTypeNameById k
     marked m = Map.lookup AttrAlwaysAuthenticate m == Just (ValBool True)
 
 -- | Key material that only public and private keys have. It

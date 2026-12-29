@@ -8,6 +8,7 @@ cd "$(dirname "$0")/.." || exit 2
 # Generated files match their sources, sources match the vendored header.
 CHECKS="
 validate-spec.py
+check-experimental.py
 check-mechanisms.py
 check-attributes.py
 check-denominators.py

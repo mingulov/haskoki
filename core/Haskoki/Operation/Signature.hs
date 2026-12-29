@@ -110,6 +110,7 @@ import Haskoki.Recipe.SlhDsa
   )
 import Haskoki.Operation.Prehash (prehashOfCkm, prehashOutLen)
 import Haskoki.Recipe.Hmac (hmacRecipeFor)
+import Haskoki.Recipe.Kmac (kmacRecipeFor)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_RSA_PKCS, ckm_RSA_X_509)
 import Haskoki.Request (FunctionId (..), OutputIntent)
@@ -314,13 +315,15 @@ validateRecoverSigIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
 validateRecoverSigIn sc part =
   validateOperationInWith CKR_SIGNATURE_LEN_RANGE (bufferedOf sc) part
 
--- | Whether the slot streams HMAC on this update: an HMAC mechanism
--- over an empty buffer. A restored buffered prefix keeps the
--- buffered path with the documented limit - the prefix is never
+-- | Whether the slot streams a MAC on this update: an HMAC or KMAC
+-- mechanism over an empty buffer. A restored buffered prefix keeps
+-- the buffered path with the documented limit - the prefix is never
 -- discarded - and a live stream keeps streaming.
-streamsHmac :: SlotCommon -> Bool
-streamsHmac sc =
-  isJust (hmacRecipeFor (commonMech sc)) && BS.null (bufferedOf sc)
+streamsMac :: SlotCommon -> Bool
+streamsMac sc =
+  (isJust (hmacRecipeFor (commonMech sc))
+    || isJust (kmacRecipeFor (commonMech sc)))
+  && BS.null (bufferedOf sc)
 
 -- | The release for a slot's live HMAC context, if any.
 hmacRelease :: SlotCommon -> [ResourceRelease]
@@ -344,8 +347,8 @@ planSignUpdate ops st part = case withPlainSlot ops SlotSign of
 -- Generic pre-hash rows take no multipart calls (single-part
 -- mechanisms): updates refuse @CKR_MECHANISM_INVALID@ (the
 -- operation-shape mismatch code, the A42 non-classic
--- precedent) and terminate the slot. HMAC slots stream instead
--- ('runHmacUpdate'): only non-HMAC mechanisms and HMAC slots
+-- precedent) and terminate the slot. HMAC and KMAC slots stream
+-- instead ('runMacUpdate'): only other mechanisms and MAC slots
 -- holding a restored buffered prefix accumulate here.
 runBuffer
   :: SessionOps -> SessionState -> SlotKind
@@ -365,7 +368,7 @@ runBuffer ops st kind wrap sc part
         GateDeny d ->
           (removeSingle kind ops, st, denyOutcomeR d (hmacRelease sc))
         GateOk st' sc'
-          | streamsHmac sc' -> runHmacUpdate ops st' wrap sc' part
+          | streamsMac sc' -> runMacUpdate ops st' wrap sc' part
           | otherwise -> case validateSignatureIn sc' part of
               Left d -> (removeSingle kind ops, st', denyOutcomeR d (hmacRelease sc'))
               Right joined ->
@@ -378,23 +381,25 @@ runBuffer ops st kind wrap sc part
                       ++ " total)"] [] Nothing
                 )
 
--- | Plan one HMAC update on the backend stream: the first update
+-- | Plan one MAC update on the backend stream: the first update
 -- over an empty buffer starts the context (allocation plus first
 -- feed in one effect; the finisher records the resource id),
 -- later updates feed it. The slot buffer stays empty on this
 -- path, so streamed input never counts against the buffer bound.
-runHmacUpdate
+-- The effects are the HMAC ones; the engine dispatches KMAC by
+-- the carried mechanism.
+runMacUpdate
   :: SessionOps -> SessionState
   -> (SlotCommon -> ActiveOp) -> SlotCommon -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
-runHmacUpdate ops st wrap sc part = case hmacLiveOf sc of
+runMacUpdate ops st wrap sc part = case hmacLiveOf sc of
   Just rid ->
     ( insertOp (wrap sc) ops
     , st
     , StepOutcome CKR_OK
         [FxHmacFeed rid part]
         Nothing
-        ["fed " ++ show (BS.length part) ++ " bytes to the HMAC stream"]
+        ["fed " ++ show (BS.length part) ++ " bytes to the " ++ macName ++ " stream"]
         [] Nothing
     )
   Nothing ->
@@ -403,10 +408,14 @@ runHmacUpdate ops st wrap sc part = case hmacLiveOf sc of
     , StepOutcome CKR_OK
         [FxHmacStart (commonMech sc) (commonKey sc) (commonParams sc) part]
         Nothing
-        ["HMAC stream start planned over "
+        [macName ++ " stream start planned over "
           ++ show (BS.length part) ++ " bytes"]
         [] Nothing
     )
+  where
+    macName
+      | isJust (kmacRecipeFor (commonMech sc)) = "KMAC"
+      | otherwise = "HMAC"
 
 -- | Plan a sign one-shot. Allowed only before any update,
 -- buffered or streamed.

@@ -79,6 +79,7 @@ import Haskoki.Operation.KeyManagement
   )
 import Haskoki.Outcome (PlanResult (..), Rejection (..))
 import Haskoki.Registry (MechanismId (..))
+import Haskoki.Registry.Experimental.Generated (xckk_KMAC)
 import Haskoki.Registry.Generated (generatedIdByName)
 import Data.Maybe (isJust)
 import qualified Haskoki.Registry.Generated as Gen
@@ -112,6 +113,7 @@ spec = testGroup "Template rules"
   , testCase "pair disagreements are inconsistent" casePairDisagree
   , testCase "HOTP keygen without VALUE_LEN is incomplete" caseHotpMissingLen
   , testCase "validateTemplate refuses wrong shapes" caseWrongShape
+  , testCase "validateTemplate takes served experimental key types" caseExperimentalKeyTypes
   , testCase "per-use authentication needs a private key object" caseAlwaysAuthNeedsPrivate
   , testCase "mistyped class is an invalid value at keygen" caseMistypedClassKeygen
   , testCase "mistyped class is an invalid value at creation" caseMistypedClassCreate
@@ -469,6 +471,23 @@ caseWrongShape = do
   case validateTemplate [(AttrClass, ValULong ckoSecretKey), (AttrToken, ValBool True)] of
     Right _ -> pure ()
     other -> assertFailure ("well-typed must pass, got: " ++ show other)
+
+caseExperimentalKeyTypes :: IO ()
+caseExperimentalKeyTypes = do
+  -- CKK_KMAC validates (the enabled KMAC rows serve it); the
+  -- documented-only composite type and unknown ids refuse.
+  case validateTemplate [(AttrClass, ValULong ckoSecretKey)
+                        , (AttrKeyType, ValULong xckk_KMAC)] of
+    Right _ -> pure ()
+    other -> assertFailure ("CKK_KMAC must validate, got: " ++ show other)
+  assertEqual "composite type refused"
+    (Left (TemplateBadValue AttrKeyType))
+    (validateTemplate [(AttrClass, ValULong ckoSecretKey)
+                      , (AttrKeyType, ValULong 0x4d)])
+  assertEqual "unknown type refused"
+    (Left (TemplateBadValue AttrKeyType))
+    (validateTemplate [(AttrClass, ValULong ckoSecretKey)
+                      , (AttrKeyType, ValULong 0x4711)])
 
 caseAlwaysAuthNeedsPrivate :: IO ()
 caseAlwaysAuthNeedsPrivate = do

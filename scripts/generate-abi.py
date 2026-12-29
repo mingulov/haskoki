@@ -38,7 +38,9 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent
@@ -73,6 +75,27 @@ def sha256_of(path):
 def fail(msg):
     print(f"generate-abi: FAIL: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def atomic_write(path, text):
+    """Write through a temp file and rename: a crash mid-regen never
+    leaves a truncated file the next regen reads back. The temp is
+    exclusively created with a unique name, so concurrent regens -
+    even as the same pid in different containers - never share it.
+    The published file keeps the previous mode (0644 when new)."""
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent),
+                              prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        if path.exists():
+            os.chmod(tmp, stat.S_IMODE(path.stat().st_mode))
+        else:
+            os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def parse_functions(f_path):
@@ -276,11 +299,34 @@ def main():
                                    f"header-only entry (A41).")})
             n_added += 1
 
+    # 4b. Preserve the reviewed prospective-call inventory: names
+    # and declarations only, never ordinals, positions, prototypes or
+    # a 3.3 selector (the working table breaks published positions and
+    # its rows disagree on names; see spec/experimental.json).
+    exp_calls = []
+    exp_path = SPEC / "abi-inventory.json"
+    if exp_path.is_file():
+        try:
+            old = json.loads(exp_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            fail(f"{exp_path} is not valid JSON: {e}")
+        exp_calls = old.get("experimental_calls", [])
+        if not isinstance(exp_calls, list):
+            fail("experimental_calls must be a list")
+        for c in exp_calls:
+            if set(c) != {"name", "declaration", "chapter", "notes"}:
+                fail(f"experimental call {c.get('name')}: want exactly "
+                     f"name/declaration/chapter/notes, got {sorted(c)}")
+            if not (c["name"].startswith("C_") and c["declaration"]
+                    and c["chapter"] and c["notes"]):
+                fail(f"experimental call {c.get('name')}: empty field")
+
     lock_sha = sha256_of(LOCK_PATH)
     inventory = {
         "schema_version": 1,
         "generated_by": "scripts/generate-abi.py (stdlib-only, deterministic)",
         "sources_lock_sha256": lock_sha,
+        "experimental_calls": exp_calls,
         "interfaces": {
             iface: {"layout": d["layout"], "function_count": len(d["functions"]),
                     "vendor_dir": d["vendor_dir"], "source_file": d["source_file"],
@@ -308,8 +354,8 @@ def main():
         "rows": reconciled,
     }
 
-    (SPEC / "abi-inventory.json").write_text(
-        json.dumps(inventory, indent=2) + "\n", encoding="utf-8")
+    atomic_write(SPEC / "abi-inventory.json",
+                 json.dumps(inventory, indent=2) + "\n")
     (SPEC / "abi-reconciliation.json").write_text(
         json.dumps(reconciliation, indent=2) + "\n", encoding="utf-8")
 

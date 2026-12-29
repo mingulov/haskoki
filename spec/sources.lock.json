@@ -14,7 +14,7 @@
     },
     {
       "id": "S-TC-33-WORKING",
-      "title": "PKCS 11 TC working identifier allocation for external mu (citation only, no ABI input)",
+      "title": "OASIS PKCS 11 TC working tree at the frozen 3.3 pin b5ecd251 (citation only, no ABI input): working headers, chapters and identifier database",
       "url": "https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/identifier_db/raw_ids.db#L530-L531"
     }
   ],

@@ -77,6 +77,7 @@ import System.Posix.Files
 
 import Haskoki.Attribute.Generated (attributeIdByName)
 import Haskoki.Der (primeCurveBits)
+import Haskoki.Registry.Experimental.Generated (experimentalIdByName)
 import Haskoki.Registry.Generated (generatedIdByName, generatedInventory)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
 import Haskoki.Runtime.Live.Functions
@@ -440,7 +441,7 @@ attrRule entry = case splitColon entry of
 
 mechanism :: String -> String -> Either String (String, Word64)
 mechanism key name = maybe (Left (key ++ ": unknown mechanism " ++ name))
-  (Right . (,) name) (named generatedIdByName name)
+  (Right . (,) name) (named generatedIdByName name <|> named experimentalIdByName name)
 
 -- | An entry of @gen_rsa_sizes@: a size the module generates (even,
 -- 1024 to 4096, the generation window of the planner and the

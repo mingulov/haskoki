@@ -33,11 +33,13 @@ import Haskoki.FFI.NativeParams
   , ecdhNativeSize
   , eddsaNativeSize
   , gcmNativeSize
+  , kmacNativeSize
   , mgfStemByCkg
   , mldsaNativeSize
   , normalizeDhPkcsParams
   , normalizeDhX942Params
   , normalizeEcdhParams
+  , normalizeKmacParams
   , normalizeWrapCompEcdhParams
   , normalizeWrapCompRsaParams
   , wrapCompEcdhNativeSize
@@ -108,6 +110,11 @@ import Haskoki.Recipe.Eddsa
   , encodeEddsaParams
   )
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmParamsValid, gcmRecipeFor)
+import Haskoki.Recipe.Kmac
+  ( encodeKmacParams
+  , kmacParamsValid
+  , kmacRecipeFor
+  )
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams, byteOpsParamsValid, byteOpsRecipeFor)
 import Haskoki.Recipe.Ike (encodeIkeParams, ikeParamsValid, ikeRecipeFor)
 import Haskoki.Recipe.Sp800108 (Sp800Mode (..), decodeSp800Params)
@@ -131,6 +138,7 @@ import Haskoki.Recipe.RsaPss
   , rsaPssParamsValid
   , rsaPssRecipeFor
   )
+import Haskoki.Registry.Experimental.Generated (xckm_KMAC128)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..))
 
@@ -181,6 +189,51 @@ spec = testGroup "native mechanism params"
         pokeByteOff p 0 (CULong 0x250 :: CULong)
         normalizeMechParams mid p 8 raw
       assertEqual "passthrough" raw out
+  , testCase "kmac native struct chases customization" $ do
+      let mid = MechanismId xckm_KMAC128
+          custom = "tag" :: ByteString
+          w = sizeOf (undefined :: CULong)
+          pw = sizeOf (undefined :: Ptr Word8)
+      out <- BS.useAsCStringLen custom $ \(cp, clen) ->
+        allocaBytes kmacNativeSize $ \p -> do
+          pokeByteOff p 0 (CULong 7)
+          pokeByteOff p w (CULong 32)
+          pokeByteOff p (2 * w) (castPtr cp)
+          pokeByteOff p (2 * w + pw) (CULong (fromIntegral clen))
+          raw <- BS.packCStringLen (castPtr p, kmacNativeSize)
+          normalizeMechParams mid p (fromIntegral kmacNativeSize) raw
+      let want = encodeKmacParams 7 32 custom
+      assertEqual "canonical kmac image" want out
+      case kmacRecipeFor mid of
+        Nothing -> fail "kmac recipe missing"
+        Just r -> assertEqual "recipe accepts" True (kmacParamsValid r out)
+  , testCase "kmac null custom with zero translates" $ do
+      let mid = MechanismId xckm_KMAC128
+          w = sizeOf (undefined :: CULong)
+          pw = sizeOf (undefined :: Ptr Word8)
+      out <- allocaBytes kmacNativeSize $ \p -> do
+        pokeByteOff p 0 (CULong 7)
+        pokeByteOff p w (CULong 32)
+        pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
+        pokeByteOff p (2 * w + pw) (CULong 0)
+        raw <- BS.packCStringLen (castPtr p, kmacNativeSize)
+        normalizeMechParams mid p (fromIntegral kmacNativeSize) raw
+      assertEqual "canonical image" (encodeKmacParams 7 32 BS.empty) out
+  , testCase "kmac null custom with length refuses" $ do
+      let w = sizeOf (undefined :: CULong)
+          pw = sizeOf (undefined :: Ptr Word8)
+      out <- allocaBytes kmacNativeSize $ \p -> do
+        pokeByteOff p 0 (CULong 7)
+        pokeByteOff p w (CULong 32)
+        pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
+        pokeByteOff p (2 * w + pw) (CULong 5)
+        normalizeKmacParams p (fromIntegral kmacNativeSize)
+      assertEqual "refused" Nothing out
+  , testCase "kmac short image refuses" $ do
+      out <- allocaBytes 8 $ \p -> do
+        pokeByteOff p 0 (CULong 7 :: CULong)
+        normalizeKmacParams p 8
+      assertEqual "refused" Nothing out
   , testCase "gcm native struct chases iv and aad" $ do
       let mid = MechanismId (mustGeneratedId "CKM_AES_GCM")
           iv = "0123456789ab" :: ByteString

@@ -107,7 +107,7 @@ import Haskoki.Outcome
   , RevisionDep
   , StateDelta (..)
   )
-import Haskoki.Rules (Rules (..), defaultRules)
+import Haskoki.Rules (Rules (..), defaultRules, experimentalRules)
 import Haskoki.Runtime.Catalog (readConfigLiveLimits)
 import Haskoki.Runtime.Config
   ( Config (..)
@@ -298,13 +298,16 @@ sameEnv a b = envModel a == envModel b && envProvider a == envProvider b
 -- tune @limits.*@ and enforcement tracks it. On 'defaultConfig' this
 -- equals 'defaultRules' (pinned by the admission spec).
 rulesFromConfig :: Config -> Rules
-rulesFromConfig cfg = defaultRules
+rulesFromConfig cfg = base
   { rulesMaxSessions = limSessions lims
   , rulesMaxObjects = limObjects lims
   , rulesMaxPinAttempts = cfgPinTries cfg
   }
   where
     lims = cfgLimits cfg
+    base
+      | cfgExperimentalMechanisms cfg = experimentalRules
+      | otherwise = defaultRules
 
 -- | Initialize the provider under the gate. The STM transaction
 -- reads and writes the provider cell only.

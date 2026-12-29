@@ -10,6 +10,7 @@ capabilities; 'defaultRules' trusts the full curated registry.
 module Haskoki.Rules
   ( Rules (..)
   , defaultRules
+  , experimentalRules
   ) where
 
 import Haskoki.Registry
@@ -19,6 +20,7 @@ import Haskoki.Registry
   , curatedRegistry
   , mkCapabilities
   )
+import Haskoki.Registry.Experimental (experimentalRegistry)
 
 -- | Planning policy: session admission bound, object/token admission
 -- bounds, PIN lockout threshold, mechanism registry, and engine
@@ -50,3 +52,14 @@ defaultRules = Rules
   , rulesRegistry = curatedRegistry
   , rulesCaps = mkCapabilities (behaviorRoutes curatedRegistry)
   }
+
+-- | Rules with the enabled experimental behavior: same bounds as
+-- 'defaultRules', the experimental registry plus its capability
+-- pairs. Selected by @experimental_mechanisms = true@; tests and
+-- hosts without configuration keep 'defaultRules'.
+experimentalRules :: Rules
+experimentalRules =
+  defaultRules
+    { rulesRegistry = experimentalRegistry
+    , rulesCaps = mkCapabilities (behaviorRoutes experimentalRegistry)
+    }

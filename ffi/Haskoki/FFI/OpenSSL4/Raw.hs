@@ -51,6 +51,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , hmacUpdate
   , hmacFinal
   , hmacFree
+  , kmac
+  , kmacInit
   , poly1305
   , cipherCbc
   , cipherLegacy
@@ -245,6 +247,12 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_final"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_free"
   c_hmac_free :: Ptr HmacHandle -> IO ()
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_kmac"
+  c_kmac :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_kmac_init"
+  c_kmac_init :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> IO (Ptr HmacHandle)
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_poly1305"
   c_poly1305 :: Ptr OsslLibCtx -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
@@ -885,6 +893,27 @@ hmacFinal h = withConsumingOutHmac h (c_hmac_final h)
 -- | Release a live HMAC context without finalizing it.
 hmacFree :: Ptr HmacHandle -> IO ()
 hmacFree = c_hmac_free
+
+-- | KMAC one-shot: exact tag length, customization string.
+kmac :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> Int -> IO (Either Int ByteString)
+kmac ctx macname propq key custom msg outlen =
+  withCString macname $ \cmac ->
+    withCString propq $ \cpq ->
+      withBytes key $ \(pkey, nkey) ->
+        withBytes custom $ \(pcustom, ncustom) ->
+          withBytes msg $ \(pmsg, nmsg) ->
+            withOut (c_kmac ctx cmac cpq pkey nkey pcustom ncustom pmsg nmsg (fromIntegral outlen))
+
+-- | Incremental KMAC init: binds the key, the customization string
+-- and the exact tag length, returns the live handle (NULL on any
+-- failure). Update, final and free are shared with HMAC.
+kmacInit :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Int -> IO (Ptr HmacHandle)
+kmacInit ctx macname propq key custom outlen =
+  withCString macname $ \cmac ->
+    withCString propq $ \cpq ->
+      withBytes key $ \(pkey, nkey) ->
+        withBytes custom $ \(pcustom, ncustom) ->
+          c_kmac_init ctx cmac cpq pkey nkey pcustom ncustom (fromIntegral outlen)
 
 -- | Poly1305 one-shot: 32-byte key, 16-byte tag (the provider
 -- refuses any other key length at init).

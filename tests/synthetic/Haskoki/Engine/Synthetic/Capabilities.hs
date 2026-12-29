@@ -38,6 +38,7 @@ import Haskoki.Engine.Backend
   , slhdsaSets
   , EcSpec (..)
   , hmacSpecCap
+  , kmacSpecCap
   , poly1305SpecCap
   , MacSpec (..)
   , PqcSigAlg (..)
@@ -62,6 +63,10 @@ synthMacSpecs = Set.fromList
     , Just name <- [hmacSpecCap spec]
     ]
     ++ [ name | Just name <- [poly1305SpecCap MacPoly1305] ]
+    ++ [ name
+       | spec <- [MacKMAC128 1 "", MacKMAC256 1 ""]
+       , Just name <- [kmacSpecCap spec]
+       ]
   )
 
 -- | The RSA names: one PKCS#1 v1.5 name per recipe digest

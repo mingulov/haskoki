@@ -121,6 +121,10 @@ caseRoundTrip = do
     (lsAsyncPendingPolls <$> parse "async_pending_polls = 0\n")
   assertEqual "a thousand pending polls" (Right (Just 1000))
     (lsAsyncPendingPolls <$> parse "async_pending_polls = 1000\n")
+  assertEqual "experimental name hides" (Right (Just [("CKM_KMAC128", 0x1e)]))
+    (lsHideMechanisms <$> parse "hide_mechanisms = [\"CKM_KMAC128\"]\n")
+  assertEqual "experimental hex hides" (Right (Just [("0x1e", 0x1e)]))
+    (lsHideMechanisms <$> parse "hide_mechanisms = [\"0x1e\"]\n")
 
 -- | Each file is understood, refuses functions and leaves mechanisms.
 caseDevices :: Assertion

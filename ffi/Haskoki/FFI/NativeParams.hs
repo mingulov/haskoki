@@ -169,6 +169,8 @@ module Haskoki.FFI.NativeParams
   , ikePrfNativeSize
   , ike1PrfNativeSize
   , ike1ExtNativeSize
+  , kmacNativeSize
+  , normalizeKmacParams
   , byteOpsConcatKeyStructToCanonical
   , byteOpsStringDataStructToCanonical
   , byteOpsExtractStructToCanonical
@@ -307,6 +309,7 @@ import Haskoki.Recipe.Ike (encodeIkeParams, ikePrfCodeFor)
 import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, tlsKdfPrfCodeFor)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
+import Haskoki.Recipe.Kmac (encodeKmacParams, kmacRecipeFor)
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Object (maxTemplateEntries)
 import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
@@ -324,6 +327,11 @@ ptrSize = sizeOf (undefined :: Ptr Word8)
 -- | Native @CK_RSA_PKCS_PSS_PARAMS@ image size: three words.
 pssNativeSize :: Int
 pssNativeSize = 3 * wordSize
+
+-- | Native @CK_KMAC_PARAMS@ image size: the key handle, the tag
+-- length, the customization pointer and its length.
+kmacNativeSize :: Int
+kmacNativeSize = 3 * wordSize + ptrSize
 
 -- | Native @CK_RSA_PKCS_OAEP_PARAMS@ image size: three words, one
 -- pointer, one length.
@@ -1037,6 +1045,23 @@ chaseBytes ptr len
 -- canonical @ecdh-params/1@ image. Wrong-sized images, non-null KDF
 -- selectors, and null-with-length or over-bound shared/peer chases
 -- refuse ('Nothing').
+-- | Normalize one KMAC parameter struct: the native
+-- @CK_KMAC_PARAMS@ image at @pParams@/@paramsLen@ onto the
+-- canonical @kmac-params\/1@ image. Wrong-sized images and
+-- null-with-length or over-bound customization chases refuse
+-- ('Nothing'); a null customization with zero length is the empty
+-- string.
+normalizeKmacParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
+normalizeKmacParams pParams paramsLen
+  | paramsLen /= fromIntegral kmacNativeSize = pure Nothing
+  | otherwise = do
+      CULong hKey <- peekByteOff pParams 0
+      CULong macLen <- peekByteOff pParams wordSize
+      pCustom <- peekByteOff pParams (2 * wordSize)
+      CULong customLen <- peekByteOff pParams (2 * wordSize + ptrSize)
+      mCustom <- chaseBytes pCustom customLen
+      pure (encodeKmacParams hKey (fromIntegral macLen) <$> mCustom)
+
 normalizeEcdhParams :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
 normalizeEcdhParams pParams paramsLen
   | paramsLen /= fromIntegral ecdhNativeSize = pure Nothing
@@ -1937,6 +1962,7 @@ chaseSp800One typ pVal vlen = case typ of
 normalizeMechParams
   :: MechanismId -> Ptr Word8 -> Word64 -> ByteString -> IO ByteString
 normalizeMechParams mid pParams paramsLen raw
+  | isJust (kmacRecipeFor mid) = fromMaybe raw <$> normalizeKmacParams pParams paramsLen
   | isJust (rsaPssRecipeFor mid) = fromMaybe raw <$> decodePssNative
   | isJust (rsaOaepRecipeFor mid) = fromMaybe raw <$> decodeOaepNative
   | isJust (gcmRecipeFor mid) = fromMaybe raw <$> decodeGcmNative

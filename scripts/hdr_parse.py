@@ -123,9 +123,10 @@ def parse_family(path):
     return values, aliases, order, deprecated
 
 
-# Mechanisms of a later draft that are served by their number alone.
+# Stable-number extensions: mechanisms served by their number alone
+# outside the published header (working-allocated, not experimental).
 # The locked header does not have them.
-DRAFT_MECHANISMS = {"CKM_ML_DSA_EXTERNAL_MU": 0x403C}
+STABLE_EXTENSION_MECHANISMS = {"CKM_ML_DSA_EXTERNAL_MU": 0x403C}
 
 
 def catalog_tables():
@@ -135,7 +136,8 @@ def catalog_tables():
     dicts, one per canonical entry, sorted by (value, name):
       {name, value, aliases}
     and provenance maps name -> {value, alias_of} for EVERY header
-    name (canonical or alias) and each separately listed draft entry.
+    name (canonical or alias) and each separately listed stable
+    extension.
     Canonical choice is deterministic and source-derived:
       * alias-style defines resolve to their target (the target must
         be value-defined);
@@ -195,11 +197,11 @@ def catalog_tables():
             if alias != canon:
                 entries[canon]["aliases"].add(alias)
         if prefix == "CKM_":
-            for name, val in DRAFT_MECHANISMS.items():
+            for name, val in STABLE_EXTENSION_MECHANISMS.items():
                 if name in pvals or name in palias:
-                    fail(f"{name}: the header has it now; drop the draft entry")
+                    fail(f"{name}: the header has it now; drop the extension entry")
                 if val in pvals.values():
-                    fail(f"{name}: draft ID {val:#x} conflicts with the pinned header")
+                    fail(f"{name}: extension ID {val:#x} conflicts with the pinned header")
                 entries[name] = {"value": val, "aliases": set()}
         table = []
         for canon in sorted(entries, key=lambda c: (entries[c]["value"], c)):

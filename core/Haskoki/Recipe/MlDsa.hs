@@ -61,8 +61,8 @@ Consumers:
   libcrypto interop vectors execute the bindings pinned here
   (SyntheticSpec, OpenSSLSpec).
 
-@CKM_ML_DSA_EXTERNAL_MU@ (0x403c, a number of the draft of
-3.3; not in the 3.2 header) signs and verifies the 64-byte
+@CKM_ML_DSA_EXTERNAL_MU@ (0x403c, a working-allocated stable
+number; not in the 3.2 header) signs and verifies the 64-byte
 @mu@ that the caller computed (FIPS 204 algorithms 7 and 8),
 single part only. It takes the parameter of pure ML-DSA for
 the hedge; the context is part of @mu@, so it must be empty.

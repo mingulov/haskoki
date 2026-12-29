@@ -8,6 +8,8 @@ module OpenSSL.Digest
   , caseHmacKats
   , caseHmacMultipart
   , caseHmacVerify
+  , caseKmacMultipart
+  , caseKmacVectors
   , casePoly1305Vector
   , caseSha256Kat
   , caseSha256Multipart
@@ -265,6 +267,68 @@ caseHmacVerify = withBackend $ \env -> do
   let bad = BS.init hmacOut1 <> BS.singleton (BS.last hmacOut1 + 1)
   expectAuthFailed "verify tampered" =<< macVerify env spec' key hmacMsg1 bad
   expectSigLenRange "verify truncated" =<< macVerify env spec' key hmacMsg1 (BS.take 16 hmacOut1)
+
+-- KMAC KATs (direct EVP_MAC probe and the /opt/openssl 4.1.1
+-- `openssl mac` CLI agreeing byte for byte, independent of this
+-- backend): key bytes 0x00..0x1f, message "abc".
+kmacKey :: ByteString
+kmacKey = hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+kmacMsg :: ByteString
+kmacMsg = "abc"
+
+kmac128Tag :: ByteString
+kmac128Tag = hex "e915647f3aaede443b01818eef56410bb7fe3e4ac646bb65bdcb6c47b77dabe8"
+
+kmac128Short :: ByteString
+kmac128Short = hex "18c41bcd2aa6b4f027a46c033d7bff24"
+
+kmac256Tag :: ByteString
+kmac256Tag = hex "f5fd0034b03e61265c60fdeccfb1aa4d3aafe2912ebc03f5fafaaea02f57c39153a960659d0545e487bff764f7aac8e22c522d38a0fbc18e84114b8ba00b4945"
+
+caseKmacVectors :: IO ()
+caseKmacVectors = withBackend $ \env -> do
+  let key = KeyBytes kmacKey
+  -- KATs: the backend tags the probe/CLI bytes exactly.
+  t1 <- expectOk "kmac128 kat" =<< macSign env (MacKMAC128 32 "tag") key kmacMsg
+  assertEqual "kmac128 tag" kmac128Tag t1
+  assertEqual "kmac128 width" 32 (BS.length t1)
+  t2 <- expectOk "kmac128 short kat" =<<
+    macSign env (MacKMAC128 16 BS.empty) key kmacMsg
+  assertEqual "kmac128 short tag" kmac128Short t2
+  t3 <- expectOk "kmac256 kat" =<<
+    macSign env (MacKMAC256 64 BS.empty) key kmacMsg
+  assertEqual "kmac256 tag" kmac256Tag t3
+  assertEqual "kmac256 width" 64 (BS.length t3)
+  -- Verify round-trips; tampering and short tags fail typed.
+  ok <- expectOk "kmac128 verify kat" =<<
+    macVerify env (MacKMAC128 32 "tag") key kmacMsg t1
+  assertBool "good tag verifies" ok
+  expectAuthFailed "kmac128 tampered rejected" =<<
+    macVerify env (MacKMAC128 32 "tag") key kmacMsg (tamperLast t1)
+  expectSigLenRange "kmac128 short tag refused" =<<
+    macVerify env (MacKMAC128 32 "tag") key kmacMsg (BS.take 16 t1)
+  -- Key independence: a second key tags differently.
+  other <- expectOk "kmac128 second key" =<<
+    macSign env (MacKMAC128 32 "tag") (KeyBytes (BS.replicate 32 0x11)) kmacMsg
+  assertBool "kmac128 keys differ" (other /= t1)
+  -- Out-of-range lengths refuse without fallback.
+  expectUnsupported "kmac128 zero refused" =<<
+    macSign env (MacKMAC128 0 BS.empty) key kmacMsg
+  expectUnsupported "kmac128 over-max refused" =<<
+    macSign env (MacKMAC128 257 BS.empty) key kmacMsg
+
+caseKmacMultipart :: IO ()
+caseKmacMultipart = withBackend $ \env -> do
+  let key = KeyBytes kmacKey
+  one <- expectOk "one-shot 128" =<<
+    macSign env (MacKMAC128 32 "tag") key kmacMsg
+  multi <- hmacStreamed env (MacKMAC128 32 "tag") key ["a", "bc"]
+  assertEqual "streamed 128 equals one-shot" one multi
+  one256 <- expectOk "one-shot 256" =<<
+    macSign env (MacKMAC256 64 BS.empty) key kmacMsg
+  multi256 <- hmacStreamed env (MacKMAC256 64 BS.empty) key ["a", "bc"]
+  assertEqual "streamed 256 equals one-shot" one256 multi256
 
 casePoly1305Vector :: IO ()
 casePoly1305Vector = withBackend $ \env -> do

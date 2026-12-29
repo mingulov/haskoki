@@ -47,6 +47,7 @@ import Haskoki.Recipe.Ecdsa (EcdsaRecipe (..), ecdsaRecipes)
 import Haskoki.Recipe.Gcm (GcmRecipe (..), gcmRecipes)
 import Haskoki.Recipe.Gmac (GmacRecipe (..), gmacRecipes)
 import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacRecipes)
+import Haskoki.Recipe.Kmac (KmacRecipe (..), kmacRecipes)
 import Haskoki.Recipe.Otp (OtpRecipe (..), hotpRecipes)
 import Haskoki.Recipe.Poly1305 (Poly1305Recipe (..), poly1305Recipes)
 import Haskoki.Recipe.RsaOaep (RsaOaepRecipe (..), rsaOaepRecipes)
@@ -58,6 +59,10 @@ import Haskoki.Recipe.Ssl3 (Ssl3Kind (..), Ssl3Recipe (..), ssl3Recipes)
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe (..), wrapCompEcdhRecipes)
 import Haskoki.Recipe.XcbcMac (XcbcRecipe (..), xcbcRecipes)
 import Haskoki.Registry (Operation (..))
+import Haskoki.Registry.Experimental.Generated
+  ( mustExperimentalId
+  , mustExperimentalKeyTypeId
+  )
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismName)
 import Haskoki.Registry.Types (MechanismId (..))
@@ -141,10 +146,18 @@ matrixTable = Map.fromList (concat
     | r <- gmacRecipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (otpName r), o), [mustKeyTypeId (otpKeyType r)])
     | r <- hotpRecipes, o <- [OpSign, OpVerify] ]
+  -- The enabled experimental KMAC rows take a generic secret or a
+  -- KMAC key (the draft key table). The pairs are reachable only
+  -- through the experimental registry; the stable registry never
+  -- plans them.
+  , [ ((midExpOf (krName r), o), [ckkGeneric, ckkKmac])
+    | r <- kmacRecipes, o <- [OpSign, OpVerify] ]
   ])
   where
     midOf name = MechanismId (mustGeneratedId name)
+    midExpOf name = MechanismId (mustExperimentalId name)
     ckkGeneric = mustKeyTypeId "CKK_GENERIC_SECRET"
+    ckkKmac = mustExperimentalKeyTypeId "CKK_KMAC"
     ckkRsa = mustKeyTypeId "CKK_RSA"
     ckkEc = mustKeyTypeId "CKK_EC"
     ckkAes = mustKeyTypeId "CKK_AES"

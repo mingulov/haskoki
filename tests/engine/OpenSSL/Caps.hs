@@ -184,6 +184,7 @@ caseCaps = withBackend $ \env -> do
     , "HMAC-BLAKE2B-512-GENERAL"
     , "HMAC-BLAKE2B-160-GENERAL", "HMAC-BLAKE2B-256-GENERAL", "HMAC-BLAKE2B-384-GENERAL"
     , "POLY1305"
+    , "KMAC128", "KMAC256"
     ]) (mcSpecs (bcMacs caps))
   assertBool "ecdsa-p256-sha256 advertised"
     (Set.member "ECDSA-P-256-SHA256" (scSpecs (bcSigs caps)))

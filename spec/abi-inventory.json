@@ -1,7 +1,93 @@
 {
   "schema_version": 1,
   "generated_by": "scripts/generate-abi.py (stdlib-only, deterministic)",
-  "sources_lock_sha256": "4afda67e1ebf179ecde56c09b6e5b993f42f2f02ea12105dc3269865f711f336",
+  "sources_lock_sha256": "c7a82a639b55083348f6110b7315aae64fdcf9005e0b800789f2fbc9876a726e",
+  "experimental_calls": [
+    {
+      "name": "C_DigestXofInit",
+      "declaration": "working/headers/pkcs11f.h:568-569",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "XOF digest init; no ordinal (the working table breaks published positions at index 102 and its header rows disagree on names)."
+    },
+    {
+      "name": "C_DigestXof",
+      "declaration": "working/headers/pkcs11f.h:578-579",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "Single-part XOF digest; no ordinal, no entry point."
+    },
+    {
+      "name": "C_DigestXofUpdate",
+      "declaration": "working/headers/pkcs11f.h:591-594",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "Multipart XOF update; no ordinal, no entry point."
+    },
+    {
+      "name": "C_DigestXofExtract",
+      "declaration": "working/headers/pkcs11f.h:604-607",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "XOF extraction; the length argument is scalar in the function clause and a pointer in the header, so even the call shape is unresolved."
+    },
+    {
+      "name": "C_DigestXofKeyValue",
+      "declaration": "working/headers/pkcs11f.h:617-620",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "XOF key-value extraction; absent from the working 3.3 structure sketch; no ordinal, no entry point."
+    },
+    {
+      "name": "C_DigestXofFinal",
+      "declaration": "working/headers/pkcs11f.h:629-631",
+      "chapter": "working/doc/spec/message_digesting_functions.md",
+      "notes": "Multipart XOF final; no ordinal, no entry point."
+    },
+    {
+      "name": "C_FindObjectsAtomic",
+      "declaration": "working/headers/pkcs11f.h:379-383",
+      "chapter": "working/doc/spec/object_mgmt_functions.md",
+      "notes": "Combined single-call search; keeps the visibility filter, the one-result limit for unique IDs and the allowance for mid-search changes. A single call proves no stable snapshot."
+    },
+    {
+      "name": "C_EncryptAtomic",
+      "declaration": "working/headers/pkcs11f.h:884-885",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic encrypt; the working header expansions (82/106/118 rows with repeated names) are macro rows, not a compilable layout. No ordinal, no entry point."
+    },
+    {
+      "name": "C_DecryptAtomic",
+      "declaration": "working/headers/pkcs11f.h:901-902",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic decrypt; the working row expands as C_Decrypt, disagreeing with its own comment. No ordinal, no entry point."
+    },
+    {
+      "name": "C_SignAtomic",
+      "declaration": "working/headers/pkcs11f.h:918-919",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic sign; no ordinal, no entry point."
+    },
+    {
+      "name": "C_SignRecoverAtomic",
+      "declaration": "working/headers/pkcs11f.h:933-936",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic sign-recover; no ordinal, no entry point."
+    },
+    {
+      "name": "C_VerifyAtomic",
+      "declaration": "working/headers/pkcs11f.h:950-951",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic verify; no ordinal, no entry point."
+    },
+    {
+      "name": "C_VerifyRecoverAtomic",
+      "declaration": "working/headers/pkcs11f.h:965-968",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic verify-recover; the working row expands as C_VerifyAtomic, disagreeing with its own comment. No ordinal, no entry point."
+    },
+    {
+      "name": "C_DigestAtomic",
+      "declaration": "working/headers/pkcs11f.h:982-983",
+      "chapter": "working/doc/spec/atomic_cryptographic_functions.md",
+      "notes": "Atomic digest; no ordinal, no entry point."
+    }
+  ],
   "interfaces": {
     "2.40": {
       "layout": "CK_FUNCTION_LIST",

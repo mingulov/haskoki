@@ -49,6 +49,7 @@ spec = testGroup "Config"
   , testCase "config check accepts multi-token fixture" caseTokensCheckGood
   , testCase "config check rejects ragged catalog (guard)" caseTokensCheckBad
   , testCase "configuration files of 0.7 and 0.8 load" caseOldFiles
+  , testCase "experimental mechanisms default off, parse true/false" caseExperimentalMechanisms
   , testCase "a removed setting changes nothing" caseRemovedNoEffect
   , testCase "a removed setting that asked for something missing is refused" caseRemovedRefused
   , testCase "the two old spellings keep their effect" caseOldSpellings
@@ -164,6 +165,21 @@ caseTraceAbsentOff =
   case parseConfig "schema_version = 1\n" of
     Right cfg -> assertEqual "absent section means off" False (tcEnabled (cfgTrace cfg))
     other -> assertFailure ("traceless config must parse, got: " ++ show other)
+
+-- | Experimental mechanisms default off and parse as a top-level
+-- boolean; anything else fails clearly (see caseWords).
+caseExperimentalMechanisms :: IO ()
+caseExperimentalMechanisms = do
+  assertEqual "default off" False (cfgExperimentalMechanisms defaultConfig)
+  case parseConfig "schema_version = 1\n" of
+    Right cfg -> assertEqual "absent means off" False (cfgExperimentalMechanisms cfg)
+    other -> assertFailure ("minimal config must parse, got: " ++ show other)
+  case parseConfig "schema_version = 1\nexperimental_mechanisms = true\n" of
+    Right cfg -> assertEqual "true opts in" True (cfgExperimentalMechanisms cfg)
+    other -> assertFailure ("opt-in must parse, got: " ++ show other)
+  case parseConfig "schema_version = 1\nexperimental_mechanisms = false\n" of
+    Right cfg -> assertEqual "false stays off" False (cfgExperimentalMechanisms cfg)
+    other -> assertFailure ("opt-out must parse, got: " ++ show other)
 
 -- | Explicit opt-in enables tracing with the default path.
 caseTraceOptInPath :: IO ()
@@ -613,6 +629,7 @@ caseWords = mapM_ check
   , (["[storage]", "kind = 'sqlite'", "path = ''"], "storage.path is empty")
   , (["pin_tries = 'three'"], "pin_tries must be a whole number, 0 to 1000000")
   , (["write_protected = 1"], "write_protected must be true or false")
+  , (["experimental_mechanisms = 1"], "experimental_mechanisms must be true or false")
   , (["[control]", "file = 1"], "control.file must be a text in quotes")
   , (["[limits]", "sessions = 0"], "limits.sessions must be a whole number, 1 or more")
   , (["[tokens]", "user_pins = 58213946"], "tokens.user_pins must be a list of texts in quotes")

@@ -111,6 +111,13 @@ import Haskoki.Recipe.Eddsa (eddsaParamsFitKey, eddsaParamsValid, eddsaRecipeFor
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.Chacha20 (chachaParamsValid, chachaRecipeFor)
 import Haskoki.Recipe.Hmac (hmacParamsValid, hmacRecipeFor)
+import Haskoki.Recipe.Kmac
+  ( KmacRecipe
+  , kmacKeyLenValid
+  , kmacParamsKey
+  , kmacParamsValid
+  , kmacRecipeFor
+  )
 import Haskoki.Recipe.Ssl3
   ( Ssl3Kind (..)
   , Ssl3Recipe (..)
@@ -140,7 +147,7 @@ import Haskoki.Request (OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
   ( Consumption (..)
-  , ExternalHandle
+  , ExternalHandle (..)
   , ObjectId
   , OpState (..)
   , ReturnCode (..)
@@ -410,6 +417,16 @@ isRc4Mech m = case cipherRecipeFor m of
 -- ('checkKeyBinding').
 -- Runs after shape checks (which govern specs) and before key
 -- binding.
+-- | KMAC init parameters: a valid frame whose params-carried
+-- handle equals the init key handle (the reconciled key-selection
+-- rule; the recipe cannot judge it, the frame carries only one of
+-- the two handles).
+kmacInitParamsValid :: KmacRecipe -> InitArgs -> Bool
+kmacInitParamsValid r args =
+  kmacParamsValid r (iaParams args) && case (kmacParamsKey (iaParams args), iaKey args) of
+    (Just p, Just kp) -> p == fromIntegral (unExternalHandle (kpHandle kp))
+    _ -> False
+
 checkMechParams :: InitArgs -> Either StepDeny ()
 checkMechParams args
   | iaOp args == OpDigest
@@ -420,6 +437,10 @@ checkMechParams args
   , not (hmacParamsValid r (iaParams args)) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
         "HMAC mechanism parameters rejected by the recipe")
+  | Just r <- kmacRecipeFor (iaMech args)
+  , not (kmacInitParamsValid r args) =
+      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+        "KMAC takes kmac-params/1 (tag length 1..256, customization) with the params handle equal to the init handle")
   | Just r <- ssl3RecipeFor (iaMech args)
   , ssl3Kind r == Ssl3Md5Mac || ssl3Kind r == Ssl3Sha1Mac
   , not (ssl3ParamsValid r (iaParams args)) =
@@ -608,6 +629,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (cipherKeySizeServed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_SIZE_RANGE
             "key length is not served by this mechanism")
+      | not (kmacKeySizeServed (iaMech args) ost) ->
+          Left (mkDeny CKR_KEY_SIZE_RANGE
+            "key length is not served by this mechanism")
       | otherwise ->
           let (permits, alwaysAuth) = case policyFromObject ost of
                 Just (p, a) -> (p, a)
@@ -647,6 +671,14 @@ cipherKeySizeServed :: MechanismId -> ObjectState -> Bool
 cipherKeySizeServed mech ost =
   case (cipherRecipeFor mech, Map.lookup AttrValue (osAttrs ost)) of
     (Just r, Just (ValBytes v)) -> cipherKeyLenValid r (BS.length v)
+    _ -> True
+
+-- | Whether KMAC takes a key of this length; refused here so the
+-- backend never meets one it cannot run.
+kmacKeySizeServed :: MechanismId -> ObjectState -> Bool
+kmacKeySizeServed mech ost =
+  case (kmacRecipeFor mech, Map.lookup AttrValue (osAttrs ost)) of
+    (Just _, Just (ValBytes v)) -> kmacKeyLenValid (BS.length v)
     _ -> True
 
 -- | Allocate a single slot from validated init arguments.

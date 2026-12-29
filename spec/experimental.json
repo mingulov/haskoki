@@ -1,0 +1,573 @@
+{
+  "schema_version": 1,
+  "status": "reviewed-source-of-truth",
+  "provenance": "Distinct inventory of prospective PKCS#11 3.3 mechanisms, key types, attributes, parameter sets and structures at the frozen OASIS working pin. Separate provenance from the stable 3.2 catalog: no entry here counts toward stable denominators, and no name here is covered by docs/stable-names.md. Declaration and chapter paths are relative to the pinned oasis-tcs/pkcs11 tree. An allocation alone establishes neither the call contract nor token support.",
+  "pin": {
+    "repo": "oasis-tcs/pkcs11",
+    "commit": "b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6",
+    "date": "2026-11-18",
+    "paths": ["working/headers", "working/doc/spec", "working/identifier_db"]
+  },
+  "mechanisms": [
+    {
+      "raw_name": "CKM_KMAC128",
+      "numeric_id": "0x0000001e",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1276",
+      "database": "working/identifier_db/raw_ids.db:568 approved",
+      "chapter": "working/doc/spec/kmac.md",
+      "operations": ["sign", "verify"],
+      "backend": "EVP_MAC KMAC128 in OpenSSL 4.1.1 (probed mac/KMAC128 at init)",
+      "disposition": "enabled",
+      "reason": "Fixed-output sign/verify enabled under experimental_mechanisms; XOF digest documented only.",
+      "contract": "CK_KMAC_PARAMS with params.hKey equal to the init key handle (mismatch is CKR_MECHANISM_PARAM_INVALID); ulMacLength 1..256 bytes (0 selects XOF mode and is refused); customization NULL+0 or up to 512 bytes; verify input length must equal ulMacLength (the chapter's ulMaxLength is read as ulMacLength: the structure carries only ulMacLength); single-part and multipart sign/verify; key length 4..512 bytes (the pinned backend serves only this range).",
+      "key_types": ["CKK_KMAC", "CKK_GENERIC_SECRET"],
+      "param_codec": "kmac-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_SIGN", "CKF_VERIFY"],
+        "key_size_unit": "bytes",
+        "min_key_size": 4,
+        "max_key_size": 512
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeKmacSpec", "case_id": "E01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "E02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "E03"},
+        {"artifact": "tests/c/consumer_kmac.c", "case_id": "E04"}
+      ]
+    },
+    {
+      "raw_name": "CKM_KMAC256",
+      "numeric_id": "0x00000022",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1277",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/kmac.md",
+      "operations": ["sign", "verify"],
+      "backend": "EVP_MAC KMAC256 in OpenSSL 4.1.1 (probed mac/KMAC256 at init)",
+      "disposition": "enabled",
+      "reason": "Fixed-output sign/verify enabled under experimental_mechanisms; XOF digest documented only.",
+      "contract": "Same reconciled contract as CKM_KMAC128 over the 256-bit strength (see that row).",
+      "key_types": ["CKK_KMAC", "CKK_GENERIC_SECRET"],
+      "param_codec": "kmac-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_SIGN", "CKF_VERIFY"],
+        "key_size_unit": "bytes",
+        "min_key_size": 4,
+        "max_key_size": 512
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeKmacSpec", "case_id": "E01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "E02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "E03"},
+        {"artifact": "tests/c/consumer_kmac.c", "case_id": "E04"}
+      ]
+    },
+    {
+      "raw_name": "CKM_SHAKE_128",
+      "numeric_id": "0x0000002f",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1278",
+      "database": "working/identifier_db/raw_ids.db:698 approved",
+      "chapter": "working/doc/spec/digests.md",
+      "operations": ["digest-xof"],
+      "backend": "EVP SHAKE-128 exists (probed md/SHAKE-128) but no servable classic operation carries the output length",
+      "disposition": "documented-only",
+      "reason": "Served through parameterless XOF calls (C_DigestXof*) which have no entry points; classic C_Digest carries no output length, so no unambiguous operation exists."
+    },
+    {
+      "raw_name": "CKM_SHAKE_256",
+      "numeric_id": "0x00000035",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1279",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/digests.md",
+      "operations": ["digest-xof"],
+      "backend": "EVP SHAKE-256 exists (probed md/SHAKE-256) but no servable classic operation carries the output length",
+      "disposition": "documented-only",
+      "reason": "Same as CKM_SHAKE_128: XOF calls only, no length carrier on classic calls."
+    },
+    {
+      "raw_name": "CKM_ML_DSA_EXTERNAL_MU",
+      "numeric_id": "0x0000403c",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1239",
+      "database": "working/identifier_db/raw_ids.db:531 approved",
+      "chapter": "working/doc/spec/ml_dsa.md",
+      "operations": ["sign", "verify"],
+      "backend": "ML-DSA provider algorithms ML-DSA-44/65/87 (probed pkey)",
+      "disposition": "served-stable-extension",
+      "reason": "Already supported by its stable number outside the published-header denominator; the served record lives in spec/mechanisms.json, not here. Sign/verify of a caller-supplied 64-byte mu, single part, served unconditionally."
+    },
+    {
+      "raw_name": "CKM_ML_DSA_EXTERNAL_MU_GEN",
+      "numeric_id": "0x0000403b",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1238",
+      "database": "working/identifier_db/raw_ids.db:530 approved",
+      "chapter": "working/doc/spec/ml_dsa.md",
+      "operations": ["digest"],
+      "backend": "SHAKE256 streaming + one-shot XOF (OpenSSL 4.1.1; ML-DSA-MU present but unused: the SHAKE256 construction is proven equal)",
+      "disposition": "enabled",
+      "reason": "Producer served under experimental_mechanisms with the exclusive handle/TR rule (owner exclusion reversed for the experiment); the stray comma is read through.",
+      "contract": "CK_MU_GEN_PARAMS (hKey, TR pointer/length, context pointer/length; the header and chapter print a stray comma after hKey). Exactly one of: a visible CKK_ML_DSA key handle (public or private, any of sets 44/65/87; TR = SHAKE256(raw-pk, 64)) or an explicit 64-byte TR (hKey empty). Context 0..255 bytes. CKF_DIGEST: C_DigestInit then C_Digest or C_DigestUpdate/C_DigestFinal (multipart buffers the message); exactly 64 bytes out. mu = SHAKE256(TR||0x00||len(ctx)||ctx||M) per FIPS 204 algorithms 7/8 (the value the native ML-DSA-MU digest computes; proven equal by caseMldsaExternalMu). The exclusive-input rule is a conservative experimental interpretation of the draft ('a key handle or a precomputed TR ... If the key handle is empty then a TR is expected'). Ambiguous (both), absent (neither), or malformed params are CKR_MECHANISM_PARAM_INVALID. Normal digest sizing queries and CKR_BUFFER_TOO_SMALL retries.",
+      "key_types": ["CKK_ML_DSA"],
+      "param_codec": "mu-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_DIGEST"],
+        "key_size_unit": "bytes",
+        "min_key_size": 1312,
+        "max_key_size": 2592
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeMuGenSpec", "case_id": "G01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "G02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "G03"},
+        {"artifact": "tests/c/consumer_mugen.c", "case_id": "G04"}
+      ]
+    },
+    {
+      "raw_name": "CKM_COMP_SIG_KEY_PAIR_GEN",
+      "numeric_id": "0x0000403d",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1231",
+      "database": "working/identifier_db/raw_ids.db:532 approved",
+      "chapter": "working/doc/spec/comp_sig.md",
+      "operations": ["generate-key-pair"],
+      "backend": "no composite primitive in OpenSSL 4.1.1; component ML-DSA/ECDSA/RSA/EdDSA exist but the draft encoding contracts are unresolved",
+      "disposition": "documented-only",
+      "reason": "Absent composite primitive; 18-entry CKP_COMP_SIG_* namespace; 'It takes' leaves template-only versus mechanism-parameter unclear; key encoding contracts unresolved."
+    },
+    {
+      "raw_name": "CKM_COMP_SIG",
+      "numeric_id": "0x0000403e",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1232",
+      "database": "working/identifier_db/raw_ids.db:533 approved",
+      "chapter": "working/doc/spec/comp_sig.md",
+      "operations": ["sign", "verify"],
+      "backend": "no composite primitive in OpenSSL 4.1.1",
+      "disposition": "documented-only",
+      "reason": "Same as CKM_COMP_SIG_KEY_PAIR_GEN: no primitive, 18-entry set namespace, template/parameter ambiguity, unresolved encodings."
+    },
+    {
+      "raw_name": "CKM_COMP_SIG_EXTERNAL_HASH",
+      "numeric_id": "0x0000403f",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1233",
+      "database": "working/identifier_db/raw_ids.db:534 approved",
+      "chapter": "working/doc/spec/comp_sig.md",
+      "operations": ["sign", "verify"],
+      "backend": "no composite primitive in OpenSSL 4.1.1",
+      "disposition": "documented-only",
+      "reason": "Same as CKM_COMP_SIG, plus the external-hash single-part placement (footnote change) is recorded but has no servable operation."
+    },
+    {
+      "raw_name": "CKM_COMP_KEM_KEY_PAIR_GEN",
+      "numeric_id": "0x00004040",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1234",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/comp_kem.md",
+      "operations": ["generate-key-pair"],
+      "backend": "no composite primitive in OpenSSL 4.1.1; component ML-KEM/RSA/ECDH/X25519 exist but the draft encoding contracts are unresolved",
+      "disposition": "documented-only",
+      "reason": "Absent composite primitive; 12-entry CKP_COMP_KEM_* namespace; KEM use takes no parameter; generation templates and encoding contracts unresolved."
+    },
+    {
+      "raw_name": "CKM_COMP_KEM",
+      "numeric_id": "0x00004041",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1235",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/comp_kem.md",
+      "operations": ["encapsulate", "decapsulate"],
+      "backend": "no composite primitive in OpenSSL 4.1.1",
+      "disposition": "documented-only",
+      "reason": "Same as CKM_COMP_KEM_KEY_PAIR_GEN: no primitive, 12-entry set namespace, unresolved templates and encodings."
+    },
+    {
+      "raw_name": "CKM_IKE2_PRF_MULTI_KEY_DERIVE",
+      "numeric_id": "0x00000054",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:1216",
+      "database": "working/identifier_db/raw_ids.db:825 approved",
+      "chapter": "working/doc/spec/ike_mechanisms.md",
+      "operations": ["derive"],
+      "backend": "HMAC PRFs via the served IKE machinery (OpenSSL 4.1.1 EVP_MAC; IKEV2KDF present but unused: the draft prints both formulas)",
+      "disposition": "enabled",
+      "reason": "Multi-key seed and PRF/PRF+ rules are explicitly specified (ike_mechanisms.md, RFC 9370); eligibility is the token's explicit policy.",
+      "contract": "CK_IKE2_PRF_MULTI_KEY_DERIVE_PARAMS (prfMechanism, bPrfPlus, Ni, Nr, phSK array of ulNumKeys >= 1 handles; SK(0) is the first array element). One C_DeriveKey, CKF_DERIVE. Seed = SK(0)||Ni||Nr||SK(1)||...||SK(n); PRF single shot prf(base_key, seed), or the prf+ iteration over the seed (RFC 9370). Explicit token policy (the chapter omits eligibility): the base key and every SK handle resolve visible, generic-secret or HMAC-typed, CKA_DERIVE set, mechanism allowed. PRF (bPrfPlus false): CKA_VALUE_LEN defaults to the PRF width, truncates left, over-width is CKR_KEY_SIZE_RANGE. PRF+ (true): CKA_VALUE_LEN required (absent is CKR_TEMPLATE_INCOMPLETE), 1..255 PRF widths else CKR_KEY_SIZE_RANGE. Default output CKK_GENERIC_SECRET. Malformed params CKR_MECHANISM_PARAM_INVALID; bad handles CKR_KEY_HANDLE_INVALID; wrong types CKR_KEY_TYPE_INCONSISTENT; missing permission CKR_KEY_FUNCTION_NOT_PERMITTED.",
+      "key_types": ["CKK_GENERIC_SECRET", "CKK_BLAKE2B_512_HMAC", "CKK_BLAKE2B_160_HMAC", "CKK_BLAKE2B_256_HMAC", "CKK_BLAKE2B_384_HMAC", "CKK_SHA224_HMAC", "CKK_SHA256_HMAC", "CKK_SHA384_HMAC", "CKK_SHA512_HMAC", "CKK_SHA512_224_HMAC", "CKK_SHA512_256_HMAC", "CKK_SHA3_224_HMAC", "CKK_SHA3_256_HMAC", "CKK_SHA3_384_HMAC", "CKK_SHA3_512_HMAC", "CKK_SHA_1_HMAC", "CKK_MD5_HMAC", "CKK_RIPEMD160_HMAC"],
+      "param_codec": "ike2-multi-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_DERIVE"],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeIke2Spec", "case_id": "M01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "M02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "M03"},
+        {"artifact": "tests/c/consumer_ike2.c", "case_id": "M04"}
+      ]
+    },
+    {
+      "raw_name": "CKM_IKE2_PRF_RESUME_DERIVE",
+      "numeric_id": "0x00000055",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:2716-2723",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/ike_mechanisms.md",
+      "operations": ["derive"],
+      "backend": "HMAC PRFs via the served IKE machinery (OpenSSL 4.1.1 EVP_MAC)",
+      "disposition": "enabled",
+      "reason": "RFC 5723 section 5.1 supplies the complete resumption formula; the header's reversed typedef is one layout under two spellings.",
+      "contract": "CK_IKE2_PRF_RESUME_DERIVE_PARAMS (the header's struct tag; its typedef reverses to CK_IKE2_RESUME_PRF_DERIVE_PARAMS with a third PTR spelling, one layout either way): prfMechanism, Ni, Nr. One C_DeriveKey, CKF_DERIVE. SKEYSEED = prf(SK_d_old, 'Resumption'||Ni||Nr) per RFC 5723 section 5.1 (10 ASCII bytes, no NUL); the base key is SK_d_old. Same explicit base-key policy as multi-key. Exactly one PRF width out; an explicit CKA_VALUE_LEN is CKR_TEMPLATE_INCONSISTENT. Default output CKK_GENERIC_SECRET. Malformed params CKR_MECHANISM_PARAM_INVALID; handle/type/permission codes as multi-key.",
+      "key_types": ["CKK_GENERIC_SECRET", "CKK_BLAKE2B_512_HMAC", "CKK_BLAKE2B_160_HMAC", "CKK_BLAKE2B_256_HMAC", "CKK_BLAKE2B_384_HMAC", "CKK_SHA224_HMAC", "CKK_SHA256_HMAC", "CKK_SHA384_HMAC", "CKK_SHA512_HMAC", "CKK_SHA512_224_HMAC", "CKK_SHA512_256_HMAC", "CKK_SHA3_224_HMAC", "CKK_SHA3_256_HMAC", "CKK_SHA3_384_HMAC", "CKK_SHA3_512_HMAC", "CKK_SHA_1_HMAC", "CKK_MD5_HMAC", "CKK_RIPEMD160_HMAC"],
+      "param_codec": "ike2-resume-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_DERIVE"],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeIke2Spec", "case_id": "R01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "R02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "R03"},
+        {"artifact": "tests/c/consumer_ike2.c", "case_id": "R04"}
+      ]
+    },
+    {
+      "raw_name": "CKM_FRODOKEM_KEY_PAIR_GEN",
+      "numeric_id": "0x00004042",
+      "aliases": [],
+      "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result",
+      "database": "working/identifier_db/raw_ids.db:537 proposed",
+      "chapter": null,
+      "operations": ["generate-key-pair"],
+      "backend": "no FrodoKEM primitive in OpenSSL 4.1.1",
+      "disposition": "documented-only",
+      "reason": "Proposed allocation only: no chapter and no working header entry at the pin; reassess at freeze."
+    },
+    {
+      "raw_name": "CKM_FRODOKEM",
+      "numeric_id": "0x00004043",
+      "aliases": [],
+      "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result",
+      "database": "working/identifier_db/raw_ids.db:538 proposed",
+      "chapter": null,
+      "operations": ["encapsulate", "decapsulate"],
+      "backend": "no FrodoKEM primitive in OpenSSL 4.1.1",
+      "disposition": "documented-only",
+      "reason": "Proposed allocation only: no chapter and no working header entry at the pin; reassess at freeze."
+    },
+    {
+      "raw_name": "CKM_HASKOKI_SSH_KDF",
+      "numeric_id": "0x80535348",
+      "aliases": ["CKM_SSH_KDF"],
+      "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md",
+      "database": null,
+      "chapter": null,
+      "operations": ["derive"],
+      "backend": "SHA-1/SHA-2/SHA-3 one-shot digests (OpenSSL 4.1.1; SSHKDF present but unused: the proposal prints the full construction)",
+      "disposition": "enabled",
+      "reason": "Proposal-local contract frozen at rev a87a1e6d (2026-09-02); served under the vendor id until OASIS allocates a number.",
+      "contract": "CKM_HASKOKI_SSH_KDF (vendor id 0x80535348: no OASIS allocation at the pin). One C_DeriveKey per output, CKF_DERIVE. CK_SSH_KDF_PARAMS (prfHashMechanism over CKM_SHA_1/SHA224/256/384/512/SHA3_224/256/384/512, derivedKeyType 1..6 mapping to ASCII A..F, exchange hash, session id) at proposal rev a87a1e6d. Base key: a derivable CKK_GENERIC_SECRET holding K, mpint-encoded exactly once per RFC 4251 (4-byte big-endian length, minimal two's complement). K1 = HASH(K||H||X||session_id) with the Kn extension per RFC 4253 section 7.2; the first CKA_VALUE_LEN bytes out (positive CKA_VALUE_LEN required). Proposal usage attributes: IV selectors yield a readable generic secret (EXTRACTABLE true, SENSITIVE false); ENC selectors set ENCRYPT+DECRYPT; MAC selectors set SIGN+VERIFY. Invalid selector/hash/params CKR_MECHANISM_PARAM_INVALID; missing length CKR_TEMPLATE_INCOMPLETE; conflicting usage/type CKR_TEMPLATE_INCONSISTENT. Migration: adopt the OASIS allocation when one lands, after comparing contracts; keep this id as a temporary compatibility alias only if semantics match.",
+      "key_types": ["CKK_GENERIC_SECRET"],
+      "param_codec": "ssh-kdf-params/1",
+      "mechanism_info": {
+        "flags": ["CKF_DERIVE"],
+        "key_size_unit": "mechanism-specific",
+        "min_key_size": 0,
+        "max_key_size": 0
+      },
+      "evidence": [
+        {"artifact": "haskoki-model-tests/RecipeSshKdfSpec", "case_id": "S01"},
+        {"artifact": "haskoki-engine-tests/OpenSSLSpec", "case_id": "S02"},
+        {"artifact": "haskoki-engine-tests/SyntheticSpec", "case_id": "S03"},
+        {"artifact": "tests/c/consumer_ssh.c", "case_id": "S04"}
+      ]
+    }
+  ],
+  "key_types": [
+    {
+      "raw_name": "CKK_KMAC",
+      "numeric_id": "0x0000004e",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:445",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/kmac.md",
+      "disposition": "enabled",
+      "reason": "Secret key type for the enabled KMAC rows: C_CreateObject with CKA_VALUE serves it (any non-asymmetric type takes the secret path); the draft defines no KMAC key generator."
+    },
+    {
+      "raw_name": "CKK_COMP_SIG",
+      "numeric_id": "0x0000004d",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:444",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/comp_sig.md",
+      "disposition": "documented-only",
+      "reason": "No composite signature operation is served, so the type has no creation or use path."
+    },
+    {
+      "raw_name": "CKK_COMP_KEM",
+      "numeric_id": "0x0000004c",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:443",
+      "database": "working/identifier_db/raw_ids.db approved",
+      "chapter": "working/doc/spec/comp_kem.md",
+      "disposition": "documented-only",
+      "reason": "No composite KEM operation is served, so the type has no creation or use path."
+    },
+    {
+      "raw_name": "CKK_FRODOKEM",
+      "numeric_id": "0x0000004f",
+      "aliases": [],
+      "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result",
+      "database": "working/identifier_db/raw_ids.db proposed",
+      "chapter": null,
+      "disposition": "documented-only",
+      "reason": "Proposed allocation only: no chapter and no working header entry at the pin; reassess at freeze."
+    }
+  ],
+  "attributes": [
+    {
+      "raw_name": "CKA_FLAGS",
+      "numeric_id": "0x00000638",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:680",
+      "database": "working/identifier_db/pkcs11v3.3/mechanism_attributes.result",
+      "chapter": "working/doc/spec/mechanism_objects.md",
+      "disposition": "enabled",
+      "reason": "Mirror of CK_MECHANISM_INFO.flags on read-only CKO_MECHANISM objects (experimental interpretation: the chapter defines no bit values of its own, so the CKF_* vocabulary is the only implementable reading)."
+    },
+    {
+      "raw_name": "CKA_SUPPORTED_PARAMETER_SETS",
+      "numeric_id": "0x00000639",
+      "aliases": [],
+      "declaration": "working/headers/pkcs11t.h:681",
+      "database": "working/identifier_db/pkcs11v3.3/mechanism_attributes.result",
+      "chapter": "working/doc/spec/mechanism_objects.md",
+      "disposition": "enabled",
+      "reason": "Native CK_ULONG array on read-only CKO_MECHANISM objects: the actual per-operation sets served (ML-DSA/ML-KEM 1..3, SLH-DSA 1..12 on their rows; empty elsewhere)."
+    },
+    {
+      "raw_name": "CKA_KEYS_REMAINING",
+      "numeric_id": "0x0000061c",
+      "aliases": ["CKA_HSS_KEYS_REMAINING"],
+      "declaration": "working/headers/pkcs11t.h:644-645",
+      "database": "working/identifier_db/aliases.db:24",
+      "chapter": "working/doc/spec/hss.md",
+      "disposition": "documented-only",
+      "reason": "Respelling of the 3.2 CKA_HSS_KEYS_REMAINING at the same value (old spelling kept as a deprecated alias); stateful signing (HSS/XMSS/LMS) is unserved, so no object carries it."
+    }
+  ],
+  "flags": [],
+  "flags_note": "Reviewed negative finding: the working header defines no new CKF_* values and no mechanism-capability bit values for CKA_FLAGS; there is nothing to inventory.",
+  "parameter_sets": [
+    {"raw_name": "CKP_COMP_SIG_MLDSA44_RSA2048_PSS_SHA256", "numeric_id": "0x00000001", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2813", "disposition": "documented-only", "reason": "Composite signature set 1 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA44_RSA2048_PKCS15_SHA256", "numeric_id": "0x00000002", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2814", "disposition": "documented-only", "reason": "Composite signature set 2 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA44_ED25519_SHA512", "numeric_id": "0x00000003", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2815", "disposition": "documented-only", "reason": "Composite signature set 3 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA44_ECDSA_P256_SHA256", "numeric_id": "0x00000004", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2816", "disposition": "documented-only", "reason": "Composite signature set 4 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_RSA3072_PSS_SHA512", "numeric_id": "0x00000005", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2817", "disposition": "documented-only", "reason": "Composite signature set 5 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_RSA3072_PKCS15_SHA512", "numeric_id": "0x00000006", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2818", "disposition": "documented-only", "reason": "Composite signature set 6 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_RSA4096_PSS_SHA512", "numeric_id": "0x00000007", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2819", "disposition": "documented-only", "reason": "Composite signature set 7 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_RSA4096_PKCS15_SHA512", "numeric_id": "0x00000008", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2820", "disposition": "documented-only", "reason": "Composite signature set 8 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_ECDSA_P256_SHA512", "numeric_id": "0x00000009", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2821", "disposition": "documented-only", "reason": "Composite signature set 9 of 18 (table says any hash length; text pins 64/63); no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_ECDSA_P384_SHA512", "numeric_id": "0x0000000a", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2822", "disposition": "documented-only", "reason": "Composite signature set 10 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512", "numeric_id": "0x0000000b", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2823", "disposition": "documented-only", "reason": "Composite signature set 11 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA65_ED25519_SHA512", "numeric_id": "0x0000000c", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2824", "disposition": "documented-only", "reason": "Composite signature set 12 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_ECDSA_P384_SHA512", "numeric_id": "0x0000000d", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2825", "disposition": "documented-only", "reason": "Composite signature set 13 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512", "numeric_id": "0x0000000e", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2826", "disposition": "documented-only", "reason": "Composite signature set 14 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_ED448_SHAKE256", "numeric_id": "0x0000000f", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2827", "disposition": "documented-only", "reason": "Composite signature set 15 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_RSA3072_PSS_SHA512", "numeric_id": "0x00000010", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2828", "disposition": "documented-only", "reason": "Composite signature set 16 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_RSA4096_PSS_SHA512", "numeric_id": "0x00000011", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2829", "disposition": "documented-only", "reason": "Composite signature set 17 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_SIG_MLDSA87_ECDSA_P521_SHA512", "numeric_id": "0x00000012", "namespace": "comp-sig", "declaration": "working/headers/pkcs11t.h:2830", "disposition": "documented-only", "reason": "Composite signature set 18 of 18; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_RSA2048", "numeric_id": "0x00000001", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2834", "disposition": "documented-only", "reason": "Composite KEM set 1 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_RSA3072", "numeric_id": "0x00000002", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2835", "disposition": "documented-only", "reason": "Composite KEM set 2 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_RSA4096", "numeric_id": "0x00000003", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2836", "disposition": "documented-only", "reason": "Composite KEM set 3 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_X25519", "numeric_id": "0x00000004", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2837", "disposition": "documented-only", "reason": "Composite KEM set 4 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_ECDH_P256", "numeric_id": "0x00000005", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2838", "disposition": "documented-only", "reason": "Composite KEM set 5 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_ECDH_P384", "numeric_id": "0x00000006", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2839", "disposition": "documented-only", "reason": "Composite KEM set 6 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM768_ECDH_BRAINPOOLP256R1", "numeric_id": "0x00000007", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2840", "disposition": "documented-only", "reason": "Composite KEM set 7 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM1024_RSA3072", "numeric_id": "0x00000008", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2841", "disposition": "documented-only", "reason": "Composite KEM set 8 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM1024_ECDH_P384", "numeric_id": "0x00000009", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2842", "disposition": "documented-only", "reason": "Composite KEM set 9 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM1024_ECDH_BRAINPOOLP384R1", "numeric_id": "0x0000000a", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2843", "disposition": "documented-only", "reason": "Composite KEM set 10 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM1024_X448", "numeric_id": "0x0000000b", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2844", "disposition": "documented-only", "reason": "Composite KEM set 11 of 12; no composite operation is served."},
+    {"raw_name": "CKP_COMP_KEM_MLKEM1024_ECDH_P521", "numeric_id": "0x0000000c", "namespace": "comp-kem", "declaration": "working/headers/pkcs11t.h:2845", "disposition": "documented-only", "reason": "Composite KEM set 12 of 12; no composite operation is served."},
+    {"raw_name": "CKP_FRODOKEM_640_AES", "numeric_id": "0x00000001", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:15", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_FRODOKEM_640_SHAKE", "numeric_id": "0x00000002", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:16", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_FRODOKEM_976_AES", "numeric_id": "0x00000003", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:17", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_FRODOKEM_976_SHAKE", "numeric_id": "0x00000004", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:18", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_FRODOKEM_1344_AES", "numeric_id": "0x00000005", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:19", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_FRODOKEM_1344_SHAKE", "numeric_id": "0x00000006", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:20", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_640_AES", "numeric_id": "0x00000007", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:21", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_640_SHAKE", "numeric_id": "0x00000008", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:22", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_976_AES", "numeric_id": "0x00000009", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:23", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_976_SHAKE", "numeric_id": "0x0000000a", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:24", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_1344_AES", "numeric_id": "0x0000000b", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:25", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_EFRODOKEM_1344_SHAKE", "numeric_id": "0x0000000c", "namespace": "frodokem", "declaration": "working/identifier_db/pkcs11v3.3/frodokem.result:26", "disposition": "documented-only", "reason": "Proposed allocation only: no chapter and no working header entry at the pin."},
+    {"raw_name": "CKP_SSH_KDF_IV_CLIENT", "numeric_id": "0x00000001", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000001 (RFC 4253 'A') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."},
+    {"raw_name": "CKP_SSH_KDF_IV_SERVER", "numeric_id": "0x00000002", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000002 (RFC 4253 'B') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."},
+    {"raw_name": "CKP_SSH_KDF_ENC_CLIENT", "numeric_id": "0x00000003", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000003 (RFC 4253 'C') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."},
+    {"raw_name": "CKP_SSH_KDF_ENC_SERVER", "numeric_id": "0x00000004", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000004 (RFC 4253 'D') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."},
+    {"raw_name": "CKP_SSH_KDF_MAC_CLIENT", "numeric_id": "0x00000005", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000005 (RFC 4253 'E') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."},
+    {"raw_name": "CKP_SSH_KDF_MAC_SERVER", "numeric_id": "0x00000006", "namespace": "ssh-kdf", "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md", "disposition": "enabled", "reason": "Proposal-local selector 0x00000006 (RFC 4253 'F') served under CKM_HASKOKI_SSH_KDF at the frozen rev; renumbered if OASIS allocates."}
+  ],
+  "structures": [
+    {
+      "raw_name": "CK_KMAC_PARAMS",
+      "declaration": "working/headers/pkcs11t.h:2856-2861",
+      "chapter": "working/doc/spec/kmac.md",
+      "disposition": "enabled",
+      "reason": "hKey plus ulMacLength plus customization pointer/length; served for the enabled KMAC rows with the reconciled hKey-equality rule."
+    },
+    {
+      "raw_name": "CK_MU_GEN_PARAMS",
+      "declaration": "working/headers/pkcs11t.h:2776-2782",
+      "chapter": "working/doc/spec/ml_dsa.md",
+      "disposition": "enabled",
+      "reason": "Served for CKM_ML_DSA_EXTERNAL_MU_GEN with the exclusive handle/TR rule; the stray comma after hKey is read through."
+    },
+    {
+      "raw_name": "CK_IKE2_PRF_MULTI_KEY_DERIVE_PARAMS",
+      "declaration": "working/headers/pkcs11t.h:2704-2713",
+      "chapter": "working/doc/spec/ike_mechanisms.md",
+      "disposition": "enabled",
+      "reason": "Served for CKM_IKE2_PRF_MULTI_KEY_DERIVE: ulNumKeys >= 1, SK(0) the first array element, seed per RFC 9370."
+    },
+    {
+      "raw_name": "CK_IKE2_PRF_RESUME_DERIVE_PARAMS",
+      "declaration": "working/headers/pkcs11t.h:2716-2723",
+      "chapter": "working/doc/spec/ike_mechanisms.md",
+      "disposition": "enabled",
+      "reason": "Served for CKM_IKE2_PRF_RESUME_DERIVE: one layout under the struct tag and the reversed typedef spellings."
+    },
+    {
+      "raw_name": "CK_SSH_KDF_PARAMS",
+      "declaration": "proposal oasis-tcs/pkcs11#125@a87a1e6d:working/doc/spec/ssh_key_derivation.md",
+      "chapter": null,
+      "disposition": "enabled",
+      "reason": "Proposal-local params (hash id, selector 1..6, exchange hash, session id) served for CKM_HASKOKI_SSH_KDF at the frozen rev."
+    }
+  ],
+  "draft_changes": [
+    {
+      "id": "DC-01",
+      "title": "Mechanism-object attributes CKA_FLAGS and CKA_SUPPORTED_PARAMETER_SETS",
+      "chapter": "working/doc/spec/mechanism_objects.md",
+      "declaration": "working/headers/pkcs11t.h:680-681",
+      "disposition": "implemented",
+      "reason": "The token serves read-only CKO_MECHANISM objects (found by CKA_MECHANISM_TYPE) carrying CKA_FLAGS (the CK_MECHANISM_INFO.flags mirror) and CKA_SUPPORTED_PARAMETER_SETS; mutation refused. Gated on experimental_mechanisms."
+    },
+    {
+      "id": "DC-02",
+      "title": "SHAKE derivation empty-template default (32/64-byte generic secret)",
+      "chapter": "working/doc/spec/hash_based_key_derivations.md",
+      "declaration": null,
+      "disposition": "isolated",
+      "reason": "The published 3.2 error stays: a missing CKA_VALUE_LEN is CKR_TEMPLATE_INCOMPLETE (no natural width). The draft default is kept out of published behavior."
+    },
+    {
+      "id": "DC-03",
+      "title": "HMAC parameters for SHA-512/t ('no parameter even for SHA-512/t', source of t unclear)",
+      "chapter": "working/doc/spec/hash_based_message_authentication_codes.md",
+      "declaration": null,
+      "disposition": "isolated",
+      "reason": "CKM_SHA512_T_HMAC rows stay unsupported-with-reason (no general-t digest in either pinned provider); the unclear t-source text is not adopted."
+    },
+    {
+      "id": "DC-04",
+      "title": "ML-DSA/ML-KEM seed minimum (seed alone meets the prose minimum)",
+      "chapter": "working/doc/spec/ml_dsa.md",
+      "declaration": null,
+      "disposition": "preserved-behavior",
+      "reason": "The draft lets a token require both seed and expanded key; the token keeps requiring key material as today (seed-only import refuses). No change."
+    },
+    {
+      "id": "DC-05",
+      "title": "Pure ML-DSA multipart verification restriction removed; SLH-DSA keeps it",
+      "chapter": "working/doc/spec/ml_dsa.md",
+      "declaration": null,
+      "disposition": "preserved-behavior",
+      "reason": "Multipart updates already serve for pure ML-DSA and SLH-DSA sign/verify (buffered; only generic pre-hash rows and external-mu refuse). The ML-DSA relaxation aligns with current behavior; the SLH-DSA restriction text is not adopted. No change."
+    },
+    {
+      "id": "DC-06",
+      "title": "Stateful signatures: HSS/XMSS message signing, remaining count, HSS alias",
+      "chapter": "working/doc/spec/hss.md",
+      "declaration": "working/headers/pkcs11t.h:644-645",
+      "disposition": "documented-only",
+      "reason": "HSS/XMSS/LMS signing is unserved (single-part, message and multipart alike); the CKA_KEYS_REMAINING respelling is recorded above; unsafe stateful signing in resettable fixtures stays out."
+    },
+    {
+      "id": "DC-07",
+      "title": "Public-from-private derivation ignores CKA_DERIVE, defaults destroyable true",
+      "chapter": "working/doc/spec/miscellaneous_simple_key_derivation_mechanisms.md",
+      "declaration": null,
+      "disposition": "preserved-behavior",
+      "reason": "CKM_PUB_KEY_FROM_PRIV_KEY already ignores CKA_DERIVE and forces destroyable true (core/Haskoki/Recipe/PubPriv.hs). The draft text matches current behavior. No change."
+    },
+    {
+      "id": "DC-08",
+      "title": "PKCS#3 DH parameter-name correction (pPublicData to pParameter)",
+      "chapter": "working/doc/spec/diffie-hellman.md",
+      "declaration": null,
+      "disposition": "not-applicable",
+      "reason": "Prose-only correction of API parameter names in the DH encap/decap text; no header, value or behavior change."
+    },
+    {
+      "id": "DC-09",
+      "title": "FIPS-mode subsections removed",
+      "chapter": null,
+      "declaration": null,
+      "disposition": "not-applicable",
+      "reason": "The token makes no FIPS claim anywhere; removed FIPS-mode text changes nothing."
+    },
+    {
+      "id": "DC-10",
+      "title": "Encapsulation uses the section 5.2 output convention",
+      "chapter": "working/doc/spec/key_management_functions.md",
+      "declaration": null,
+      "disposition": "preserved-behavior",
+      "reason": "Cross-reference only: C_EncapsulateKey already answers NULL-query lengths, CKR_BUFFER_TOO_SMALL with the length, and no key on failure (pinned by tests/c/consumer_kem.c). No change."
+    },
+    {
+      "id": "DC-11",
+      "title": "KEM owner templates: encapsulation match versus decapsulation add",
+      "chapter": "working/doc/spec/key_management_functions.md",
+      "declaration": null,
+      "disposition": "isolated",
+      "reason": "The token adds both CKA_ENCAPSULATE_TEMPLATE and CKA_DECAPSULATE_TEMPLATE to the new key (conflicts are CKR_TEMPLATE_INCONSISTENT, see docs/clients.md). The draft match/add split is kept out: the encapsulate-match text even says 'the wrap will proceed', confusing wrap with encapsulation."
+    },
+    {
+      "id": "DC-12",
+      "title": "ML-KEM output length and type left open",
+      "chapter": "working/doc/spec/ml-kem.md",
+      "declaration": null,
+      "disposition": "documented-only",
+      "reason": "Open at the pin (oasis-tcs/pkcs11 issues 167, 168); current ML-KEM behavior is unchanged and the gap is recorded."
+    },
+    {
+      "id": "DC-13",
+      "title": "Private-key wording suggests a sequential update",
+      "chapter": "working/doc/spec/private_key_objects.md",
+      "declaration": null,
+      "disposition": "documented-only",
+      "reason": "Prose wording only; no attribute, value or behavior change to adopt."
+    }
+  ],
+  "proposal_pins": {
+    "ssh-kdf": {
+      "repo": "oasis-tcs/pkcs11",
+      "proposal": 125,
+      "rev": "a87a1e6d1b1a5234c3d80744509bd34a6898d940",
+      "date": "2026-09-02",
+      "path": "working/doc/spec/ssh_key_derivation.md"
+    }
+  }
+}

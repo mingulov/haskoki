@@ -850,6 +850,82 @@ long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
     return hsk_ossl4_hmac_final(h, out);
 }
 
+/* --- KMAC (EVP_MAC, exact output length, customization) ------------ */
+
+/* Incremental KMAC over macname. The customization string and the
+ * exact tag length ride the init parameters; the update and final
+ * are shared with HMAC (the final honors the carried length). */
+hsk_ossl4_hmac_t *hsk_ossl4_kmac_init(OSSL_LIB_CTX *ctx, const char *macname,
+                                     const char *propq,
+                                     const unsigned char *key, size_t keylen,
+                                     const unsigned char *custom,
+                                     size_t customlen, int outlen)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    hsk_ossl4_hmac_t *h = NULL;
+    OSSL_PARAM params[3];
+    size_t out_param = 0;
+    if (ctx == NULL || macname == NULL || propq == NULL ||
+        (key == NULL && keylen > 0) ||
+        (custom == NULL && customlen > 0) ||
+        outlen < 1 || outlen > 256)
+        return NULL;
+    h = OPENSSL_malloc(sizeof(*h));
+    if (h == NULL)
+        return NULL;
+    memset(h, 0, sizeof(*h));
+    h->mac = EVP_MAC_fetch(ctx, macname, propq);
+    if (h->mac == NULL)
+        goto fail;
+    h->mctx = EVP_MAC_CTX_new(h->mac);
+    if (h->mctx == NULL)
+        goto fail;
+    out_param = (size_t)outlen;
+    params[0] = OSSL_PARAM_construct_octet_string(OSSL_MAC_PARAM_CUSTOM,
+                                                 (void *)custom, customlen);
+    params[1] = OSSL_PARAM_construct_size_t(OSSL_MAC_PARAM_SIZE, &out_param);
+    params[2] = OSSL_PARAM_construct_end();
+    if (!EVP_MAC_init(h->mctx, key, keylen, params))
+        goto fail;
+    h->outsize = outlen;
+    return h;
+fail:
+    EVP_MAC_CTX_free(h->mctx);
+    EVP_MAC_free(h->mac);
+    OPENSSL_free(h);
+    return NULL;
+}
+
+long hsk_ossl4_kmac(OSSL_LIB_CTX *ctx, const char *macname, const char *propq,
+                    const unsigned char *key, size_t keylen,
+                    const unsigned char *custom, size_t customlen,
+                    const unsigned char *msg, size_t msglen, int outlen,
+                    unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    hsk_ossl4_hmac_t *h = NULL;
+    int urc;
+
+    if (ctx == NULL || macname == NULL || propq == NULL || out == NULL ||
+        (key == NULL && keylen > 0) ||
+        (custom == NULL && customlen > 0) ||
+        (msg == NULL && msglen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    /* The one-shot shares the incremental core, so both spellings
+     * key, customize, size and encode identically by construction. */
+    h = hsk_ossl4_kmac_init(ctx, macname, propq, key, keylen,
+                            custom, customlen, outlen);
+    if (h == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    urc = hsk_ossl4_hmac_update(h, msg, msglen);
+    if (urc != HSK_OSSL4_OK) {
+        hsk_ossl4_hmac_free(h);
+        return (long)urc;
+    }
+    return hsk_ossl4_hmac_final(h, out);
+}
+
 /* --- Poly1305 one-shot (EVP_MAC, 32-byte key, 16-byte tag) ----------- */
 
 long hsk_ossl4_poly1305(OSSL_LIB_CTX *ctx, const char *propq,
@@ -1056,14 +1132,18 @@ long hsk_ossl4_hmac_final(hsk_ossl4_hmac_t *h, unsigned char **out)
         *out = buf;
         rc = (long)outlen;
     } else {
-        size_t outlen = EVP_MAX_MD_SIZE;
-        buf = OPENSSL_malloc(EVP_MAX_MD_SIZE);
+        /* Ordinary pass. KMAC inits carry the exact tag length in
+         * outsize; HMAC inits leave it zero (digest width, capped
+         * by the buffer). */
+        size_t want = h->outsize > 0 ? (size_t)h->outsize : EVP_MAX_MD_SIZE;
+        size_t outlen = want;
+        buf = OPENSSL_malloc(want);
         if (buf == NULL) {
             rc = HSK_OSSL4_ERR_NOMEM;
             goto end;
         }
         if (!EVP_MAC_final(h->mctx, buf, &outlen, outlen)) {
-            OPENSSL_clear_free(buf, EVP_MAX_MD_SIZE);
+            OPENSSL_clear_free(buf, want);
             goto end;
         }
         *out = buf;

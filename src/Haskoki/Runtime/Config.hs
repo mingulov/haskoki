@@ -156,6 +156,8 @@ data Config = Config
     -- (slot 0 carries @TokenId 1@); see 'parseTokenIds'.
   , cfgWriteProtected :: !Bool
     -- ^ Serve every token write-protected.
+  , cfgExperimentalMechanisms :: !Bool
+    -- ^ Serve the enabled experimental mechanisms (proposed 3.3).
   , cfgPinChangeRequired :: !Bool
     -- ^ The user PIN must be changed after login.
   , cfgProtectedAuth :: !Bool
@@ -179,6 +181,7 @@ instance Show Config where
     ++ ", cfgTokens = " ++ show (cfgTokens c)
     ++ ", cfgTokenIds = " ++ show (cfgTokenIds c)
     ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c)
+    ++ ", cfgExperimentalMechanisms = " ++ show (cfgExperimentalMechanisms c)
     ++ ", cfgPinChangeRequired = " ++ show (cfgPinChangeRequired c)
     ++ ", cfgProtectedAuth = " ++ show (cfgProtectedAuth c)
     ++ ", cfgPinTries = " ++ show (cfgPinTries c)
@@ -230,6 +233,7 @@ defaultConfig = Config
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
+  , cfgExperimentalMechanisms = False
   , cfgPinChangeRequired = False
   , cfgProtectedAuth = False
   , cfgPinTries = 3
@@ -251,6 +255,7 @@ settings :: [TomlKey]
 settings =
   [ ("", "schema_version")
   , ("", "write_protected")
+  , ("", "experimental_mechanisms")
   , ("", "pin_change_required")
   , ("", "protected_auth")
   , ("", "pin_tries")
@@ -464,6 +469,7 @@ build kvs = do
   when (schema /= configSchemaVersion) $
     Left (CfgInvalid ("schema_version must be " ++ show configSchemaVersion ++ ", not " ++ show schema))
   writeProtected <- getBool kvs ("", "write_protected") False
+  experimentalMechanisms <- getBool kvs ("", "experimental_mechanisms") False
   pinChange <- getBool kvs ("", "pin_change_required") False
   protectedAuth <- getBool kvs ("", "protected_auth") False
   pinTries <- getInt kvs ("", "pin_tries") (0, 1000000) 3
@@ -501,6 +507,7 @@ build kvs = do
     , cfgTokens = TokensCfg tokEntries
     , cfgTokenIds = tokIds
     , cfgWriteProtected = writeProtected
+    , cfgExperimentalMechanisms = experimentalMechanisms
     , cfgPinChangeRequired = pinChange
     , cfgProtectedAuth = protectedAuth
     , cfgPinTries = pinTries

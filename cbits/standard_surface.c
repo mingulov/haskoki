@@ -36,6 +36,7 @@
 
 #include "abi_probe.h"
 #include "mech_catalog.inc"
+#include "mech_catalog_experimental.inc"
 #include "standard_surface.h"
 #include "notify_guard.h"
 
@@ -157,6 +158,7 @@ extern int haskoki_std_live_hidden(void *instance, uint64_t slot,
                                    uint64_t mechanism, const char *name,
                                    int64_t entry_hide, int64_t entry_mech,
                                    int64_t entry_rev);
+extern int haskoki_std_experimental(void *instance);
 extern int haskoki_std_live_gen_bounds(void *instance, uint64_t slot,
                                        uint64_t mechanism, uint64_t *p_min,
                                        uint64_t *p_max);
@@ -779,15 +781,33 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
   return CKR_OK;
 }
 
+/* Whether the live control file hides one mechanism id. Under the
+ * lock. The trace tells it for the function named, if there is a
+ * name. */
+static int mech_id_hidden(void *inst, CK_SLOT_ID slotID, uint64_t id,
+                          const char *name, int64_t entry_hide,
+                          int64_t entry_mech, int64_t entry_rev) {
+  return haskoki_live_active() &&
+         haskoki_std_live_hidden(inst, (uint64_t)slotID, id, (void *)name,
+                                 entry_hide, entry_mech, entry_rev);
+}
+
 /* Whether the live control file hides catalog row i. Under the lock. The
  * trace tells it for the function named, if there is a name. */
 static int mech_hidden(void *inst, CK_SLOT_ID slotID, size_t i,
                        const char *name, int64_t entry_hide,
                        int64_t entry_mech, int64_t entry_rev) {
-  return haskoki_live_active() &&
-         haskoki_std_live_hidden(inst, (uint64_t)slotID,
-                                 (uint64_t)haskoki_mech_catalog[i].id, (void *)name,
-                                 entry_hide, entry_mech, entry_rev);
+  return mech_id_hidden(inst, slotID, (uint64_t)haskoki_mech_catalog[i].id,
+                        name, entry_hide, entry_mech, entry_rev);
+}
+
+/* Whether the live control file hides experimental catalog row i. */
+static int mech_experimental_hidden(void *inst, CK_SLOT_ID slotID, size_t i,
+                                    const char *name, int64_t entry_hide,
+                                    int64_t entry_mech, int64_t entry_rev) {
+  return mech_id_hidden(inst, slotID,
+                        (uint64_t)haskoki_mech_experimental[i].id,
+                        name, entry_hide, entry_mech, entry_rev);
 }
 
 CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
@@ -822,15 +842,32 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID,
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
-  for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-    n += !mech_hidden(inst, slotID, i, "C_GetMechanismList", entry_hide, entry_mech, entry_rev);
-  }
-  if (pMechanismList != NULL_PTR && *pulCount < n) {
-    rv = CKR_BUFFER_TOO_SMALL;
-  } else if (pMechanismList != NULL_PTR) {
+  /* Experimental rows list only with the opt-in (one upcall). */
+  {
+    int experimental = haskoki_std_experimental(inst);
     for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
-      if (!mech_hidden(inst, slotID, i, NULL, entry_hide, entry_mech, entry_rev)) {
-        *pMechanismList++ = (CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id;
+      n += !mech_hidden(inst, slotID, i, "C_GetMechanismList", entry_hide, entry_mech, entry_rev);
+    }
+    if (experimental) {
+      for (i = 0; i < (size_t)HASKOKI_MECH_EXPERIMENTAL_COUNT; i++) {
+        n += !mech_experimental_hidden(inst, slotID, i, "C_GetMechanismList",
+                                       entry_hide, entry_mech, entry_rev);
+      }
+    }
+    if (pMechanismList != NULL_PTR && *pulCount < n) {
+      rv = CKR_BUFFER_TOO_SMALL;
+    } else if (pMechanismList != NULL_PTR) {
+      for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
+        if (!mech_hidden(inst, slotID, i, NULL, entry_hide, entry_mech, entry_rev)) {
+          *pMechanismList++ = (CK_MECHANISM_TYPE)haskoki_mech_catalog[i].id;
+        }
+      }
+      if (experimental) {
+        for (i = 0; i < (size_t)HASKOKI_MECH_EXPERIMENTAL_COUNT; i++) {
+          if (!mech_experimental_hidden(inst, slotID, i, NULL, entry_hide, entry_mech, entry_rev)) {
+            *pMechanismList++ = (CK_MECHANISM_TYPE)haskoki_mech_experimental[i].id;
+          }
+        }
       }
     }
   }
@@ -888,6 +925,20 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type,
         }
       }
       break;
+    }
+  }
+  /* Experimental rows answer only with the opt-in (one upcall). */
+  if (rv != CKR_OK && haskoki_std_experimental(inst)) {
+    for (i = 0; i < (size_t)HASKOKI_MECH_EXPERIMENTAL_COUNT; i++) {
+      if ((CK_MECHANISM_TYPE)haskoki_mech_experimental[i].id == type &&
+          !mech_experimental_hidden(inst, slotID, i, "C_GetMechanismInfo",
+                                    entry_hide, entry_mech, entry_rev)) {
+        pInfo->ulMinKeySize = (CK_ULONG)haskoki_mech_experimental[i].min_key;
+        pInfo->ulMaxKeySize = (CK_ULONG)haskoki_mech_experimental[i].max_key;
+        pInfo->flags = (CK_FLAGS)haskoki_mech_experimental[i].flags;
+        rv = CKR_OK;
+        break;
+      }
     }
   }
   (void)haskoki_state_unlock();

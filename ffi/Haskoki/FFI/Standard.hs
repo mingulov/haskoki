@@ -533,6 +533,7 @@ import Haskoki.Request
   , initFunctionId
   , initOperation
   )
+import Haskoki.Registry.Experimental (experimentalEnabled)
 import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
@@ -2465,8 +2466,19 @@ haskokiStdLiveFired ctx pName pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
 foreign export ccall "haskoki_std_live_hidden" haskokiStdLiveHidden
   :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> Int64 -> IO CInt
 
+foreign export ccall "haskoki_std_experimental" haskokiStdExperimental
+  :: StablePtr StdInstance -> IO CInt
+
 -- | Whether the control file hides a mechanism of a slot (1 or 0). With
 -- the name of the function that asks, the trace tells which rule did it.
+-- | Whether the instance serves experimental behavior (1 or 0).
+-- The C discovery gate asks once per call; the answer derives from
+-- the instance rules, never from config directly.
+haskokiStdExperimental :: StablePtr StdInstance -> IO CInt
+haskokiStdExperimental ctx = do
+  inst <- deRefStablePtr ctx
+  pure (if experimentalEnabled (rulesRegistry (envRules (siEnv inst))) then 1 else 0)
+
 -- The ordinals and the revision are the calling call's numbers,
 -- captured at entry.
 haskokiStdLiveHidden :: StablePtr StdInstance -> CULong -> CULong -> CString -> Int64 -> Int64 -> Int64 -> IO CInt
