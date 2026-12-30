@@ -21,6 +21,7 @@ module Haskoki.Bytes
   ( u16be
   , u32be
   , u64be
+  , w64be
   , foldBE
   , pkcs7Pad
   , pkcs7Unpad
@@ -31,9 +32,10 @@ module Haskoki.Bytes
   ) where
 
 import Control.Monad (guard)
-import Data.Bits (countLeadingZeros)
+import Data.Bits (countLeadingZeros, shiftR)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Word (Word64)
 
 -- | 2-byte big-endian framing.
 u16be :: Int -> ByteString
@@ -63,6 +65,13 @@ u64be n = BS.pack
   , fromIntegral (n `div` 256 `mod` 256)
   , fromIntegral (n `mod` 256)
   ]
+
+-- | 8-byte big-endian 'Word64' (the 'Int' 'u64be' cannot hold values
+-- past 2^63).
+w64be :: Word64 -> ByteString
+w64be w = BS.pack (map byte [56, 48 .. 0])
+  where
+    byte s = fromIntegral (w `shiftR` s)
 
 -- | Big-endian fold computed in 'Integer' so large values never wrap.
 foldBE :: ByteString -> Integer

@@ -48,6 +48,7 @@ import Haskoki.Recipe.MessageAead
   , IvGenerator (..)
   , IvRefusal (..)
   , IvSource (..)
+  , IvState
   , makeIv
   )
 import Haskoki.Registry
@@ -78,24 +79,47 @@ spec = testGroup "AES-GCM recipe"
   , testCase "init enforces GCM params" caseInitParams
   , testCase "driver maps every triple to its AeadSpec" caseDriverMap
   , testCase "a message generator never repeats an IV" caseGenerators
+  , testCase "counter generators refuse without a reservation" caseCounterNeedsBase
   ]
 
 -- | With 8 bits to count in, each counting generator gives all 256 IVs
 -- once and then stops, also when the caller passes the last IV back.
+-- The counter generators count the durable values the FFI reserved
+-- (one per message); the test feeds 0..255 like the FFI would.
 caseGenerators :: IO ()
 caseGenerators = mapM_ check [IvAny, IvCounter, IvCounterXor]
   where
     check g = do
-      let (ivs, end) = run g Nothing (BS.replicate 12 0xf7)
+      let (ivs, end) = run g Nothing (BS.replicate 12 0xf7) 0
       assertEqual (show g ++ " count") 256 (length ivs)
       assertEqual (show g ++ " distinct") 256 (Set.size (Set.fromList ivs))
       assertEqual (show g ++ " fixed part") [BS.replicate 11 0xf7]
         (Set.toList (Set.fromList (map (BS.take 11) ivs)))
       assertEqual (show g ++ " end") IvUsedUp end
-    run g st iv =
-      case makeIv st (AeadMessage iv 16 0 (IvMade g 88 (BS.replicate 12 0x9c))) of
-        Left refusal -> ([], refusal)
-        Right (next, st') -> let (more, end) = run g st' next in (next : more, end)
+    aux :: IvGenerator -> Int -> BS.ByteString
+    aux g n
+      | g == IvAny = BS.replicate 12 0x9c
+      | otherwise =
+          BS.pack [0, 0, 0, 0, 0, 0, fromIntegral (n `div` 256), fromIntegral n]
+    run :: IvGenerator -> Maybe IvState -> BS.ByteString -> Int -> ([BS.ByteString], IvRefusal)
+    run g st iv n
+      -- Real exhaustion hits at 256: never hang the suite on a
+      -- generator that forgot to stop.
+      | n > 300 = error ("IV generator " ++ show g ++ " did not exhaust")
+      | otherwise =
+          case makeIv st (AeadMessage iv 16 0 (IvMade g 88 (aux g n))) of
+            Left refusal -> ([], refusal)
+            Right (next, st') -> let (more, end) = run g st' next (n + 1) in (next : more, end)
+
+-- | A counter message without its 8-byte reserved value refuses
+-- instead of counting from a guess.
+caseCounterNeedsBase :: IO ()
+caseCounterNeedsBase = mapM_ check [IvCounter, IvCounterXor]
+  where
+    check g = case makeIv Nothing
+        (AeadMessage (BS.replicate 12 0xf7) 16 0 (IvMade g 88 BS.empty)) of
+      Left (IvBadRequest _) -> pure ()
+      other -> assertFailure (show g ++ " must refuse, got: " ++ show other)
 
 caseTable :: IO ()
 caseTable = do

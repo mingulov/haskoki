@@ -3,6 +3,18 @@
 Every open 0.9 report is answered: restored operations return the right bytes,
 canceled jobs cannot deliver, failed calls preserve the required state, and
 fixture changes survive reopening by another client.
+AEAD counter generators (`CKG_GENERATE_COUNTER`,
+`CKG_GENERATE_COUNTER_XOR`) now count per key instead of per operation:
+token keys keep their counter across restarts (NIST SP 800-38D), and
+copies of one key share it. A key's numbering map and fixed-bits
+layout pin on first use: plain counting and a zero-basis XOR share
+the plain map, while a generator switch or a layout change across
+operations is refused instead of minting a repeat; within one
+operation the core still owns consistency. Calls that fail
+validation spend nothing and pin nothing. On a write-protected
+store, counter IVs refuse: clients sharing the store would mint
+from separate memory maps, and a shared durable reservation is
+impossible without writes.
 
 Client authors get deterministic async polls, attached signing, multi-token
 digest recovery, attributable live-rule traces, named seed targets for

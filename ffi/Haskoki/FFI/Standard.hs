@@ -59,6 +59,8 @@ module Haskoki.FFI.Standard
   ( -- * Instance
     StdStore (..)
   , StdInstance (..)
+    -- * IV counters (durable per-key AEAD reservation)
+  , reserveIvCounter
     -- * Durability ledger (T-C02 observation seam; production stays 'Nothing')
   , LedgerEvent (..)
   , renderLedgerEvent
@@ -298,6 +300,7 @@ import Foreign.Marshal.Array (pokeArray)
 import Foreign.Marshal.Alloc (alloca, allocaBytes, allocaBytesAligned)
 import Foreign.Marshal.Utils (copyBytes, fillBytes)
 import Foreign.Storable (alignment, sizeOf, peek, poke, peekByteOff, pokeByteOff)
+import Numeric (showHex)
 
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -379,6 +382,7 @@ import Haskoki.FFI.MessageParams
   , decodeMessageVerifyNextFrame
   , AeadCall (..)
   , AeadUse (..)
+  , CounterUse (..)
   , MsgParamError (MsgInitBare)
   , readAeadParams
   )
@@ -798,6 +802,10 @@ data StdInstance = StdInstance
     -- | Keys the MAC that names keys in saved operation states.
   , siStateSecret :: !ByteString
   , siLive :: !(Maybe LiveControl)
+  -- | Per-key IV counters by key material fingerprint, backing the
+  -- AEAD counter generators (memory backend; the store path keeps
+  -- its own rows).
+  , siIvCounters :: !(IORef (Map ByteString KeyCounter))
   }
 
 -- | The control file's watch, and the configured switches that apply
@@ -1149,9 +1157,10 @@ assembleStdInstance env be opened cfg slots release invoker = do
   live <- forM (ccFile (cfgControl cfg)) $ \path ->
     (`LiveControl` switches)
       <$> newWatch path (map unSlotId (Map.keys (effectiveCatalog cfg)))
+  ivCounters <- newIORef Map.empty
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots release table detach views bindings detached notify invoker Nothing usdtRetain secret live)
+    serving dirty slots release table detach views bindings detached notify invoker Nothing usdtRetain secret live ivCounters)
 
 -- | With a store, session objects take their ids from a range that
 -- starts at a random place, so that one that becomes a token object
@@ -2077,7 +2086,7 @@ foreign export ccall "haskoki_std_async_remember" haskokiStdAsyncRemember
 -- and stay untouched; exceptions never cross into C.
 haskokiStdAsyncRemember
   :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt -> IO ()
-haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CInt flip) = do
+haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CInt doFlip) = do
   r <- try remember
   pure $ case r of
     Right () -> ()
@@ -2108,9 +2117,9 @@ haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CIn
               -- between our read and write otherwise, and the stale
               -- write drops it (the submitter answered pending for a
               -- binding that no longer exists).
-              Just sid -> atomicModifyIORef' (siAsyncBindings inst) $ \m ->
+              Just sid -> atomicModifyIORef' (siAsyncBindings inst) $ \binds ->
                 (Map.adjust (\b -> b { sabReport = if wantReport then Just (CULong report) else sabReport b
-                                    , sabFlip = sabFlip b || flip /= 0 }) (sid, func) m, ())
+                                    , sabFlip = sabFlip b || doFlip /= 0 }) (sid, func) binds, ())
 
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
@@ -4632,8 +4641,8 @@ takeShownFindHandles settings model n (h : hs)
       in (h : page, rest)
   | otherwise = takeShownFindHandles settings model n hs
   where
-    shown h =
-      case mechanismOfHandle model h of
+    shown h0 =
+      case mechanismOfHandle model h0 of
         Nothing -> True
         Just ost -> case Map.lookup AttrMechanismType (osAttrs ost) of
           Just (ValULong code) -> not (mechanismHidden settings code)
@@ -6025,12 +6034,184 @@ messageAeadMech inst sid fam = do
     let mech = commonMech (msCommon msg)
     if msFamily msg == fam && isMessageAead mech then Just mech else Nothing
 
--- | Read the message structure of an AEAD call.
+-- | Which numbering map a key counter uses. Plain counting and a
+-- zero-basis XOR share the identity map; a nonzero XOR basis owns
+-- its own map, and maps never mix: plain 0, 1, 2 followed by a
+-- basis-2 XOR takes 2 ^ 3 = 1, the second IV again. 'GenMigrated'
+-- marks a row from an unreleased development build: no recorded
+-- layout means any numbering could repeat one, so it refuses
+-- everything and the key must rotate.
+data CounterGen = GenFresh | GenPlain | GenXor !Integer | GenMigrated
+  deriving (Eq, Show, Read)
+
+-- | A key counter: the next value, its numbering map, and the
+-- fixed-bits layout it subscribed to on first use. A layout change
+-- across operations refuses: widening the counter field reuses a
+-- buffer suffix as a fresh IV.
+type KeyCounter = (Word64, CounterGen, Maybe Word)
+
+-- | One step of a key counter: the state to keep, and the value plus
+-- the basis to mint it with (0 for plain counters). 'Nothing' on
+-- @Word64@ exhaustion, a generator switch, a layout change, or a
+-- migrated row. A missing layout ('Nothing') means the operation
+-- already holds IV state: the core owns within-operation
+-- consistency then (it refuses generator and layout switches with
+-- precise codes), so the key check only subscribes and counts — a
+-- zeroed XOR buffer evolves across calls and must not refuse.
+stepCounter :: KeyCounter -> CounterUse -> Maybe Word -> Maybe (KeyCounter, (Word64, Integer))
+stepCounter (next, gen, layout) use mFixed
+  | next == maxBound = Nothing
+  | otherwise = case mFixed of
+      Nothing -> live (next, gen, layout) use
+      Just f -> case pin layout f of
+        Nothing -> Nothing
+        Just l -> keyed (next, gen, l) use
+  where
+    pin Nothing f = Just (Just f)
+    pin (Just l) f | l == f = Just (Just l)
+    pin _ _ = Nothing
+    -- The generator pins on first use, but the XOR basis is the
+    -- first buffer, not every buffer: callers reuse the buffer, so
+    -- later candidates are ignored, never matched.
+    sub l u = case u of
+      CounterPlain -> ((next + 1, GenPlain, l), (next, 0))
+      CounterXor 0 -> ((next + 1, GenPlain, l), (next, 0))
+      CounterXor s -> ((next + 1, GenXor s, l), (next, s))
+    live (n, g, l) u = case g of
+      GenMigrated -> Nothing
+      GenFresh -> Just (sub l u)
+      GenPlain -> Just ((n + 1, g, l), (n, 0))
+      GenXor s -> Just ((n + 1, g, l), (n, s))
+    keyed (n, g, l) u = case (g, u) of
+      (GenMigrated, _) -> Nothing
+      (GenFresh, _) -> Just (sub l u)
+      (GenPlain, CounterPlain) -> Just ((n + 1, g, l), (n, 0))
+      (GenPlain, CounterXor 0) -> Just ((n + 1, g, l), (n, 0))
+      (GenXor s, CounterXor _) -> Just ((n + 1, g, l), (n, s))
+      _ -> Nothing
+
+-- | Parse a counter row: current rows first, then the two shapes the
+-- unreleased development builds wrote (a bare value, a value\/basis
+-- pair). Development rows recorded no layout, so any numbering
+-- could repeat one: they migrate to 'GenMigrated' and refuse
+-- everything. Anything else refuses loudly instead of minting
+-- a guess.
+parseCounterRow :: String -> Maybe KeyCounter
+parseCounterRow s = case readMaybe s of
+  Just cur -> Just cur
+  Nothing -> case readMaybe s :: Maybe (Word64, Maybe Integer) of
+    Just (w, _) -> Just (w, GenMigrated, Nothing)
+    Nothing -> case readMaybe s :: Maybe Word64 of
+      Just w -> Just (w, GenMigrated, Nothing)
+      Nothing -> Nothing
+
+-- | The material of the open message operation's key, if it has
+-- material to count on.
+messageKeyMaterial :: Model -> SessionId -> MsgFamily -> Maybe ByteString
+messageKeyMaterial m sid fam = do
+  st <- lookupSession m sid
+  msg <- lookupMessage (ssOps st) (msgFamilyKind fam)
+  if msFamily msg == fam
+    then do
+      key <- commonKey (msCommon msg)
+      ost <- Map.lookup key (mObjects m)
+      keyBytesOf ost
+    else Nothing
+
+-- | The counter reservation for a message start: the operation key's
+-- next durable value, or a failing reservation when the operation
+-- has no key material or the store is write-protected. The callers
+-- plan with a dummy value first and reserve only when the plan
+-- executes, so rejected and short calls spend nothing and pin
+-- nothing. An operation that already holds IV state skips the key
+-- checks: the core owns within-operation consistency, with its
+-- precise codes.
+messageReserve :: StdInstance -> SessionId -> MsgFamily -> IO (CounterUse -> Word -> IO (Maybe (Word64, Integer)))
+messageReserve inst sid fam = do
+  m <- snapshotModel (siEnv inst)
+  protected <- storeWriteProtected inst sid
+  let hasIvState = isJust
+        (lookupSession m sid >>= \st -> lookupMessage (ssOps st) (msgFamilyKind fam) >>= msIv)
+      checks fixed = if hasIvState then Nothing else Just fixed
+  pure $ case messageKeyMaterial m sid fam of
+    Just mat -> \use fixed -> do
+      eDig <- digestOneShot (siBackend inst) D_SHA256 mat
+      case eDig of
+        EngineOk dig | BS.length dig == 32 ->
+          reserveIvCounter inst dig protected use (checks fixed)
+        _ -> pure Nothing
+    Nothing -> \_ _ -> pure Nothing
+
+-- | One durable per-key IV counter value (NIST SP 800-38D): each AEAD
+-- counter message consumes the next value of its key, so IVs never
+-- repeat across operations or restarts. The counter is keyed by the
+-- SHA-256 of the key material, so copies and duplicate imports of
+-- one key share it, whichever object counts first. With a store,
+-- every key reserves durably (one value per write: a restart never
+-- skips); the memory backend counts in memory only. 'Nothing' on
+-- store errors, an unreadable counter, or @Word64@ exhaustion: the
+-- call fails instead of minting a guess. On a write-protected store
+-- every counter reservation refuses: two clients sharing the store
+-- would mint from separate memory maps, and a shared durable
+-- reservation is impossible without writes — so fail closed.
+reserveIvCounter :: StdInstance -> ByteString -> Bool -> CounterUse -> Maybe Word
+  -> IO (Maybe (Word64, Integer))
+reserveIvCounter inst fp protected use mFixed
+  | protected = pure Nothing
+  | otherwise = case siStore inst of
+      Nothing -> atomicModifyIORef' (siIvCounters inst) memoryOne
+      Just (StdStore store _ _) -> do
+        r <- (try (reserveTxn store) :: IO (Either SomeException (Maybe (Word64, Integer))))
+        case r of
+          Right v -> pure v
+          Left _ -> pure Nothing
+  where
+    memoryOne m0 = case stepCounter (Map.findWithDefault fresh fp m0) use mFixed of
+      Nothing -> (m0, Nothing)
+      Just (cur', out) -> (Map.insert fp cur' m0, Just out)
+    fresh = (0, GenFresh, Nothing)
+    -- The row is the durable truth; the memory map only serves the
+    -- memory backend, so the store path never touches it.
+    reserveTxn store =
+      bracket (storeBeginWrite store) (const (storeEndWrite store)) $ \begun ->
+        case begun of
+          Left _ -> pure Nothing
+          Right () -> do
+            eMeta <- storeLoadMeta store
+            case eMeta of
+              Left _ -> pure Nothing
+              Right meta -> case traverse parseCounterRow (lookup mkey meta) of
+                Nothing -> pure Nothing
+                Just mRow -> case stepCounter (fromMaybe fresh mRow) use mFixed of
+                  Nothing -> pure Nothing
+                  Just (cur', out) -> do
+                    res <- storeCommit store emptyDelta { sdPutMeta = [(mkey, show cur')] }
+                    case res of
+                      Committed -> pure (Just out)
+                      _ -> pure Nothing
+    mkey = "ivctr." ++ hexBytes fp
+
+-- | Lowercase hex of a strict byte string, for meta keys.
+hexBytes :: ByteString -> String
+hexBytes = concatMap w8 . BS.unpack
+  where
+    w8 b = let s = showHex b "" in if length s == 1 then '0' : s else s
+
+-- | A size query mints nothing durable: value 0 with the caller's
+-- own basis, discarded with the query. One-shot wrap shares it:
+-- wrap refuses counter generators before the base matters.
+queryReserve :: CounterUse -> Word -> IO (Maybe (Word64, Integer))
+queryReserve CounterPlain _ = pure (Just (0, 0))
+queryReserve (CounterXor cand) _ = pure (Just (0, cand))
+
+-- | Read the message structure of an AEAD call. 'Nothing' when the
+-- structure does not parse or a counter reservation fails: callers
+-- map that to 'ckrGeneralError'.
 withAeadParams
-  :: StdInstance -> AeadUse -> MechanismId -> Ptr Word8 -> CULong
-  -> (AeadCall -> IO CULong) -> IO CULong
-withAeadParams inst use mech p (CULong pn) k =
-  readAeadParams random use mech p (fromIntegral pn) >>= maybe (pure ckrGeneralError) k
+  :: StdInstance -> (CounterUse -> Word -> IO (Maybe (Word64, Integer))) -> AeadUse -> MechanismId -> Ptr Word8 -> CULong
+  -> (AeadCall -> IO a) -> IO (Maybe a)
+withAeadParams inst reserve use mech p (CULong pn) k =
+  readAeadParams random reserve use mech p (fromIntegral pn) >>= traverse k
   where
     random n = do
       drawn <- randomBytes (siBackend inst) n
@@ -6050,7 +6231,10 @@ pokeBytes :: Ptr Word8 -> ByteString -> IO ()
 pokeBytes to bs = BSU.unsafeUseAsCStringLen bs $ \(from, n) ->
   copyBytes to (castPtr from) n
 
--- | @C_EncryptMessageBegin@ and @C_DecryptMessageBegin@.
+-- | @C_EncryptMessageBegin@ and @C_DecryptMessageBegin@. The
+-- parameters are planned with a dummy reservation first; the real
+-- one runs only when the plan executes, so a rejected begin spends
+-- nothing and pins nothing.
 messageBegin :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 messageBegin inst sid fam func p pn a an = do
   mAead <- messageAeadMech inst sid fam
@@ -6060,14 +6244,42 @@ messageBegin inst sid fam func p pn a an = do
       either (const (pure ckrArgsBad)) run frame
     Just mech -> decodeInputBytes a (fromIntegral an) >>= \eAad -> case eAad of
       Left _ -> pure ckrArgsBad
-      Right aad -> withAeadParams inst (AeadUse True (fam == MsgEncrypt) False) mech p pn $ \call -> do
-        rv <- run (encodeMsgBegin (MsgBegin (acParams call) aad))
-        when (rv == ckrOk) $ writeMadeIv inst sid call
-        pure rv
+      Right aad -> do
+        mCall0 <- withAeadParams inst queryReserve use mech p pn pure
+        case mCall0 of
+          Nothing -> pure ckrGeneralError
+          Just call0 -> do
+            m <- snapshotModel (siEnv inst)
+            let frame0 = encodeMsgBegin (MsgBegin (acParams call0) aad)
+                req0 = Request Pkcs11_3_2 func (Just sid) Nothing frame0 []
+            case planCall (envRules (siEnv inst)) m req0 of
+              planned
+                | executes planned -> do
+                    reserve <- messageReserve inst sid fam
+                    mCall1 <- withAeadParams inst reserve use mech p pn pure
+                    case mCall1 of
+                      Nothing -> pure ckrGeneralError
+                      Just call1 -> do
+                        rv <- run (encodeMsgBegin (MsgBegin (acParams call1) aad))
+                        when (rv == ckrOk) $ writeMadeIv inst sid call1
+                        pure rv
+                -- A rejection reserves nothing; 'run' re-plans before
+                -- acting, so only a model change between the two plans
+                -- could execute this dummy frame — a concurrent admin
+                -- act inside one call, with no honest instance (noted,
+                -- not handled).
+                | otherwise -> run frame0
   where
+    use = AeadUse True (fam == MsgEncrypt) False
     run input = runCryptoSilent inst (Request Pkcs11_3_2 func (Just sid) Nothing input [])
+    executes (Execute _ _) = True
+    executes (Immediate pc) = pcCode pc == CKR_OK
+    executes _ = False
 
--- | @C_EncryptMessage@ and @C_DecryptMessage@.
+-- | @C_EncryptMessage@ and @C_DecryptMessage@. The parameters are
+-- planned with a dummy reservation first; the real one runs only
+-- when the plan executes, so a rejected or short call spends
+-- nothing and pins nothing.
 messageOneShot :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 messageOneShot inst sid fam func p pn a an d dn out len = do
   mAead <- messageAeadMech inst sid fam
@@ -6082,12 +6294,29 @@ messageOneShot inst sid fam func p pn a an d dn out len = do
       eInput <- decodeInputBytes d (fromIntegral dn)
       case (,) <$> eAad <*> eInput of
         Left _ -> pure ckrArgsBad
-        Right (aad, input) ->
-          withAeadParams inst (AeadUse True (fam == MsgEncrypt) True) mech p pn $ \call -> do
-            tag <- givenTag fam call
-            aeadMessageBytes inst sid fam func call
-              (Right (MsgOneShotCipher (acParams call) aad (input <> tag)))
-              out len EncodeTerminal
+        Right (aad, input) -> do
+          mCall0 <- withAeadParams inst queryReserve use mech p pn pure
+          case mCall0 of
+            Nothing -> pure ckrGeneralError
+            Just call0 -> do
+              tag0 <- givenTag fam call0
+              let what0 = Right (MsgOneShotCipher (acParams call0) aad (input <> tag0))
+                  -- Only the parameter structure is re-read; the
+                  -- decoded inputs are captured, never re-read. A
+                  -- caller mutating the structure between the reads
+                  -- gets fail-closed codes from the runner's
+                  -- re-plan; the spend is safe-direction.
+                  reread = do
+                    reserve <- messageReserve inst sid fam
+                    mCall <- withAeadParams inst reserve use mech p pn pure
+                    case mCall of
+                      Nothing -> pure Nothing
+                      Just call1 -> do
+                        tag1 <- givenTag fam call1
+                        pure (Just (call1, Right (MsgOneShotCipher (acParams call1) aad (input <> tag1))))
+              aeadMessageBytes inst sid fam func call0 what0 reread out len EncodeTerminal
+  where
+    use = AeadUse True (fam == MsgEncrypt) True
 
 -- | Abort one family's open message after an over-bound Next input:
 -- lengths alone prove the input exceeds every bound, so the planner
@@ -6121,11 +6350,16 @@ messageNext inst sid fam func p pn d dn out len flags
                 Right input -> messageBytes inst sid fam func input out len mode
         Just mech -> decodeInputBytes d (fromIntegral dn) >>= \ePart -> case ePart of
           Left _ -> pure ckrArgsBad
-          Right part ->
-            withAeadParams inst (AeadUse False False end) mech p pn $ \call -> do
-              tag <- if end then givenTag fam call else pure BS.empty
-              aeadMessageBytes inst sid fam func call
-                (Left (MsgNextCipher (acParams call) (part <> tag) end)) out len mode
+          -- Parts keep the IV the message started with: no
+          -- reservation, so no second read either.
+          Right part -> do
+            mCall0 <- withAeadParams inst (\_ _ -> pure Nothing) (AeadUse False False end) mech p pn pure
+            case mCall0 of
+              Nothing -> pure ckrGeneralError
+              Just call0 -> do
+                tag <- if end then givenTag fam call0 else pure BS.empty
+                let what0 = Left (MsgNextCipher (acParams call0) (part <> tag) end)
+                aeadMessageBytes inst sid fam func call0 what0 (pure (Just (call0, what0))) out len mode
   where
     end = flags == 1
     mode = if end then EncodeTerminal else EncodeUpdate
@@ -6140,36 +6374,76 @@ givenTag fam call
 -- | Run an AEAD message call that can give output. The length of the
 -- output is known before: a query and a small buffer are answered from the
 -- plan alone, so they use up nothing and make no IV. The caller's memory is
--- written only after success.
-aeadMessageBytes :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> AeadCall -> Either MsgNext MsgOneShot -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong
-aeadMessageBytes inst sid fam func call what pOut pLen mode
+-- written only after success. The call arrives with a dummy reservation;
+-- 'reread' re-reads the parameters with a real one, and runs only when
+-- the dummy plan executes — so rejected and short calls spend nothing
+-- and pin nothing.
+aeadMessageBytes :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> AeadCall -> Either MsgNext MsgOneShot
+  -> IO (Maybe (AeadCall, Either MsgNext MsgOneShot)) -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong
+aeadMessageBytes inst sid fam func call0 what0 reread pOut pLen mode
   | pLen == nullPtr = pure ckrArgsBad
   | otherwise = do
       m <- snapshotModel (siEnv inst)
       CULong cap <- peek pLen
-      let frame = either encodeMsgNext encodeMsgOneShot what
-          req = Request Pkcs11_3_2 func (Just sid) Nothing frame
-            [RegionBytes (messageRegion fam) (IntentBuffer room)]
-          size = lookupSession m sid >>= \st -> aeadMessageLength (ssOps st) fam what
-          room = maybe 0 fromIntegral size + 16 :: Word64
+      let (frame0, size0, room0) = frameSize m what0
+          req0 = Request Pkcs11_3_2 func (Just sid) Nothing frame0
+            [RegionBytes (messageRegion fam) (IntentBuffer room0)]
           report n rv = encodeLength pLen (fromIntegral n) >> pure rv
-      case (planCall (envRules (siEnv inst)) m req, size) of
+      case (planCall (envRules (siEnv inst)) m req0, size0) of
         (Execute _ _, Just n)
           | pOut == nullPtr -> report n ckrOk
           | n > fromIntegral cap -> report n ckrBufferTooSmall
-        _ | pOut == nullPtr -> messageBytes inst sid fam func frame pOut pLen mode
-          | otherwise ->
-              allocaBytes (fromIntegral room) $ \tmp -> alloca $ \tmpLen -> do
-                poke tmpLen (fromIntegral room)
-                rv <- runMessageBuffered inst sid fam func frame tmp tmpLen room mode
-                if rv /= ckrOk then pure rv else do
-                  CULong total <- peek tmpLen
-                  let n = fromMaybe (fromIntegral total) size
-                      tagLen = fromIntegral total - n
-                  when (tagLen > 0) $ copyBytes (acTag call) (tmp `plusPtr` n) tagLen
-                  writeMadeIv inst sid call
-                  copyBytes pOut tmp n
-                  report n ckrOk
+          | otherwise -> rereadBuffered
+        -- Without a known size the query path may still publish, so
+        -- it takes the real frame too; only the two pure reports
+        -- above run dummy.
+        (Execute _ _, Nothing)
+          | pOut == nullPtr -> rereadQuery
+          | otherwise -> rereadBuffered
+        (Immediate pc, _)
+          | pcCode pc == CKR_OK && pOut /= nullPtr -> rereadBuffered
+          | otherwise -> dummyFallback frame0
+        _ -> dummyFallback frame0
+  where
+    frameSize mm what =
+      let frame = either encodeMsgNext encodeMsgOneShot what
+          size = lookupSession mm sid >>= \st -> aeadMessageLength (ssOps st) fam what
+          room = maybe 0 fromIntegral size + 16 :: Word64
+      in (frame, size, room)
+    rereadBuffered = do
+      mReal <- reread
+      case mReal of
+        Nothing -> pure ckrGeneralError
+        Just (call1, what1) -> buffered call1 what1
+    rereadQuery = do
+      mReal <- reread
+      case mReal of
+        Nothing -> pure ckrGeneralError
+        Just (_, what1) ->
+          messageBytes inst sid fam func (either encodeMsgNext encodeMsgOneShot what1) pOut pLen mode
+    dummyFallback frame
+      | pOut == nullPtr = messageBytes inst sid fam func frame pOut pLen mode
+      | otherwise =
+          -- A rejection reserves nothing: the dummy frame costs no
+          -- counter value. The runners re-plan before acting, so only
+          -- a model change between the two plans could execute it — a
+          -- concurrent admin act inside one call, with no honest
+          -- instance (noted, not handled).
+          buffered call0 what0
+    buffered call what = do
+      m1 <- snapshotModel (siEnv inst)
+      let (frame, size, room) = frameSize m1 what
+      allocaBytes (fromIntegral room) $ \tmp -> alloca $ \tmpLen -> do
+        poke tmpLen (fromIntegral room)
+        rv <- runMessageBuffered inst sid fam func frame tmp tmpLen room mode
+        if rv /= ckrOk then pure rv else do
+          CULong total <- peek tmpLen
+          let n = fromMaybe (fromIntegral total) size
+              tagLen = fromIntegral total - n
+          when (tagLen > 0) $ copyBytes (acTag call) (tmp `plusPtr` n) tagLen
+          writeMadeIv inst sid call
+          copyBytes pOut tmp n
+          encodeLength pLen (fromIntegral n) >> pure ckrOk
 
 -- | Resolve a session for the crypto dialogues (unknown handles
 -- refuse exactly as planning would).
@@ -8426,14 +8700,17 @@ withAuthWrapParams
   -> (ByteString -> Maybe (AeadCall, ByteString) -> IO CULong) -> IO CULong
 withAuthWrapParams inst wrapping mid p n raw k
   | not (isMessageAead mid) = k raw Nothing
-  | otherwise = withAeadParams inst (AeadUse True wrapping True) mid p n $ \call ->
-      case decodeAeadMessage mid (acParams call) of
-        Nothing -> k (acParams call) Nothing
-        Just msg -> case oneShotIv msg of
-          Left _ -> k (BS.singleton 0) Nothing
-          Right iv -> k
-            (encodeAeadMessage mid msg { amIv = iv, amSource = IvGiven })
-            (Just (call, iv))
+  | otherwise = do
+      mCall <- withAeadParams inst queryReserve (AeadUse True wrapping True) mid p n pure
+      case mCall of
+        Nothing -> pure ckrGeneralError
+        Just call -> case decodeAeadMessage mid (acParams call) of
+          Nothing -> k (acParams call) Nothing
+          Just msg -> case oneShotIv msg of
+            Left _ -> k (BS.singleton 0) Nothing
+            Right iv -> k
+              (encodeAeadMessage mid msg { amIv = iv, amSource = IvGiven })
+              (Just (call, iv))
 
 -- | Wrap one key with associated data (PKCS#11 v3.2 section 5.18.6).
 -- The mechanism parameters are the message structure of AES-GCM or

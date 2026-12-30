@@ -736,6 +736,7 @@ test-suite haskoki-model-tests
     FfiAsync.Standalone
     FfiAsync.Retirement
     FfiHygieneSpec
+    IvCounterSpec
     JobStepSpec
     LeaseScopeSpec
     TransitionSpec

@@ -29,6 +29,7 @@ module Haskoki.FFI.MessageParams
   , decodeMessageVerifyNextFrame
   , AeadCall (..)
   , AeadUse (..)
+  , CounterUse (..)
   , readAeadParams
   , splitTag
   , planNonceWriteback
@@ -36,14 +37,16 @@ module Haskoki.FFI.MessageParams
   ) where
 
 import Control.Monad (guard)
+import Data.Bits (shiftL, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
-import Data.Word (Word8, Word64)
+import Data.Word (Word, Word8, Word64)
 import Foreign.C.Types (CULong (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peekByteOff, sizeOf)
 
+import Haskoki.Bytes (foldBE, w64be)
 import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.NativeParams (chachaPolyNonceBytes, normalizeMechParams)
 import Haskoki.Operation (MsgFamily (..))
@@ -202,13 +205,23 @@ aeadStructSize mech = fromIntegral $ case () of
     | isJust (ccmRecipeFor mech) -> 5 * wordSize + 2 * ptrSize
     | otherwise -> wordSize + 2 * ptrSize
 
+-- | What a counter reservation is for: plain counting, or XOR with
+-- the caller's candidate basis (the first basis wins for the key;
+-- all generators share the key's counter).
+data CounterUse
+  = CounterPlain
+  | CounterXor !Integer
+  deriving (Eq, Show, Read)
+
 -- | Read the message structure of an AEAD mechanism. The IV is read only
 -- when a message starts, and the tag is never read here. 'Nothing' if the
--- random source fails.
+-- random source fails, or if a counter generator's reservation fails
+-- (a counter without a reservation never counts from a guess).
 readAeadParams
-  :: (Int -> IO (Maybe ByteString)) -> AeadUse -> MechanismId
+  :: (Int -> IO (Maybe ByteString)) -> (CounterUse -> Word -> IO (Maybe (Word64, Integer)))
+  -> AeadUse -> MechanismId
   -> Ptr Word8 -> Word64 -> IO (Maybe AeadCall)
-readAeadParams random use mech p size
+readAeadParams random reserve use mech p size
   | size == 0 && not (auIv use || auTag use) = pure (Just (refused BS.empty))
   | size /= aeadStructSize mech = pure (Just (refused badAead))
   | isJust (gcmRecipeFor mech) = do
@@ -246,16 +259,37 @@ readAeadParams random use mech p size
           ivBytes <- if auIv use
             then BS.packCStringLen (castPtr iv, ivLen)
             else pure (BS.replicate ivLen 0)
-          mSource <- case mGen of
-            Nothing -> pure (Just IvGiven)
+          let low = lowFor ivLen
+              allBits = allBitsFor ivLen
+              candidate = foldBE ivBytes .&. low
+          mMint <- case mGen of
+            Nothing -> pure (Just (ivBytes, IvGiven))
             Just g
-              | needsRandom g -> fmap (IvMade g (fromIntegral fixed)) <$> random ivLen
-              | otherwise -> pure (Just (IvMade g (fromIntegral fixed) BS.empty))
+              | needsRandom g -> fmap (\bs -> (ivBytes, IvMade g fixedI bs)) <$> random ivLen
+              | g == IvCounterXor -> do
+                  mVB <- reserve (CounterXor candidate) fixedW
+                  pure $ do
+                    (v, basis) <- mVB
+                    -- The minted IV counts the key's stored basis,
+                    -- not whatever the buffer holds now.
+                    let iv' = toBytes ivLen ((foldBE ivBytes .&. (low `xor` allBits)) .|. (basis .&. low))
+                    Just (iv', IvMade g fixedI (w64be v))
+              | isCounterGenerator g -> do
+                  mVB <- reserve CounterPlain fixedW
+                  pure $ do
+                    (v, _) <- mVB
+                    Just (ivBytes, IvMade g fixedI (w64be v))
+              | otherwise -> pure (Just (ivBytes, IvMade g fixedI BS.empty))
           pure $ do
-            source <- mSource
-            let msg = AeadMessage ivBytes tagLen (fromIntegral dataLen) source
+            (ivForEncode, source) <- mMint
+            let msg = AeadMessage ivForEncode tagLen (fromIntegral dataLen) source
             Just (AeadCall (encodeAeadMessage mech msg) iv tag tagLen (isJust mGen))
       where
+        fixedI = fromIntegral fixed :: Int
+        fixedW = fromIntegral fixed :: Word
+        widthOf n = 8 * n - fixedI
+        lowFor n = (1 `shiftL` widthOf n) - 1 :: Integer
+        allBitsFor n = (1 `shiftL` (8 * n)) - 1 :: Integer
         -- The longest IV of any recipe has 256 bytes, the longest tag 16.
         checked = do
           ivLen <- mIvLen

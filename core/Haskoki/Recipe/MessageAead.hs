@@ -22,7 +22,9 @@ module Haskoki.Recipe.MessageAead
   , makeIv
   , oneShotIv
   , needsRandom
+  , isCounterGenerator
   , ivGeneratorFor
+  , toBytes
   ) where
 
 import Control.Monad (guard)
@@ -55,8 +57,11 @@ data AeadMessage = AeadMessage
   } deriving (Eq, Show)
 
 -- | Whose IV it is: the caller's, or one to make from the fixed leading
--- bits and random bytes (as many as the IV has, or none if the generator
--- needs none).
+-- bits and auxiliary bytes. Random generators take as many random bytes
+-- as the IV has; the counter generators take the 8-byte big-endian
+-- durable value the FFI reserved for this message (never empty: a
+-- counter without a reservation refuses instead of counting from a
+-- guess).
 data IvSource
   = IvGiven
   | IvMade !IvGenerator !Int !ByteString
@@ -90,6 +95,10 @@ ivGeneratorFor n = lookup n (zip [1 ..] [minBound .. maxBound])
 
 needsRandom :: IvGenerator -> Bool
 needsRandom g = g `elem` [IvAny, IvRandom]
+
+-- | The generators that count a durable per-key value.
+isCounterGenerator :: IvGenerator -> Bool
+isCounterGenerator g = g == IvCounter || g == IvCounterXor
 
 isMessageAead :: MechanismId -> Bool
 isMessageAead mech =
@@ -136,10 +145,14 @@ decodeAeadMessage mech image
 
 -- | The IV of the next message and the state after it.
 --
--- Counters start at zero, @CKG_GENERATE@ at a random value. The XOR
--- generator keeps the variable part of the first call: the token returns
--- the IV in the caller's buffer, so the next call often brings the
--- previous IV, and a counter XORed with that gives old IVs again.
+-- @CKG_GENERATE@ starts at a random value and counts in the operation;
+-- the counter generators count in the key instead: each message brings
+-- the durable value the FFI reserved for it, so IVs never repeat
+-- across operations or restarts (NIST SP 800-38D). A counter message
+-- without a reservation refuses. The XOR generator keeps the variable
+-- part of the first call: the token returns the IV in the caller's
+-- buffer, so the next call often brings the previous IV, and a
+-- counter XORed with that gives old IVs again.
 -- @CKG_GENERATE_RANDOM@ remembers nothing and so needs 64 variable bits.
 makeIv :: Maybe IvState -> AeadMessage -> Either IvRefusal (ByteString, Maybe IvState)
 makeIv before msg = case amSource msg of
@@ -149,6 +162,7 @@ makeIv before msg = case amSource msg of
     | g == IvRandom && width < 64 ->
         bad "a random IV needs 64 bits that are not fixed"
     | needsRandom g && BS.length random /= len -> bad "random bytes missing"
+    | isCounterGenerator g, BS.length random /= 8 -> bad "a counter needs its reserved value"
     | Just s <- before
     , (ivsGenerator s, ivsLength s, ivsFixedBits s) /= (g, len, fixed) ->
         bad "one operation makes its IVs in one way"
@@ -161,7 +175,11 @@ makeIv before msg = case amSource msg of
       width = 8 * len - fixed
       low = (1 `shiftL` width) - 1 :: Integer
       allBits = (1 `shiftL` (8 * len)) - 1 :: Integer
-      count = maybe 0 ivsCount before
+      -- Counter generators count the reservation, not the operation:
+      -- the FFI hands each message a fresh durable value.
+      count
+        | isCounterGenerator g = toInt random
+        | otherwise = maybe 0 ivsCount before
       start = maybe firstStart ivsStart before
       firstStart = case g of
         IvAny -> toInt random .&. low

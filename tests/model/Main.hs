@@ -23,6 +23,7 @@ import qualified ExperimentalRegistrySpec
 import qualified MechanismObjectsSpec
 import qualified FfiAsyncSpec
 import qualified FfiHygieneSpec
+import qualified IvCounterSpec
 import qualified JobStepSpec
 import qualified LeaseScopeSpec
 import qualified KeyImportSpec
@@ -194,6 +195,7 @@ tests = testGroup "haskoki model + lifecycle"
   , ConfigSpec.spec
   , FfiAsyncSpec.spec
   , FfiHygieneSpec.spec
+  , IvCounterSpec.spec
   , JobStepSpec.spec
   , LeaseScopeSpec.spec
   , TraceSpec.spec

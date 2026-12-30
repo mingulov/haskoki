@@ -1523,16 +1523,19 @@ static void aead_generator_legs(MessageApi *a) {
   CK_GCM_MESSAGE_PARAMS initial={gcmNonce,12,0,CKG_NO_GENERATE,NULL,128};
   CK_MECHANISM m={CKM_AES_GCM,&initial,sizeof(initial)};
   CK_SESSION_HANDLE s=aead_session(a), d=aead_session(a);
-  CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,gcmKeyBytes,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
   CK_BYTE ivs[4][12], tag[16];
   CK_ULONG n;
-  rv("generator","opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+  /* Counters live in the key material, so each block mints with fresh
+   * bytes and the pins start at zero, like a fresh key would. */
   for (unsigned g=0;g<4;++g) {
     const char *name=gens[g].name;
-    CK_BYTE nonce[12];
+    CK_BYTE nonce[12], material[16];
     CK_GCM_MESSAGE_PARAMS p={nonce,12,32,gens[g].g,tag,128};
     int distinct=1, prefix=1;
     memcpy(nonce,gcmNonce,12);
+    memcpy(material,gcmKeyBytes,16); material[0]^=(CK_BYTE)(g+1);
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    rv(name,"opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
     rv(name,"init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
     for (unsigned i=0;i<4;++i) {
       /* The buffer keeps the last IV, as a caller's does. A query makes
@@ -1576,11 +1579,70 @@ static void aead_generator_legs(MessageApi *a) {
     rv(name,"own-iv",made_iv(a,s,d,&p,name),CKR_OK);
     check(name,"own-iv-kept",memcmp(nonce,gcmNonce,12)==0);
     rv(name,"final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv(name,"opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
   }
   {
-    CK_BYTE nonce[12];
+    /* A key's counter map and layout pin on first use: across
+     * operations, a generator switch or a fixed-bits change refuses
+     * instead of minting a repeat, while a zero-basis XOR shares
+     * the plain map. */
+    CK_BYTE nonce[12], material[16];
+    CK_GCM_MESSAGE_PARAMS p={nonce,12,32,CKG_GENERATE_COUNTER,tag,128};
+    memcpy(nonce,gcmNonce,12);
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x80;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    rv("pinned","opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("pinned","init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    rv("pinned","first",made_iv(a,s,d,&p,"pinned"),CKR_OK);
+    rv("pinned","final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("pinned","opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+    rv("pinned","re-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("pinned","re-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    p.ulIvFixedBits=40;
+    rv("pinned","layout-change",made_iv(a,s,d,&p,"pinned"),CKR_GENERAL_ERROR);
+    p.ulIvFixedBits=32;
+    rv("pinned","layout-back",made_iv(a,s,d,&p,"pinned"),CKR_OK);
+    rv("pinned","re-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("pinned","re-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+    rv("pinned","xor-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("pinned","xor-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    p.ivGenerator=CKG_GENERATE_COUNTER_XOR;
+    memset(nonce,0,12);
+    rv("pinned","zero-xor-shares",made_iv(a,s,d,&p,"pinned"),CKR_OK);
+    rv("pinned","xor-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("pinned","xor-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+    rv("pinned","nz-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("pinned","nz-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    memcpy(nonce,gcmNonce,12); nonce[11]^=0x55;
+    rv("pinned","gen-switch",made_iv(a,s,d,&p,"pinned"),CKR_GENERAL_ERROR);
+    rv("pinned","nz-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("pinned","nz-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+  }
+  {
+    /* A zeroed XOR buffer evolves within one operation (0, 0, 1):
+     * the key check must not mistake the third call's buffer for a
+     * new basis. */
+    CK_BYTE nonce[12], material[16];
+    CK_GCM_MESSAGE_PARAMS p={nonce,12,32,CKG_GENERATE_COUNTER_XOR,tag,128};
+    memset(nonce,0,12);
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x81;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    rv("zeroxor","opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("zeroxor","init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    for (unsigned i=0;i<3;++i) {
+      rv("zeroxor","message",made_iv(a,s,d,&p,"zeroxor"),CKR_OK);
+      check("zeroxor","value",nonce[11]==i);
+    }
+    rv("zeroxor","final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("zeroxor","opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+  }
+  {
+    CK_BYTE nonce[12], material[16];
     CK_GCM_MESSAGE_PARAMS p={nonce,12,94,CKG_GENERATE_COUNTER,tag,128};
     memcpy(nonce,gcmNonce,12);
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x10;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    rv("generator","small-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
     rv("generator","small-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
     p.ulIvFixedBits=97;
     rv("generator","too-many-fixed",made_iv(a,s,d,&p,"generator"),CKR_MECHANISM_PARAM_INVALID);
@@ -1589,25 +1651,78 @@ static void aead_generator_legs(MessageApi *a) {
     p.ivGenerator=5;
     rv("generator","unknown",made_iv(a,s,d,&p,"generator"),CKR_MECHANISM_PARAM_INVALID);
     p.ivGenerator=CKG_GENERATE_COUNTER; p.ulIvFixedBits=94;
+    /* A short buffer spends no counter value: the four values stay. */
+    { CK_ULONG need=1; CK_BYTE tiny[1];
+      rv("generator","small-short",a->C_EncryptMessage(s,&p,sizeof(p),NULL,0,gcmPt,16,tiny,&need),CKR_BUFFER_TOO_SMALL); }
     for (unsigned i=0;i<4;++i) rv("generator","small",made_iv(a,s,d,&p,"generator"),CKR_OK);
     memcpy(ivs[0],nonce,12);
     rv("generator","used-up",made_iv(a,s,d,&p,"generator"),CKR_FUNCTION_FAILED);
     rv("generator","used-up-begin",a->C_EncryptMessageBegin(s,&p,sizeof(p),NULL,0),CKR_FUNCTION_FAILED);
     check("generator","used-up-clean",memcmp(ivs[0],nonce,12)==0);
     rv("generator","small-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("generator","small-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
   }
   {
     /* The same generators make CCM nonces. */
-    CK_BYTE nonce[12]={0}, text=0x35, out=0;
+    CK_BYTE nonce[12]={0}, text=0x35, out=0, material[16];
     CK_CCM_MESSAGE_PARAMS p={1,nonce,12,0,CKG_GENERATE_COUNTER,tag,16};
     CK_MECHANISM ccm={CKM_AES_CCM,&p,sizeof(p)};
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x20;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
     rv("generator","ccm-init",a->C_MessageEncryptInit(s,&ccm,key),CKR_OK);
+    /* A rejected call pins nothing: the retry with a valid nonce works. */
+    { CK_CCM_MESSAGE_PARAMS bad={1,nonce,14,88,CKG_GENERATE_COUNTER,tag,16};
+      n=1;
+      rv("generator","ccm-bad-nonce",a->C_EncryptMessage(s,&bad,sizeof(bad),NULL,0,&text,1,&out,&n),CKR_MECHANISM_PARAM_INVALID); }
     for (unsigned i=0;i<3;++i) {
       n=1;
       rv("generator","ccm",a->C_EncryptMessage(s,&p,sizeof(p),NULL,0,&text,1,&out,&n),CKR_OK);
       check("generator","ccm-value",nonce[11]==i);
     }
     rv("generator","ccm-final",a->C_MessageEncryptFinal(s),CKR_OK);
+  }
+  {
+    /* A new operation on the same key continues the counter: IVs
+     * never repeat for one key (NIST SP 800-38D). */
+    CK_BYTE nonce[12], material[16];
+    CK_GCM_MESSAGE_PARAMS p={nonce,12,32,CKG_GENERATE_COUNTER,tag,128};
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x40;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    memcpy(nonce,gcmNonce,12);
+    rv("generator","again-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("generator","again-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    rv("generator","again-first",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    check("generator","again-first-value",nonce[11]==0);
+    rv("generator","again-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("generator","again-init2",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    rv("generator","again-second",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    check("generator","again-second-value",nonce[11]==1);
+    rv("generator","again-final2",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("generator","again-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
+  }
+  {
+    /* XOR keeps its basis across operations: a new operation on
+     * the same key reusing the IV buffer must not repeat an IV. */
+    CK_BYTE nonce[12], material[16], first[12], second[12], fourth[12];
+    CK_GCM_MESSAGE_PARAMS p={nonce,12,32,CKG_GENERATE_COUNTER_XOR,tag,128};
+    memcpy(material,gcmKeyBytes,16); material[0]^=0x41;
+    CK_OBJECT_HANDLE key=make_key(a,s,CKK_AES,material,16,CK_TRUE,CK_TRUE,CK_FALSE,CK_FALSE);
+    memcpy(nonce,gcmNonce,12);
+    rv("generator","xor-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
+    rv("generator","xor-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    rv("generator","xor-first",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    memcpy(first,nonce,12);
+    rv("generator","xor-second",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    memcpy(second,nonce,12);
+    rv("generator","xor-third",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    rv("generator","xor-final",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("generator","xor-init2",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
+    rv("generator","xor-fourth",made_iv(a,s,d,&p,"generator"),CKR_OK);
+    memcpy(fourth,nonce,12);
+    check("generator","xor-no-repeat",
+      memcmp(fourth,first,12)!=0 && memcmp(fourth,second,12)!=0);
+    rv("generator","xor-final2",a->C_MessageEncryptFinal(s),CKR_OK);
+    rv("generator","xor-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
   }
   rv("generator","close-opener",a->C_CloseSession(d),CKR_OK);
   rv("generator","close",a->C_CloseSession(s),CKR_OK);
