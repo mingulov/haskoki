@@ -3,10 +3,11 @@
 set -eu
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-  ca-certificates curl python3 git > /dev/null
+  ca-certificates curl python3 > /dev/null
 UV=0.12.23
 cd "$(mktemp -d)"
 curl -fsSLO "https://github.com/astral-sh/uv/releases/download/$UV/uv-x86_64-unknown-linux-gnu.tar.gz"
 echo "9167d72b3319674b6303c4cbe071854bba13ebdf3d76b1a7cbdc175471fb66d6  uv-x86_64-unknown-linux-gnu.tar.gz" | sha256sum -c -
 tar xzf uv-x86_64-unknown-linux-gnu.tar.gz
 install -m 0755 uv-x86_64-unknown-linux-gnu/uv /usr/local/bin/uv
+install -m 0755 uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/uvx

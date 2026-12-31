@@ -182,7 +182,7 @@ command; the rest runs on amd64 only. [weekly.yml](../../.github/workflows/weekl
 [stress runs](../../scripts/test-stress.sh), the
 [client portfolio](../client-portfolio.md) and [coverage](../../scripts/coverage.sh).
 
-pkcs11-check is pinned in `spec/pkcs11-check/PIN`; the findings it is
+pkcs11-check is pinned in `spec/pkcs11-check/VERSION` and runs from PyPI through `uvx`; the findings it is
 expected to report are listed per lane next to it. A new finding, a crash or
 fewer passing tests fail the check. After a deliberate change, update the
 list with `scripts/check-pkcs11-baseline.py LIST RESULTS --update` and review
@@ -215,7 +215,7 @@ with one compiler.
 | cabal | [cabal-install downloads](https://downloads.haskell.org/~cabal/); sums in `SHA256SUMS` | `Dockerfile`: `CABAL_VERSION`, two sums |
 | Haskell packages | [Hackage](https://hackage.haskell.org) | `cabal.project.freeze`: the versions and `index-state` |
 | pkcs11-proxy-ng of the demo image | its releases | `docker/Dockerfile.demo`: commit and `Cargo.lock` sum |
-| pkcs11-check | its releases | `spec/pkcs11-check/PIN` and `docker/checker-requirements.txt` |
+| pkcs11-check | [PyPI](https://pypi.org/project/pkcs11-check/) | `spec/pkcs11-check/VERSION` and `docker/checker-requirements.txt` |
 | GitHub actions | Dependabot opens the pull request | merge it |
 | `almalinux:9`, `ubuntu:26.04`, `rust:1-trixie` | the tags move by themselves | nothing until a base is out of support |
 

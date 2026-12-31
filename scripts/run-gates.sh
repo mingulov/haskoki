@@ -38,14 +38,9 @@ tar -C dist-release -czf "dist-release/haskoki-$VER-linux-$(uname -m).tar.gz" "h
 bash scripts/test-release-install.sh "dist-release/haskoki-$VER-linux-$(uname -m).tar.gz"
 
 step pkcs11-check fast lane
-PIN=$(cat spec/pkcs11-check/PIN)
-CHECKER=${PKCS11_CHECK_DIR:-$PWD/.pkcs11-check}
-[ -d "$CHECKER" ] || git clone --quiet https://github.com/mingulov/pkcs11-check.git "$CHECKER"
-git -C "$CHECKER" rev-parse --quiet --verify "$PIN^{commit}" >/dev/null || git -C "$CHECKER" fetch --quiet
-[ -n "${PKCS11_CHECK_DIR:-}" ] || git -C "$CHECKER" checkout --quiet "$PIN"
-[ "$(git -C "$CHECKER" rev-parse HEAD)" = "$PIN" ] || { echo "$CHECKER is not at $PIN"; exit 1; }
-docker run --rm --network host -v "$PWD:/work" -v "$(realpath "$CHECKER"):/checker:ro" -w /work \
-  -e PKCS11_CHECK_DIR=/checker ubuntu:26.04 bash -c "
+docker run --rm --network host -v "$PWD:/work" -w /work \
+  -e PKCS11_CHECK_VERSION=${PKCS11_CHECK_VERSION:-} \
+  -e PKCS11_CHECK_WORKERS=${PKCS11_CHECK_WORKERS:-} ubuntu:26.04 bash -c "
     set -e
     bash scripts/ci-setup-checker.sh
     rc=0

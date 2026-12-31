@@ -3,7 +3,7 @@
 External tests sometimes reveal a token defect, and sometimes reveal a
 malformed test input or a capability assumption. This register records the
 checker-side cases found during Haskoki development. Current demo counts
-are in [release results](../release-results.md); the demo pins checker 0.3.5.
+are in [release results](../release-results.md); the demo pins checker 0.5.1.
 
 ## Corrections verified during development
 
@@ -33,6 +33,19 @@ Recorded for filing against the checker. The finding stays in the frozen
 shared set until the checker pin changes. Both entries below resolved in
 checker 0.3.0 (all 19 cases pass on re-run 2026-11-19, CI run 44530783308);
 their ledger rows retired with the 0.3.0 re-freeze.
+
+**Cross-test "same request" comparison ignores the HKDF PRF.**
+`test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc66..tc84-valid]`
+(8 cases) fail only through the 0.5.1 call comparison: the tests themselves
+correctly skip (our HKDF bases must be hash-long, SHA-1 wants 20 bytes, the
+vectors carry 32), but the framework upgrades each skip to a failure because
+`test_kdf_known_answers.py::test_one_step_of_hkdf[expand]` accepted "the same
+request" earlier. Our gate verdict is a pure function of base length and PRF
+hash length (`core/Haskoki/Operation/Derive/Resolution.hs`), so the earlier
+accept necessarily differed (length == hash length there); both verdicts are
+correct and equating them is not. Suggested correction: include the PRF and
+stage in the sameness key. Filed upstream as [cross-test comparison ignores
+the HKDF PRF, #651](https://github.com/mingulov/pkcs11-check/issues/651).
 
 **BLAKE2B HMAC wrong-key-type tests use a valid key type.**
 `test_registry_message_{sign,verify}_wrong_key_type[BLAKE2B_*_HMAC{,_GENERAL}]`

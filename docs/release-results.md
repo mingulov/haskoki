@@ -2,7 +2,7 @@
 
 ## Current result
 
-With Haskoki 0.10.0.0 and `pkcs11-check` 0.3.5, the smoke and full test
+With Haskoki 0.10.0.0 and `pkcs11-check` 0.5.1, the smoke and full test
 selections reported no findings, directly or through the proxy. CI repeats this on every pull request
 and additionally runs the Wycheproof, ACVP and CCTV vectors.
 
@@ -33,7 +33,7 @@ image `0074ddc8…f54dd`) with the legs.json-pinned clients in
 ## Run and interpret the checks
 
 [Try Haskoki](try-it.md) gives the image setup and commands. The image pins
-`pkcs11-check` 0.3.5 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
+`pkcs11-check` 0.5.1 and `pkcs11-proxy-ng` v0.3.1. Smoke/full select offline
 cases, excluding vector corpora, stress, fuzz, and slow tests. Timeouts are
 180 seconds per direct case and 360 per proxy case. `doctor` must pass first.
 

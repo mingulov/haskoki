@@ -26,10 +26,9 @@ install the bundle in the [developer environment](toolchain.md), with `uv`
 on the path. Then run from the repository root:
 
 ```sh
-git clone https://github.com/mingulov/pkcs11-check.git .pkcs11-check
-git -C .pkcs11-check checkout "$(cat spec/pkcs11-check/PIN)"
-export PKCS11_CHECK_DIR="$PWD/.pkcs11-check"
-# Adjust the path to your extracted bundle.
+# The checker comes from PyPI at the version in
+# spec/pkcs11-check/VERSION; no checkout is needed. Adjust the
+# path to your extracted bundle.
 scripts/ci-pkcs11-lane.sh fast "$PWD/haskoki-<version>" fast-results.json
 
 # Optional larger-vector run. It downloads the vectors into an empty
@@ -42,14 +41,16 @@ PKCS11_CHECK_DATA_DIR="$PWD/vectors" \
 Use a directory owned by this vector download: fetching replaces its
 per-source subdirectories. Check the corpus and collected counts so missing
 data does not turn the run into mostly skips. The image contains the same
-checker version.
+checker version. The lane runs 3 checker workers by default, each with its
+own directory, token and config; `PKCS11_CHECK_WORKERS=1` restores the
+sequential single-token run.
 Demo full uses the CI fast marker verbatim, so those two counters are
 comparable; smoke adds a category match filter and the vector lane uses
 its own selection over fetched data — compare counters within each mode.
 
 ## Current demo findings
 
-The full profile has no findings with checker 0.3.5, direct or through the
+The full profile has no findings with checker 0.5.1, direct or through the
 proxy. Releases before 0.7.1.0 had 24: twenty key values that were read back as
 DER instead of the raw value, and four BLAKE2b cases where the checker itself was
 wrong.
