@@ -115,10 +115,16 @@ cancelJoined dc table jid = do
   out <- cancelJob table jid
   case out of
     CancelOk -> do
-      merr <- markResolved dc table jid JobCanceled
+      merr <- markResolvedCancel dc table jid JobCanceled
       pure (out, merr)
     CancelAlready t -> do
-      merr <- markResolved dc table jid (execStateOf t)
+      -- A canceled (never-ran) job holds everything for the
+      -- retry like a fresh cancel; a job that ran to a terminal
+      -- state resolves like a poll observation.
+      let mark
+            | execStateOf t == JobCanceled = markResolvedCancel
+            | otherwise = markResolved
+      merr <- mark dc table jid (execStateOf t)
       pure (out, merr)
     CancelUnknown -> pure (out, Nothing)
     -- The raw table cancel never fails this way (only the
@@ -137,7 +143,15 @@ pollJoined dc run env table func jid = do
   out <- pollJob run env table func jid
   case out of
     PollTerminal t -> do
-      merr <- markResolved dc table jid (execStateOf t)
+      -- A locally-canceled job resolves with the cancel rule
+      -- (the in-memory mark follows the durable write only),
+      -- so a failed mark holds the claim for the next poll
+      -- instead of releasing a still-live row; a job that ran
+      -- to a terminal state resolves like before.
+      let mark
+            | execStateOf t == JobCanceled = markResolvedCancel
+            | otherwise = markResolved
+      merr <- mark dc table jid (execStateOf t)
       pure (out, merr)
     _ -> pure (out, Nothing)
 
@@ -147,7 +161,20 @@ pollJoined dc run env table func jid = do
 -- write; a colliding local job id on a sibling table resolves to
 -- that table's own record, never this one.
 markResolved :: DetachCtx -> AsyncTable -> JobId -> JobExecState -> IO (Maybe StoreError)
-markResolved dc table jid st = do
+markResolved dc table jid st = markResolvedWith dc table jid st markState
+
+-- | The cancel flavor of 'markResolved': the in-memory mark
+-- follows the durable write only, so a failed mark holds the
+-- attachment and the cross-process claim for the retry instead
+-- of releasing a still-live row to a sibling join.
+markResolvedCancel :: DetachCtx -> AsyncTable -> JobId -> JobExecState -> IO (Maybe StoreError)
+markResolvedCancel dc table jid st = markResolvedWith dc table jid st markStateCancel
+
+markResolvedWith
+  :: DetachCtx -> AsyncTable -> JobId -> JobExecState
+  -> (DetachCtx -> Word64 -> JobRecord -> JobExecState -> IO (Maybe StoreError))
+  -> IO (Maybe StoreError)
+markResolvedWith dc table jid st mark = do
   rev <- tcReverse <$> atomically (readClaims dc)
   case Map.lookup (asyncTableId table, jid) rev of
     Nothing -> pure Nothing
@@ -161,7 +188,7 @@ markResolved dc table jid st = do
           [] -> do
             setTerminal dc pid st
             pure (Just (StoreRevisionConflict "durable job is gone"))
-          (rec : _) -> markState dc pid rec st
+          (rec : _) -> mark dc pid rec st
 
 -- | Retire every live table this context served (provider close):
 -- each active attachment owned by a table this context claimed

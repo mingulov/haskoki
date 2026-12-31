@@ -234,6 +234,17 @@ caseDeriveRejectsInvalidTargetDomain = do
     , (AttrSensitive, ValBool False)
     , (AttrExtractable, ValBool True)
     ] (BS.pack [0 .. 47])
+  -- HKDF's input domain is hash-long keys only (6.62.3); its
+  -- legs run over a 32-byte base, every other family over the
+  -- 48-byte base.
+  (m1b, hkdfH) <- plantKey m1 st
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkGenericSecret)
+    , (AttrToken, ValBool False)
+    , (AttrDerive, ValBool True)
+    , (AttrSensitive, ValBool False)
+    , (AttrExtractable, ValBool True)
+    ] (BS.pack [0 .. 31])
   let vendorKt = 0x80000123 :: Word64
       typed :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
       typed kt n =
@@ -245,7 +256,8 @@ caseDeriveRejectsInvalidTargetDomain = do
       typedNoLen kt = [a | a@(t, _) <- typed kt 1, t /= AttrValueLen]
       untyped n = [a | a@(t, _) <- typed 0 n, t /= AttrKeyType]
       untypedNoLen = [a | a@(t, _) <- untyped 1, t /= AttrValueLen]
-      plan mech frame tmpls = planDerive defaultRules m1 st mech baseH
+      plan mech frame tmpls = planDerive defaultRules m1b st mech
+        (if mech == hkdfDeriveMech then hkdfH else baseH)
         (encodeDeriveParams frame tmpls)
       refuses label code p = case p of
         KeyDenied (KeyDeny c _) -> assertEqual (label ++ " code") code c

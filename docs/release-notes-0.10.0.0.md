@@ -21,6 +21,12 @@ digest recovery, attributable live-rule traces, named seed targets for
 failover tests, per-slot generation limits, and a certificate selection
 example.
 
+Compatibility: HKDF now takes hash-long generic-secret and HKDF bases only
+(spec 6.62.3). Short bases refuse `CKR_KEY_SIZE_RANGE` and HMAC bases
+refuse `CKR_KEY_TYPE_INCONSISTENT` (0.9 accepted both); the hybrid-kex
+example joins, hashes, and expands instead of feeding a 64-byte secret
+straight into HKDF.
+
 Experimental PKCS#11 3.3 additions ship at frozen OASIS working pin
 `b5ecd251` (2026-11-18), outside the stable interface and coverage: no new
 function table, no conformance claim. With `experimental_mechanisms = true`,

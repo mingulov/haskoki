@@ -228,7 +228,9 @@ caseAsyncSurfaceSessionOrder = bracket (openStdInstance defaultConfig) haskokiSt
         complete session >>= assertEqual "exact Complete binding" (stdRvOf expected)
         getId session >>= assertEqual "exact GetID binding" (stdRvOf expected)
         join session >>= assertEqual "Join needs no source binding" (stdRvOf
-          (if expected == CKR_ARGUMENTS_BAD then CKR_ARGUMENTS_BAD else CKR_GENERAL_ERROR))
+          (if name `elem` ["C_Digest", "C_Sign", "C_GenerateKey", "C_GenerateKeyPair"]
+           then CKR_GENERAL_ERROR
+           else CKR_ARGUMENTS_BAD))
         peek pId >>= assertEqual "early GetID preserves all sentinel bits" 0xa5a5a5a5a5a5a5a5
         peekArray 40 (castPtr pResult :: Ptr Word8) >>= assertEqual "early Complete preserves all bytes" (replicate 40 0xa5)
         peekArray 32 pData >>= assertEqual "Join never writes payload" (replicate 32 0xa5)

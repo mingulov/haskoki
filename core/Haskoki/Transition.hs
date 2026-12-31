@@ -117,6 +117,7 @@ import Haskoki.Operation
   , keptCause
   , liveResourceOf
   , lookupSingle
+  , mergeFinishedOps
   , msgFamilyKind
   , msgFamilyOp
   , noteStagedCall
@@ -590,7 +591,7 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
                   , resDeps = stepDeps st SlotDigest
                   , resResource = Nothing
                   , resStep = Just (CryptoStep func SlotDigest ""
-                      (IntentBuffer 0) Nothing ops' st)
+                      (IntentBuffer 0) Nothing ops' st (ssOps st))
                   })
                 (EffectCrypto (FxDigestInit mech))
               else Immediate PreparedCommit
@@ -1422,7 +1423,7 @@ packStep req st kind ops' st' outcome
                 , resDeps = stepDeps st kind
                 , resResource = Nothing
                 , resStep = Just (CryptoStep (reqFunction req) kind ""
-                    (IntentBuffer 0) Nothing ops' st'')
+                    (IntentBuffer 0) Nothing ops' st'' (ssOps st))
                 })
               (EffectCrypto fx)
           | otherwise -> Reject Rejection
@@ -1439,7 +1440,7 @@ packStep req st kind ops' st' outcome
             , resDeps = stepDeps st kind
             , resResource = Nothing
             , resStep = Just (CryptoStep (reqFunction req) kind name intent
-                (retriedInput req) ops' st'')
+                (retriedInput req) ops' st'' (ssOps st))
             })
           (EffectCrypto fx)
       _ -> Reject Rejection
@@ -1695,12 +1696,18 @@ finishStep model step result = case runFinisher step (toCrypto result) of
       , rejCause = cause
       }
     stepDelta ops'' =
-      [DeltaSetSessionOps sid ops'' | Just ops'' /= fmap ssOps mst]
+      [DeltaSetSessionOps sid merged | Just merged /= fmap ssOps mst]
       ++ [DeltaSetSessionLogin sid planned | fmap ssLogin mst /= Just planned]
       where
         sid = ssId (csSession step)
         planned = ssLogin (csSession step)
         mst = lookupSession model sid
+        -- Only the step's own slots move: an unrelated slot
+        -- installed while the job pended keeps its fresh value
+        -- instead of being wiped by the submit-time snapshot.
+        merged = case mst of
+          Just live -> mergeFinishedOps (csBaseOps step) ops'' (ssOps live)
+          Nothing -> ops''
 
 -- | Interpret an engine answer as the driver's crypto answer.
 -- Finishers expecting bytes or verdicts treat a resource as a

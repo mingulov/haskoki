@@ -436,8 +436,11 @@ casePlan = do
       assertEqual "hkdf default stamped" (Just (ValULong 32))
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("hkdf must default the length, got " ++ show other)
-  -- The default follows the PRF hash length, not SHA-256.
-  case planDerive defaultRules gm0 testSession (MechanismId ckm_HKDF_DERIVE)
+  -- The default follows the PRF hash length, not SHA-256
+  -- (over a 64-byte base: HKDF admits hash-long input keys
+  -- only).
+  let gm512 = mkBaseModel ckkGenericSecret (BS.replicate 64 9) True
+  case planDerive defaultRules gm512 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 6 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf512 default total" 64 total

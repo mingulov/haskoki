@@ -12,6 +12,7 @@ module KeyManagement.WrapCbc
   , caseCbcPadPrivateRoundTrips
   , caseCbcUnwrapRefusesValue
   , caseCbcUnwrapRefusesBadDates
+  , caseWrapIgnoresQuota
   ) where
 
 import qualified Data.ByteString as BS
@@ -38,7 +39,7 @@ import Haskoki.Outcome
   , Rejection (..)
   )
 import Haskoki.Request (OutputIntent (..), OutputRegion (..))
-import Haskoki.Rules (defaultRules)
+import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types (ExternalHandle, ReturnCode (..))
 
@@ -133,6 +134,22 @@ secretT kty len =
 
 zeroPadded :: Int -> ByteString -> ByteString
 zeroPadded b bs = bs <> BS.replicate ((b - BS.length bs `mod` b) `mod` b) 0
+
+-- | Wrapping publishes no objects, so the completion-time
+-- capacity recheck must not refuse it when the store is already
+-- over a later-lowered quota.
+caseWrapIgnoresQuota :: IO ()
+caseWrapIgnoresQuota = withKek ckkAes aesCbc $ \c -> do
+  (m, t) <- plantSecret c (material 16)
+  case wrapPlan c aesCbc m t (IntentBuffer 4096) of
+    KeyEffect pw fx -> do
+      res <- answerReal (cEnv c) m fx
+      case finishWork (defaultRules { rulesMaxObjects = 1 }) m (cSt c) pw res of
+        Immediate cm -> case pcOutputs cm of
+          [NativeOutput (RegionBytes "wrapped" _) _] -> pure ()
+          o -> assertFailure ("one blob: " ++ show o)
+        other -> assertFailure ("wrap must commit over quota: " ++ show other)
+    other -> assertFailure ("wrap must plan: " ++ show other)
 
 caseCbcSecretRoundTrips :: IO ()
 caseCbcSecretRoundTrips = withKek ckkAes aesCbc $ \c ->

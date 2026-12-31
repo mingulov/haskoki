@@ -719,12 +719,12 @@ static void encrypt_legs(MessageApi *a) {
   untouched("C_EncryptMessageNext","terminal-short",&o,16);
   rv("C_MessageEncryptFinal","terminal-short-staged",a->C_MessageEncryptFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  /* Staged output keeps retry-first over the malformed recall. */
-  rv("C_EncryptMessageNext","terminal-exact-malformed-recall",a->C_EncryptMessageNext(f.session,NULL,1,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_ACTIVE);
+  /* The malformed recall terminates the message and clears the
+   * staged output: the exact retry finds nothing to retry. */
+  rv("C_EncryptMessageNext","terminal-exact-malformed-recall",a->C_EncryptMessageNext(f.session,NULL,1,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
   untouched("C_EncryptMessageNext","terminal-exact-malformed-recall",&o,777);
   reset_output(&o,16);
-  rv("C_EncryptMessageNext","terminal-exact",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
-  output_bytes("C_EncryptMessageNext","terminal-exact",&o,cipher,16);
+  rv("C_EncryptMessageNext","terminal-exact-no-retry",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
   rv("C_MessageEncryptFinal","multipart-final-idle",a->C_MessageEncryptFinal(f.session),CKR_OK);
   rv("C_MessageEncryptInit","recall-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
   reset_output(&o,1);
@@ -859,12 +859,12 @@ static void decrypt_legs(MessageApi *a) {
   untouched("C_DecryptMessageNext","terminal-short",&o,16);
   rv("C_MessageDecryptFinal","terminal-short-staged",a->C_MessageDecryptFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  /* Staged output keeps retry-first over the malformed recall. */
-  rv("C_DecryptMessageNext","terminal-exact-malformed-recall",a->C_DecryptMessageNext(f.session,NULL,1,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_ACTIVE);
+  /* The malformed recall terminates the message and clears the
+   * staged output: the exact retry finds nothing to retry. */
+  rv("C_DecryptMessageNext","terminal-exact-malformed-recall",a->C_DecryptMessageNext(f.session,NULL,1,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
   untouched("C_DecryptMessageNext","terminal-exact-malformed-recall",&o,777);
   reset_output(&o,16);
-  rv("C_DecryptMessageNext","terminal-exact",a->C_DecryptMessageNext(f.session,NULL,0,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
-  output_bytes("C_DecryptMessageNext","terminal-exact",&o,plain,16);
+  rv("C_DecryptMessageNext","terminal-exact-no-retry",a->C_DecryptMessageNext(f.session,NULL,0,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
   rv("C_MessageDecryptFinal","multipart-final-idle",a->C_MessageDecryptFinal(f.session),CKR_OK);
   rv("C_MessageDecryptInit","recall-init",a->C_MessageDecryptInit(f.session,&cbc,f.aes),CKR_OK);
   reset_output(&o,1);
@@ -985,13 +985,12 @@ static void sign_legs(MessageApi *a) {
   untouched("C_SignMessageNext","part-hmac-short",&o,32);
   rv("C_MessageSignFinal","part-hmac-short-staged",a->C_MessageSignFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  /* Staged output keeps its retry-first refusal even for a
-   * malformed recall: the staged signature survives, nothing aborts. */
-  rv("C_SignMessageNext","part-hmac-exact-malformed-recall",a->C_SignMessageNext(f.session,NULL,1,textBytes+3,5,o.bytes+1,&o.length),CKR_OPERATION_ACTIVE);
+  /* The malformed recall terminates the message and clears the
+   * staged signature: the exact retry finds nothing to retry. */
+  rv("C_SignMessageNext","part-hmac-exact-malformed-recall",a->C_SignMessageNext(f.session,NULL,1,textBytes+3,5,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
   untouched("C_SignMessageNext","part-hmac-exact-malformed-recall",&o,777);
   reset_output(&o,32);
-  rv("C_SignMessageNext","part-hmac-exact",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,o.bytes+1,&o.length),CKR_OK);
-  output_bytes("C_SignMessageNext","part-hmac-exact",&o,witness,32);
+  rv("C_SignMessageNext","part-hmac-exact-no-retry",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,o.bytes+1,&o.length),CKR_OPERATION_NOT_INITIALIZED);
   rv("C_MessageSignFinal","multipart-final-idle",a->C_MessageSignFinal(f.session),CKR_OK);
   rv("C_MessageSignFinal","second-final",a->C_MessageSignFinal(f.session),CKR_OPERATION_NOT_INITIALIZED);
   CK_RV (*noQueryInit)(CK_SESSION_HANDLE,CK_MECHANISM *,CK_OBJECT_HANDLE)=a->C_MessageSignInit;

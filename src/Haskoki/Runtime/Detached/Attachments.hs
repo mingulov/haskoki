@@ -9,6 +9,7 @@ module Haskoki.Runtime.Detached.Attachments
   , tryClaim
   , rollbackClaim
   , commitClaim
+  , relinquishActive
   ) where
 
 import Control.Concurrent.STM
@@ -181,3 +182,26 @@ commitClaim dc pid tid sid uniq jid = atomically $ do
             }
           pure True
     _ -> pure False
+
+-- | Relinquish only our own table's live attachment back to idle
+-- (awaiting join), dropping its reverse entry and the
+-- cross-process claim mark. Anything else in the slot - another
+-- table's active, a terminal, a claim, or nothing - is left
+-- untouched. The durable row is never written: session close
+-- abandons joined jobs this way so the row stays live and
+-- joinable (#97 for joined jobs).
+relinquishActive :: DetachCtx -> Word64 -> AsyncTableId -> JobId -> IO Bool
+relinquishActive dc pid tid jid = do
+  ours <- atomically $ do
+    tc <- readClaims dc
+    case Map.lookup pid (tcAttach tc) of
+      Just (AttActive tid' jid')
+        | tid' == tid && jid' == jid -> do
+            writeClaims dc tc
+              { tcAttach = Map.insert pid AttIdle (tcAttach tc)
+              , tcReverse = Map.delete (tid, jid) (tcReverse tc)
+              }
+            pure True
+      _ -> pure False
+  when ours (storeUnmark (dcStore dc) (WorkingOn pid))
+  pure ours

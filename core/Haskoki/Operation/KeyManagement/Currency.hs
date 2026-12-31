@@ -453,7 +453,10 @@ finishWork rules model st pw res
       -- pending count against the fresh completion snapshot,
       -- like the planners, so the second publisher refuses
       -- instead of locking the store out of its own config.
-      | Left deny <- admitObjects (liveRules model rules)
+      -- Operations that publish no objects (wrapping) skip the
+      -- recheck: there is nothing to admit.
+      | not (null (pendingObjects pw))
+      , Left deny <- admitObjects (liveRules model rules)
           (Map.size (mObjects model)) (length (pendingObjects pw)) =
           Left (KeyDeny (admitCode deny) ("admission denied: " ++ show deny))
       | otherwise = Right ()

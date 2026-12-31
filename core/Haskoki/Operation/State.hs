@@ -43,6 +43,7 @@ module Haskoki.Operation.State
   , activeSlots
   , hasDual
   , slotView
+  , mergeFinishedOps
   , opsActive
   , hasAuthPendingOp
   , hasSingleAuthPendingOp
@@ -475,6 +476,31 @@ dualTouches SlotDigest _ = True
 dualTouches SlotEncrypt du = duDir du == DirEncrypt
 dualTouches SlotDecrypt du = duDir du == DirDecrypt
 dualTouches _ _ = False
+
+-- | Overlay a step's change onto fresh state: slots (and the
+-- dual) the step moved between its pre-plan base and its
+-- finished map - the plan's changes plus the finisher's - take
+-- the finished value, everything else keeps the fresh value, so
+-- an unrelated slot installed while the job pended survives the
+-- completion publish. The caller runs this only after the
+-- reservation check, so a slot the step moved cannot also have
+-- changed underneath it.
+mergeFinishedOps :: SessionOps -> SessionOps -> SessionOps -> SessionOps
+mergeFinishedOps base finished fresh = SessionOps singles dual
+  where
+    singles = Map.fromList
+      [ (s, v)
+      | s <- [minBound .. maxBound]
+      , let picked
+              | Map.lookup s (soSingles base)
+                  /= Map.lookup s (soSingles finished) =
+                  Map.lookup s (soSingles finished)
+              | otherwise = Map.lookup s (soSingles fresh)
+      , Just v <- [picked]
+      ]
+    dual
+      | soDual base /= soDual finished = soDual finished
+      | otherwise = soDual fresh
 
 -- | Whether any operation is active (any single slot or the dual).
 -- Context-specific login requires one: there must be an operation

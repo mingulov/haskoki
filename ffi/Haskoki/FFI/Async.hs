@@ -130,6 +130,7 @@ module Haskoki.FFI.Async
   , haskokiAsyncPoll
   , haskokiAsyncComplete
   , haskokiAsyncCancel
+  , haskokiAsyncAbandon
   , haskokiAsyncStoreOpen
   , haskokiAsyncStoreOpenWith
   , haskokiAsyncStoreClose
@@ -153,7 +154,7 @@ import Control.Exception
   , try
   , uninterruptibleMask_
   )
-import Control.Monad (when)
+import Control.Monad (forM_, when)
 import Data.Bits ((.&.), (.|.), shiftL)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
@@ -256,6 +257,7 @@ import Haskoki.Runtime.Detached
   , joinJob
   , openDetached
   , pollJoined
+  , relinquishActive
   , retireLiveTableFor
   )
 import Haskoki.Runtime.Config (Config (cfgTrace), newConfigCell, resolveOnce)
@@ -1963,6 +1965,19 @@ haskokiAsyncCancel ctx h = withCtx ctx $ \c ->
       CancelUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
       CancelFailed -> pure (rvOf CKR_OPERATION_CANCEL_FAILED)
 
+-- | Abandon a live job for session close: the local job goes
+-- terminal-canceled, a held join relinquishes, and the native
+-- handle retires. Never fails; the durable row is untouched.
+haskokiAsyncAbandon :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO ()
+haskokiAsyncAbandon ctx h = do
+  _ <- withCtx ctx $ \c -> do
+    mJid <- resolveJobHandle c h
+    forM_ mJid $ \jid -> do
+      abandonThrough c jid
+      freeJobHandle c h
+    pure (rvOf CKR_OK)
+  pure ()
+
 -- | The production effect runner over the context backend. Keys
 -- resolve against a fresh model snapshot at drive time, so a key
 -- destroyed after submission fails the drive with a coded refusal
@@ -2019,10 +2034,27 @@ cancelThrough c jid = case acDetach c of
               (_, Nothing) -> out
               _ -> CancelFailed
 
+-- | Abandon a job for session close: cancel it locally and, when
+-- it holds a join, relinquish the attachment back to idle. The
+-- durable row is never written, so close cannot fail and a later
+-- session joins the still-live job (#97 for joined jobs).
+abandonThrough :: AsyncCtx -> JobId -> IO ()
+abandonThrough c jid = do
+  _ <- cancelJob (acTable c) jid
+  case acDetach c of
+    Nothing -> pure ()
+    Just dc -> do
+      let tid = asyncTableId (acTable c)
+      mPid <- inspectReverse dc tid jid
+      forM_ mPid $ \pid -> do
+        _ <- relinquishActive dc pid tid jid
+        pure ()
+
 -- | Poll through the detach wrapper when the context has detach
 -- state, else straight through the attached path. A durable-mark
--- error cannot change the poll verdict; the attachment is terminal
--- in memory either way.
+-- error cannot change the poll verdict; a locally-canceled job
+-- holds its attachment and claim for the next poll, anything
+-- else is terminal in memory either way.
 pollThrough :: AsyncCtx -> JobFunction -> JobId -> IO PollOutcome
 pollThrough c jfunc jid = case acDetach c of
   Nothing -> pollJob (runAsyncEffect c) (acEnv c) (acTable c) jfunc jid

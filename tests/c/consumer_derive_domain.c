@@ -500,9 +500,9 @@ int main(int argc, char **argv) {
   expect_refused(sess, &msha, sbase, 1, CKK_GENERIC_SECRET, 33, 1,
                  CKR_KEY_SIZE_RANGE, "sha256 GENERIC/33");
 
-  /* HKDF takes a generic-secret, HKDF, or HMAC base (the
-   * registry's hmac-sha2 route); anything else is a key-type
-   * contradiction. */
+  /* HKDF takes a hash-long generic-secret or HKDF base
+   * (§6.62.3); any other type is a key-type contradiction and a
+   * short base is a size-range refusal. */
   {
     CK_HKDF_PARAMS hkdf;
     CK_MECHANISM mhkdf;
@@ -514,7 +514,7 @@ int main(int argc, char **argv) {
     CK_KEY_TYPE hkdfkt = CKK_HKDF;
     CK_ULONG len32 = 32;
     CK_BYTE ikm[32];
-    CK_OBJECT_HANDLE abase, hbase, kbase, h = CANARY;
+    CK_OBJECT_HANDLE abase, hbase, kbase, gbase, sbase, h = CANARY;
     CK_ATTRIBUTE dt[] = {
       { CKA_CLASS, &seccls, sizeof(seccls) },
       { CKA_KEY_TYPE, &genkt, sizeof(genkt) },
@@ -541,18 +541,20 @@ int main(int argc, char **argv) {
     abase = mktyped(sess, "dom-hkdf-aes", aeskt, ikm, 16);
     hbase = mktyped(sess, "dom-hkdf-hmac", hmackt, ikm, sizeof(ikm));
     kbase = mktyped(sess, "dom-hkdf-hkdf", hkdfkt, ikm, sizeof(ikm));
+    gbase = mktyped(sess, "dom-hkdf-generic", genkt, ikm, sizeof(ikm));
+    sbase = mktyped(sess, "dom-hkdf-short", genkt, ikm, 22);
     h = CANARY;
     rv = f->C_DeriveKey(sess, &mhkdf, abase, dt, 6, &h);
     CHECK(rv == CKR_KEY_TYPE_INCONSISTENT && h == CANARY,
           "HKDF refuses an AES base (rv=0x%lx)", (unsigned long)rv);
-    h = 0;
+    h = CANARY;
+    rv = f->C_DeriveKey(sess, &mhkdf, sbase, dt, 6, &h);
+    CHECK(rv == CKR_KEY_SIZE_RANGE && h == CANARY,
+          "HKDF refuses a short base (rv=0x%lx)", (unsigned long)rv);
+    h = CANARY;
     rv = f->C_DeriveKey(sess, &mhkdf, hbase, dt, 6, &h);
-    CHECK(rv == CKR_OK && h != 0, "HKDF takes an HMAC base (rv=0x%lx)",
-          (unsigned long)rv);
-    if (h != 0) {
-      rv = f->C_DestroyObject(sess, h);
-      CHECK(rv == CKR_OK, "HKDF HMAC child destroyed");
-    }
+    CHECK(rv == CKR_KEY_TYPE_INCONSISTENT && h == CANARY,
+          "HKDF refuses an HMAC base (rv=0x%lx)", (unsigned long)rv);
     h = 0;
     rv = f->C_DeriveKey(sess, &mhkdf, kbase, dt, 6, &h);
     CHECK(rv == CKR_OK && h != 0, "HKDF takes an HKDF base (rv=0x%lx)",
@@ -562,7 +564,7 @@ int main(int argc, char **argv) {
       CHECK(rv == CKR_OK, "HKDF child destroyed");
     }
     h = 0;
-    rv = f->C_DeriveKey(sess, &mhkdf, cbase, dt, 6, &h);
+    rv = f->C_DeriveKey(sess, &mhkdf, gbase, dt, 6, &h);
     CHECK(rv == CKR_OK && h != 0, "HKDF takes a generic base (rv=0x%lx)",
           (unsigned long)rv);
     if (h != 0) {
@@ -575,6 +577,10 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_OK, "HKDF HMAC base destroyed");
     rv = f->C_DestroyObject(sess, kbase);
     CHECK(rv == CKR_OK, "HKDF base destroyed");
+    rv = f->C_DestroyObject(sess, gbase);
+    CHECK(rv == CKR_OK, "HKDF generic base destroyed");
+    rv = f->C_DestroyObject(sess, sbase);
+    CHECK(rv == CKR_OK, "HKDF short base destroyed");
   }
 
   rv = f->C_DestroyObject(sess, cbase);

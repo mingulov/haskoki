@@ -108,6 +108,7 @@ module Haskoki.Runtime.Detached
   , inspectAttachment
   , inspectReverse
   , detachStats
+  , relinquishActive
     -- * Join-claim test seam
   , setJoinTestHook
   ) where

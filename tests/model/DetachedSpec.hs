@@ -208,6 +208,8 @@ spec = testGroup "Detached jobs"
   , testCase "two contexts: a parked transfer refuses the other context" (counted "m5-detached-jobs" "two-contexts-a-parked-transfer-refuses-the-other-context" caseTwoContextsParkedTransfer)
   , testCase "two contexts: simultaneous joins admit exactly one" (counted "m5-detached-jobs" "two-contexts-simultaneous-joins-admit-exactly-one" caseTwoContextsJoinRace)
   , testCase "loser cannot retire or cancel the winner" (counted "m5-detached-jobs" "loser-cannot-retire-or-cancel-the-winner" caseLoserCannotRetireOrCancel)
+  , testCase "failed cancel mark holds the claim for the retry" (counted "m5-detached-jobs" "failed-cancel-mark-holds-the-claim-for-the-retry" caseFailedCancelHoldsClaim)
+  , testCase "poll after a failed cancel holds the claim" (counted "m5-detached-jobs" "poll-after-a-failed-cancel-holds-the-claim" casePollAfterFailedCancelHoldsClaim)
   , testCase "retired unserved table refuses a late claim through its context" (counted "m5-detached-jobs" "retired-unserved-table-refuses-a-late-claim-through-its-context" caseRetiredUnservedRefuses)
   , testCase "retire racing a pre-claim join refuses the join" (counted "m5-detached-jobs" "retire-racing-a-pre-claim-join-refuses-the-join" caseRetireRacesPreClaimJoin)
   , testCase "opaque marks are keyed by table and job" (counted "m5-detached-jobs" "opaque-marks-are-keyed-by-table-and-job" caseOpaqueKeyedByTable)
@@ -2670,6 +2672,125 @@ caseLoserCannotRetireOrCancel = do
   assertEqual "exactly one engine run" 1 nRuns
   durableState (tcStore tc) pid >>= assertEqual "record delivered" JobDelivered
   storeClose (tcStore tc)
+
+-- A joined cancel whose durable mark fails (the store errors
+-- mid-commit) reports the failure but holds everything for the
+-- retry: the attachment stays active, the claim stays held so no
+-- sibling joins the still-live row, and the retry lands the mark.
+caseFailedCancelHoldsClaim :: IO ()
+caseFailedCancelHoldsClaim = do
+  (world, clean) <- mkWorld
+  gen <- openLiveGen
+  dcClean <- mkDetached clean
+  j0 <- startDigestJob gen "abc" 32 1
+  DetachOk pid <- detachJob dcClean (lgTable gen) j0 JobDigest noDetachEffect
+  storeClose clean
+  inj <- scriptedFaults [FaultBeforeCommit, FaultBeforeCommit]
+  eFaulty <- openMemoryStoreWith world defaultLimits inj
+  faulty <- case eFaulty of
+    Right s -> pure s
+    Left err -> assertFailure ("faulty open failed: " ++ show err)
+  dcA <- mkDetached faulty
+  dcB <- mkDetached faulty
+  tableB <- newAsyncTable 8
+  let tableA = lgTable gen
+      sid = ssId (lgSession gen)
+  enableAsyncSession tableB sid
+  outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
+  jA <- case outA of
+    JoinOk j -> pure j
+    other -> assertFailure ("context A join failed: " ++ show other)
+  (cout, merr) <- cancelJoined dcA tableA jA
+  assertEqual "cancel took effect locally" CancelOk cout
+  case merr of
+    Nothing -> assertFailure "mark failure not reported"
+    Just _ -> pure ()
+  avA <- inspectAttachment dcA pid
+  assertEqual "attachment stays active" (Just (AvActive jA)) avA
+  outB <- joinJob dcB (lgEnv gen) tableB (digestJoin pid sid)
+  case outB of
+    JoinAlreadyAttached _ -> pure ()
+    other -> assertFailure ("sibling joined across the held claim: " ++ show other)
+  durableState faulty pid >>= assertEqual "row stays queued" JobQueued
+  -- The retry re-drives through the already-canceled local job
+  -- and holds the claim across its own mark failure too.
+  (cout2, merr2) <- cancelJoined dcA tableA jA
+  case cout2 of
+    CancelAlready _ -> pure ()
+    other -> assertFailure ("retry did not re-drive: " ++ show other)
+  case merr2 of
+    Nothing -> assertFailure "retry mark failure not reported"
+    Just _ -> pure ()
+  inspectAttachment dcA pid >>=
+    assertEqual "retry holds the attachment" (Just (AvActive jA))
+  outB2 <- joinJob dcB (lgEnv gen) tableB (digestJoin pid sid)
+  case outB2 of
+    JoinAlreadyAttached _ -> pure ()
+    other -> assertFailure ("sibling joined across the retry: " ++ show other)
+  -- The two-shot fault is spent: the third cancel lands the mark.
+  (cout3, merr3) <- cancelJoined dcA tableA jA
+  case cout3 of
+    CancelAlready _ -> pure ()
+    other -> assertFailure ("third cancel did not re-drive: " ++ show other)
+  assertEqual "third mark clean" Nothing merr3
+  durableState faulty pid >>= assertEqual "row canceled" JobCanceled
+  storeClose faulty
+
+-- A poll that observes a local cancellation resolves it with
+-- the same write-before-release rule as a cancel: while the
+-- durable mark fails, the attachment stays active and the claim
+-- stays held, so no sibling joins the still-live row; the next
+-- poll lands the mark.
+casePollAfterFailedCancelHoldsClaim :: IO ()
+casePollAfterFailedCancelHoldsClaim = do
+  (world, clean) <- mkWorld
+  gen <- openLiveGen
+  dcClean <- mkDetached clean
+  j0 <- startDigestJob gen "abc" 32 1
+  DetachOk pid <- detachJob dcClean (lgTable gen) j0 JobDigest noDetachEffect
+  storeClose clean
+  inj <- scriptedFaults [FaultBeforeCommit, FaultBeforeCommit]
+  eFaulty <- openMemoryStoreWith world defaultLimits inj
+  faulty <- case eFaulty of
+    Right s -> pure s
+    Left err -> assertFailure ("faulty open failed: " ++ show err)
+  dcA <- mkDetached faulty
+  dcB <- mkDetached faulty
+  tableB <- newAsyncTable 8
+  let tableA = lgTable gen
+      sid = ssId (lgSession gen)
+  enableAsyncSession tableB sid
+  runs <- newIORef 0
+  outA <- joinJob dcA (lgEnv gen) tableA (digestJoin pid sid)
+  jA <- case outA of
+    JoinOk j -> pure j
+    other -> assertFailure ("context A join failed: " ++ show other)
+  (_, merr) <- cancelJoined dcA tableA jA
+  case merr of
+    Nothing -> assertFailure "cancel mark failure not reported"
+    Just _ -> pure ()
+  (pout, pmerr) <- pollJoined dcA (countingRunner runs) (lgEnv gen) tableA JobDigest jA
+  case pout of
+    PollTerminal _ -> pure ()
+    other -> assertFailure ("poll must observe terminal: " ++ show other)
+  case pmerr of
+    Nothing -> assertFailure "poll mark failure not reported"
+    Just _ -> pure ()
+  avA <- inspectAttachment dcA pid
+  assertEqual "poll holds the attachment" (Just (AvActive jA)) avA
+  outB <- joinJob dcB (lgEnv gen) tableB (digestJoin pid sid)
+  case outB of
+    JoinAlreadyAttached _ -> pure ()
+    other -> assertFailure ("sibling joined across the poll: " ++ show other)
+  durableState faulty pid >>= assertEqual "row stays queued" JobQueued
+  -- The two-shot fault is spent: the next poll lands the mark.
+  (pout2, pmerr2) <- pollJoined dcA (countingRunner runs) (lgEnv gen) tableA JobDigest jA
+  case pout2 of
+    PollTerminal _ -> pure ()
+    other -> assertFailure ("second poll must observe terminal: " ++ show other)
+  assertEqual "second poll mark clean" Nothing pmerr2
+  durableState faulty pid >>= assertEqual "row canceled" JobCanceled
+  storeClose faulty
 
 -- A context that retires a table it never claimed through
 -- leaves the shared authority untouched but refuses its own late

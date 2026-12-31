@@ -107,6 +107,7 @@ static const CK_BYTE sha256_abc[32] = {
   0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
 };
 static CK_UTF8CHAR digest_name[] = "C_Digest";
+static CK_UTF8CHAR digest_update_name[] = "C_DigestUpdate";
 static CK_UTF8CHAR sign_name[] = "C_Sign";
 static CK_UTF8CHAR wrong_name[] = "C_Wrong";
 /* HMAC-SHA-256(key = 20 x 0x0b, "abc"), via python hashlib. */
@@ -674,23 +675,26 @@ static void guards_and_names(void) {
   /* Valid spellings of idle operations: a different family while the
    * digest is pending must not disturb it, and digest-family aliases
    * select nothing, even on the live session: only the canonical
-   * spelling addresses the pending job. Join on memory has no store. */
+   * spelling addresses the pending job. Join applies the same
+   * selector rule, so only canonical spellings reach the id check.
+   * Join on memory has no store. */
   struct {
     const char *leg;
     CK_UTF8CHAR *name;
     int same_family;
+    int canonical;
   } idle[] = {
-    {"sign-init", (CK_UTF8CHAR *)"C_SignInit", 0},
-    {"sign-update", (CK_UTF8CHAR *)"C_SignUpdate", 0},
-    {"sign-final", (CK_UTF8CHAR *)"C_SignFinal", 0},
-    {"sign-recover", (CK_UTF8CHAR *)"C_SignRecover", 0},
-    {"sign-recover-init", (CK_UTF8CHAR *)"C_SignRecoverInit", 0},
-    {"digest-init", (CK_UTF8CHAR *)"C_DigestInit", 1},
-    {"digest-update", (CK_UTF8CHAR *)"C_DigestUpdate", 1},
-    {"digest-final", (CK_UTF8CHAR *)"C_DigestFinal", 1},
-    {"digest-key", (CK_UTF8CHAR *)"C_DigestKey", 1},
-    {"generate-key", (CK_UTF8CHAR *)"C_GenerateKey", 0},
-    {"generate-key-pair", (CK_UTF8CHAR *)"C_GenerateKeyPair", 0}
+    {"sign-init", (CK_UTF8CHAR *)"C_SignInit", 0, 0},
+    {"sign-update", (CK_UTF8CHAR *)"C_SignUpdate", 0, 0},
+    {"sign-final", (CK_UTF8CHAR *)"C_SignFinal", 0, 0},
+    {"sign-recover", (CK_UTF8CHAR *)"C_SignRecover", 0, 0},
+    {"sign-recover-init", (CK_UTF8CHAR *)"C_SignRecoverInit", 0, 0},
+    {"digest-init", (CK_UTF8CHAR *)"C_DigestInit", 1, 0},
+    {"digest-update", (CK_UTF8CHAR *)"C_DigestUpdate", 1, 0},
+    {"digest-final", (CK_UTF8CHAR *)"C_DigestFinal", 1, 0},
+    {"digest-key", (CK_UTF8CHAR *)"C_DigestKey", 1, 0},
+    {"generate-key", (CK_UTF8CHAR *)"C_GenerateKey", 0, 1},
+    {"generate-key-pair", (CK_UTF8CHAR *)"C_GenerateKeyPair", 0, 1}
   };
   for (size_t i = 0; i < ARRAY_COUNT(idle); ++i) {
     char leg[128];
@@ -711,7 +715,9 @@ static void guards_and_names(void) {
                 &output, leg);
     }
     refuse_join(other, idle[i].name, UNKNOWN_ID, spare.bytes, 32,
-                CKR_GENERAL_ERROR, &spare, leg);
+                idle[i].canonical ? CKR_GENERAL_ERROR
+                                 : CKR_ARGUMENTS_BAD,
+                &spare, leg);
     snprintf(leg, sizeof(leg), "session-before-idle-%s", idle[i].leg);
     refuse_complete(INVALID_SESSION, idle[i].name, CKR_SESSION_HANDLE_INVALID,
                     guard, leg);
@@ -1349,6 +1355,34 @@ static void protected_cancel_joined(void) {
   fixture_close(source);
 }
 
+/* Closing a session that joined a digest relinquishes it: the local
+ * job is abandoned, the claim released, and the durable row stays
+ * live, so a later session joins and completes it - even when the
+ * close lands under write protection. */
+static void protected_close_relinquishes(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  CK_SESSION_HANDLE late = fixture_session(1);
+  Output old, bound, lateout;
+  Result result;
+  reset_output(&bound, 32);
+  reset_output(&lateout, 32);
+  if (submit(source, &old, 32, "jclose-submit")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "jclose-detach");
+    join_ok(target, id, &bound, 32, "jclose-join");
+    live_set("write_protected = true\n");
+    expect_rv("C_CloseSession", "jclose-close",
+              api->C_CloseSession(target), CKR_OK);
+    live_set("write_protected = false\n");
+    join_ok(late, id, &lateout, 32, "jclose-rejoin");
+    reset_result(&result, NULL);
+    complete_pair(late, &lateout, &result, "jclose-complete");
+  }
+  live_set("write_protected = false\n");
+  fixture_close(late);
+  fixture_close(source);
+}
+
 /* A session-only cancel on a write-protected token succeeds: with no
  * detached records the cancel touches memory only, so protection must
  * not block it, and the live digest is gone afterwards. */
@@ -1665,6 +1699,63 @@ static void pending_polls_matrix(void) {
     }
     fixture_close(session);
   }
+  /* A completion publishes only its own slot: a multipart encrypt
+   * still live when the pending sign completes keeps its slot, so
+   * the final answers OK instead of not-initialized. */
+  {
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "mergekeep-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
+                      "mergekeep-sign")) {
+        CK_MECHANISM genmech = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+        CK_MECHANISM emech = { CKM_AES_ECB, NULL_PTR, 0 };
+        CK_OBJECT_CLASS skc = CKO_SECRET_KEY;
+        CK_KEY_TYPE akt = CKK_AES;
+        CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+        CK_ULONG keylen = 16;
+        CK_ATTRIBUTE tmpl[] = {
+          { CKA_CLASS, &skc, sizeof(skc) },
+          { CKA_KEY_TYPE, &akt, sizeof(akt) },
+          { CKA_TOKEN, &no, sizeof(no) },
+          { CKA_PRIVATE, &no, sizeof(no) },
+          { CKA_VALUE_LEN, &keylen, sizeof(keylen) },
+          { CKA_ENCRYPT, &yes, sizeof(yes) }
+        };
+        CK_OBJECT_HANDLE enckey = CK_INVALID_HANDLE;
+        CK_BYTE plain[16] = { 0 };
+        CK_BYTE upd[16];
+        CK_ULONG updlen = sizeof(upd);
+        CK_BYTE fin[16];
+        CK_ULONG finlen = sizeof(fin);
+        Result result;
+        if (expect_rv("C_GenerateKey", "mergekeep-enckey",
+                      api->C_GenerateKey(session, &genmech, tmpl, 6, &enckey),
+                      CKR_OK) && enckey != CK_INVALID_HANDLE) {
+          expect_rv("C_EncryptInit", "mergekeep-encryptinit",
+                    api->C_EncryptInit(session, &emech, enckey), CKR_OK);
+          expect_rv("C_EncryptUpdate", "mergekeep-encryptupdate",
+                    api->C_EncryptUpdate(session, plain, sizeof(plain), upd,
+                                         &updlen), CKR_OK);
+        }
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "mergekeep-pending",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_PENDING);
+        reset_result(&result, NULL);
+        if (expect_rv("C_AsyncComplete", "mergekeep-complete",
+                      api->C_AsyncComplete(session, sign_name, &result.data),
+                      CKR_OK)) {
+          check("C_AsyncComplete", "mergekeep-bytes",
+                memcmp(sout.bytes, hmac_abc, sizeof(hmac_abc)) == 0);
+        }
+        expect_rv("C_EncryptFinal", "mergekeep-encryptfinal",
+                  api->C_EncryptFinal(session, fin, &finlen), CKR_OK);
+      }
+    }
+    fixture_close(session);
+  }
   /* A submit-time flip without a report defers the same way: the
    * completion delivers with the last byte flipped. */
   {
@@ -1958,6 +2049,8 @@ static void sqlite_join_matrix(void) {
               CKR_SAVED_STATE_INVALID, &bound, "unknown-id-before-null-zero");
   refuse_join(target, sign_name, id, bound.bytes, 32,
               CKR_ARGUMENTS_BAD, &bound, "idle-id-wrong-function");
+  refuse_join(target, digest_update_name, id, bound.bytes, 32,
+              CKR_ARGUMENTS_BAD, &bound, "idle-id-noncanonical-spelling");
   refuse_join(ordinary, digest_name, id, spare.bytes, 32,
               CKR_ARGUMENTS_BAD, &spare, "ordinary-target");
   /* No C_DigestInit on the target (#92): the mechanism belongs to the
@@ -3195,6 +3288,7 @@ static void sqlite_leg(void) {
   protected_cancel_session_only();
   protected_cancel_stale_terminal();
   protected_cancel_joined();
+  protected_close_relinquishes();
   failed_write_cancel_retries_write();
   fixture_finalize("sqlite");
   lifecycle("sqlite-after-finalize");

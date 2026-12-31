@@ -77,6 +77,7 @@ import Haskoki.Operation.State
   )
 import Haskoki.Outcome
   ( CryptoStep (..)
+  , DeltaOp (..)
   , EffectRequest (..)
   , EngineResult (..)
   , PlanResult (..)
@@ -84,6 +85,7 @@ import Haskoki.Outcome
   , Reservation (..)
   , ResourceRelease (..)
   , RevisionDep (..)
+  , StateDelta (..)
   )
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Registry (MechanismId (..), Operation (..))
@@ -203,6 +205,7 @@ spec = testGroup "Attached async"
   , testCase "incoherent call submit refused without consuming an id" (counted "m7-attached-async" "incoherent-call-submit-refused-without-consuming-an-id" caseCallMismatchRefused)
   , testCase "call submit with a mismatched session refused" (counted "m7-attached-async" "call-submit-with-a-mismatched-session-refused" caseCallSessionRefused)
   , testCase "legacy unstepped submits admitted via startFixtureJob" (counted "m7-attached-async" "legacy-unstepped-submits-still-admitted" caseLegacyUnsteppedAdmitted)
+  , testCase "completion keeps an unrelated slot installed while it pended" (counted "m7-attached-async" "completion-keeps-an-unrelated-slot-installed-while-it-pended" caseCompletionKeepsUnrelatedSlot)
   , testGroup "checked submission"
     [ testCase "unstepped work refused without runner sink or id use" (counted "m7-checked-submission" "unstepped-work-refused-without-runner-sink-or-id-use" caseSubmitUnsteppedRefused)
     , testCase "fixture admission submits the same unstepped work" (counted "m7-checked-submission" "fixture-admission-submits-the-same-unstepped-work" caseFixtureAdmitsUnstepped)
@@ -366,6 +369,57 @@ realDigestPlan = do
 -- | Re-pin a stepped reservation's function/slot pair.
 repin :: (CryptoStep -> CryptoStep) -> Reservation -> Reservation
 repin f res = res { resStep = fmap f (resStep res) }
+
+-- | A completion publishes only its own slot's change: an
+-- unrelated slot installed while the job pended (a sync init
+-- racing an async completion) survives the publish.
+caseCompletionKeepsUnrelatedSlot :: IO ()
+caseCompletionKeepsUnrelatedSlot = do
+  let m0 = addToken emptyModel (SlotId 0)
+      sid = SessionId 1
+      rid = EngineResourceId 41
+  m1 <- case planCall defaultRules m0
+      (Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []) of
+    Immediate pc -> case publishDelta m0 (pcDelta pc) of
+      Left fault -> assertFailure ("open delta fault: " ++ show fault)
+      Right m' -> pure m'
+    other -> assertFailure ("open failed: " ++ show other)
+  m2 <- case planCall defaultRules m1
+      (Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
+        (encodeInitInput (MechanismId 0x250) [] False BS.empty) []) of
+    Execute resI (EffectCrypto _) ->
+      case finishEffect defaultRules m1 resI (EngineOkResource rid) of
+        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
+        Right pc -> case publishDelta m1 (pcDelta pc) of
+          Left fault -> assertFailure ("init delta fault: " ++ show fault)
+          Right m' -> pure m'
+    other -> assertFailure ("init did not plan execute: " ++ show other)
+  res <- case planCall defaultRules m2
+      (Request Pkcs11_3_2 F_Digest (Just sid) Nothing "abc"
+        [RegionBytes "digest" (IntentBuffer 64)]) of
+    Execute r (EffectCrypto _) -> pure r
+    other -> assertFailure ("digest one-shot did not execute: " ++ show other)
+  -- Meanwhile the same session installs an unrelated sign slot.
+  st2 <- case lookupSession m2 sid of
+    Just st -> pure st
+    Nothing -> assertFailure "session missing at submit"
+  let signOp = mkActiveSign
+        (mkSlotCommon (MechanismId 0x108) OpSign Nothing BS.empty AuthNone)
+      ops3 = insertOp signOp (ssOps st2)
+  m3 <- case publishDelta m2 (StateDelta [DeltaSetSessionOps sid ops3]) of
+    Left fault -> assertFailure ("unrelated delta fault: " ++ show fault)
+    Right m' -> pure m'
+  pc <- case finishEffect defaultRules m3 res (EngineOkBytes "digest-bytes") of
+    Left rej -> assertFailure ("digest finish rejected: " ++ show rej)
+    Right p -> pure p
+  m4 <- case publishDelta m3 (pcDelta pc) of
+    Left fault -> assertFailure ("finish delta fault: " ++ show fault)
+    Right m' -> pure m'
+  case lookupSession m4 sid of
+    Nothing -> assertFailure "session missing after finish"
+    Just st4 -> case lookupSingle (ssOps st4) SlotSign of
+      Nothing -> assertFailure "completion wiped the unrelated sign slot"
+      Just _ -> pure ()
 
 -- | A real signing reservation paired with a foreign effect - digest,
 -- cipher, verify, message, feed, allocation, consume, or key
@@ -2185,7 +2239,7 @@ caseByteAccountingFields = do
         , jrFunction = JobSign
         , jrWork = WorkCall (mkFixtureCallWork sid1
             (Reservation "field-probe" [] Nothing (Just (CryptoStep
-              F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops))))
+              F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops) ops)))
             (EffectCrypto base))
         , jrTicks = 1
         , jrCapacity = 64
@@ -2400,7 +2454,7 @@ caseCipherSlicesIndependent = do
         , jrWork = WorkCall (mkFixtureCallWork sid1
             (Reservation "tail-snap" [] Nothing (Just (CryptoStep
               F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) Nothing opsE
-              (st { ssOps = opsE }))))
+              (st { ssOps = opsE }) opsE)))
             (EffectCrypto (FxCipher DirEncrypt (MechanismId 0x251) Nothing BS.empty "tail")))
         , jrTicks = 1
         , jrCapacity = 64

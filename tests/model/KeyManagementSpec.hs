@@ -42,6 +42,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "AES-CBC unwrap cuts to the template length" caseCbcValueLength
   , testCase "AES-CBC unwrap refuses a caller CKA_VALUE" caseCbcUnwrapRefusesValue
   , testCase "AES-CBC unwrap refuses malformed key dates" caseCbcUnwrapRefusesBadDates
+  , testCase "AES-CBC wrap commits over a later-lowered quota" caseWrapIgnoresQuota
   , testCase "AES-CBC wrap round-trips private keys" caseCbcPrivateRoundTrips
   , testCase "CBC_PAD wrap round-trips secrets" caseCbcPadSecretRoundTrips
   , testCase "CBC_PAD wrap takes its own cipher's key" caseCbcPadKeyType
@@ -183,9 +184,11 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real P-521 keypair generates and signs" caseRealEcKeygen521
   , testCase "Real wrap matches SP 800-38A and round-trips" caseRealWrapVector
   , testCase "Real derive matches RFC 5869" caseRealHkdfVector
-  , testCase "Real derive extracts then expands (RFC 5869 A.1/A.3)" caseRealHkdfExtractExpand
+  , testCase "Engine HKDF matches RFC 5869 below the gate" caseEngineHkdfRfc5869
+  , testCase "HKDF refuses a short secret base, salted or not" caseHkdfShortBaseDenied
   , testCase "Real derive serves SHA-1/SHA-512 PRFs" caseRealHkdfMultiPrf
   , testCase "HKDF extract-only gives the PRK" caseHkdfExtractOnly
+  , testCase "HKDF extract takes a hash-long data base with salt" caseHkdfDataBase
   , testCase "HKDF-DATA plans data outputs, refuses key shapes" caseHkdfDataPlans
   , testCase "ENCRYPT_DATA short data refuses DATA_LEN_RANGE" caseEncryptDataShortDataRange
   , testCase "Real HKDF-DATA derive matches RFC 5869" caseRealHkdfDataVector

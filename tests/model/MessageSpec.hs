@@ -51,6 +51,7 @@ import Haskoki.Operation
   , maxBuffered
   , retryStaged
   , slotAuth
+  , stagedOf
   )
 import Haskoki.FFI.Decode (maxInputBytes)
 import Haskoki.FFI.Encode (BoundBuffer (..), EncodeReport (..), encodeWrites)
@@ -145,7 +146,7 @@ spec = testGroup "message operations"
   , testCase "message error keeps the outer context" caseMessageErrorKeepsOuter
   , testCase "oversize part aborts the message only" caseMessageOverflow
   , testCase "unpadded length errors abort the message" caseMessageLengths
-  , testCase "oversize abort idles the message, keeps staged" caseMessageAbortOversize
+  , testCase "oversize abort idles the message, clears staged" caseMessageAbortOversize
   , testCase "auth gate consumes at first begin" caseMessageAuth
   , testCase "aad bound into cipher effects, refused for sign" caseMessageAad
   , testCase "classic and message calls do not mix" caseClassicMessageMixing
@@ -663,8 +664,9 @@ caseMessageAbortOversize = do
       pure o
     other -> assertFailure ("expected one effect, got " ++ show other)
   let (opsS3, _, stagedOut) = abortMessageFor OversizePart MsgEncrypt opsS2 testSession
-  assertEqual "staged keeps retry-first" CKR_OPERATION_ACTIVE (soCode stagedOut)
-  assertEqual "staged untouched" opsS2 opsS3
+  assertEqual "staged terminates with the input code" CKR_ARGUMENTS_BAD (soCode stagedOut)
+  assertEqual "staged clears" Nothing (stagedOf . msCommon =<< lookupMessage opsS3 SlotEncrypt)
+  assertEqual "staged idles" (Just MsgIdle) (innerOf (lookupMessage opsS3 SlotEncrypt))
   -- A malformed Next aborts like an over-bound one, with its
   -- own reason; idle stays untouched.
   let (opsM, _, malOut) = abortMessageFor MalformedNext MsgEncrypt ops2 st2

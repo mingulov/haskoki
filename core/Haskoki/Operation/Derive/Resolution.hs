@@ -7,6 +7,7 @@ module Haskoki.Operation.Derive.Resolution
   , resolveBaseAnyMark
   , ikeBaseOk
   , hkdfBaseOk
+  , resolveHkdfBase
   , resolvePrevKey
   , resolveAuxKey
   , byteOpsBaseOkState
@@ -30,6 +31,7 @@ import Haskoki.Operation.KeyManagement
   , ckkEcMontgomery
   , ckkGenericSecret
   , ckkHkdf
+  , ckoData
   , ckoSecretKey
   , keyBytesOf
   , mechAllowed
@@ -44,7 +46,6 @@ import Haskoki.Recipe.Kdf
   )
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
-  , hmacKeyTypes
   , ikeBaseKeyOk
   , maxIkeOutput
   )
@@ -144,16 +145,54 @@ ikeBaseOk ost = case Map.lookup AttrKeyType (osAttrs ost) of
   Just (ValULong kty) -> ikeBaseKeyOk kty
   _ -> False
 
--- | An HKDF base object: a secret key of generic-secret, HKDF,
--- or HMAC type (the registry's hmac-sha2 route; anything else is
--- a key-type contradiction).
+-- | An HKDF base object: a secret key of generic-secret or
+-- HKDF type (PKCS#11 v3.2 6.62.3; anything else is a key-type
+-- contradiction).
 hkdfBaseOk :: ObjectState -> Bool
 hkdfBaseOk ost =
   Map.lookup AttrClass (osAttrs ost) == Just (ValULong ckoSecretKey) &&
   case Map.lookup AttrKeyType (osAttrs ost) of
     Just (ValULong kty) ->
-      kty == ckkGenericSecret || kty == ckkHkdf || kty `elem` hmacKeyTypes
+      kty == ckkGenericSecret || kty == ckkHkdf
     _ -> False
+
+-- | Resolve an HKDF base key: secret keys go through
+-- 'resolveBase' plus 'hkdfBaseOk'; a data object takes the
+-- spec's extract-input exception instead (PKCS#11 v3.2 6.62.3):
+-- it may supply the input key when it is as long as the hash,
+-- the extract stage runs, and a non-null salt is supplied.
+-- Takes the hash length, the stage mode, and the salt.
+resolveHkdfBase
+  :: Model -> SessionState -> MechanismId -> ExternalHandle
+  -> Int -> Word8 -> ByteString
+  -> Either KeyDeny (ObjectState, ByteString)
+resolveHkdfBase model st dMech baseH hashLen mode salt =
+  case resolveHandle model baseH of
+    Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
+      "unknown or destroyed base-key handle")
+    Just ost
+      | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
+          "base key not visible in this session")
+      | Map.lookup AttrClass (osAttrs ost) == Just (ValULong ckoData) ->
+          dataBase ost
+      | otherwise -> case resolveBase model st dMech baseH of
+          Left deny -> Left deny
+          Right (ost', mat)
+            | not (hkdfBaseOk ost') -> Left (KeyDeny CKR_KEY_TYPE_INCONSISTENT
+                "HKDF base key is not a generic-secret or HKDF key")
+            | BS.length mat /= hashLen -> Left (KeyDeny CKR_KEY_SIZE_RANGE
+                "HKDF base key must be as long as the hash")
+            | otherwise -> Right (ost', mat)
+  where
+    dataBase ost
+      | mode /= 0x01 && mode /= 0x03 = Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
+          "HKDF data-object base needs the extract stage")
+      | BS.null salt = Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
+          "HKDF data-object base needs a non-null salt")
+      | otherwise = case keyBytesOf ost of
+          Just mat | BS.length mat == hashLen -> Right (ost, mat)
+          _ -> Left (KeyDeny CKR_KEY_SIZE_RANGE
+            "HKDF data-object base must be as long as the hash")
 
 -- | Resolve an IKEv1-PRF previous key (0 = absent): known
 -- handle, session-visible, a secret key of any type, stored

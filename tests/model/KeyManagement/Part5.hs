@@ -15,9 +15,11 @@ module KeyManagement.Part5
   , caseRealEcKeygen521
   , caseRealWrapVector
   , caseRealHkdfVector
-  , caseRealHkdfExtractExpand
+  , caseEngineHkdfRfc5869
+  , caseHkdfShortBaseDenied
   , caseRealHkdfMultiPrf
   , caseHkdfExtractOnly
+  , caseHkdfDataBase
   , caseHkdfDataPlans
   , caseEncryptDataShortDataRange
   , caseRealHkdfDataVector
@@ -74,8 +76,10 @@ import Haskoki.Engine.Backend
   , EcSpec (..)
   , EngineResult (..)
   , KeyMaterial (..)
+  , MacSpec (..)
   , SigSpec (..)
   )
+import Haskoki.Engine.Driver.Kdf (hkdfExtract, hkdfExtractExpand)
 import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
@@ -688,38 +692,34 @@ caseRealHkdfVector = withRealEnv $ \env -> do
     Just os2 <- pure (resolveHandle ms2 hs2)
     assertEqual "synthetic derive replays" (keyBytesOf os1) (keyBytesOf os2)
 
-caseRealHkdfExtractExpand :: IO ()
-caseRealHkdfExtractExpand = withRealEnv $ \env -> do
+-- | A short secret base refuses in both salted and
+-- zero-salt extract profiles (the A.1/A.3 vectors run at the
+-- engine level now); the synthetic backend still replays
+-- itself on the same extract profile over a hash-long base.
+caseHkdfShortBaseDenied :: IO ()
+caseHkdfShortBaseDenied = do
   m0 <- seedModel
   st <- getSession m0
-  let answer = answerReal env
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] rfcIkm
+  let baseT =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrToken, ValBool False)
+        , (AttrDerive, ValBool True)
+        ]
+  (m1, shortH) <- plantKey m0 st baseT rfcIkm
+  (m2, baseH) <- plantKey m1 st baseT (BS.pack [0 .. 31])
   let kid =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrValueLen, ValULong 42)
         , (AttrToken, ValBool False)
         ]
-      deriveWith salt info = case planDerive defaultRules m1 st hkdfDeriveMech baseH
+  forM_ [(rfcSalt, rfcInfo), (BS.empty, BS.empty)] $ \(salt, info) ->
+    case planDerive defaultRules m2 st hkdfDeriveMech shortH
         (encodeDeriveParams (encodeHkdfInfo 4 0x03 salt info) [kid]) of
-          KeyEffect pw fx -> do
-            res <- answer m1 fx
-            c <- finishCommit m1 st pw res 1
-            hh <- handleOf (pcOutputs c !! 0)
-            m' <- expectRight (publishDelta m1 (pcDelta c))
-            pure (m', hh)
-          other -> assertFailure ("derive must plan: " ++ show other) >> undefined
-  (m2, h1) <- deriveWith rfcSalt rfcInfo
-  Just ost1 <- pure (resolveHandle m2 h1)
-  assertEqual "RFC 5869 A.1 OKM" (Just rfcOkm) (keyBytesOf ost1)
-  (m3, h3) <- deriveWith BS.empty BS.empty
-  Just ost3 <- pure (resolveHandle m3 h3)
-  assertEqual "RFC 5869 A.3 OKM (zero salt)" (Just rfcOkmZeroSalt) (keyBytesOf ost3)
+      KeyDenied (KeyDeny code _) ->
+        assertEqual "short base" CKR_KEY_SIZE_RANGE code
+      other -> assertFailure ("short base must deny: " ++ show other)
   -- Synthetic replays itself on the same extract profile.
   withSynth $ \sanswer -> do
     let once mm = case planDerive defaultRules mm st hkdfDeriveMech baseH
@@ -731,61 +731,84 @@ caseRealHkdfExtractExpand = withRealEnv $ \env -> do
               m' <- expectRight (publishDelta mm (pcDelta c))
               pure (m', hh)
             _ -> assertFailure "derive must plan" >> undefined
-    (ms1, hs1) <- once m1
-    (ms2, hs2) <- once m1
+    (ms1, hs1) <- once m2
+    (ms2, hs2) <- once m2
     Just os1 <- pure (resolveHandle ms1 hs1)
     Just os2 <- pure (resolveHandle ms2 hs2)
     assertEqual "synthetic extract replays" (keyBytesOf os1) (keyBytesOf os2)
 
--- | Multi-PRF HKDF over the real backend: the A.1 inputs
+-- | Multi-PRF HKDF over the real backend: hash-long inputs
 -- under SHA-1 and SHA-512. RFC 5869 pins SHA-256 only; these
 -- references were computed programmatically (a python hmac
 -- one-off) and cross-check the PRF threading, not the RFC.
+-- A short base refuses under every PRF.
 caseRealHkdfMultiPrf :: IO ()
 caseRealHkdfMultiPrf = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] rfcIkm
+      baseT =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrToken, ValBool False)
+        , (AttrDerive, ValBool True)
+        ]
+      -- References computed programmatically (a python hmac
+      -- one-off) over hash-long inputs, confirmed before
+      -- embedding; the short-IKM vectors run at the engine
+      -- level now.
+      sha1Okm = hex "a6cde544f85a20cc7a8abba6d5a79c96128de4b986aa96bbb185d89a44e87e422d6f1b3503f525a30e62"
+      sha512Okm = hex "ef1fddfe18362a4e6a0c761d2ead7d6fa3fd5c026aeddde4ad003c132826305379c9aec2fc4fb0e7aa68"
+  (m1, shortH) <- plantKey m0 st baseT rfcIkm
+  (m2, base20) <- plantKey m1 st baseT (BS.pack [0 .. 19])
+  (m3, base64) <- plantKey m2 st baseT (BS.pack [0 .. 63])
   let kid =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrValueLen, ValULong 42)
         , (AttrToken, ValBool False)
         ]
-      deriveWith prf = case planDerive defaultRules m1 st hkdfDeriveMech baseH
+      deriveWith mm prf base = case planDerive defaultRules mm st hkdfDeriveMech base
         (encodeDeriveParams (encodeHkdfInfo prf 0x03 rfcSalt rfcInfo) [kid]) of
           KeyEffect pw fx -> do
-            res <- answer m1 fx
-            c <- finishCommit m1 st pw res 1
+            res <- answer mm fx
+            c <- finishCommit mm st pw res 1
             hh <- handleOf (pcOutputs c !! 0)
-            m' <- expectRight (publishDelta m1 (pcDelta c))
+            m' <- expectRight (publishDelta mm (pcDelta c))
             pure (m', hh)
           other -> assertFailure ("derive must plan: " ++ show other) >> undefined
-      sha1Okm = hex "d6000ffb5b50bd3970b260017798fb9c8df9ce2e2c16b6cd709cca07dc3cf9cf26d6c6d750d0aaf5ac94"
-      sha512Okm = hex "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"
-  (m2, h1) <- deriveWith 2
-  Just ost1 <- pure (resolveHandle m2 h1)
+  -- A short base refuses under every PRF, whatever its hash.
+  forM_ [2, 6] $ \prf ->
+    case planDerive defaultRules m3 st hkdfDeriveMech shortH
+        (encodeDeriveParams (encodeHkdfInfo prf 0x03 rfcSalt rfcInfo) [kid]) of
+      KeyDenied (KeyDeny code _) ->
+        assertEqual "short base" CKR_KEY_SIZE_RANGE code
+      other -> assertFailure ("short base must deny: " ++ show other)
+  (m4, h1) <- deriveWith m3 2 base20
+  Just ost1 <- pure (resolveHandle m4 h1)
   assertEqual "HKDF-SHA-1 OKM" (Just sha1Okm) (keyBytesOf ost1)
-  (m3, h2) <- deriveWith 6
-  Just ost2 <- pure (resolveHandle m3 h2)
+  (m5, h2) <- deriveWith m4 6 base64
+  Just ost2 <- pure (resolveHandle m5 h2)
   assertEqual "HKDF-SHA-512 OKM" (Just sha512Okm) (keyBytesOf ost2)
 
 caseHkdfExtractOnly :: IO ()
 caseHkdfExtractOnly = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] rfcIkm
+  let baseT =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrToken, ValBool False)
+        , (AttrDerive, ValBool True)
+        ]
+      -- A hash-long input key: the planner admits it (the RFC
+      -- vectors with short IKM run at the engine level now).
+      ikm32 = BS.pack [0 .. 31]
+      -- Extract of ikm32 under rfcSalt, confirmed with an
+      -- independent Python implementation before embedding.
+      prk32 = hex "42d7f93efede2a862db8e2d9dd2d415badb392bccd5d1ab3f976239c3b7a7918"
+  (m1, shortH) <- plantKey m0 st baseT rfcIkm
+  (m2, baseH) <- plantKey m1 st baseT ikm32
   let kid ty = [ (AttrClass, ValULong ckoSecretKey)
                , (AttrKeyType, ValULong ty)
                , (AttrToken, ValBool False)
@@ -795,25 +818,31 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
       frame t = encodeDeriveParams
         (encodeHkdfInfo 4 0x01 rfcSalt rfcInfo) [t]
       len n = [(AttrValueLen, ValULong n)]
+  -- A short secret base is not a hash-long input key.
+  case planDerive defaultRules m2 st hkdfDeriveMech shortH
+      (frame (kid ckkGenericSecret)) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "short secret base" CKR_KEY_SIZE_RANGE code
+    other -> assertFailure ("short base must deny: " ++ show other)
   forM_ [ (hkdfDeriveMech, kid ckkGenericSecret)
         , (hkdfDeriveMech, kid ckkHkdf)
         , (hkdfDeriveMech, kid ckkGenericSecret ++ len 32)
         , (hkdfDataMech, dat)
         ] $ \(mech, tmpl) ->
-    case planDerive defaultRules m1 st mech baseH (frame tmpl) of
+    case planDerive defaultRules m2 st mech baseH (frame tmpl) of
       KeyEffect pw fx -> do
-        res <- answerReal env m1 fx
-        c <- finishCommit m1 st pw res 1
+        res <- answerReal env m2 fx
+        c <- finishCommit m2 st pw res 1
         h <- handleOf (pcOutputs c !! 0)
-        m2 <- expectRight (publishDelta m1 (pcDelta c))
-        Just ost <- pure (resolveHandle m2 h)
-        assertEqual "RFC 5869 A.1 PRK" (Just rfcPrk) (keyBytesOf ost)
+        m3 <- expectRight (publishDelta m2 (pcDelta c))
+        Just ost <- pure (resolveHandle m3 h)
+        assertEqual "extract-only PRK" (Just prk32) (keyBytesOf ost)
         assertEqual "length" (Just (ValULong 32))
           (Map.lookup AttrValueLen (osAttrs ost))
       other -> assertFailure ("extract-only must plan: " ++ show other)
   -- The PRK has the length of the hash, no other.
   forM_ [16, 64] $ \n ->
-    case planDerive defaultRules m1 st hkdfDeriveMech baseH
+    case planDerive defaultRules m2 st hkdfDeriveMech baseH
         (frame (kid ckkGenericSecret ++ len n)) of
       KeyDenied (KeyDeny code _) ->
         assertEqual "other length" CKR_TEMPLATE_INCONSISTENT code
@@ -821,11 +850,88 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
   -- Expand past 255 hash lengths.
   forM_ [(hkdfDeriveMech, kid ckkGenericSecret), (hkdfDataMech, dat)] $
     \(mech, tmpl) ->
-      case planDerive defaultRules m1 st mech baseH (encodeDeriveParams
+      case planDerive defaultRules m2 st mech baseH (encodeDeriveParams
             (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [tmpl ++ len (255 * 32 + 1)]) of
         KeyDenied (KeyDeny code _) ->
           assertEqual "expand ceiling" CKR_KEY_SIZE_RANGE code
         other -> assertFailure ("past the ceiling must deny: " ++ show other)
+
+-- | The KDF math below the planner's hash-long gate: the
+-- engine takes input keying material of any length (RFC 5869
+-- inputs are short by design) while the surface admits
+-- hash-long input keys only (6.62.3).
+caseEngineHkdfRfc5869 :: IO ()
+caseEngineHkdfRfc5869 = withRealEnv $ \env -> do
+  let sha256 = MacHMAC D_SHA256 Nothing
+      sha1 = MacHMAC D_SHA1 Nothing
+      sha512 = MacHMAC D_SHA512 Nothing
+      sha1Okm = hex "d6000ffb5b50bd3970b260017798fb9c8df9ce2e2c16b6cd709cca07dc3cf9cf26d6c6d750d0aaf5ac94"
+      sha512Okm = hex "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"
+  hkdfExtractExpand env sha256 32 rfcIkm rfcSalt rfcInfo 42
+    >>= assertEqual "RFC 5869 A.1 OKM" (EngineOk rfcOkm)
+  hkdfExtractExpand env sha256 32 rfcIkm BS.empty BS.empty 42
+    >>= assertEqual "RFC 5869 A.3 OKM (zero salt)" (EngineOk rfcOkmZeroSalt)
+  hkdfExtract env sha256 32 rfcIkm rfcSalt
+    >>= assertEqual "RFC 5869 A.1 PRK" (EngineOk rfcPrk)
+  hkdfExtractExpand env sha1 20 rfcIkm rfcSalt rfcInfo 42
+    >>= assertEqual "HKDF-SHA-1 OKM" (EngineOk sha1Okm)
+  hkdfExtractExpand env sha512 64 rfcIkm rfcSalt rfcInfo 42
+    >>= assertEqual "HKDF-SHA-512 OKM" (EngineOk sha512Okm)
+
+-- | The spec's extract-input exception: a data object as long
+-- as the hash may supply the input key when extracting with a
+-- non-null salt. Expand-only, an empty salt, and a short value
+-- refuse.
+caseHkdfDataBase :: IO ()
+caseHkdfDataBase = withRealEnv $ \env -> do
+  m0 <- seedModel
+  st <- getSession m0
+  (m1, baseH) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoData)
+    , (AttrToken, ValBool False)
+    ] (BS.replicate 32 0x0b)
+  let kid ty = [ (AttrClass, ValULong ckoSecretKey)
+               , (AttrKeyType, ValULong ty)
+               , (AttrToken, ValBool False)
+               ]
+      dat = [ (AttrClass, ValULong ckoData), (AttrToken, ValBool False) ]
+      frame mode salt t = encodeDeriveParams
+        (encodeHkdfInfo 4 mode salt rfcInfo) [t]
+  forM_ [ (hkdfDeriveMech, kid ckkGenericSecret)
+        , (hkdfDataMech, dat)
+        ] $ \(mech, tmpl) ->
+    case planDerive defaultRules m1 st mech baseH (frame 0x01 rfcSalt tmpl) of
+      KeyEffect pw fx -> do
+        res <- answerReal env m1 fx
+        c <- finishCommit m1 st pw res 1
+        h <- handleOf (pcOutputs c !! 0)
+        m2 <- expectRight (publishDelta m1 (pcDelta c))
+        Just ost <- pure (resolveHandle m2 h)
+        assertEqual "extracted length" (Just 32)
+          (BS.length <$> keyBytesOf ost)
+      other -> assertFailure ("data base must plan: " ++ show other)
+  -- Expand-only with a data base: no extract stage to feed.
+  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+      (frame 0x02 rfcSalt (kid ckkGenericSecret)) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "expand-only data base" CKR_MECHANISM_PARAM_INVALID code
+    other -> assertFailure ("expand-only must deny: " ++ show other)
+  -- Extract with an empty salt: the exception needs a salt.
+  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+      (frame 0x01 BS.empty (kid ckkGenericSecret)) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "saltless data base" CKR_MECHANISM_PARAM_INVALID code
+    other -> assertFailure ("saltless must deny: " ++ show other)
+  -- A short data value is not a hash-long input key.
+  (m9, shortH) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoData)
+    , (AttrToken, ValBool False)
+    ] (BS.replicate 22 0x0b)
+  case planDerive defaultRules m9 st hkdfDeriveMech shortH
+      (frame 0x01 rfcSalt (kid ckkGenericSecret)) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "short data base" CKR_KEY_SIZE_RANGE code
+    other -> assertFailure ("short base must deny: " ++ show other)
 
 caseHkdfDataPlans :: IO ()
 caseHkdfDataPlans = do
@@ -836,13 +942,13 @@ caseHkdfDataPlans = do
     , (AttrKeyType, ValULong ckkGenericSecret)
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
-    ] rfcIkm
+    ] (BS.replicate 32 0x0b)
   (m2, hkdfH) <- plantKey m1 st
     [ (AttrClass, ValULong ckoSecretKey)
     , (AttrKeyType, ValULong ckkHkdf)
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
-    ] rfcIkm
+    ] (BS.replicate 32 0x0b)
   let frame = encodeHkdfInfo 4 0x03 BS.empty rfcInfo
       dat = [ (AttrClass, ValULong ckoData)
             , (AttrValueLen, ValULong 42)
@@ -865,8 +971,8 @@ caseHkdfDataPlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "key-class code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("key output must deny, got: " ++ show other)
-  -- Base acceptance mirrors HKDF-DERIVE (any derive-marked
-  -- base): only the output class differs.
+  -- Base acceptance mirrors HKDF-DERIVE (a hash-long
+  -- derive-marked base): only the output class differs.
   case planDerive defaultRules m2 st hkdfDataMech hkdfH
       (encodeDeriveParams frame [dat]) of
     KeyEffect _ _ -> pure ()
@@ -2216,7 +2322,7 @@ caseDeriveTemplateRefusesUniqueId :: IO ()
 caseDeriveTemplateRefusesUniqueId = do
   m0 <- seedModel
   st <- getSession m0
-  let baseMat = BS.pack [1 .. 16]
+  let baseMat = BS.pack [1 .. 32]
       baseTmpl extra =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
@@ -2287,7 +2393,7 @@ caseDeriveRefusesBadDates = do
     , (AttrKeyType, ValULong ckkGenericSecret)
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
-    ] (BS.pack [1 .. 16])
+    ] (BS.pack [1 .. 32])
   let kid =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)

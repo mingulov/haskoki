@@ -343,6 +343,7 @@ import Haskoki.FFI.Async
   , AsyncData
   , JobHandle
   , canonicalAsyncFunctionName
+  , haskokiAsyncAbandon
   , haskokiAsyncCancel
   , haskokiAsyncComplete
   , haskokiAsyncGetIdEffect
@@ -1655,6 +1656,24 @@ cancelStdAsyncJobs inst sid = mask_ $ do
     forM_ handles $ \ptr -> do
       _ <- haskokiAsyncCancel view (castPtrToStablePtr ptr)
       pure ()
+  dropStdAsyncBindings inst sid
+
+-- | Abandon a closing session's async jobs: the local jobs go
+-- terminal-canceled and held joins relinquish back to idle with
+-- their rows live and joinable, so close cannot fail and strand
+-- a claimed job behind a dead owner (#97 for joined jobs).
+abandonStdAsyncJobs :: StdInstance -> SessionId -> IO ()
+abandonStdAsyncJobs inst sid = mask_ $ do
+  views <- readIORef (siAsyncViews inst)
+  forM_ (Map.lookup sid views) $ \view -> do
+    c <- deRefStablePtr view
+    handles <- Set.toList <$> readIORef (acLive c)
+    forM_ handles $ \ptr ->
+      haskokiAsyncAbandon view (castPtrToStablePtr ptr)
+  dropStdAsyncBindings inst sid
+
+dropStdAsyncBindings :: StdInstance -> SessionId -> IO ()
+dropStdAsyncBindings inst sid = mask_ $ do
   atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
     (Map.filterWithKey (\(owner, _) _ -> owner /= sid) bindings, ())
   -- Detached ids are forgotten, never resolved: closing must not
@@ -2322,12 +2341,15 @@ haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdAsyncJoin ctx h name pid output capacity =
-  -- Join stays family-level: the id selects the job and the family
-  -- must agree ('JoinWrongFunction' refuses it), so a spelling
-  -- mismatch cannot detach or complete the wrong job the way it
-  -- could for the name-only GetID and Complete selectors.
-  withStdAsyncFunction ctx h name $ \inst sid _ function ->
-   joinRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
+  -- The (id, name) pair selects the job: a valid spelling of
+  -- another entry point mismatches the saved name, so it
+  -- answers arguments-bad instead of joining the family's live
+  -- job (join's listed codes have no not-initialized, unlike
+  -- the name-only GetID and Complete selectors).
+  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
+   if nameBytes /= canonicalAsyncFunctionName function
+     then pure (stdRvOf CKR_ARGUMENTS_BAD)
+     else joinRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
     -- Any live binding occupies the target, not just the joined
     -- family's: completing the other job first would advance the
@@ -3684,7 +3706,7 @@ haskokiStdCloseSession ctx (CULong h) =
     case planCall (envRules (siEnv inst)) m0 req of
       Immediate pc -> do
         when (pcCode pc == CKR_OK) $
-          cancelStdAsyncJobs inst (SessionId (fromIntegral h))
+          abandonStdAsyncJobs inst (SessionId (fromIntegral h))
         pr <- publishCommit inst pc `finally` retireClosedSession inst (SessionId (fromIntegral h))
         case pr of
           Left fault -> pure (faultRv fault)

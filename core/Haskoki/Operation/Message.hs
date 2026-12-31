@@ -236,11 +236,13 @@ endOpenMessage fam ops = case withMessageSlot ops fam of
     (abortMessage ms { msCommon = resetToBuffered (msCommon ms) })
 
 -- | Abort one family's open message after an over-bound part the
--- FFI could not decode, mirroring the Next runners' order: staged
--- output keeps its retry-first refusal, an idle family reports
--- the input's code with no state change, the auth gate answers for
--- its denials, and anything else idles the inner state without
--- counting a delivery while the outer context survives.
+-- FFI could not decode, mirroring the Next runners' order: every
+-- error other than BUFFER_TOO_SMALL terminates, so a staged
+-- output clears instead of keeping retry-first; an idle family
+-- reports the input's code with no other state change, the auth
+-- gate answers for its denials, and anything else idles the
+-- inner state without counting a delivery while the outer
+-- context survives.
 --
 -- Which refused Next input the FFI reports: the code and the
 -- reason travel together, so an over-bound witness reports a
@@ -268,18 +270,19 @@ abortMessageFor
   -> (SessionOps, SessionState, StepOutcome)
 abortMessageFor what fam ops st = case withMessageSlot ops fam of
   Left _ -> (ops, st, denyOutcome (abortDeny what))
-  Right ms -> case stagedOf (msCommon ms) of
-    Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
-      "message output staged; retry it before continuing"))
-    Nothing -> case msInner ms of
-      MsgIdle -> (ops, st, denyOutcome (abortDeny what))
-      MsgOpen _ _ _ -> case gateMessage ops st ms of
-        Left denied -> denied
-        Right (o, s, ms') ->
-          ( storeMessage o
-              (abortMessage ms' { msCommon = resetToBuffered (msCommon ms') })
-          , s
-          , denyOutcome (abortDeny what))
+  Right ms -> case msInner ms of
+    MsgIdle -> case stagedOf (msCommon ms) of
+      Just _ -> ( storeMessage ops (ms { msCommon = resetToBuffered (msCommon ms) })
+                , st
+                , denyOutcome (abortDeny what))
+      Nothing -> (ops, st, denyOutcome (abortDeny what))
+    MsgOpen _ _ _ -> case gateMessage ops st ms of
+      Left denied -> denied
+      Right (o, s, ms') ->
+        ( storeMessage o
+            (abortMessage ms' { msCommon = resetToBuffered (msCommon ms') })
+        , s
+        , denyOutcome (abortDeny what))
 
 -- | Conclude a fully delivered message: idle the inner state and
 -- count the delivery. Short-buffer staging does not conclude.

@@ -126,8 +126,12 @@ data Reservation = Reservation
 -- | One planned crypto step pinned to a reservation: the finishing
 -- function, the slot, the output region name and caller intent, the
 -- input of a call that carries one (a staged output answers only that
--- input), and
--- the post-plan operation/session snapshot the finisher runs over.
+-- input),
+-- the post-plan operation/session snapshot the finisher runs over,
+-- and the pre-plan operation map the completion merges against:
+-- slots the step moved (plan plus finish) take the finished value,
+-- everything else keeps the fresh value, so an unrelated slot
+-- installed while the job pended survives the publish.
 -- The revision dependencies on the reservation guard the snapshot:
 -- any concurrent session-ops change goes stale instead of clobbering.
 data CryptoStep = CryptoStep
@@ -138,6 +142,7 @@ data CryptoStep = CryptoStep
   , csInput :: !(Maybe ByteString)
   , csOps :: !SessionOps
   , csSession :: !SessionState
+  , csBaseOps :: !SessionOps
   } deriving (Eq, Show)
 
 -- | Typed backend failure. Native error codes are preserved for traces;

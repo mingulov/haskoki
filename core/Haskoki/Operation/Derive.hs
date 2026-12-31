@@ -200,8 +200,9 @@ import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 -- | Plan one (possibly multi-key) derivation: the mechanism must be
 -- a derive mechanism (HKDF, ECDH, or KDF), the base handle must
 -- resolve to a visible key carrying the derive mark and stored
--- material, and EVERY template must describe a secret key with a
--- positive length - except ECDH templates, where a missing
+-- material (HKDF also takes a hash-long data object when
+-- extracting with salt), and EVERY template must describe a
+-- secret key with a positive length - except ECDH templates, where a missing
 -- CKA_VALUE_LEN defaults to the full agreement secret (PKCS#11
 -- v3.2: truncation applies "if it has one" a length), and
 -- HKDF-DATA templates, which describe data objects (CKO_DATA
@@ -231,8 +232,8 @@ planDerive rules model st mech baseH blob
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
       -- The same KDF as 'hkdfDeriveMech' (same base acceptance:
-      -- a generic-secret, HKDF, or HMAC key with the derive mark and
-      -- stored material); only the output class differs (data
+      -- a hash-long generic-secret or HKDF key with the derive mark
+      -- and stored material); only the output class differs (data
       -- objects, never keys) and data templates take no length
       -- default.
       Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
@@ -241,17 +242,15 @@ planDerive rules model st mech baseH blob
         Just (prf, mode, salt, info) -> case prfHashLen prf of
               Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "HKDF PRF has no servable hash length")
-              Just hashLen -> case resolveBase model st mech baseH of
+              Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
                 Left deny -> KeyDenied deny
-                Right (ost, _)
-                  | not (hkdfBaseOk ost) -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-                      "HKDF base key is not a generic-secret, HKDF, or HMAC key")
-                  | otherwise -> withHkdfLens mode hashLen tmpls $ \sized ->
-                      finishData sized (255 * hashLen)
-                      "derived total exceeds the HKDF-Expand ceiling"
-                      (FxDerive mech (Just (osId ost)) Nothing
-                        (BS.singleton prf <> BS.singleton mode <> salt) info)
-                      CKR_KEY_SIZE_RANGE
+                Right (ost, _) ->
+                  withHkdfLens mode hashLen tmpls $ \sized ->
+                    finishData sized (255 * hashLen)
+                    "derived total exceeds the HKDF-Expand ceiling"
+                    (FxDerive mech (Just (osId ost)) Nothing
+                      (BS.singleton prf <> BS.singleton mode <> salt) info)
+                    CKR_KEY_SIZE_RANGE
   | mech == hkdfDeriveMech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -261,13 +260,11 @@ planDerive rules model st mech baseH blob
         Just (prf, mode, salt, info) -> case prfHashLen prf of
               Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "HKDF PRF has no servable hash length")
-              Just hashLen -> case resolveBase model st mech baseH of
+              Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
                 Left deny -> KeyDenied deny
-                Right (ost, _)
-                  | not (hkdfBaseOk ost) -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-                      "HKDF base key is not a generic-secret, HKDF, or HMAC key")
-                  | otherwise -> withHkdfLens mode hashLen tmpls $ \sized ->
-                      finish (osAttrs ost) Nothing sized (255 * hashLen)
+                Right (ost, _) ->
+                  withHkdfLens mode hashLen tmpls $ \sized ->
+                    finish (osAttrs ost) Nothing sized (255 * hashLen)
                       "derived total exceeds the HKDF-Expand ceiling"
                       (FxDerive mech (Just (osId ost)) Nothing
                         (BS.singleton prf <> BS.singleton mode <> salt) info)

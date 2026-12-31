@@ -4480,6 +4480,7 @@ int main(int argc, char **argv) {
     CK_ULONG vlen = 32;
     CK_ULONG tlen = 16;
     CK_ULONG dlen = 32;
+    CK_ULONG hlen = 32;
     CK_BBOOL bFalse = CK_FALSE;
     CK_BBOOL bTrue = CK_TRUE;
     CK_OBJECT_HANDLE wrapKey = 0, targetKey = 0, sealedKey = 0;
@@ -4549,15 +4550,16 @@ int main(int argc, char **argv) {
       CHECKC(rv == CKR_OK && targetKey != 0, "wrap target mints");
       rv = f->C_GenerateKey(wsess, &kgm, stmpl, 6, &sealedKey);
       CHECKC(rv == CKR_OK && sealedKey != 0, "derive base mints");
-      /* HKDF takes a generic-secret base (spec 6.62); the sealed
-       * AES key keeps the wrap legs, a generic base feeds HKDF. */
+      /* HKDF takes a hash-long generic-secret base (spec 6.62);
+       * the sealed AES key keeps the wrap legs, a 32-byte generic
+       * base feeds the SHA-256 HKDF legs. */
       {
         CK_KEY_TYPE gskt = CKK_GENERIC_SECRET;
         CK_MECHANISM gsgen;
         CK_ATTRIBUTE gtmpl[] = {
           { CKA_CLASS, &ckcls, sizeof(ckcls) },
           { CKA_KEY_TYPE, &gskt, sizeof(gskt) },
-          { CKA_VALUE_LEN, &tlen, sizeof(tlen) },
+          { CKA_VALUE_LEN, &hlen, sizeof(hlen) },
           { CKA_TOKEN, &bFalse, sizeof(bFalse) },
           { CKA_DERIVE, &bTrue, sizeof(bTrue) },
           { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
@@ -5413,7 +5415,8 @@ int main(int argc, char **argv) {
       CHECKC(rv == CKR_ARGUMENTS_BAD, "DeriveKey NULL mech refused");
       rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &derived);
       CHECKC(rv == CKR_OK && derived != 0, "HKDF derive ok");
-      /* The registry's hmac-sha2 route: an HMAC key feeds HKDF too. */
+      /* Only generic-secret and HKDF keys feed HKDF (spec
+       * 6.62.3): an HMAC base refuses, whatever its length. */
       {
         CK_KEY_TYPE hkt = CKK_SHA256_HMAC;
         CK_MECHANISM hgen;
@@ -5421,7 +5424,7 @@ int main(int argc, char **argv) {
         CK_ATTRIBUTE htmpl[] = {
           { CKA_CLASS, &ckcls, sizeof(ckcls) },
           { CKA_KEY_TYPE, &hkt, sizeof(hkt) },
-          { CKA_VALUE_LEN, &tlen, sizeof(tlen) },
+          { CKA_VALUE_LEN, &hlen, sizeof(hlen) },
           { CKA_TOKEN, &bFalse, sizeof(bFalse) },
           { CKA_DERIVE, &bTrue, sizeof(bTrue) },
           { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
@@ -5432,7 +5435,8 @@ int main(int argc, char **argv) {
         rv = f->C_GenerateKey(wsess, &hgen, htmpl, 6, &hmacBase);
         CHECKC(rv == CKR_OK && hmacBase != 0, "HKDF HMAC base mints");
         rv = f->C_DeriveKey(wsess, &dhkdf, hmacBase, ktmpl, 5, &hderived);
-        CHECKC(rv == CKR_OK && hderived != 0, "HKDF from HMAC base ok");
+        CHECKC(rv == CKR_KEY_TYPE_INCONSISTENT && hderived == 0,
+               "HKDF refuses an HMAC base");
       }
       get[0].type = CKA_VALUE;
       get[0].pValue = valA;
@@ -5496,7 +5500,8 @@ int main(int argc, char **argv) {
                "defaulted VALUE reads 32 bytes");
       }
       /* The HMAC mechanism names the same PRF as its hash (Java,
-       * GnuTLS). */
+       * GnuTLS); each pair runs over a base as long as its own
+       * hash (§6.62.3). */
       hkdf.bExtract = CK_FALSE;
       {
         const CK_MECHANISM_TYPE pairs[][2] = {
@@ -5508,14 +5513,32 @@ int main(int argc, char **argv) {
           { CKM_SHA512_224, CKM_SHA512_224_HMAC },
           { CKM_SHA512_256, CKM_SHA512_256_HMAC }
         };
+        const CK_ULONG widths[] = { 20, 28, 32, 48, 64, 28, 32 };
+        CK_KEY_TYPE gskt = CKK_GENERIC_SECRET;
+        CK_MECHANISM gsgen;
         size_t pi = 0;
+        gsgen.mechanism = CKM_GENERIC_SECRET_KEY_GEN;
+        gsgen.pParameter = NULL_PTR;
+        gsgen.ulParameterLen = 0;
         for (pi = 0; pi < sizeof(pairs) / sizeof(pairs[0]); pi++) {
           CK_BYTE out[2][32];
+          CK_OBJECT_HANDLE pbase = 0;
+          CK_ULONG pw = widths[pi];
+          CK_ATTRIBUTE ptmpl[] = {
+            { CKA_CLASS, &ckcls, sizeof(ckcls) },
+            { CKA_KEY_TYPE, &gskt, sizeof(gskt) },
+            { CKA_VALUE_LEN, &pw, sizeof(pw) },
+            { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+            { CKA_DERIVE, &bTrue, sizeof(bTrue) },
+            { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+          };
           int leg = 0;
+          rv = f->C_GenerateKey(wsess, &gsgen, ptmpl, 6, &pbase);
+          CHECKC(rv == CKR_OK && pbase != 0, "pair base mints");
           for (leg = 0; leg < 2; leg++) {
             CK_OBJECT_HANDLE h = 0;
             hkdf.prfHashMechanism = pairs[pi][leg];
-            rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &h);
+            rv = f->C_DeriveKey(wsess, &dhkdf, pbase, ktmpl, 5, &h);
             CHECKC(rv == CKR_OK && h != 0, "HKDF hash and HMAC PRF served");
             get[0].type = CKA_VALUE;
             get[0].pValue = out[leg];
@@ -5529,9 +5552,25 @@ int main(int argc, char **argv) {
       }
       hkdf.prfHashMechanism = CKM_SHA512;
       {
-        CK_OBJECT_HANDLE h512 = 0;
+        CK_OBJECT_HANDLE h512 = 0, b512 = 0;
         CK_BYTE val512[32];
-        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &h512);
+        CK_KEY_TYPE gskt = CKK_GENERIC_SECRET;
+        CK_ULONG w64 = 64;
+        CK_MECHANISM gsgen;
+        CK_ATTRIBUTE btmpl[] = {
+          { CKA_CLASS, &ckcls, sizeof(ckcls) },
+          { CKA_KEY_TYPE, &gskt, sizeof(gskt) },
+          { CKA_VALUE_LEN, &w64, sizeof(w64) },
+          { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+          { CKA_DERIVE, &bTrue, sizeof(bTrue) },
+          { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+        };
+        gsgen.mechanism = CKM_GENERIC_SECRET_KEY_GEN;
+        gsgen.pParameter = NULL_PTR;
+        gsgen.ulParameterLen = 0;
+        rv = f->C_GenerateKey(wsess, &gsgen, btmpl, 6, &b512);
+        CHECKC(rv == CKR_OK && b512 != 0, "SHA-512 base mints");
+        rv = f->C_DeriveKey(wsess, &dhkdf, b512, ktmpl, 5, &h512);
         CHECKC(rv == CKR_OK && h512 != 0, "SHA-512 PRF served");
         get[0].type = CKA_VALUE;
         get[0].pValue = val512;
