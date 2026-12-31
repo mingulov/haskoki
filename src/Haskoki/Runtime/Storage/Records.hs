@@ -16,6 +16,7 @@ import Data.Map.Strict (Map)
 import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Attach (JobExecState (..))
+import Haskoki.Runtime.Live (FiredRule (..), FlipWait (..))
 import Haskoki.Session
   ( TokenAuth (..)
   )
@@ -154,7 +155,10 @@ instance Show JobBody where
 -- ids), the function name, the execution state, and the body.
 -- A submit-time live report code and flip ride along when the
 -- submit matched them, so whoever completes the job answers the
--- injected effect instead of silently dropping it.
+-- injected effect instead of silently dropping it. The flip's
+-- rule rides too when known, so the trace row fires at
+-- delivery; records written before the rule rode along carry
+-- the flip without it (the flip applies, no row fires).
 data JobRecord = JobRecord
   { jrPersistentId :: !Word64
   , jrToken :: !TokenId
@@ -164,4 +168,5 @@ data JobRecord = JobRecord
   , jrBody :: !JobBody
   , jrReport :: !(Maybe Word64)
   , jrFlip :: !Bool
+  , jrFlipRule :: !(Maybe FlipWait)
   } deriving (Eq, Show)

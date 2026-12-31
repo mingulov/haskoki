@@ -97,6 +97,8 @@ spec = testGroup "objects and attributes"
   , testCase "create: success stores template" caseCreateSuccess
   , testCase "create: contradictory duplicates fail without an object" caseCreateContradiction
   , testCase "create: missing class fails without an object" caseCreateIncomplete
+  , testCase "create: typeless public key fails without an object" caseCreateTypelessPublic
+  , testCase "create: typeless private key fails without an object" caseCreateTypelessPrivate
   , testCase "create: repeated identical value is not contradictory" caseCreateDuplicateSame
   , testCase "destroy: handle dies once, reuse faults" caseDestroyFlow
   , testCase "destroy, close, logout: the handle table does not grow" caseHandleTableStays
@@ -559,6 +561,22 @@ caseCreateIncomplete :: IO ()
 caseCreateIncomplete = do
   (sid, m1) <- openSession seeded
   (code, m2) <- runReject m1 (createReq sid [label "a"])
+  assertEqual "code" CKR_TEMPLATE_INCOMPLETE code
+  assertEqual "no partial object" 0 (Map.size (mObjects m2))
+
+caseCreateTypelessPublic :: IO ()
+caseCreateTypelessPublic = do
+  (sid, m1) <- openSession seeded
+  let tmpl = [(AttrClass, ValULong (mustClassId "CKO_PUBLIC_KEY")), label "a"]
+  (code, m2) <- runReject m1 (createReq sid tmpl)
+  assertEqual "code" CKR_TEMPLATE_INCOMPLETE code
+  assertEqual "no partial object" 0 (Map.size (mObjects m2))
+
+caseCreateTypelessPrivate :: IO ()
+caseCreateTypelessPrivate = do
+  (sid, m1) <- openSession seeded
+  let tmpl = [(AttrClass, ValULong (mustClassId "CKO_PRIVATE_KEY")), label "a"]
+  (code, m2) <- runReject m1 (createReq sid tmpl)
   assertEqual "code" CKR_TEMPLATE_INCOMPLETE code
   assertEqual "no partial object" 0 (Map.size (mObjects m2))
 

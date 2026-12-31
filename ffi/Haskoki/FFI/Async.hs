@@ -186,7 +186,7 @@ import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffec
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Decode (decodeInputBytes)
 import Haskoki.FFI.Exports (returnCodeToRV)
-import Haskoki.Model (Model (..))
+import Haskoki.Model (Model (..), tokenProtected)
 import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Outcome
   ( EffectRequest (..)
@@ -206,6 +206,7 @@ import Haskoki.Request
   , Request (..)
   )
 import Haskoki.Runtime.Catalog (asyncHomeEntry, isDemoCredential, renderDemoPinWarning)
+import Haskoki.Runtime.Live (FlipWait)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , AsyncWork (..)
@@ -249,6 +250,8 @@ import Haskoki.Runtime.Detached
   , completeJoined
   , detachCode
   , detachJob
+  , detachSlot
+  , inspectReverse
   , joinCode
   , joinJob
   , openDetached
@@ -1943,7 +1946,9 @@ writeFrame pResult frame = case decodeCompletion frame of
 
 -- | Cancel a job: live jobs terminate and retire the handle; stale
 -- handles refuse typed. Joined jobs cancel through the detach
--- wrapper so the durable record resolves canceled.
+-- wrapper so the durable record resolves canceled. A cancel that
+-- could not take effect (its durable mark failed) keeps its
+-- handle for the retry and answers cancel-failed.
 haskokiAsyncCancel :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO CULong
 haskokiAsyncCancel ctx h = withCtx ctx $ \c ->
   withLiveJob c h $ \jid -> do
@@ -1956,6 +1961,7 @@ haskokiAsyncCancel ctx h = withCtx ctx $ \c ->
         freeJobHandle c h
         pure (rvOf (termCode t))
       CancelUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
+      CancelFailed -> pure (rvOf CKR_OPERATION_CANCEL_FAILED)
 
 -- | The production effect runner over the context backend. Keys
 -- resolve against a fresh model snapshot at drive time, so a key
@@ -1988,11 +1994,30 @@ completeThrough c jfunc jid del = case acDetach c of
     drain rel = drainReleases (acBackend c) [rel]
 
 -- | Cancel through the detach wrapper when the context has detach
--- state, else straight through the attached path.
+-- state, else straight through the attached path. A joined job
+-- whose durable mark the cancel needs preflights writability: a
+-- write-protected token refuses upfront with nothing touched, so
+-- the retry refuses again instead of running against a locally
+-- dead job. A mark that fails anyway (the protection raced the
+-- cancel, or the store errored) fails the cancel too: success
+-- must never cover a durable row that stayed live.
 cancelThrough :: AsyncCtx -> JobId -> IO CancelOutcome
 cancelThrough c jid = case acDetach c of
   Nothing -> cancelJob (acTable c) jid
-  Just dc -> fst <$> cancelJoined dc (acTable c) jid
+  Just dc -> do
+    mPid <- inspectReverse dc (asyncTableId (acTable c)) jid
+    case mPid of
+      Nothing -> cancelJob (acTable c) jid
+      Just _ -> do
+        m <- snapshotModel (acEnv c)
+        if tokenProtected m (detachSlot dc)
+          then pure CancelFailed
+          else do
+            (out, merr) <- cancelJoined dc (acTable c) jid
+            pure $ case (out, merr) of
+              (CancelUnknown, _) -> CancelUnknown
+              (_, Nothing) -> out
+              _ -> CancelFailed
 
 -- | Poll through the detach wrapper when the context has detach
 -- state, else straight through the attached path. A durable-mark
@@ -2272,15 +2297,15 @@ haskokiAsyncGetId
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
   -> Ptr Word64 -> IO CULong
 haskokiAsyncGetId ctx h func pIdOut =
-  haskokiAsyncGetIdEffect ctx h func pIdOut Nothing False
+  haskokiAsyncGetIdEffect ctx h func pIdOut Nothing False Nothing
 
 -- | 'haskokiAsyncGetId' with a submit-time live effect for the
 -- record. Haskell-internal (the C trampoline keeps the plain
 -- shape, which carries no effect).
 haskokiAsyncGetIdEffect
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
-  -> Ptr Word64 -> Maybe Word64 -> Bool -> IO CULong
-haskokiAsyncGetIdEffect ctx h (CULong func) pIdOut mRep flip_ = withCtx ctx $ \c ->
+  -> Ptr Word64 -> Maybe Word64 -> Bool -> Maybe FlipWait -> IO CULong
+haskokiAsyncGetIdEffect ctx h (CULong func) pIdOut mRep flip_ mRule = withCtx ctx $ \c ->
   if pIdOut == nullPtr
     then pure (rvOf CKR_ARGUMENTS_BAD)
     else withLiveJob c h $ \jid -> case acDetach c of
@@ -2292,7 +2317,7 @@ haskokiAsyncGetIdEffect ctx h (CULong func) pIdOut mRep flip_ = withCtx ctx $ \c
           poke pIdOut 0
           pure (rvOf CKR_ARGUMENTS_BAD)
         Just jfunc -> do
-          out <- detachJob dc (acTable c) jid jfunc (DetachEffect mRep flip_)
+          out <- detachJob dc (acTable c) jid jfunc (DetachEffect mRep flip_ mRule)
           case out of
             DetachOk pid -> do
               poke pIdOut pid

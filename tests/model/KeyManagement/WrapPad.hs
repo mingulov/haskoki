@@ -73,7 +73,7 @@ wrap :: Ctx -> Model -> ExternalHandle -> IO ByteString
 wrap c m target = case wrapPlan c m target (IntentBuffer 4096) of
   KeyEffect pw fx -> do
     res <- answerReal (cEnv c) m fx
-    case finishWork m (cSt c) pw res of
+    case finishWork defaultRules m (cSt c) pw res of
       Immediate cm -> case pcOutputs cm of
         [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
         o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -95,7 +95,7 @@ unwrap c m blob tmpl =
   case planUnwrapKey defaultRules m (cSt c) aesKwMech BS.empty (cKek c) blob tmpl of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
-      case finishWork m (cSt c) pw res of
+      case finishWork defaultRules m (cSt c) pw res of
         Immediate cm -> do
           h <- handleOf (pcOutputs cm !! 0)
           m' <- expectRight (publishDelta m (pcDelta cm))
@@ -273,7 +273,7 @@ caseKwInitialValue = withKek $ \c ->
         out iv = case plan iv of
           KeyEffect pw fx -> do
             res <- answerReal (cEnv c) m fx
-            case finishWork m (cSt c) pw res of
+            case finishWork defaultRules m (cSt c) pw res of
               Immediate cm | [NativeOutput _ bs] <- pcOutputs cm -> pure bs
               unfinished -> assertFailure (label ++ ": " ++ show unfinished) >> undefined
           unplanned -> assertFailure (label ++ " plan: " ++ show unplanned) >> undefined
@@ -283,7 +283,7 @@ caseKwInitialValue = withKek $ \c ->
                               (secretT ckkGenericSecret (Just len)) of
           KeyEffect pw fx -> do
             res <- answerReal (cEnv c) m fx
-            pure $ case finishWork m (cSt c) pw res of
+            pure $ case finishWork defaultRules m (cSt c) pw res of
               Immediate _ -> CKR_OK
               Reject r -> rejCode r
               _ -> CKR_GENERAL_ERROR

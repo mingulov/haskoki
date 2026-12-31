@@ -26,6 +26,8 @@ module Haskoki.Model
   , nextObjectId
   , nextObjectIds
   , firstSessionObjectId
+  , initialOpRevs
+  , slotRevision
   ) where
 
 import Data.List (mapAccumL)
@@ -34,7 +36,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 
 import Haskoki.Attribute (AttributeType, AttributeValue)
-import Haskoki.Operation.State (SessionOps)
+import Haskoki.Operation.State (SessionOps, SlotKind (..))
 import Haskoki.Rules (Rules (..))
 import Haskoki.Session (SessionLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Types
@@ -47,7 +49,11 @@ import Haskoki.Types
   )
 
 -- | Session state: identity, slot binding, revision, generation,
--- read-only flag, observed login, and the active operation slots.
+-- read-only flag, observed login, the active operation slots, and
+-- each slot's own revision. The session revision moves on login
+-- changes only; each slot's revision moves when that slot's
+-- occupancy changes, so a reservation pins its own slot and
+-- unrelated slots do not stale it.
 -- Token-level auth lives in 'TokenAuth', keyed by slot in the model.
 data SessionState = SessionState
   { ssId :: !SessionId
@@ -57,6 +63,7 @@ data SessionState = SessionState
   , ssReadOnly :: !Bool
   , ssLogin :: !SessionLogin
   , ssOps :: !SessionOps
+  , ssOpRevs :: !(Map SlotKind Revision)
   } deriving (Eq, Show)
 
 -- | Object state: identity, revision, handle-map generation,
@@ -201,6 +208,16 @@ nextRevision :: Model -> (Revision, Model)
 nextRevision m =
   let r = mNextRevision m
   in (Revision r, m { mNextRevision = r + 1 })
+
+-- | Every slot starts at the session's birth revision; the publish
+-- diff moves each slot's own revision from there.
+initialOpRevs :: Revision -> Map SlotKind Revision
+initialOpRevs rev = Map.fromList [(s, rev) | s <- [minBound .. maxBound]]
+
+-- | One slot's revision, if the session tracks it (sessions always
+-- do; a miss fails the caller closed, never a default).
+slotRevision :: SessionState -> SlotKind -> Maybe Revision
+slotRevision st kind = Map.lookup kind (ssOpRevs st)
 
 -- | The ids for new objects with these owners, in order. All objects
 -- count together, except when other processes use the same token: the

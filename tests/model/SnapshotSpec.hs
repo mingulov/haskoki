@@ -22,6 +22,7 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
+  , initialOpRevs
   )
 import Haskoki.Operation
   ( CipherDir (..)
@@ -185,6 +186,7 @@ mkSession sid = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 -- | Fake stream resource for planner-level tests, which bypass the

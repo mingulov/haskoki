@@ -338,14 +338,16 @@ casePlan = do
   case derive aesBase aesCbcMech frame defaultTmpl of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "default total" 32 total
     other -> assertFailure ("default must plan: " ++ show other)
-  -- Length-only under the width succeeds; overlong and zero deny
-  -- KEY_SIZE_RANGE.
+  -- Length-only under the width succeeds; overlong denies
+  -- DATA_LEN_RANGE (v3.2 6.17.3: the data is too short for the
+  -- requested key), while a zero length stays KEY_SIZE_RANGE
+  -- (the positivity rule, not the data ceiling).
   case derive aesBase aesCbcMech frame (lengthOnlyTmpl 12) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "length-only total" 12 total
     other -> assertFailure ("length-only must plan: " ++ show other)
-  expectDeny "length-only overlong" CKR_KEY_SIZE_RANGE
+  expectDeny "length-only overlong" CKR_DATA_LEN_RANGE
     (derive aesBase aesCbcMech frame (lengthOnlyTmpl 33))
-  expectDeny "typed overlong" CKR_KEY_SIZE_RANGE
+  expectDeny "typed overlong" CKR_DATA_LEN_RANGE
     (derive aesBase aesCbcMech frame (derivedTmpl 48))
   expectDeny "length-only zero" CKR_KEY_SIZE_RANGE
     (derive aesBase aesCbcMech frame (lengthOnlyTmpl 0))

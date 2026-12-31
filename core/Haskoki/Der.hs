@@ -53,6 +53,7 @@ module Haskoki.Der
   , mldsaPrivateDer
   , mldsaSpkiFields
   , mldsaPkcs8Fields
+  , mldsaPrivateExpanded
   , mldsaWidthsOfOid
   , mldsaOidOfCkp
   , mlkemTable

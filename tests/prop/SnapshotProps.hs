@@ -22,6 +22,7 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
+  , initialOpRevs
   )
 import Haskoki.Operation
   ( ActiveOp
@@ -163,6 +164,7 @@ mkSession sid =
     , ssReadOnly = False
     , ssLogin = LoginPublic
     , ssOps = emptySessionOps
+    , ssOpRevs = initialOpRevs (Revision 1)
     }
 
 aesCbcMech :: MechanismId

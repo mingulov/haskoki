@@ -247,7 +247,11 @@ extern void haskoki_std_live_fired(void *std, const char *name,
                                    int64_t rev);
 extern void haskoki_std_async_remember(void *std, const char *name,
                                        uint64_t handle, int reports,
-                                       uint64_t report, int flip);
+                                       uint64_t report, int flip,
+                                       const char *rule, int64_t slot,
+                                       int64_t origin, const char *selector,
+                                       int64_t ordinal, int64_t index,
+                                       int64_t rev);
 
 static atomic_int g_live_on;
 /* What the C_Initialize that is running answers after its work. */
@@ -280,7 +284,10 @@ static CK_RV live_report(const live_effect *e, CK_RV rv) {
       if (std != NULL)
         haskoki_std_async_remember(std, e->submit_name, e->submit_handle,
                                    e->reports ? 1 : 0, e->report,
-                                   e->output == LIVE_FLIP ? 1 : 0);
+                                   e->output == LIVE_FLIP ? 1 : 0,
+                                   e->fired, e->rule_slot, e->rule_origin,
+                                   e->rule_selector, e->rule_ordinal,
+                                   e->rule_index, e->rule_rev);
     }
     return rv;
   }
@@ -350,14 +357,14 @@ static void live_fire(const char *name, const live_effect *e) {
 
 /* A successful call that gave out bytes, changed. Nothing is written but
  * the length word and the bytes that the call itself wrote. A flip on a
- * pending submit waits for the terminal delivery, but the rule matched
- * now, so the trace row still belongs to the submit. */
+ * pending submit waits for the terminal delivery, and so does its
+ * trace row: an output rule has its line only when it changed
+ * something, so a cancel leaves no row. The row fires from the
+ * completion path (StdAsyncBinding carries the rule there). */
 static CK_RV live_output(const char *name, const live_effect *e, CK_RV rv, CK_BYTE *out,
                          CK_ULONG *len) {
-  if (rv == CKR_PENDING && e->output == LIVE_FLIP && out != NULL && len != NULL) {
-    live_fire(name, e);
-    return rv;
-  }
+  (void)name;
+  if (rv == CKR_PENDING) return rv;
   if (rv != CKR_OK || out == NULL || len == NULL || *len == 0) return rv;
   switch (e->output) {
     case LIVE_LONGER: *len += (CK_ULONG)e->amount; break;

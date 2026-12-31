@@ -91,8 +91,8 @@ import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
   , MsgOneShot (..)
-  , OversizeInput (..)
-  , abortMessageForOversize
+  , AbortInput (..)
+  , abortMessageFor
   , finalizeMessage
   , finishMessage
   , lookupMessage
@@ -637,7 +637,7 @@ caseMessageAbortOversize = do
       (ops2, st2, _) = planMessageNext ops1 st1 MsgEncrypt
         (MsgNextCipher BS.empty "abc" False)
       -- An open message aborts: inner idles, outer survives.
-      (ops3, _, aborted) = abortMessageForOversize OversizePart MsgEncrypt ops2 st2
+      (ops3, _, aborted) = abortMessageFor OversizePart MsgEncrypt ops2 st2
   assertEqual "abort code" CKR_ARGUMENTS_BAD (soCode aborted)
   assertEqual "abort reason" ["multipart input exceeds the buffer bound"]
     (soReasons aborted)
@@ -645,11 +645,11 @@ caseMessageAbortOversize = do
   assertEqual "outer survives abort" [SlotEncrypt] (activeSlots ops3)
   -- A witness refusal reports a bad-length signature, like an
   -- empty witness, while still aborting the message.
-  let (opsW, _, witOut) = abortMessageForOversize OversizeWitness MsgEncrypt ops2 st2
+  let (opsW, _, witOut) = abortMessageFor OversizeWitness MsgEncrypt ops2 st2
   assertEqual "witness code" CKR_SIGNATURE_LEN_RANGE (soCode witOut)
   assertEqual "witness aborts" (Just MsgIdle) (innerOf (lookupMessage opsW SlotEncrypt))
   -- An idle family reports the same with no state change.
-  let (ops4, _, idleOut) = abortMessageForOversize OversizePart MsgEncrypt ops0 testSession
+  let (ops4, _, idleOut) = abortMessageFor OversizePart MsgEncrypt ops0 testSession
   assertEqual "idle code" CKR_ARGUMENTS_BAD (soCode idleOut)
   assertEqual "idle unchanged" ops0 ops4
   -- Staged output keeps its retry-first refusal, untouched.
@@ -662,9 +662,19 @@ caseMessageAbortOversize = do
       assertEqual "short stages" CKR_BUFFER_TOO_SMALL (soCode short)
       pure o
     other -> assertFailure ("expected one effect, got " ++ show other)
-  let (opsS3, _, stagedOut) = abortMessageForOversize OversizePart MsgEncrypt opsS2 testSession
+  let (opsS3, _, stagedOut) = abortMessageFor OversizePart MsgEncrypt opsS2 testSession
   assertEqual "staged keeps retry-first" CKR_OPERATION_ACTIVE (soCode stagedOut)
   assertEqual "staged untouched" opsS2 opsS3
+  -- A malformed Next aborts like an over-bound one, with its
+  -- own reason; idle stays untouched.
+  let (opsM, _, malOut) = abortMessageFor MalformedNext MsgEncrypt ops2 st2
+  assertEqual "malformed code" CKR_ARGUMENTS_BAD (soCode malOut)
+  assertEqual "malformed reason" ["multipart next input is malformed"]
+    (soReasons malOut)
+  assertEqual "malformed aborts" (Just MsgIdle) (innerOf (lookupMessage opsM SlotEncrypt))
+  let (opsM0, _, malIdle) = abortMessageFor MalformedNext MsgEncrypt ops0 testSession
+  assertEqual "malformed idle code" CKR_ARGUMENTS_BAD (soCode malIdle)
+  assertEqual "malformed idle unchanged" ops0 opsM0
 
 -- ---------------------------------------------------------------------------
 -- Auth gate: consumed at the first begin

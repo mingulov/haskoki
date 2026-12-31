@@ -211,9 +211,9 @@ caseInit = do
   -- A wrong-typed key refuses typed.
   assertEqual "ec key" CKR_KEY_TYPE_INCONSISTENT (runInit (mkMuModel ckoPublicKey ckkEc)
     (InitArgs OpDigest muMech (encodeMuParams 405 Nothing BS.empty) Nothing Nothing Nothing))
-  -- A private ML-DSA key refuses: the private half carries no
-  -- public key to hash.
-  assertEqual "private key" CKR_KEY_FUNCTION_NOT_PERMITTED (runInit (mkMuModel ckoPrivateKey ckkMlDsa)
+  -- A private ML-DSA key binds too: the private half carries
+  -- TR at bytes 64..127 of its expanded key.
+  assertEqual "private key" CKR_OK (runInit (mkMuModel ckoPrivateKey ckkMlDsa)
     (InitArgs OpDigest muMech (encodeMuParams 405 Nothing BS.empty) Nothing Nothing Nothing))
   -- The stable registry serves nothing: the opt-in gate.
   assertEqual "stable gate" CKR_MECHANISM_INVALID

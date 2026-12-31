@@ -87,9 +87,11 @@ import Haskoki.Model
   , addToken
   , emptyModel
   , lookupSession
+  , initialOpRevs
   )
 import Haskoki.Operation
   ( DataGate (..)
+  , MsgInner (..)
   , MsgState (..)
   , OpAuth (..)
   , SlotKind (..)
@@ -281,6 +283,7 @@ caseCancelTakesWriteLock =
           , jrBody = JobPending "haskoki-call/v1" "seed"
           , jrReport = Nothing
           , jrFlip = False
+          , jrFlipRule = Nothing
           }
     res <- storeCommit store emptyDelta { sdPutJobs = [rec 41, rec 42] }
     case res of
@@ -458,6 +461,7 @@ mkSession sid slot ro login = SessionState
   , ssReadOnly = ro
   , ssLogin = login
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 caseSessionScalars :: IO ()
@@ -712,7 +716,10 @@ caseMessageSignals = withMessageFixture $ \ctx inst session _ mac ->
     expectMessageRv "begin after mismatch" CKR_OK (haskokiStdMessageVerifyBegin ctx session nullPtr 0)
     before <- messageState inst session SlotVerify
     expectMessageRv "absent nonempty witness refuses" CKR_ARGUMENTS_BAD (haskokiStdMessageVerifyNext ctx session nullPtr 0 first firstn nullPtr 1)
-    messageState inst session SlotVerify >>= assertEqual "decode refusal unchanged" before
+    -- A Next error other than BUFFER_TOO_SMALL terminates the
+    -- message (v3.2 5.14.4, like sign): the decode refusal aborts
+    -- the open message back to idle.
+    messageState inst session SlotVerify >>= assertEqual "decode refusal aborts" (before { msInner = MsgIdle })
 
 -- | Early termination drops a stranded context grant: removing the
 -- granted slot publishes the login back to a plain user login, so a
@@ -731,6 +738,7 @@ caseTerminateDropsGrant = do
         , ssReadOnly = False
         , ssLogin = login
         , ssOps = ops
+        , ssOpRevs = initialOpRevs (Revision 1)
         }
       pending op = mkSlotCommon hmacMech op (Just (ObjectId 9)) mempty AuthPending
       ops0 = insertOp (mkActiveSign (pending OpSign)) emptySessionOps

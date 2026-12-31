@@ -611,7 +611,7 @@ keyComplete env table jid job del pw held release = do
   case lookupSession m (jbSession job) of
     Nothing -> failJob table jid job
       CKR_GENERAL_ERROR "async session is gone"
-    Just st -> case finishWork m st pw held of
+    Just st -> case finishWork (envRules env) m st pw held of
       Immediate pc -> case keyCompletion (jbFunction job) (pcOutputs pc) of
         Nothing -> failJob table jid job CKR_GENERAL_ERROR
           "key completion shape mismatch"

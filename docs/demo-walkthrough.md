@@ -200,7 +200,7 @@ The proxy imposes its own separate request limit.
 
 ## Optional parts that are not served
 
-- IKE derives: no rekey (`bRekey`), no previous key (`hPrevKey`), no seed key
+- IKE derives: no rekey (`bRekey`), no seed key
   for PRF+, and no AES-XCBC or AES-CMAC as the PRF.
 - SP800-108 KDFs: no key handle in the PRF input; counters and lengths are 8,
   16, 24 or 32 bits wide.

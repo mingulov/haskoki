@@ -85,6 +85,7 @@ import Haskoki.Runtime.Async
 import Haskoki.Runtime.Detached
   ( AttachmentView (..)
   , DetachCtx
+  , DetachEffect (..)
   , DetachOutcome (..)
   , JoinOutcome (..)
   , JoinRequest (..)
@@ -115,6 +116,7 @@ import Haskoki.Runtime.Lifecycle
   , seatToken
   , snapshotModel
   )
+import Haskoki.Runtime.Live (FiredRule (..), FlipWait (..))
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , FaultPoint (..)
@@ -163,6 +165,7 @@ import Haskoki.Types
 spec :: TestTree
 spec = testGroup "Detached jobs"
   [ testCase "FIRST: detach pending digest is durable and revoked" (counted "m5-detached-jobs" "first-detach-pending-digest-is-durable-and-revoked" caseFirstDetach)
+  , testCase "detach carries the submit-time live effect" (counted "m5-detached-jobs" "detach-carries-the-submit-time-live-effect" caseDetachEffect)
   , testCase "detach lease abort preserves the live job" (counted "m5-detached-jobs" "detach-lease-abort-preserves-the-live-job" caseLeaseAbort)
   , testCase "detach lease revoke removes exactly one job" (counted "m5-detached-jobs" "detach-lease-revoke-removes-exactly-one-job" caseLeaseRevoke)
   , testCase "detach refusals preserve state" (counted "m5-detached-jobs" "detach-refusals-preserve-state" caseDetachRefusals)
@@ -475,6 +478,31 @@ caseFirstDetach = do
 assertBool :: String -> Bool -> IO ()
 assertBool _ True = pure ()
 assertBool msg False = assertFailure msg
+
+-- The submit-time live effect (report, flip, flip rule) lands on
+-- the durable record, so whoever completes the job answers it and
+-- the trace row fires at delivery.
+caseDetachEffect :: IO ()
+caseDetachEffect = do
+  (world, store) <- mkWorld
+  _ <- pure world
+  gen <- openLiveGen
+  dc <- mkDetached store
+  j0 <- startDigestJob gen "abc" 32 2
+  let rule = FlipWait Nothing
+        (FiredRule "output" "C_Digest:flip" "C_Digest" (Just 0) 1 "global" 3 3)
+  out <- detachJob dc (lgTable gen) j0 JobDigest (DetachEffect (Just 0x30) True (Just rule))
+  case out of
+    DetachOk _ -> pure ()
+    other -> assertFailure ("expected DetachOk, got " ++ show other)
+  jobs <- loadJobs store
+  rec <- case jobs of
+    [r] -> pure r
+    other -> assertFailure ("expected one durable job, got " ++ show (length other))
+  assertEqual "record report" (Just 0x30) (jrReport rec)
+  assertEqual "record flip" True (jrFlip rec)
+  assertEqual "record flip rule" (Just rule) (jrFlipRule rec)
+  storeClose store
 
 caseLeaseAbort :: IO ()
 caseLeaseAbort = do
@@ -993,6 +1021,7 @@ caseJoinStaleGeneration = do
         , jrBody = JobPending "haskoki-call/v1" "bogus-but-shaped"
         , jrReport = Nothing
         , jrFlip = False
+        , jrFlipRule = Nothing
         }
   res <- storeCommit storeB emptyDelta { sdPutJobs = [staleRec] }
   case res of
@@ -1028,6 +1057,7 @@ caseJoinUnknownVersion = do
         , jrBody = JobPending "bogus/v9" "xx"
         , jrReport = Nothing
         , jrFlip = False
+        , jrFlipRule = Nothing
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of
@@ -2142,6 +2172,7 @@ caseTokenMismatchBeforeReplan = do
         , jrBody = JobPending "bogus/v9" "xx"
         , jrReport = Nothing
         , jrFlip = False
+        , jrFlipRule = Nothing
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of
@@ -2180,6 +2211,7 @@ caseTokenMismatchTerminalUnknown = do
         , jrBody = JobResult CKR_OK "xx"
         , jrReport = Nothing
         , jrFlip = False
+        , jrFlipRule = Nothing
         }
   res <- storeCommit store emptyDelta { sdPutJobs = [rec] }
   case res of

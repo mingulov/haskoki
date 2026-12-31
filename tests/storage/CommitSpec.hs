@@ -1699,6 +1699,7 @@ planObjectOn :: TokenId -> Model -> IO (Model, StoreDelta, StateDelta, ObjectId)
 planObjectOn tok model = do
   let tmpl =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "commit-case")
         , (AttrValue, ValBytes "commit-bytes")

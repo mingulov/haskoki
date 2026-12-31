@@ -294,6 +294,7 @@ static void sign_legs(MessageApi *a);
 static void verify_legs(MessageApi *a);
 static void extra_legs(MessageApi *a);
 static void oversize_legs(MessageApi *a);
+static void malformed_legs(MessageApi *a);
 static void sweep_legs(MessageApi *a);
 static void aead_legs(MessageApi *a);
 static void gmac_shape_legs(MessageApi *a);
@@ -350,6 +351,7 @@ int main(int argc, char **argv) {
     partial_block_legs(&a);
     init_iv_legs(&a);
     if (!proxy) oversize_legs(&a);
+    if (!proxy) malformed_legs(&a);
     rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
     boundary_legs(&a,1,"post-finalize");
   }
@@ -717,7 +719,8 @@ static void encrypt_legs(MessageApi *a) {
   untouched("C_EncryptMessageNext","terminal-short",&o,16);
   rv("C_MessageEncryptFinal","terminal-short-staged",a->C_MessageEncryptFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  rv("C_EncryptMessageNext","terminal-exact-malformed-recall",a->C_EncryptMessageNext(f.session,NULL,1,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
+  /* Staged output keeps retry-first over the malformed recall. */
+  rv("C_EncryptMessageNext","terminal-exact-malformed-recall",a->C_EncryptMessageNext(f.session,NULL,1,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_ACTIVE);
   untouched("C_EncryptMessageNext","terminal-exact-malformed-recall",&o,777);
   reset_output(&o,16);
   rv("C_EncryptMessageNext","terminal-exact",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
@@ -856,7 +859,8 @@ static void decrypt_legs(MessageApi *a) {
   untouched("C_DecryptMessageNext","terminal-short",&o,16);
   rv("C_MessageDecryptFinal","terminal-short-staged",a->C_MessageDecryptFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  rv("C_DecryptMessageNext","terminal-exact-malformed-recall",a->C_DecryptMessageNext(f.session,NULL,1,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
+  /* Staged output keeps retry-first over the malformed recall. */
+  rv("C_DecryptMessageNext","terminal-exact-malformed-recall",a->C_DecryptMessageNext(f.session,NULL,1,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_ACTIVE);
   untouched("C_DecryptMessageNext","terminal-exact-malformed-recall",&o,777);
   reset_output(&o,16);
   rv("C_DecryptMessageNext","terminal-exact",a->C_DecryptMessageNext(f.session,NULL,0,cipher+8,8,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
@@ -954,6 +958,12 @@ static void sign_legs(MessageApi *a) {
   rv("C_SignMessageBegin","duplicate-begin-keeps-part",a->C_SignMessageBegin(f.session,NULL,0),CKR_OPERATION_ACTIVE);
   rv("C_SignMessageNext","null-part-nonzero",a->C_SignMessageNext(f.session,NULL,0,NULL,1,o.bytes+1,NULL),CKR_ARGUMENTS_BAD);
   untouched("C_SignMessageNext","null-part-nonzero",&o,777);
+  /* The malformed part aborted the message: only a fresh begin
+   * works, and the accumulated prefix is re-fed for the query
+   * legs below. */
+  rv("C_SignMessageNext","null-part-no-continue",a->C_SignMessageNext(f.session,NULL,0,textBytes,3,NULL,NULL),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_SignMessageBegin","null-part-begin-after-abort",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_SignMessageNext","null-part-refeed",a->C_SignMessageNext(f.session,NULL,0,textBytes,3,o.bytes+1,NULL),CKR_OK);
   reset_output(&o,777);
   rv("C_SignMessageNext","part-hmac-query",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,NULL,&o.length),CKR_OK);
   output_length("C_SignMessageNext","part-hmac-query",&o,32);
@@ -975,7 +985,9 @@ static void sign_legs(MessageApi *a) {
   untouched("C_SignMessageNext","part-hmac-short",&o,32);
   rv("C_MessageSignFinal","part-hmac-short-staged",a->C_MessageSignFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,777);
-  rv("C_SignMessageNext","part-hmac-exact-malformed-recall",a->C_SignMessageNext(f.session,NULL,1,textBytes+3,5,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
+  /* Staged output keeps its retry-first refusal even for a
+   * malformed recall: the staged signature survives, nothing aborts. */
+  rv("C_SignMessageNext","part-hmac-exact-malformed-recall",a->C_SignMessageNext(f.session,NULL,1,textBytes+3,5,o.bytes+1,&o.length),CKR_OPERATION_ACTIVE);
   untouched("C_SignMessageNext","part-hmac-exact-malformed-recall",&o,777);
   reset_output(&o,32);
   rv("C_SignMessageNext","part-hmac-exact",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,o.bytes+1,&o.length),CKR_OK);
@@ -1020,6 +1032,11 @@ static void verify_legs(MessageApi *a) {
   rv("C_VerifyMessage","while-open",a->C_VerifyMessage(f.session,NULL,0,textBytes,8,witness,32),CKR_OPERATION_ACTIVE);
   rv("C_VerifyMessageNext","absent-empty-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,3,NULL,0),CKR_OK);
   rv("C_VerifyMessageNext","absent-nonzero-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes+3,5,NULL,1),CKR_ARGUMENTS_BAD);
+  /* The malformed witness aborted the message: begin again and
+   * re-feed the prefix before the terminal part. */
+  rv("C_VerifyMessageNext","witness-no-continue",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,3,NULL,0),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_VerifyMessageBegin","witness-begin-after-abort",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_VerifyMessageNext","witness-refeed",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,3,NULL,0),CKR_OK);
   rv("C_VerifyMessageNext","part-hmac",a->C_VerifyMessageNext(f.session,NULL,0,textBytes+3,5,witness,32),CKR_OK);
   rv("C_VerifyMessageBegin","begin-again",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_VerifyMessageNext","present-zero-ends",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,witness,0),CKR_SIGNATURE_LEN_RANGE);
@@ -1216,6 +1233,55 @@ static void oversize_legs(MessageApi *a) {
   rv("C_EncryptMessageNext","direct-only-cipher-fresh-end2",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
   output_bytes("C_EncryptMessageNext","direct-only-cipher-fresh2",&o,cipher,16);
   free(large);
+  close_fixture(a,f);
+  directProbe=0;
+}
+
+/* A malformed (undecodable) Next aborts the open message like an
+ * over-bound one (v3.2 5.9.4/5.11.4/5.14.4): only a fresh begin
+ * works afterwards. Invalid cipher flags abort too; with no
+ * message open the refusal touches no state. */
+static void malformed_legs(MessageApi *a) {
+  directProbe=1;
+  Fixture f=fixture(a);
+  Output o;
+  /* Cipher: NULL part with length aborts; the next call finds no message. */
+  rv("C_MessageEncryptInit","direct-only-mal-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  rv("C_EncryptMessageBegin","direct-only-mal-begin",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-mal-part",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,0),CKR_OK);
+  rv("C_EncryptMessageNext","direct-only-mal-null-part",a->C_EncryptMessageNext(f.session,NULL,0,NULL,1,o.bytes+1,&o.length,0),CKR_ARGUMENTS_BAD);
+  rv("C_EncryptMessageNext","direct-only-mal-no-part-after-abort",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_EncryptMessageBegin","direct-only-mal-begin-after-abort",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-mal-fresh-end",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
+  output_bytes("C_EncryptMessageNext","direct-only-mal-fresh",&o,cipher,16);
+  /* Cipher: invalid flags abort the same way. */
+  rv("C_EncryptMessageBegin","direct-only-mal-begin2",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-mal-bad-flags",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,2),CKR_ARGUMENTS_BAD);
+  rv("C_EncryptMessageNext","direct-only-mal-no-part-after-flags",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_EncryptMessageBegin","direct-only-mal-begin-after-flags",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
+  /* Sign: NULL part with length aborts. */
+  rv("C_MessageSignInit","direct-only-mal-sign-init",a->C_MessageSignInit(f.session,&hmac,f.mac),CKR_OK);
+  rv("C_SignMessageBegin","direct-only-mal-sign-begin",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_SignMessageNext","direct-only-mal-sign-null-part",a->C_SignMessageNext(f.session,NULL,0,NULL,1,NULL,NULL),CKR_ARGUMENTS_BAD);
+  rv("C_SignMessageNext","direct-only-mal-sign-no-part-after-abort",a->C_SignMessageNext(f.session,NULL,0,textBytes,3,NULL,NULL),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_SignMessageBegin","direct-only-mal-sign-begin-after-abort",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
+  /* Verify: NULL part with length aborts. */
+  rv("C_MessageVerifyInit","direct-only-mal-verify-init",a->C_MessageVerifyInit(f.session,&hmac,f.mac),CKR_OK);
+  rv("C_VerifyMessageBegin","direct-only-mal-verify-begin",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  rv("C_VerifyMessageNext","direct-only-mal-verify-null-part",a->C_VerifyMessageNext(f.session,NULL,0,NULL,1,witness,32),CKR_ARGUMENTS_BAD);
+  rv("C_VerifyMessageNext","direct-only-mal-verify-no-part-after-abort",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,8,witness,32),CKR_OPERATION_NOT_INITIALIZED);
+  rv("C_VerifyMessageBegin","direct-only-mal-verify-begin-after-abort",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
+  /* With no message open the same refusal touches no state: a
+   * fresh session still inits and begins afterwards. */
+  close_fixture(a,f);
+  f=fixture(a);
+  reset_output(&o,64);
+  rv("C_EncryptMessageNext","direct-only-mal-idle",a->C_EncryptMessageNext(f.session,NULL,0,NULL,1,o.bytes+1,&o.length,0),CKR_ARGUMENTS_BAD);
+  rv("C_MessageEncryptInit","direct-only-mal-idle-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
+  rv("C_EncryptMessageBegin","direct-only-mal-idle-begin",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
   close_fixture(a,f);
   directProbe=0;
 }

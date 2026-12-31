@@ -40,6 +40,8 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "AES key unwrap ignores zero padding after PKCS#8" caseKwPrivateTrailing
   , testCase "AES-CBC wrap pads secrets with zeros" caseCbcSecretRoundTrips
   , testCase "AES-CBC unwrap cuts to the template length" caseCbcValueLength
+  , testCase "AES-CBC unwrap refuses a caller CKA_VALUE" caseCbcUnwrapRefusesValue
+  , testCase "AES-CBC unwrap refuses malformed key dates" caseCbcUnwrapRefusesBadDates
   , testCase "AES-CBC wrap round-trips private keys" caseCbcPrivateRoundTrips
   , testCase "CBC_PAD wrap round-trips secrets" caseCbcPadSecretRoundTrips
   , testCase "CBC_PAD wrap takes its own cipher's key" caseCbcPadKeyType
@@ -185,6 +187,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real derive serves SHA-1/SHA-512 PRFs" caseRealHkdfMultiPrf
   , testCase "HKDF extract-only gives the PRK" caseHkdfExtractOnly
   , testCase "HKDF-DATA plans data outputs, refuses key shapes" caseHkdfDataPlans
+  , testCase "ENCRYPT_DATA short data refuses DATA_LEN_RANGE" caseEncryptDataShortDataRange
   , testCase "Real HKDF-DATA derive matches RFC 5869" caseRealHkdfDataVector
   , testCase "SP800-108 plans the three modes, refuses bad shapes" caseSp800Plans
   , testCase "Real SP800-108 derive matches the KAT" caseRealSp800Vector
@@ -207,6 +210,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Copies of generated keys inherit birth history" caseCopyGeneratedKeyDerivesHistory
   , testCase "Generate refuses history attributes in the caller template" caseKeyTemplatesRefuseHistory
   , testCase "Derive refuses a read-only ID, direct or inherited" caseDeriveTemplateRefusesUniqueId
+  , testCase "Derive refuses malformed key dates" caseDeriveRefusesBadDates
   , testCase "Key-material plans rows, refuses bad shapes" caseKeyMatPlans
   , testCase "Key-material absent base reads the defaults" caseKeyMatAbsentBase
   , testCase "Real key-material derives match the KATs" caseRealKeyMatVector
@@ -238,5 +242,6 @@ spec = testGroup "Key management, KEM and wrapping"
     , testCase "caseFinishTrustedUserRefused" caseFinishTrustedUserRefused
     , testCase "caseFinishTrustedSoSucceeds" caseFinishTrustedSoSucceeds
     , testCase "caseFinishUntrustedUserSucceeds" caseFinishUntrustedUserSucceeds
+    , testCase "caseFinishFullStoreRefused" caseFinishFullStoreRefused
     ]
   ]

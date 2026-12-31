@@ -42,6 +42,7 @@ module Haskoki.Operation.State
   , emptySessionOps
   , activeSlots
   , hasDual
+  , slotView
   , opsActive
   , hasAuthPendingOp
   , hasSingleAuthPendingOp
@@ -456,6 +457,24 @@ activeSlots ops =
 -- | Whether a dual operation is active.
 hasDual :: SessionOps -> Bool
 hasDual = isJust . soDual
+
+-- | What one slot holds: its single entry plus the dual when the
+-- dual occupies the slot (the digest side always, the cipher side
+-- per direction). The publish diff compares views, so a dual's
+-- churn moves its two slots and leaves sign and verify alone.
+slotView :: SessionOps -> SlotKind -> (Maybe ActiveOp, Maybe DualState)
+slotView ops s =
+  ( Map.lookup s (soSingles ops)
+  , case soDual ops of
+      Just du | dualTouches s du -> Just du
+      _ -> Nothing
+  )
+
+dualTouches :: SlotKind -> DualState -> Bool
+dualTouches SlotDigest _ = True
+dualTouches SlotEncrypt du = duDir du == DirEncrypt
+dualTouches SlotDecrypt du = duDir du == DirDecrypt
+dualTouches _ _ = False
 
 -- | Whether any operation is active (any single slot or the dual).
 -- Context-specific login requires one: there must be an operation

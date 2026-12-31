@@ -659,6 +659,46 @@ static void async_errors(void) {
   g_h = outer;
 }
 
+/* A pending submit's flip waits for the terminal delivery, and so
+ * does its trace row: a cancel leaves no row, a completion lands
+ * the flip and the row together. */
+static void async_flip_trace(void) {
+  CK_SESSION_HANDLE h, outer = g_h;
+  CK_ASYNC_DATA done;
+  CK_UTF8CHAR name[] = "C_Digest";
+  CK_BYTE plain[32];
+  CK_RV rv;
+  CHECK(open_session(CKF_ASYNC_SESSION, &h) == CKR_OK, "async flip: session");
+  g_h = h;
+  live("");
+  CHECK(two(i_digest, c_digest) == CKR_PENDING, "async flip: reference pends");
+  do {
+    memset(&done, 0, sizeof(done));
+    rv = g_api->C_AsyncComplete(h, name, &done);
+    if (rv == CKR_PENDING) usleep(1000);
+  } while (rv == CKR_PENDING);
+  CHECK(rv == CKR_OK && done.ulValue == 32, "async flip: reference lands (0x%lx)", rv);
+  memcpy(plain, g_out, sizeof(plain));
+  live("async_pending_polls = 10\noutput = [\"C_Digest:flip\"]\n");
+  CHECK(two(i_digest, c_digest) == CKR_PENDING, "async flip: submit pends");
+  CHECK(!hit("C_Digest", "output C_Digest:flip, call 1"), "async flip: no row at submit");
+  CHECK(g_api->C_SessionCancel(h, CKF_DIGEST) == CKR_OK, "async flip: cancel");
+  CHECK(!hit("C_Digest", "output C_Digest:flip, call 1"), "async flip: no row after cancel");
+  CHECK(two(i_digest, c_digest) == CKR_PENDING, "async flip: second submit pends");
+  do {
+    memset(&done, 0, sizeof(done));
+    rv = g_api->C_AsyncComplete(h, name, &done);
+    if (rv == CKR_PENDING) usleep(1000);
+  } while (rv == CKR_PENDING);
+  CHECK(rv == CKR_OK && done.ulValue == 32 && memcmp(g_out, plain, 31) == 0 &&
+            g_out[31] == (CK_BYTE)(plain[31] ^ 1),
+        "async flip: delivery flips one bit (0x%lx)", rv);
+  CHECK(hit("C_Digest", "output C_Digest:flip, call 2"), "async flip: the row fires at delivery");
+  live("");
+  CHECK(g_api->C_CloseSession(h) == CKR_OK, "async flip: clean up");
+  g_h = outer;
+}
+
 static void end_of_operation(void) {
   static const struct step ends[] = {
       {"C_Sign", i_sign, c_sign},
@@ -730,6 +770,7 @@ static void end_of_operation(void) {
   if (!g_proxied) message_errors();
   /* Nor does it carry asynchronous results. */
   if (!g_proxied) async_errors();
+  if (!g_proxied) async_flip_trace();
 
   /* A combined call ends the cipher. The other operation got no data and
    * stays: its next part is still the first one. */

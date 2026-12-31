@@ -596,7 +596,7 @@ caseProtectedKeyWork = do
   mapM_ (\(label, pw) -> assertEqual (label ++ " into the session") CKR_OK
     (code (admitPending (protect m) stRw pw))) (work session session)
   let made = GotBytes (encodeKeyPair (BS.replicate 16 0x5a) Nothing)
-  case finishWork (protect m) stRw (PwGenerateKey token) made of
+  case finishWork defaultRules (protect m) stRw (PwGenerateKey token) made of
     Reject rej -> assertEqual "protected before completion"
       CKR_TOKEN_WRITE_PROTECTED (rejCode rej)
     other -> assertFailure ("completed on a protected token: " ++ show other)

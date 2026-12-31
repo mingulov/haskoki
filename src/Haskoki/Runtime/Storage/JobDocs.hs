@@ -10,6 +10,7 @@ module Haskoki.Runtime.Storage.JobDocs
   ) where
 
 import Haskoki.Runtime.Attach (JobExecState (..))
+import Haskoki.Runtime.Live (FiredRule (..), FlipWait (..))
 import Haskoki.Types
   ( Generation (..)
   , ReturnCode (..)
@@ -85,6 +86,7 @@ encodeReturnCode c = case c of
   CKR_MECHANISM_INVALID -> "CKR_MECHANISM_INVALID"
   CKR_MECHANISM_PARAM_INVALID -> "CKR_MECHANISM_PARAM_INVALID"
   CKR_OPERATION_ACTIVE -> "CKR_OPERATION_ACTIVE"
+  CKR_OPERATION_CANCEL_FAILED -> "CKR_OPERATION_CANCEL_FAILED"
   CKR_OPERATION_NOT_INITIALIZED -> "CKR_OPERATION_NOT_INITIALIZED"
   CKR_SIGNATURE_INVALID -> "CKR_SIGNATURE_INVALID"
   CKR_SIGNATURE_LEN_RANGE -> "CKR_SIGNATURE_LEN_RANGE"
@@ -166,6 +168,7 @@ decodeReturnCode s = case s of
   "CKR_MECHANISM_INVALID" -> Just CKR_MECHANISM_INVALID
   "CKR_MECHANISM_PARAM_INVALID" -> Just CKR_MECHANISM_PARAM_INVALID
   "CKR_OPERATION_ACTIVE" -> Just CKR_OPERATION_ACTIVE
+  "CKR_OPERATION_CANCEL_FAILED" -> Just CKR_OPERATION_CANCEL_FAILED
   "CKR_OPERATION_NOT_INITIALIZED" -> Just CKR_OPERATION_NOT_INITIALIZED
   "CKR_SIGNATURE_INVALID" -> Just CKR_SIGNATURE_INVALID
   "CKR_SIGNATURE_LEN_RANGE" -> Just CKR_SIGNATURE_LEN_RANGE
@@ -225,6 +228,24 @@ encodeJobRecord j = renderJson $ JObject $
   , ("body", encodeJobBody (jrBody j))
   ] ++ [("report", JString (encodeHexWord64 code)) | Just code <- [jrReport j]]
     ++ [("flip", JNumber 1) | jrFlip j]
+    ++ [("flip_rule", encodeFlipWait w) | Just w <- [jrFlipRule j]]
+
+-- | Canonical flip-rule sub-document: the slot the rule matched
+-- on (null for none) plus the rule as written. Omitted when the
+-- flip rides without its rule (records written before the rule
+-- rode along, and any flip the submitter could not describe).
+encodeFlipWait :: FlipWait -> Json
+encodeFlipWait (FlipWait mslot fr) = JObject
+  [ ("slot", maybe JNull (JNumber . fromIntegral) mslot)
+  , ("kind", JString (frKind fr))
+  , ("text", JString (frText fr))
+  , ("selector", JString (frSelector fr))
+  , ("index", maybe JNull (JNumber . fromIntegral) (frIndex fr))
+  , ("ordinal", JNumber (fromIntegral (frOrdinal fr)))
+  , ("origin", JString (frOrigin fr))
+  , ("revision", JNumber (fromIntegral (frRevision fr)))
+  , ("entry_revision", JNumber (fromIntegral (frEntryRevision fr)))
+  ]
 
 -- | Canonical job-body sub-document.
 encodeJobBody :: JobBody -> Json
@@ -263,6 +284,9 @@ decodeJobRecord s = do
       Just (JNumber 1) -> pure True
       Just (JNumber 0) -> pure False
       Just _ -> Nothing
+    mFlipRule <- case lookupField "flip_rule" kvs of
+      Nothing -> pure Nothing
+      Just ruleJson -> Just <$> decodeFlipWait ruleJson
     pure JobRecord
       { jrPersistentId = pid
       , jrToken = TokenId tid
@@ -272,6 +296,7 @@ decodeJobRecord s = do
       , jrBody = body
       , jrReport = mRep
       , jrFlip = mFlip
+      , jrFlipRule = mFlipRule
       }
 
 -- | Decode a job-body sub-document.
@@ -289,3 +314,28 @@ decodeJobBody kvs = do
       bytes <- lookupField "bytes" kvs >>= asString >>= decodeBase64
       pure (JobResult code bytes)
     _ -> Nothing
+
+-- | Decode a flip-rule sub-document; null decodes to no slot
+-- and no index, anything malformed fails the record.
+decodeFlipWait :: Json -> Maybe FlipWait
+decodeFlipWait j = do
+  kvs <- asObject j
+  slot <- lookupField "slot" kvs >>= asOptInt
+  kind <- lookupField "kind" kvs >>= asString
+  text <- lookupField "text" kvs >>= asString
+  selector <- lookupField "selector" kvs >>= asString
+  index <- lookupField "index" kvs >>= asOptInt
+  ordinal <- lookupField "ordinal" kvs >>= asInt
+  origin <- lookupField "origin" kvs >>= asString
+  revision <- lookupField "revision" kvs >>= asInt
+  entryRevision <- lookupField "entry_revision" kvs >>= asInt
+  pure (FlipWait slot
+    (FiredRule kind text selector index ordinal origin revision entryRevision))
+  where
+    asInt (JNumber n) = Just (fromIntegral n)
+    asInt _ = Nothing
+    asOptInt JNull = Just Nothing
+    asOptInt (JNumber n)
+      | n >= 0 = Just (Just (fromIntegral n))
+      | otherwise = Nothing
+    asOptInt _ = Nothing

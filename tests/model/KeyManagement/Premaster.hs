@@ -577,7 +577,7 @@ caseDeriveDesParity = do
       let po = pendingFromAttrs st (Map.fromList
             [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong kty)
             , (AttrToken, ValBool False)])
-      case finishWork m0 st (PwDerive [po] [n]) (GotBytes inp) of
+      case finishWork defaultRules m0 st (PwDerive [po] [n]) (GotBytes inp) of
         Immediate c -> case [a | DeltaCreateObjectFull _ a _ _ <- opsOf c] of
           [stored] -> assertEqual ("stored " ++ tag ++ " " ++ vtag)
             (Just (ValBytes want)) (Map.lookup AttrValue stored)
@@ -596,7 +596,7 @@ caseDeriveDesParity = do
       poDes = pendingFromAttrs st (Map.fromList
         [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkDes)
         , (AttrToken, ValBool False)])
-  case finishWork m0 st (PwDerive [poDes] [8]) (GotBytes mixedIn) of
+  case finishWork defaultRules m0 st (PwDerive [poDes] [8]) (GotBytes mixedIn) of
     Immediate c -> case [a | DeltaCreateObjectFull _ a _ _ <- opsOf c] of
       [stored] -> assertEqual "stored DES mixed"
         (Just (ValBytes mixedWant)) (Map.lookup AttrValue stored)
@@ -618,7 +618,7 @@ caseDeriveGenericPassthrough = do
         , (AttrToken, ValBool False)])
       desIn = BS.replicate 8 0x00
       genIn = BS.pack [0 .. 31]
-  case finishWork m0 st (PwDerive [mkPo ckkDes, mkPo ckkGenericSecret] [8, 32])
+  case finishWork defaultRules m0 st (PwDerive [mkPo ckkDes, mkPo ckkGenericSecret] [8, 32])
        (GotBytes (desIn <> genIn)) of
     Immediate c -> case [a | DeltaCreateObjectFull _ a _ _ <- opsOf c] of
       [dStored, gStored] -> do
@@ -643,7 +643,7 @@ caseDeriveKeymatParity = do
       keyIn = BS.replicate 8 0x00
       ivC = BS.pack [0x10, 0x20, 0x30, 0x40]
       ivS = BS.pack [0x50, 0x60, 0x70, 0x80]
-  case finishWork m0 st (PwDeriveIv [po] [8] (4, 4))
+  case finishWork defaultRules m0 st (PwDeriveIv [po] [8] (4, 4))
        (GotBytes (keyIn <> ivC <> ivS)) of
     Immediate c -> do
       case [a | DeltaCreateObjectFull _ a _ _ <- opsOf c] of
@@ -1081,7 +1081,7 @@ caseUnwrapRefusesAsymmetric = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesKwMech BS.empty wrapH targetH (IntentBuffer 24) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -1371,7 +1371,7 @@ caseRsaModulusBits = withSynth $ \answer -> do
             [(AttrClass, ValULong ckoPublicKey), (AttrKeyType, ValULong ckkRsa)
             , (AttrToken, ValBool False)])
           spki = rsaPublicDer n e
-      case finishWork m1 st (PwDerivePub po ckkRsa) (GotBytes spki) of
+      case finishWork defaultRules m1 st (PwDerivePub po ckkRsa) (GotBytes spki) of
         Immediate c -> do
           let StateDelta ops = pcDelta c
           case [a | DeltaCreateObjectFull _ a _ _ <- ops] of
@@ -2342,7 +2342,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesCbcMech iv16 wrapH targetH (IntentBuffer 48) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -2547,7 +2547,7 @@ caseWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesCbcMech iv16 wrapH targetH (IntentBuffer 16) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> do
           assertEqual "wrap publishes nothing" (StateDelta []) (pcDelta c)
           case pcOutputs c of
@@ -2650,7 +2650,7 @@ caseAesKwWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesKwMech BS.empty wrapH targetH (IntentBuffer 24) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> do
           assertEqual "wrap publishes nothing" (StateDelta []) (pcDelta c)
           case pcOutputs c of
@@ -2708,7 +2708,7 @@ caseAesKwpWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesKwPadMech BS.empty wrapH targetH (IntentBuffer 32) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -2768,7 +2768,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesKwp7Mech iv8 wrapH targetH (IntentBuffer 32) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -2795,7 +2795,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m2 st aesKwp7Mech BS.empty wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Reject r -> assertEqual "wrong iv publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("wrong-iv unwrap committed, got: " ++ show other)
     other -> assertFailure ("wrong-iv unwrap plan is not an effect: " ++ show other)
@@ -2850,7 +2850,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st ecdhAesKwMech params128 pubH targetH (IntentBuffer 93) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -2880,7 +2880,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (pre <> badTail) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Reject r -> assertEqual "tamper publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("tampered unwrap committed, got: " ++ show other)
     other -> assertFailure ("tampered unwrap plan is not an effect: " ++ show other)
@@ -3000,7 +3000,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st rsaAesKwMech params256 pubH targetH (IntentBuffer 280) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -3011,7 +3011,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   blob2 <- case planWrapKey m2 st rsaAesKwMech params256 pubH targetH (IntentBuffer 280) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("rewrap outputs one blob, got: " ++ show o) >> undefined
@@ -3040,7 +3040,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (badHead <> tl) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Reject r -> assertEqual "head tamper publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("tampered head committed, got: " ++ show other)
     other -> assertFailure ("tampered-head unwrap plan is not an effect: " ++ show other)
@@ -3048,7 +3048,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (hd <> badTail) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Reject r -> assertEqual "tail tamper publishes nothing" (StateDelta []) (rejDelta r)
         other -> assertFailure ("tampered tail committed, got: " ++ show other)
     other -> assertFailure ("tampered-tail unwrap plan is not an effect: " ++ show other)
@@ -3143,7 +3143,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m3 st aesKwMech BS.empty wrapH blob16 des3UnwrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> do
           assertEqual "confusion code" CKR_WRAPPED_KEY_LEN_RANGE (rejCode r)
           assertEqual "confusion publishes nothing" (StateDelta []) (rejDelta r)
@@ -3179,7 +3179,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m7 st aesKwpMech BS.empty wrapH blob24 xtsTmpl of
     KeyEffect pw fx -> do
       res <- answer m7 fx
-      case finishWork m7 st pw res of
+      case finishWork defaultRules m7 st pw res of
         Reject r -> do
           assertEqual "xts confusion code" CKR_WRAPPED_KEY_LEN_RANGE (rejCode r)
           assertEqual "xts confusion publishes nothing" (StateDelta []) (rejDelta r)
@@ -3190,7 +3190,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
       case planWrapKey m st wmech BS.empty wrapH targetH (IntentBuffer wantLen) of
         KeyEffect pw fx -> do
           res <- answer m fx
-          case finishWork m st pw res of
+          case finishWork defaultRules m st pw res of
             Immediate c -> case pcOutputs c of
               [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
               o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -3274,7 +3274,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
       case planWrapKey m st mech params wrapH targetH (IntentBuffer 256) of
         KeyEffect pw fx -> do
           res <- answer m fx
-          case finishWork m st pw res of
+          case finishWork defaultRules m st pw res of
             Immediate c -> case pcOutputs c of
               [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
               o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -3382,7 +3382,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st rsaX509Mech BS.empty pubH targetH (IntentBuffer 256) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined
@@ -3403,7 +3403,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
     KeyEffect pw@(PwUnwrapTail _ 256 16) fx@(FxUnwrap {}) -> do
       assertBool "tail pair coherent" (keyPairCompatible pw fx)
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> do
           h <- handleOf (pcOutputs c !! 0)
           m3 <- expectRight (publishDelta m2 (pcDelta c))
@@ -3416,7 +3416,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
   case planUnwrapKey defaultRules m2 st rsaX509Mech BS.empty privH
     (BS.replicate 256 0) tmpl16 of
     KeyEffect pw@(PwUnwrapTail _ 256 16) _ ->
-      case finishWork m2 st pw (GotBytes block) of
+      case finishWork defaultRules m2 st pw (GotBytes block) of
         Immediate c -> do
           h <- handleOf (pcOutputs c !! 0)
           m3 <- expectRight (publishDelta m2 (pcDelta c))
@@ -3511,7 +3511,7 @@ caseAuthWrapRoundtrip = withSynth $ \answer -> do
   blob <- case planAuthWrapKey m2 st gcmMech (gcmFrame iv16) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("auth-wrap outputs one blob, got: " ++ show o) >> undefined

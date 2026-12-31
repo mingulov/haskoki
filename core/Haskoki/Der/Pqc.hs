@@ -7,6 +7,7 @@ module Haskoki.Der.Pqc
   , mldsaPrivateDer
   , mldsaSpkiFields
   , mldsaPkcs8Fields
+  , mldsaPrivateExpanded
   , mldsaWidthsOfOid
   , mldsaOidOfCkp
   , mlkemTable
@@ -274,6 +275,42 @@ mldsaPkcs8Fields der = do
                     then pure (oid, seed, expanded)
                     else Nothing
                 _ -> Nothing
+            _ -> Nothing
+        _ -> Nothing
+    _ -> Nothing
+
+-- | The raw expanded key from a stored ML-DSA private value:
+-- the provider nested form (what keygen stores, read like
+-- 'mldsaPkcs8Fields') or the flat import form
+-- ('mldsaPrivateDer', one OCTET STRING holding the expanded
+-- key). FIPS 204 lays tr at bytes 64..127 of the expanded
+-- key in every parameter set. 'Nothing' on any framing,
+-- version, OID, or width mismatch.
+mldsaPrivateExpanded :: ByteString -> Maybe ByteString
+mldsaPrivateExpanded der = do
+  outer <- whole 0x30 der
+  parts0 <- seqTop outer
+  case parts0 of
+    [ver, algId, oct] -> do
+      v <- derInt ver
+      case BS.uncons v of
+        Just (0, rest) | BS.null rest -> do
+          algParts <- whole 0x30 algId >>= seqTop
+          case algParts of
+            [oid] -> do
+              (_, privW, _) <- mldsaWidthsOfOid oid
+              inner <- whole 0x04 oct
+              expanded <- case whole 0x30 inner >>= seqTop of
+                Just [seedOct, expOct] -> do
+                  seed <- whole 0x04 seedOct
+                  ex <- whole 0x04 expOct
+                  case BS.length seed == 32 of
+                    True -> pure ex
+                    False -> Nothing
+                _ -> pure inner
+              if BS.length expanded == privW
+                then pure expanded
+                else Nothing
             _ -> Nothing
         _ -> Nothing
     _ -> Nothing

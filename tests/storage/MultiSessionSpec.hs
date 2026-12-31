@@ -402,6 +402,7 @@ caseNoBusySpin = do
 tmplFor :: ByteString -> [(AttributeType, AttributeValue)]
 tmplFor label =
   [ (AttrClass, ValULong 3)
+  , (AttrKeyType, ValULong 5)
   , (AttrToken, ValBool True)
   , (AttrLabel, ValBytes label)
   , (AttrValue, ValBytes "interleave-bytes")

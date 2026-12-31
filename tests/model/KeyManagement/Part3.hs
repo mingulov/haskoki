@@ -401,13 +401,13 @@ caseDeriveFinishRejectsOffDomainMaterial = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ])
       bytes n = BS.replicate n 0x5a
-      refused label pw bs = case finishWork m st pw (GotBytes bs) of
+      refused label pw bs = case finishWork defaultRules m st pw (GotBytes bs) of
         Reject r -> do
           assertEqual (label ++ " code") CKR_TEMPLATE_INCONSISTENT (rejCode r)
           assertEqual (label ++ " empty delta") (StateDelta []) (rejDelta r)
           assertEqual (label ++ " no outputs") 0 (length (rejOutputs r))
         other -> assertFailure (label ++ " must refuse: " ++ show other)
-      published label n pw bs = case finishWork m st pw (GotBytes bs) of
+      published label n pw bs = case finishWork defaultRules m st pw (GotBytes bs) of
         Immediate c -> assertEqual (label ++ " handles") n
           (length [() | NativeOutput (RegionHandle _) _ <- pcOutputs c])
         other -> assertFailure (label ++ " must publish: " ++ show other)
@@ -430,7 +430,7 @@ caseDeriveFinishRejectsOffDomainMaterial = withSynth $ \answer -> do
       case res of
         GotBytes full -> do
           assertEqual "driver answer width" 16 (BS.length full)
-          case finishWork m1 st pw (GotBytes (BS.take 15 full)) of
+          case finishWork defaultRules m1 st pw (GotBytes (BS.take 15 full)) of
             Reject r -> do
               assertEqual "short answer code" CKR_GENERAL_ERROR (rejCode r)
               assertEqual "short answer empty delta" (StateDelta []) (rejDelta r)
@@ -790,14 +790,14 @@ caseFinishWorkCause = do
   st <- getSession m0
   let pw = PwDerive [] []
   -- A kept failure through the key finisher carries its cause.
-  case finishWork m0 st pw (GotCryptoError (CryptoNative "op" 7 "why")) of
+  case finishWork defaultRules m0 st pw (GotCryptoError (CryptoNative "op" 7 "why")) of
     Reject rej -> do
       assertEqual "kept code" CKR_GENERAL_ERROR (rejCode rej)
       assertEqual "kept cause"
         (Just (CryptoCause F_DeriveKey (CryptoNative "op" 7 "why"))) (rejCause rej)
     other -> fail ("expected rejection, got: " ++ show other)
   -- A distinct cell carries no cause.
-  case finishWork m0 st pw (GotCryptoError (CryptoBadKey "op" "why")) of
+  case finishWork defaultRules m0 st pw (GotCryptoError (CryptoBadKey "op" "why")) of
     Reject rej -> do
       assertEqual "distinct code" CKR_KEY_TYPE_INCONSISTENT (rejCode rej)
       assertEqual "distinct no cause" Nothing (rejCause rej)

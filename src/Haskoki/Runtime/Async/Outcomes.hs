@@ -46,10 +46,15 @@ data CompleteOutcome
 
 -- | One cancel's outcome. Cancel wins only out of a live state;
 -- otherwise the caller observes the winner's terminal state.
+-- 'CancelFailed' means the cancel could not take effect: a
+-- durable mark the cancel needed failed (or protection refused
+-- it upfront), so the job may still run elsewhere. It never
+-- frees the handle: the retry re-drives the mark.
 data CancelOutcome
   = CancelOk
   | CancelAlready !TerminalState
   | CancelUnknown
+  | CancelFailed
   deriving (Eq, Show)
 
 -- | One reap's outcome: terminal tombstones drop, live jobs and

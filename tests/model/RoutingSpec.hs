@@ -476,8 +476,12 @@ caseOneShotPlans = do
   case planCall defaultRules m1 req of
     Execute res eff -> do
       assertEqual "operation" "digest" (resOperation res)
+      -- The init published, so the digest slot sits at revision 2
+      -- while the session (login) revision never moved.
       assertEqual "deps pinned"
-        [DepSession sid (ssRevision st1) (ssGeneration st1)]
+        [ DepSession sid (ssRevision st1) (ssGeneration st1)
+        , DepSessionOp sid SlotDigest (Revision 2)
+        ]
         (resDeps res)
       assertEqual "planned effect"
         (EffectCrypto (FxDigest sha256Mech "hello")) eff

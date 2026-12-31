@@ -79,11 +79,12 @@ parameters and advertised flags remain separate from function reachability.
 
 ### Public async operations
 
-[async_routed.c](../../tests/c/async_routed.c) submits a real pending Digest
-on an explicit async session through the 3.2 table, checks completed SHA-256
-bytes, revokes old output storage, and exercises SQLite restart/rejoin.
+[async_routed.c](../../tests/c/async_routed.c) submits real pending Digest
+and Sign jobs on explicit async sessions through the 3.2 table, checks
+completed SHA-256 bytes and HMAC signatures, revokes old output storage,
+and exercises SQLite restart/rejoin.
 Ordinary sessions and query/short-buffer recalls stay synchronous. This
-is Digest-only public async coverage, not async Sign or key generation.
+is Digest and Sign public async coverage, not key generation.
 See the [output contract](../operations-notes.md#public-32-async-routing).
 A failed durable delivery mark cannot undo delivered bytes, so the
 successful-store restart case does not prove crash-safe exactly-once delivery.

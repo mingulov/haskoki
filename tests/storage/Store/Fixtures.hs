@@ -524,6 +524,7 @@ demoJobPending pid tok gen = JobRecord
   , jrBody = JobPending "sha256-owned-input/v1" (BS.pack (map fromIntegral [1 .. 32 :: Int]))
   , jrReport = Nothing
   , jrFlip = False
+  , jrFlipRule = Nothing
   }
 
 -- | A prepared-result job fixture: verdict plus fully owned
@@ -538,14 +539,19 @@ demoJobResult pid tok gen = JobRecord
   , jrBody = JobResult CKR_OK (BS.pack (map fromIntegral [101 .. 140 :: Int]))
   , jrReport = Nothing
   , jrFlip = False
+  , jrFlipRule = Nothing
   }
 
 -- | Seed one token with two token objects; return the records.
 seedStore :: Store -> IO (TokenRecord, [ObjectRecord])
 seedStore store = do
   let slot = SlotId 0
+      -- Class 3 is CKO_PRIVATE_KEY: it names an asymmetric key
+      -- type (CKK_KEA, 5, which carries no template enforcement)
+      -- as creation requires.
       tmplA =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed-a")
         , (AttrValue, ValBytes "seed-bytes-a")

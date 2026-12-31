@@ -10,6 +10,8 @@ module KeyManagement.WrapCbc
   , caseCbcPadSecretRoundTrips
   , caseCbcPadKeyType
   , caseCbcPadPrivateRoundTrips
+  , caseCbcUnwrapRefusesValue
+  , caseCbcUnwrapRefusesBadDates
   ) where
 
 import qualified Data.ByteString as BS
@@ -88,7 +90,7 @@ wrap :: Ctx -> Row -> Model -> ExternalHandle -> IO ByteString
 wrap c r m target = case wrapPlan c r m target (IntentBuffer 4096) of
   KeyEffect pw fx -> do
     res <- answerReal (cEnv c) m fx
-    case finishWork m (cSt c) pw res of
+    case finishWork defaultRules m (cSt c) pw res of
       Immediate cm -> case pcOutputs cm of
         [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
         o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -110,7 +112,7 @@ unwrap c r m blob tmpl =
   case planUnwrapKey defaultRules m (cSt c) (rMech r) (iv r) (cKek c) blob tmpl of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
-      case finishWork m (cSt c) pw res of
+      case finishWork defaultRules m (cSt c) pw res of
         Immediate cm -> do
           h <- handleOf (pcOutputs cm !! 0)
           m' <- expectRight (publishDelta m (pcDelta cm))
@@ -185,6 +187,32 @@ caseCbcValueLength = withKek ckkAes aesCbc $ \c -> do
   assertEqual "DES cannot be cut from 32" (Left CKR_WRAPPED_KEY_LEN_RANGE) des
   chacha <- at ckkChacha20 (Just 31)
   assertEqual "ChaCha20 has no length 31" (Left CKR_WRAPPED_KEY_LEN_RANGE) chacha
+
+-- | Table 13 footnote 6: CKA_VALUE MUST NOT ride an unwrap
+-- template; a precise template that carries it fails without
+-- creating an object.
+caseCbcUnwrapRefusesValue :: IO ()
+caseCbcUnwrapRefusesValue = withKek ckkAes aesCbc $ \c -> do
+  blob <- raw c aesCbc aesCbcMech DirEncrypt (material 16)
+  let tmpl = secretT ckkGenericSecret (Just 16)
+        ++ [(AttrValue, ValBytes (BS.replicate 16 0))]
+  r <- valueOf <$> unwrap c aesCbc (cModel c) blob tmpl
+  assertEqual "value refused" (Left CKR_TEMPLATE_INCONSISTENT) r
+
+-- | Unwrapped keys obey the key-date rule like generated ones
+-- (#109 follow-up): malformed START_DATE/END_DATE refuse with
+-- VALUE_INVALID and plan no effect.
+caseCbcUnwrapRefusesBadDates :: IO ()
+caseCbcUnwrapRefusesBadDates = withKek ckkAes aesCbc $ \c -> do
+  blob <- raw c aesCbc aesCbcMech DirEncrypt (material 16)
+  let deny label date =
+        case planUnwrapKey defaultRules (cModel c) (cSt c) (rMech aesCbc)
+               (iv aesCbc) (cKek c) blob (secretT ckkGenericSecret (Just 16) ++ [date]) of
+          KeyDenied (KeyDeny code _) ->
+            assertEqual label CKR_ATTRIBUTE_VALUE_INVALID code
+          other -> assertFailure (label ++ " must deny, got: " ++ show other)
+  deny "short start date" (AttrStartDate, ValBytes "2025013")
+  deny "non-digit end date" (AttrEndDate, ValBytes "2025-01-3")
 
 privateT :: Word64 -> [(AttributeType, AttributeValue)]
 privateT kty =

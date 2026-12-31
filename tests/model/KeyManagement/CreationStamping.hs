@@ -596,7 +596,7 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
         case planWrapKey m st mech params wh th (IntentBuffer n) of
           KeyEffect pw fx -> do
             res <- answer m fx
-            case finishWork m st pw res of
+            case finishWork defaultRules m st pw res of
               Immediate c -> case pcOutputs c of
                 [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
                 o -> assertFailure ("wrap outputs one blob, got: " ++ show o) >> undefined

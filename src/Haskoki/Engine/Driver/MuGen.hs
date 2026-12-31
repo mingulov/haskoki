@@ -22,7 +22,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Maybe (isJust)
 
-import Haskoki.Der (mldsaSpkiFields)
+import Haskoki.Der (mldsaPrivateExpanded, mldsaSpkiFields)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
@@ -64,9 +64,10 @@ isMuGenMech :: MechanismId -> Bool
 isMuGenMech = isJust . muRecipeFor
 
 -- | Producer effects over one-shot SHAKE256 XOF calls: the
--- handle leg hashes the SPKI's raw public key to @TR@ first.
--- An off-width TR or squeeze is 'CryptoFailed'; a missing,
--- unresolvable, or malformed key is 'CryptoBadKey'.
+-- handle leg hashes the SPKI's raw public key to @TR@ first,
+-- or reads @TR@ at bytes 64..127 of a private handle's
+-- expanded key. An off-width TR or squeeze is 'CryptoFailed';
+-- a missing, unresolvable, or malformed key is 'CryptoBadKey'.
 runMuGen :: CryptoBackend b => BackendEnv b -> MuExec -> Maybe KeyMaterial -> ByteString -> IO CryptoResult
 runMuGen env ex mkey input = case muTR ex of
   Just tr
@@ -81,8 +82,10 @@ runMuGen env ex mkey input = case muTR ex of
           EngineOk tr
             | BS.length tr == muTrLen -> finalize tr
             | otherwise -> bad "driver: mu TR squeeze is not 64 bytes"
-      Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
-        "mu key is not a well-formed ML-DSA public key"))
+      Nothing -> case keyDer mat >>= mldsaPrivateExpanded of
+        Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
+          "mu key is not a well-formed ML-DSA key"))
+        Just expanded -> finalize (BS.take muTrLen (BS.drop 64 expanded))
     Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
       "mu binds no key for the handle leg"))
   where

@@ -264,15 +264,28 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
              "handle leg is deterministic");
       CHECKC(memcmp(h1, out, 64) != 0, "handle leg differs from the TR leg");
     }
-    if (priv != 0) {
-      /* The private half carries no public key to hash. */
+    if (priv != 0 && pub != 0) {
+      /* The private half carries tr at bytes 64..127 of the
+       * expanded key, so it digests to the same mu as the
+       * public half (frozen proposal: hKey is public or
+       * private). */
+      CK_BYTE h3[64];
       memset(&p, 0, sizeof(p));
       p.hKey = priv;
+      p.pTR = NULL_PTR;
+      p.ulTRLen = 0;
+      p.pCtx = (CK_BYTE_PTR)"ctx";
+      p.ulCtxLen = 3;
       m.pParameter = &p;
       m.ulParameterLen = sizeof(p);
       rv = f->C_DigestInit(sess, &m);
-      CHECKC(rv == CKR_KEY_FUNCTION_NOT_PERMITTED,
-             "private handle refused (rv=0x%lx)", (unsigned long)rv);
+      CHECKC(rv == CKR_OK, "private handle inits (rv=0x%lx)",
+             (unsigned long)rv);
+      len = sizeof(h3);
+      rv = f->C_Digest(sess, (CK_BYTE_PTR)"hello world", 11, h3, &len);
+      CHECKC(rv == CKR_OK && len == 64 && memcmp(h1, h3, 64) == 0,
+             "private handle matches the public mu (rv=0x%lx)",
+             (unsigned long)rv);
     }
   }
 

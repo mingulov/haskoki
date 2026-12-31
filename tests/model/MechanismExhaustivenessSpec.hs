@@ -65,6 +65,7 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
+  , initialOpRevs
   )
 import Haskoki.Operation
   ( CipherSpec (..)
@@ -258,6 +259,7 @@ fixtureSession = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 -- | Model holding one public key object bound to handle 3. The

@@ -146,7 +146,7 @@ caseKemMismatch = withSynth $ \answer -> do
   case planKemDecaps m3 st mlKemMech privH2 KemMl768 ct secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> do
           assertEqual "wrong-key code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
@@ -157,7 +157,7 @@ caseKemMismatch = withSynth $ \answer -> do
   case planKemDecaps m3 st mlKemMech privH KemMl768 bad secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> assertEqual "tampered code" CKR_ENCRYPTED_DATA_INVALID (rejCode r)
         other -> assertFailure ("tampered decaps must reject, got: " ++ show other)
     other -> assertFailure ("decaps plan is not an effect: " ++ show other)
@@ -314,7 +314,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
   blob <- case planAuthWrapKey m3 st gcmMech (gcmFrame iv16) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -326,7 +326,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
   case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH blob "wrong-aad" tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> do
           assertEqual "wrong-AAD code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
@@ -337,7 +337,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
   case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH bad aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> assertEqual "tampered code" CKR_WRAPPED_KEY_INVALID (rejCode r)
         other -> assertFailure ("tampered unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
@@ -345,7 +345,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
   case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH2 blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
-      case finishWork m3 st pw res of
+      case finishWork defaultRules m3 st pw res of
         Reject r -> do
           assertEqual "wrong-key code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
@@ -384,7 +384,7 @@ caseAuthWrapIvMismatch = withRealEnv $ \env -> do
   blob <- case planAuthWrapKey m2 st gcmMech (gcmFrame spIv) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -395,7 +395,7 @@ caseAuthWrapIvMismatch = withRealEnv $ \env -> do
   case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame iv2) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Reject r -> do
           assertEqual "wrong-IV code" CKR_WRAPPED_KEY_INVALID (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)
@@ -506,7 +506,7 @@ caseAttrsLand = withSynth $ \answer -> do
   blob <- case planWrapKey m2 st aesCbcMech iv16 wrapH targetH (IntentBuffer 32) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined

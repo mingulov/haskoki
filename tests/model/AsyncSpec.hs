@@ -36,6 +36,7 @@ import Haskoki.Model
   , addToken
   , emptyModel
   , lookupSession
+  , initialOpRevs
   )
 import Haskoki.Object (encodeHandle)
 import Haskoki.Operation (CryptoEffect (..), CryptoError (..), CryptoResult (..), StepOutcome (..))
@@ -2177,6 +2178,7 @@ caseByteAccountingFields = do
         , ssReadOnly = False
         , ssLogin = LoginPublic
         , ssOps = ops
+        , ssOpRevs = initialOpRevs (Revision 0)
         }
       snapReq ops = JobRequest
         { jrSession = sid1
@@ -2335,6 +2337,7 @@ caseCipherSlicesIndependent = do
         , ssReadOnly = False
         , ssLogin = LoginPublic
         , ssOps = emptySessionOps
+        , ssOpRevs = initialOpRevs (Revision 0)
         }
   -- (1) Encrypt-update finish: the CBC tail of a 1 MiB driver
   -- answer must be an independent copy.

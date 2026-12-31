@@ -90,7 +90,7 @@ import Haskoki.Model (Model, ObjectState (..), SessionState (..))
 import Haskoki.Object (isKeyClass, objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
-import Haskoki.Operation.KeyManagement (ckkMlDsa, ckoPublicKey, keyBytesOf, keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
+import Haskoki.Operation.KeyManagement (ckkMlDsa, ckoPrivateKey, ckoPublicKey, keyBytesOf, keyClassCompatible, keyTypeCompatible, mechAllowed, policyFromObject, rsaPkcsKeyRoleOk, rsaPkcsMech)
 import Haskoki.Operation.State
 import Haskoki.Output
   ( OutputPlan (..)
@@ -663,11 +663,10 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
 
 -- | The external-mu digest key binding: the frame carries the
 -- key handle (0 = the TR leg, which binds nothing). A handle
--- binds a visible ML-DSA PUBLIC key with material (the
--- explicit token policy: the private half carries no public
--- key to hash, so a private handle is a function refusal, not
--- a type contradiction). No usage marks: hashing the public
--- half is not a private-key operation, so the binding carries
+-- binds a visible ML-DSA key with material, public or private
+-- (the frozen proposal names both: the private half carries
+-- @TR@ at bytes 64..127 of its expanded key). No usage marks:
+-- @TR@ is public either way, so the binding carries
 -- 'AuthNone'. Runs after 'checkMechParams', so the frame
 -- parses; a decode failure is typed, never a crash.
 muDigestBinding
@@ -687,9 +686,10 @@ muDigestBinding env st args _ = case decodeMuParams (iaParams args) of
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlDsa) ->
               Left (mkDeny CKR_KEY_TYPE_INCONSISTENT
                 "mu takes an ML-DSA key handle")
-          | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPublicKey) ->
+          | Map.lookup AttrClass (osAttrs ost) `notElem`
+              [Just (ValULong ckoPublicKey), Just (ValULong ckoPrivateKey)] ->
               Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-                "mu takes the public half (the private key carries no public key to hash)")
+                "mu takes a public or private key handle")
           | isNothing (keyBytesOf ost) ->
               Left (mkDeny CKR_ARGUMENTS_BAD "key has no key material")
           | not (mechAllowed (iaMech args) ost) ->

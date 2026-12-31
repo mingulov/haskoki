@@ -10,6 +10,7 @@ faulted every non-empty session side before any assertion ran).
 -}
 module NamespaceProps (spec, seedBase) where
 
+import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
@@ -27,7 +28,8 @@ import Gen
   )
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model (..), ObjectState (..), addToken, emptyModel)
-import Haskoki.Operation (emptySessionOps)
+import Haskoki.Operation (OpAuth (..), emptySessionOps, insertOp, mkActiveSign, mkSlotCommon)
+import Haskoki.Registry.Types (MechanismId (..), Operation (..))
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
 import Haskoki.Session
   ( ActiveLogin (..)
@@ -518,7 +520,7 @@ caseConstructorWitnesses = mapM_ check witnesses
             assertBool "auth changes token-auth"
               (mTokenAuth seedBase /= mTokenAuth m))
       , ("set-session-ops",
-          DeltaSetSessionOps (SessionId 1) emptySessionOps, \m ->
+          DeltaSetSessionOps (SessionId 1) witnessOps, \m ->
             assertBool "ops change sessions"
               (mSessions seedBase /= mSessions m))
       ]
@@ -528,6 +530,11 @@ caseConstructorWitnesses = mapM_ check witnesses
         Left fault ->
           assertFailure ("witness " ++ label ++ " faulted: " ++ show fault)
         Right m -> effect m
+    -- A no-op ops rewrite moves nothing (only changed slots move),
+    -- so the witness installs a real op.
+    witnessOps = insertOp
+      (mkActiveSign (mkSlotCommon (MechanismId 0) OpSign Nothing BS.empty AuthNone))
+      emptySessionOps
 
 -- | Hit obligations over the full generated corpus: every
 -- constructor appears at least once, so raising case counts can

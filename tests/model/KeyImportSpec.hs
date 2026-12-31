@@ -29,7 +29,7 @@ import Haskoki.Attribute
   (AttributeResult (..), AttributeType (..), AttributeValue (..),
    PartialReads (..), decodeValue, encodeValue, getAttributes)
 import Haskoki.Attribute.Generated (keyTypeNameById)
-import Haskoki.Der (curveCoordLen, curveNameOf, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPrivateDer, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
+import Haskoki.Der (curveCoordLen, curveNameOf, curveOidOfParams, curveOrderLen, curveOrderOfOid, curveTable, derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecPrivateDer, ecPublicDer, eddsaPkcs8Fields, eddsaPrivateDer, eddsaPublicDer, eddsaSpkiFields, edwardsNameOfOid, edwardsOidOfParams, edwardsTable, edwardsWidthsOfParams, mldsaOidOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomeryPublicDer, montgomerySpkiFields, montgomeryTable, montgomeryWidthOfParams, mldsaPkcs8Fields, mldsaPrivateDer, mldsaPrivateExpanded, mldsaPublicDer, mldsaSpkiFields, mldsaTable, mldsaWidthsOfOid, mlkemEkWellFormed, mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPrivateDer, mlkemPublicDer, mlkemSpkiFields, mlkemTable, mlkemWidthsOfOid, parseDsaParams, slhdsaCkpOfOid, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint, unwrapEcPoint, unwrapEdwardsPoint, unwrapMontgomeryPoint)
 import Haskoki.Engine.Backend
   (CryptoBackend (..), DhSpec (..), DigestAlg (..), EcSpec (..),
    EngineResult (..), KemSpec (..), KeyMaterial (..), PqcKemAlg (..), PqcSigAlg (..), SigSpec (..))
@@ -183,7 +183,7 @@ plantKey m st tmpl mat = do
 -- | Finish planned work and demand an Immediate commit publishing
 -- exactly @n@ objects.
 finishCommit :: Model -> SessionState -> PendingWork -> CryptoResult -> Int -> IO PreparedCommit
-finishCommit m st pw res n = case finishWork m st pw res of
+finishCommit m st pw res n = case finishWork defaultRules m st pw res of
   Immediate c -> do
     let StateDelta ops = pcDelta c
         created = length [() | DeltaCreateObjectFull {} <- ops]
@@ -2126,6 +2126,18 @@ caseMldsaDerReaders = do
   -- by design).
   assertEqual "provider reader refuses flat" Nothing
     (mldsaPkcs8Fields (mldsaPrivateDer oid44 exp44))
+  -- The expanded-key reader takes both private shapes (the mu
+  -- handle leg needs the private half too).
+  assertEqual "expanded from nested" (Just exp44)
+    (mldsaPrivateExpanded priv44)
+  assertEqual "expanded from flat" (Just exp44)
+    (mldsaPrivateExpanded (mldsaPrivateDer oid44 exp44))
+  assertEqual "expanded refuses public" Nothing
+    (mldsaPrivateExpanded pub44)
+  assertEqual "expanded refuses truncated" Nothing
+    (mldsaPrivateExpanded (BS.take 10 priv44))
+  assertEqual "expanded refuses garbage" Nothing
+    (mldsaPrivateExpanded "nope")
 
 caseMldsaPrivate :: IO ()
 caseMldsaPrivate = do

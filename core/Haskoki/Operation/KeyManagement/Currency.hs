@@ -38,7 +38,7 @@ import Haskoki.Attribute
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Der.Primitives (tlv)
-import Haskoki.Model (Model (..), SessionState (..), nextObjectIds, pinExpired, tokenProtected)
+import Haskoki.Model (Model (..), SessionState (..), liveRules, nextObjectIds, pinExpired, tokenProtected)
 import Haskoki.Object (importPrivateKeyInfo, mergedIsPrivate)
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -62,7 +62,8 @@ import Haskoki.Outcome
 import Haskoki.Recipe.Pbe (pbeDesParity)
 import Haskoki.Recipe.RsaX509 (x509Tail)
 import Haskoki.Request (FunctionId (..), OutputIntent (..), OutputRegion (..))
-import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitPrivate, admitWritable)
+import Haskoki.Rules (Rules)
+import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitObjects, admitPrivate, admitWritable)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ReturnCode (..)
@@ -239,8 +240,11 @@ keyPairCompatible _ _ = False
 -- publishes through 'publishPending' (all-or-nothing: a malformed
 -- answer or a validation failure yields zero objects); on any
 -- driver failure the mapped code rejects with an empty delta.
-finishWork :: Model -> SessionState -> PendingWork -> CryptoResult -> PlanResult
-finishWork model st pw res
+-- Runs under the write lock against a fresh snapshot (which the
+-- caller's news pass already merged), so the admission recheck
+-- below sees what other processes committed while crypto ran.
+finishWork :: Rules -> Model -> SessionState -> PendingWork -> CryptoResult -> PlanResult
+finishWork rules model st pw res
   -- Completion-time SO-only TRUSTED gate (T-C03f round 2): the
   -- submit-time check in 'admitPending' covers sync dispatch, but
   -- async completions and detached replays publish through this
@@ -444,6 +448,14 @@ finishWork model st pw res
       -- The token may have become write-protected while a job ran.
       | Left deny <- admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw) =
           Left (KeyDeny (admitCode deny) "the token is write-protected")
+      -- The store may have filled while crypto ran (another
+      -- process committed under the same bound): re-admit the
+      -- pending count against the fresh completion snapshot,
+      -- like the planners, so the second publisher refuses
+      -- instead of locking the store out of its own config.
+      | Left deny <- admitObjects (liveRules model rules)
+          (Map.size (mObjects model)) (length (pendingObjects pw)) =
+          Left (KeyDeny (admitCode deny) ("admission denied: " ++ show deny))
       | otherwise = Right ()
     publish :: PendingObject -> PendingObject -> PlanResult
     publish pub priv = case publishPending model st [pub, priv] of

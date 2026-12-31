@@ -17,6 +17,7 @@ import Haskoki.Model
   , Model (..)
   , ObjectState (..)
   , SessionState (..)
+  , initialOpRevs
   , lookupSession
   , nextRevision
   )
@@ -24,7 +25,10 @@ import Haskoki.Object
   ( objectToken
   )
 import Haskoki.Operation
-  ( emptySessionOps
+  ( SessionOps
+  , SlotKind (..)
+  , emptySessionOps
+  , slotView
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -151,6 +155,7 @@ applyOp m op = case op of
                     Just AuthSO -> LoginSO
                     Nothing -> LoginPublic
                 , ssOps = emptySessionOps
+                , ssOpRevs = initialOpRevs rev
                 }
           in Right m1
             { mSessions = Map.insert sid st (mSessions m1)
@@ -175,8 +180,14 @@ applyOp m op = case op of
   DeltaSetSessionOps sid ops -> case lookupSession m sid of
     Nothing -> Left (FaultUnknownSession sid)
     Just st ->
+      -- Only slots whose occupancy changed move: the session
+      -- revision is the login's, so unrelated slots do not stale
+      -- a reservation pinned on its own slot.
       let (rev, m1) = nextRevision m
+          changed = [s | s <- [minBound .. maxBound]
+                       , slotView (ssOps st) s /= slotView ops s]
+          revs = foldr (\s r -> Map.insert s rev r) (ssOpRevs st) changed
       in Right m1
         { mSessions = Map.insert sid
-            (st { ssOps = ops, ssRevision = rev }) (mSessions m1)
+            (st { ssOps = ops, ssOpRevs = revs }) (mSessions m1)
         }

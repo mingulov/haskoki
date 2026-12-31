@@ -18,7 +18,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
-import Haskoki.Model (SessionState (..))
+import Haskoki.Model (SessionState (..), initialOpRevs)
 import Haskoki.Operation
   ( CipherDir (..)
   , OpAuth (AuthNone)
@@ -119,6 +119,7 @@ inParts run mech params dir = go start session BS.empty
       , ssReadOnly = False
       , ssLogin = LoginPublic
       , ssOps = emptySessionOps
+      , ssOpRevs = initialOpRevs (Revision 1)
       }
     (kind, op, updateFn, finalFn) = case dir of
       DirEncrypt -> (SlotEncrypt, OpEncrypt, F_EncryptUpdate, F_EncryptFinal)

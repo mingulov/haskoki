@@ -103,9 +103,13 @@ newtype StateDelta = StateDelta { unStateDelta :: [DeltaOp] }
   deriving (Eq, Show)
 
 -- | One revision dependency: the entity revisions that must remain
--- valid for a reservation to commit.
+-- valid for a reservation to commit. 'DepSession' pins the
+-- session's login revision (login changes stale every reservation
+-- on the session); 'DepSessionOp' pins one operation slot's own
+-- revision, so activity on other slots does not stale the plan.
 data RevisionDep
   = DepSession !SessionId !Revision !Generation
+  | DepSessionOp !SessionId !SlotKind !Revision
   | DepObject !ObjectId !Revision
   deriving (Eq, Show)
 

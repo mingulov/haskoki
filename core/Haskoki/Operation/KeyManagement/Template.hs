@@ -187,11 +187,14 @@ checkKeyTemplateAny wantClass defaultKey tmpl
     ("undefined value for attribute: " ++ show t))
   Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "template is missing the class")
-  Right attrs -> case Map.lookup AttrClass attrs of
-    Just (ValULong c)
-      | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          ("template class " ++ show c ++ " is not " ++ show wantClass))
-      | otherwise -> case Map.lookup AttrKeyType attrs of
+  Right attrs -> case checkCertificateDates attrs of
+    Left e -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+      ("key date: " ++ show e))
+    Right () -> case Map.lookup AttrClass attrs of
+      Just (ValULong c)
+        | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            ("template class " ++ show c ++ " is not " ++ show wantClass))
+        | otherwise -> case Map.lookup AttrKeyType attrs of
           Nothing -> Right (Map.insert AttrKeyType (ValULong defaultKey) attrs)
           Just (ValULong k)
             | c == ckoSecretKey && isAsymmetricKeyType k ->
@@ -200,7 +203,7 @@ checkKeyTemplateAny wantClass defaultKey tmpl
             | otherwise -> Right attrs
           Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "template key type is malformed")
-    _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
+      _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
 
 -- | Check an unwrap template: a secret key, or a private key when the
 -- template says so. The key type must fit the class.
@@ -208,6 +211,9 @@ checkUnwrapTemplate
   :: [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
 checkUnwrapTemplate tmpl
+  | any ((== AttrValue) . fst) tmpl =
+      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        "an unwrapped key takes no CKA_VALUE")
   | lookup AttrClass tmpl /= Just (ValULong ckoPrivateKey) =
       checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl
   | otherwise = do

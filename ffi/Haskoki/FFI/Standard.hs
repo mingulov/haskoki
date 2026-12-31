@@ -223,6 +223,7 @@ module Haskoki.FFI.Standard
   , haskokiStdMessageVerifyBegin
   , haskokiStdMessageVerifyNext
   , haskokiStdMessageVerifyFinal
+  , haskokiStdMessageAbortNext
     -- * encrypt/decrypt
   , runCryptoUpdateBuffered
   , runCryptoUpdateQuery
@@ -265,7 +266,7 @@ import Control.Concurrent (MVar, forkIO, forkIOWithUnmask, newEmptyMVar, putMVar
 import Control.Concurrent.STM (atomically, catchSTM, readTVarIO, throwSTM)
 import System.Timeout (timeout)
 import System.IO (hFlush, hPutStrLn, stderr)
-import Control.Monad (foldM, forM, forM_, unless, when, zipWithM_)
+import Control.Monad (foldM, forM, forM_, unless, void, when, zipWithM_)
 import Data.Foldable (for_)
 import Data.Bifunctor (bimap)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
@@ -571,6 +572,7 @@ import Haskoki.Runtime.Live
   , News (..)
   , Effect (..)
   , FiredRule (..)
+  , FlipWait (..)
   , Output (..)
   , Watch
   , attributeAnswer
@@ -651,7 +653,7 @@ import Haskoki.Session
   , effectivePolicy
   , locksAt
   )
-import Haskoki.Transition (OversizeInput (..), finishEffect, planCall, planDecoded, planMessageAbort, planTerminate, publishDelta)
+import Haskoki.Transition (AbortInput (..), finishEffect, planCall, planDecoded, planMessageAbort, planTerminate, publishDelta)
 import Haskoki.Types
   ( EngineResourceId
   , ExternalHandle (..)
@@ -858,6 +860,7 @@ data StdAsyncBinding = StdAsyncBinding
   , sabCapacity :: !Word64
   , sabReport :: !(Maybe CULong)
   , sabFlip :: !Bool
+  , sabFlipRule :: !(Maybe FlipWait)
   }
 
 foreign export ccall "haskoki_std_open" haskokiStdOpen
@@ -1963,20 +1966,37 @@ removeStdAsyncBinding inst sid function =
 -- A worker may already have freed its opaque token. Membership is the only
 -- permitted liveness test; cancellation goes through the worker (including
 -- cancelJoined), never a native-token dereference in this adapter.
-cancelStdAsyncHandle :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO ()
+cancelStdAsyncHandle :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO CULong
 cancelStdAsyncHandle view handle = do
   c <- deRefStablePtr view
   live <- readIORef (acLive c)
-  when (Set.member (castStablePtrToPtr handle) live) $ do
-    _ <- haskokiAsyncCancel view handle
-    pure ()
+  if Set.member (castStablePtrToPtr handle) live
+    then haskokiAsyncCancel view handle
+    else pure ckrOk
 
-cancelStdAsyncBinding :: StdInstance -> SessionId -> JobFunction -> IO ()
+-- | Cancel a session's live async binding, keeping it when the
+-- cancel could not take effect (its durable mark failed): the
+-- retry re-drives the mark instead of answering OK over a live
+-- durable row. Any other outcome drops the binding and answers
+-- OK, as before.
+cancelStdAsyncBinding :: StdInstance -> SessionId -> JobFunction -> IO CULong
 cancelStdAsyncBinding inst sid function = mask_ $ do
-  _ <- withStdAsyncBinding inst sid function $ \view binding -> do
-    cancelStdAsyncHandle view (sabHandle binding)
-    pure ckrOk
-  removeStdAsyncBinding inst sid function
+  bindings <- readIORef (siAsyncBindings inst)
+  case lookupStdAsyncBinding sid function bindings of
+    Nothing -> pure ckrOk
+    Just binding -> do
+      views <- readIORef (siAsyncViews inst)
+      case Map.lookup sid views of
+        Nothing -> do
+          removeStdAsyncBinding inst sid function
+          pure ckrOk
+        Just view -> do
+          rv <- cancelStdAsyncHandle view (sabHandle binding)
+          if rv == stdRvOf CKR_OPERATION_CANCEL_FAILED
+            then pure rv
+            else do
+              removeStdAsyncBinding inst sid function
+              pure ckrOk
 
 -- | Remember one GetID-issued persistent id under its detaching
 -- session, so a later matching C_SessionCancel can resolve the
@@ -2042,7 +2062,10 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
         withWriteLock inst (const (Just pid)) (cancelOne dc protected blocked pid)
       unless (null failed) (requeue failed)
       refused <- readIORef blocked
-      pure (if refused then stdRvOf CKR_TOKEN_WRITE_PROTECTED
+      -- Cancel's published list (v3.2 5.6.5) carries the
+      -- cancel-failed code for a cancel that cannot land, not
+      -- the protection code.
+      pure (if refused then stdRvOf CKR_OPERATION_CANCEL_FAILED
             else if null failed then ckrOk else ckrGeneralError)
     cancelOne dc protected blocked pid = do
       eJobs <- storeLoadJobs (dcStore dc)
@@ -2078,15 +2101,18 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
       (Map.insertWith (++) (sid, function) pids m, ())
 
 foreign export ccall "haskoki_std_async_remember" haskokiStdAsyncRemember
-  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt -> IO ()
+  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt
+  -> CString -> Int64 -> Int64 -> CString -> Int64 -> Int64 -> Int64 -> IO ()
 
 -- | A submit answered pending under a live report or flip rule: the
 -- rule waits on the just-installed binding for the terminal
 -- completion. Unknown submitters and missing bindings are not ours
 -- and stay untouched; exceptions never cross into C.
 haskokiStdAsyncRemember
-  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt -> IO ()
-haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CInt doFlip) = do
+  :: StablePtr StdInstance -> CString -> CULong -> CInt -> CULong -> CInt
+  -> CString -> Int64 -> Int64 -> CString -> Int64 -> Int64 -> Int64 -> IO ()
+haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CInt doFlip)
+    pRule cSlot cOrigin pSelector cOrdinal cIndex cRev = do
   r <- try remember
   pure $ case r of
     Right () -> ()
@@ -2117,9 +2143,21 @@ haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CIn
               -- between our read and write otherwise, and the stale
               -- write drops it (the submitter answered pending for a
               -- binding that no longer exists).
-              Just sid -> atomicModifyIORef' (siAsyncBindings inst) $ \binds ->
-                (Map.adjust (\b -> b { sabReport = if wantReport then Just (CULong report) else sabReport b
-                                    , sabFlip = sabFlip b || doFlip /= 0 }) (sid, func) binds, ())
+              Just sid -> do
+                mWait <- if doFlip /= 0
+                  then do
+                    text <- BC8.unpack <$> BS.packCString pRule
+                    selector <- BC8.unpack <$> BS.packCString pSelector
+                    let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
+                        fr = FiredRule "output" text selector
+                          (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
+                          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev) (fromIntegral cRev)
+                    pure (Just (FlipWait slot fr))
+                  else pure Nothing
+                atomicModifyIORef' (siAsyncBindings inst) $ \binds ->
+                  (Map.adjust (\b -> b { sabReport = if wantReport then Just (CULong report) else sabReport b
+                                      , sabFlip = sabFlip b || doFlip /= 0
+                                      , sabFlipRule = sabFlipRule b <|> mWait }) (sid, func) binds, ())
 
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
@@ -2171,12 +2209,16 @@ haskokiStdAsyncComplete ctx h name result =
             copyBytes result private 40
             pokeByteOff result 0 (0 :: CULong)
             -- A submit-time flip lands on the delivered bytes, like
-            -- the submit-time output rule it defers.
+            -- the submit-time output rule it defers; the trace row
+            -- fires with it, so a cancel or a zero-length
+            -- delivery leaves no row.
             when (sabFlip binding) $ do
               CULong len <- peekByteOff result 16
               when (len > 0) $ do
                 b <- peekByteOff (sabOutput binding) (fromIntegral len - 1) :: IO Word8
                 pokeByteOff (sabOutput binding) (fromIntegral len - 1) (b `xor` 1)
+                forM_ (sabFlipRule binding) $ \(FlipWait mslot fr) ->
+                  liveRuleRow inst (BC8.unpack nameBytes) mslot 0 fr
             removeStdAsyncBinding inst sid function
             reported ckrOk
           else if completed == ckrBufferTooSmall then do
@@ -2198,8 +2240,10 @@ storeWriteProtected inst sid = do
 jobRecordWritable :: StdInstance -> SessionId -> IO CULong -> IO CULong
 jobRecordWritable inst sid action = do
   protected <- storeWriteProtected inst sid
+  -- GetID's published list (v3.2 5.21.2) carries the state
+  -- refusal, not the protection code.
   if protected
-    then pure (stdRvOf CKR_TOKEN_WRITE_PROTECTED)
+    then pure (stdRvOf CKR_STATE_UNSAVEABLE)
     else action
 
 -- | Join's writability check. Join must record its claim in the
@@ -2267,7 +2311,7 @@ haskokiStdAsyncGetId ctx h name pId =
                 let mRep = (\(CULong w) -> fromIntegral w) <$> sabReport binding
                 rv <- haskokiAsyncGetIdEffect view (sabHandle binding)
                   (CULong (jobFunctionCode (sabFunction binding))) (castPtr pId)
-                  mRep (sabFlip binding)
+                  mRep (sabFlip binding) (sabFlipRule binding)
                 when (rv == ckrOk) $ do
                   removeStdAsyncBinding inst sid function
                   pid <- peek pId
@@ -2312,21 +2356,21 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
               -- to the fresh binding, so whoever completes the job
               -- answers it. A vanished record means there is no
               -- completion to apply it to, so a miss reads as none.
-              (mRep, flip_) <- case acDetach c of
-                Nothing -> pure (Nothing, False)
+              (mRep, flip_, mRule) <- case acDetach c of
+                Nothing -> pure (Nothing, False, Nothing)
                 Just dc -> do
                   eJobs <- storeLoadJobs (dcStore dc)
                   case eJobs of
-                    Left _ -> pure (Nothing, False)
+                    Left _ -> pure (Nothing, False, Nothing)
                     Right jobs ->
                       case [rec | rec <- jobs, jrPersistentId rec == fromIntegral pid] of
-                        (rec : _) -> pure (CULong . fromIntegral <$> jrReport rec, jrFlip rec)
-                        [] -> pure (Nothing, False)
+                        (rec : _) -> pure (CULong . fromIntegral <$> jrReport rec, jrFlip rec, jrFlipRule rec)
+                        [] -> pure (Nothing, False, Nothing)
               -- Atomic like the submit install: a stale
               -- write-back drops a sibling binding or effect.
               atomicModifyIORef' (siAsyncBindings inst) $ \current ->
                 (Map.insert (sid, function)
-                  (StdAsyncBinding function handle output (fromIntegral capacity) mRep flip_) current, ())
+                  (StdAsyncBinding function handle output (fromIntegral capacity) mRep flip_ mRule) current, ())
               pure ckrOk) `onException` cancel
 
 -- ---------------------------------------------------------------------------
@@ -3695,17 +3739,26 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
         -- resolve before the live binding: a failed durable write
         -- refuses the cancel with nothing else touched (#97).
         -- CKF_SIGN is 0x800; sign jobs are attached-only (#123),
-        -- so only the live binding cancels, never a record.
+        -- so only the live binding cancels, never a record. A live
+        -- binding whose cancel could not take effect (its durable
+        -- mark failed) refuses the same way: the op stays active
+        -- and the retry re-drives the mark.
         dRv <- if pcCode pc == CKR_OK && flags .&. 0x400 /= 0
           then cancelStdAsyncDetached inst sid JobDigest
           else pure ckrOk
-        if dRv /= ckrOk
+        bRv <- if dRv /= ckrOk
           then pure dRv
+          else if pcCode pc == CKR_OK && flags .&. 0x400 /= 0
+            then cancelStdAsyncBinding inst sid JobDigest
+            else pure ckrOk
+        sRv <- if bRv /= ckrOk
+          then pure bRv
+          else if pcCode pc == CKR_OK && flags .&. 0x800 /= 0
+            then cancelStdAsyncBinding inst sid JobSign
+            else pure ckrOk
+        if sRv /= ckrOk
+          then pure sRv
           else do
-            when (pcCode pc == CKR_OK && flags .&. 0x400 /= 0) $
-              cancelStdAsyncBinding inst sid JobDigest
-            when (pcCode pc == CKR_OK && flags .&. 0x800 /= 0) $
-              cancelStdAsyncBinding inst sid JobSign
             pr <- publishCommit inst pc
             case pr of
               Left fault -> pure (faultRv fault)
@@ -3737,15 +3790,20 @@ terminateOperation inst sid op = do
   m0 <- snapshotModel (siEnv inst)
   case planTerminate m0 sid op of
     Immediate pc -> do
-      when (op == OpDigest) $ cancelStdAsyncBinding inst sid JobDigest
-      when (op == OpSign) $ cancelStdAsyncBinding inst sid JobSign
-      pr <- publishCommit inst pc
-      case pr of
-        Left fault -> pure (faultRv fault)
-        Right () -> do
-          mPost <- snapshotModel (siEnv inst)
-          usdtFlushAbandoned inst m0 mPost sid
-          pure ckrOk
+      bRv <- case op of
+        OpDigest -> cancelStdAsyncBinding inst sid JobDigest
+        OpSign -> cancelStdAsyncBinding inst sid JobSign
+        _ -> pure ckrOk
+      if bRv /= ckrOk
+        then pure bRv
+        else do
+          pr <- publishCommit inst pc
+          case pr of
+            Left fault -> pure (faultRv fault)
+            Right () -> do
+              mPost <- snapshotModel (siEnv inst)
+              usdtFlushAbandoned inst m0 mPost sid
+              pure ckrOk
     Reject rej -> do
       publishRejection inst rej
       pure (stdRvOf (rejCode rej))
@@ -6318,13 +6376,14 @@ messageOneShot inst sid fam func p pn a an d dn out len = do
   where
     use = AeadUse True (fam == MsgEncrypt) True
 
--- | Abort one family's open message after an over-bound Next input:
--- lengths alone prove the input exceeds every bound, so the planner
--- aborts through 'planMessageAbort' without touching the caller's
--- bytes. Reports the input's code with no USDT trace, like any FFI
--- refusal.
-abortOversizeMessage :: OversizeInput -> StdInstance -> SessionId -> MsgFamily -> IO CULong
-abortOversizeMessage what inst sid fam = do
+-- | Abort one family's open message after a refused Next input:
+-- over-bound lengths alone prove the excess, and a malformed frame
+-- fails its own decode, so the planner aborts through
+-- 'planMessageAbort' without touching the caller's bytes (an idle
+-- message planning no state change). Reports the input's code with
+-- no USDT trace, like any FFI refusal.
+abortRefusedMessage :: AbortInput -> StdInstance -> SessionId -> MsgFamily -> IO CULong
+abortRefusedMessage what inst sid fam = do
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
     Nothing -> pure ckrArgsBad
@@ -6332,24 +6391,45 @@ abortOversizeMessage what inst sid fam = do
       epc <- runCryptoPlanOn inst m (planMessageAbort what fam st)
       encodeSilent epc
 
+foreign export ccall "haskoki_std_message_abort_next" haskokiStdMessageAbortNext
+  :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+-- | Abort one family's open message after the C surface refused a
+-- malformed Next input (NULL with length, bad flags, missing
+-- length word): the planner aborts and the call still reports
+-- bad arguments. Unknown families answer general error; unknown
+-- sessions answer bad arguments, like the refusal itself.
+haskokiStdMessageAbortNext :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
+haskokiStdMessageAbortNext ctx h code =
+  withStdCtx ctx $ \inst -> case decodeOperationCode (fromIntegral code) >>= opFamily of
+    Nothing -> pure ckrGeneralError
+    Just fam -> abortRefusedMessage MalformedNext inst (SessionId (fromIntegral h)) fam
+  where
+    opFamily OpMessageEncrypt = Just MsgEncrypt
+    opFamily OpMessageDecrypt = Just MsgDecrypt
+    opFamily OpMessageSign = Just MsgSign
+    opFamily OpMessageVerify = Just MsgVerify
+    opFamily _ = Nothing
+
 -- | @C_EncryptMessageNext@ and @C_DecryptMessageNext@.
 messageNext :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> CULong -> IO CULong
 messageNext inst sid fam func p pn d dn out len flags
-  | flags /= 0 && flags /= 1 = pure ckrArgsBad
-  | dn > fromIntegral maxInputBytes = abortOversizeMessage OversizePart inst sid fam
+  -- Invalid flags are a malformed Next: they abort the open
+  -- message like any other decode failure.
+  | flags /= 0 && flags /= 1 = abortRefusedMessage MalformedNext inst sid fam
+  | dn > fromIntegral maxInputBytes = abortRefusedMessage OversizePart inst sid fam
   | otherwise = do
       mAead <- messageAeadMech inst sid fam
       case mAead of
         Nothing
           | pn > fromIntegral maxInputBytes ->
-              abortOversizeMessage OversizeParams inst sid fam
+              abortRefusedMessage OversizeParams inst sid fam
           | otherwise -> do
               frame <- decodeMessageCipherNextFrame fam p (fromIntegral pn) d (fromIntegral dn) end
               case frame of
-                Left _ -> pure ckrArgsBad
+                Left _ -> abortRefusedMessage MalformedNext inst sid fam
                 Right input -> messageBytes inst sid fam func input out len mode
         Just mech -> decodeInputBytes d (fromIntegral dn) >>= \ePart -> case ePart of
-          Left _ -> pure ckrArgsBad
+          Left _ -> abortRefusedMessage MalformedNext inst sid fam
           -- Parts keep the IV the message started with: no
           -- reservation, so no second read either.
           Right part -> do
@@ -6480,8 +6560,8 @@ terminateSlotDelta st kind = StateDelta (opsDelta ++ loginDelta)
 -- slot), so the FFI publishes the termination itself.
 terminateSlot :: StdInstance -> SessionId -> SlotKind -> IO ()
 terminateSlot inst sid kind = do
-  when (kind == SlotDigest) (cancelStdAsyncBinding inst sid JobDigest)
-  when (kind == SlotSign) (cancelStdAsyncBinding inst sid JobSign)
+  when (kind == SlotDigest) (void (cancelStdAsyncBinding inst sid JobDigest))
+  when (kind == SlotSign) (void (cancelStdAsyncBinding inst sid JobSign))
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
     Nothing -> pure ()
@@ -6728,7 +6808,7 @@ startStdJob inst sid view func input pOut cap = mask_ $
           -- adjust: a stale write-back drops a binding or a flip.
           atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
             (Map.insert (sid, func)
-              (StdAsyncBinding func handle pOut cap Nothing False) bindings, ())
+              (StdAsyncBinding func handle pOut cap Nothing False Nothing) bindings, ())
           pure rv) `onException` cancel
 
 -- | Digest multipart update.
@@ -6898,7 +6978,7 @@ runKeyPlan inst m st kp = case kp of
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst Left $ do
      m2 <- snapshotModel (siEnv inst)
-     case finishWork m2 st pw res of
+     case finishWork (envRules (siEnv inst)) m2 st pw res of
       Immediate pc -> publishKeyResult inst (Immediate pc)
       Reject rej -> publishKeyResult inst (Reject rej)
       Execute res' (EffectCrypto fx') -> do
@@ -6923,7 +7003,7 @@ runKeyPlanFull inst m st kp = case kp of
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst Left $ do
      m2 <- snapshotModel (siEnv inst)
-     case finishWork m2 st pw res of
+     case finishWork (envRules (siEnv inst)) m2 st pw res of
       Immediate pc -> publishKeyResultFull inst (Immediate pc)
       Reject rej -> publishKeyResultFull inst (Reject rej)
       Execute res' (EffectCrypto fx') -> do
@@ -7714,15 +7794,15 @@ foreign export ccall "haskoki_std_message_sign_next" haskokiStdMessageSignNext
 haskokiStdMessageSignNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageSignNext ctx h p pn d dn out len =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    -- Over-bound inputs abort through 'abortOversizeMessage' in
+    -- Over-bound inputs abort through 'abortRefusedMessage' in
     -- decode order instead of leaving the message open (#119
     -- follow-up).
-    if pn > fromIntegral maxInputBytes then abortOversizeMessage OversizeParams inst sid MsgSign
-    else if dn > fromIntegral maxInputBytes then abortOversizeMessage OversizePart inst sid MsgSign
+    if pn > fromIntegral maxInputBytes then abortRefusedMessage OversizeParams inst sid MsgSign
+    else if dn > fromIntegral maxInputBytes then abortRefusedMessage OversizePart inst sid MsgSign
     else do
       frame <- decodeMessageSignNextFrame p (fromIntegral pn) d (fromIntegral dn) (len /= nullPtr)
       case frame of
-        Left _ -> pure ckrArgsBad
+        Left _ -> abortRefusedMessage MalformedNext inst sid MsgSign
         Right input
           | len == nullPtr -> runCryptoSilent inst
               (Request Pkcs11_3_2 F_SignMessageNext (Just sid) Nothing input
@@ -7775,16 +7855,16 @@ foreign export ccall "haskoki_std_message_verify_next" haskokiStdMessageVerifyNe
 haskokiStdMessageVerifyNext :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerifyNext ctx h p pn d dn out wn =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    -- Over-bound inputs abort through 'abortOversizeMessage' in
+    -- Over-bound inputs abort through 'abortRefusedMessage' in
     -- decode order instead of leaving the message open (#119
     -- follow-up).
-    if pn > fromIntegral maxInputBytes then abortOversizeMessage OversizeParams inst sid MsgVerify
-    else if dn > fromIntegral maxInputBytes then abortOversizeMessage OversizePart inst sid MsgVerify
-    else if wn > fromIntegral maxInputBytes then abortOversizeMessage OversizeWitness inst sid MsgVerify
+    if pn > fromIntegral maxInputBytes then abortRefusedMessage OversizeParams inst sid MsgVerify
+    else if dn > fromIntegral maxInputBytes then abortRefusedMessage OversizePart inst sid MsgVerify
+    else if wn > fromIntegral maxInputBytes then abortRefusedMessage OversizeWitness inst sid MsgVerify
     else do
       frame <- decodeMessageVerifyNextFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
       case frame of
-        Left _ -> pure ckrArgsBad
+        Left _ -> abortRefusedMessage MalformedNext inst sid MsgVerify
         -- A part carrying the candidate signature is the final part:
         -- its verdict reports terminally, like a classic final.
         Right input -> runCryptoSilentVerifyNext inst
@@ -8471,7 +8551,7 @@ runEncapsPlan inst m st kp pOut pLen phKey = case kp of
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst id $ do
      m2 <- snapshotModel (siEnv inst)
-     publishEncapsResult inst (finishWork m2 st pw res) pOut pLen phKey
+     publishEncapsResult inst (finishWork (envRules (siEnv inst)) m2 st pw res) pOut pLen phKey
 
 -- | Encapsulate to a KEM public key: @CKM_ML_KEM@ takes no
 -- mechanism parameters (anything non-empty is
@@ -8644,7 +8724,7 @@ runWrapPlan inst m st kp pOut pLen = case kp of
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)
-    publishWrapResult inst (finishWork m2 st pw res) pOut pLen
+    publishWrapResult inst (finishWork (envRules (siEnv inst)) m2 st pw res) pOut pLen
 
 -- | 'obeyWrapTemplate' with the computed attributes of the target that
 -- the template of the wrapping key names.

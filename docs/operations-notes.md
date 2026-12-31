@@ -1169,10 +1169,10 @@ cancellation against the bundle through the public table only.
 Standard memory mode has no detached store: attached execution
 works, but GetID for a resolved live job reports
 `CKR_STATE_UNSAVEABLE`, and Join on a view without a store retains
-`CKR_GENERAL_ERROR`. SQLite uses the existing store and
-one detached context for the home token. Non-home sessions have no
-detached context and retain the same no-store behavior; they must not
-detach under the home token's identity. The private proof API's owned
+`CKR_GENERAL_ERROR`. SQLite uses the existing store with
+one detached context per token: each session detaches and joins
+through its own token's context, never under another token's
+identity. The private proof API's owned
 memory store and its close/reopen proof are separate from standard
 memory sessions. Private exports continue to own their context/job
 tokens, publish version `1`, return `CKR_PENDING` on successful Join,

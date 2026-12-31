@@ -9,7 +9,7 @@ module TestSession
   , testSessionOn
   ) where
 
-import Haskoki.Model (SessionState (..))
+import Haskoki.Model (SessionState (..), initialOpRevs)
 import Haskoki.Operation (emptySessionOps)
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
@@ -34,4 +34,5 @@ testSessionOn slot = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }

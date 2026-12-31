@@ -9,6 +9,7 @@ module KeyManagement.TC03f
   , caseFinishTrustedUserRefused
   , caseFinishTrustedSoSucceeds
   , caseFinishUntrustedUserSucceeds
+  , caseFinishFullStoreRefused
   ) where
 
 import qualified Data.ByteString as BS
@@ -24,6 +25,7 @@ import Haskoki.Model
   , emptyModel
   )
 import Haskoki.Operation.Effect (CryptoResult (..))
+import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , PendingObject (..)
@@ -139,7 +141,7 @@ plainSecret = trustedPending [(AttrClass, ValULong ckoSecretKey)]
 
 expectFinishRefused
   :: String -> Model -> SessionState -> PendingWork -> CryptoResult -> IO ()
-expectFinishRefused label m st pw res = case finishWork m st pw res of
+expectFinishRefused label m st pw res = case finishWork defaultRules m st pw res of
   Reject r -> do
     assertEqual (label ++ " code") CKR_ATTRIBUTE_READ_ONLY (rejCode r)
     let StateDelta ops = rejDelta r
@@ -185,3 +187,20 @@ caseFinishUntrustedUserSucceeds = do
     (GotBytes (encodeKeyPair mat (Just mat))) 2
   _ <- finishCommit m st (PwDerive [plainSecret] [16]) (GotBytes mat) 1
   pure ()
+
+-- A completion snapshot that filled past the bound (another
+-- process committed while crypto ran) refuses with an empty
+-- delta instead of publishing over the limit.
+caseFinishFullStoreRefused :: IO ()
+caseFinishFullStoreRefused = do
+  m <- seedModel >>= loginUser
+  st <- getSession m
+  let mat = BS.replicate 16 0x5a
+      tight = defaultRules { rulesMaxObjects = Map.size (mObjects m) }
+  case finishWork tight m st (PwGeneratePair plainSecret plainSecret)
+      (GotBytes (encodeKeyPair mat (Just mat))) of
+    Reject r -> do
+      assertEqual "full code" CKR_DEVICE_MEMORY (rejCode r)
+      assertEqual "full empty delta" (StateDelta []) (rejDelta r)
+    other ->
+      assertFailure ("full store not refused: " ++ show other)

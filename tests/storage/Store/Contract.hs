@@ -243,6 +243,7 @@ testPersistReloadFresh openCurrent = do
   let slot = SlotId 0
       tmpl1 =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "first")
         , (AttrValue, ValBytes "payload-one")
@@ -260,7 +261,7 @@ testPersistReloadFresh openCurrent = do
   -- Generation 1 is a lived-in process: a transient session object
   -- binds first, so the token objects take handles 2 and 3.
   (m0, hT, _) <- expectCreated mSeated st
-    [(AttrClass, ValULong 3), (AttrLabel, ValBytes "gen1-transient")]
+    [(AttrClass, ValULong 3), (AttrKeyType, ValULong 5), (AttrLabel, ValBytes "gen1-transient")]
   (m1, h1, oid1) <- expectCreated m0 st tmpl1
   (m2, h2, oid2) <- expectCreated m1 st tmpl2
   assertEqual "gen-1 handle history" [ExternalHandle 1, ExternalHandle 2, ExternalHandle 3] [hT, h1, h2]
@@ -327,7 +328,7 @@ testPersistReloadFresh openCurrent = do
       stNew <- expectJust "new session 1" (lookupSession mBound (SessionId 1))
       let mReserved = reserveRestoredIds (map orId objs2) mBound
       (mFinal, hAfter, oidAfter) <- expectCreated mReserved stNew
-        [(AttrClass, ValULong 3), (AttrLabel, ValBytes "post-reseat")]
+        [(AttrClass, ValULong 3), (AttrKeyType, ValULong 5), (AttrLabel, ValBytes "post-reseat")]
       assertEqual "post-reseat object id advances" (ObjectId 4) oidAfter
       assertEqual "post-reseat handle advances" (ExternalHandle 3) hAfter
       assertBool "post-reseat object resolves" (resolves mFinal hAfter)
@@ -878,9 +879,10 @@ testRevisionAtomic o = do
 freshObject :: TokenId -> IO ObjectRecord
 freshObject tok = do
   let slot = SlotId 0
-      dummy = [(AttrClass, ValULong 3), (AttrLabel, ValBytes "dummy")]
+      dummy = [(AttrClass, ValULong 3), (AttrKeyType, ValULong 5), (AttrLabel, ValBytes "dummy")]
       tmplC =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "third")
         , (AttrValue, ValBytes "third-bytes")
@@ -1392,6 +1394,7 @@ seedTwoTokens store = do
       slotB = SlotId 1
       tmplA1 =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed2-a1")
         , (AttrValue, ValBytes "seed2-bytes-a1")
@@ -1405,6 +1408,7 @@ seedTwoTokens store = do
         ]
       tmplB1 =
         [ (AttrClass, ValULong 3)
+        , (AttrKeyType, ValULong 5)
         , (AttrToken, ValBool True)
         , (AttrLabel, ValBytes "seed2-b1")
         , (AttrValue, ValBytes "seed2-bytes-b1")
@@ -2205,6 +2209,7 @@ testCredentialShowRedacted _ = do
 idTmpl :: BS.ByteString -> [(AttributeType, AttributeValue)]
 idTmpl label =
   [ (AttrClass, ValULong 3)
+  , (AttrKeyType, ValULong 5)
   , (AttrToken, ValBool True)
   , (AttrLabel, ValBytes label)
   , (AttrValue, ValBytes "id3-bytes")

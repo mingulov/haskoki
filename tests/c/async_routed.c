@@ -162,6 +162,7 @@ static const char *rv_name(CK_RV code) {
   case CKR_SAVED_STATE_INVALID: return "CKR_SAVED_STATE_INVALID";
   case CKR_SESSION_ASYNC_NOT_SUPPORTED: return "CKR_SESSION_ASYNC_NOT_SUPPORTED";
   case CKR_FUNCTION_CANCELED: return "CKR_FUNCTION_CANCELED";
+  case CKR_OPERATION_CANCEL_FAILED: return "CKR_OPERATION_CANCEL_FAILED";
   case CKR_TOKEN_WRITE_PROTECTED: return "CKR_TOKEN_WRITE_PROTECTED";
   case CKR_FUNCTION_NOT_SUPPORTED: return "CKR_FUNCTION_NOT_SUPPORTED";
   case CKR_FUNCTION_FAILED: return "CKR_FUNCTION_FAILED";
@@ -1279,21 +1280,22 @@ static void protected_cancel_retries_refusal(void) {
     live_set("write_protected = true\n");
     expect_rv("C_SessionCancel", "prot-cancel-refused",
               api->C_SessionCancel(source, CKF_DIGEST),
-              CKR_TOKEN_WRITE_PROTECTED);
+              CKR_OPERATION_CANCEL_FAILED);
     expect_rv("C_SessionCancel", "prot-cancel-retry-refused",
               api->C_SessionCancel(source, CKF_DIGEST),
-              CKR_TOKEN_WRITE_PROTECTED);
+              CKR_OPERATION_CANCEL_FAILED);
     /* Join must record its claim, so a protected token refuses with
      * the listed CKR_GENERAL_ERROR (#112) and consumes nothing: the
      * record stays idle for the cancel below. */
     refuse_join(target, digest_name, id, bound.bytes, 32,
                 CKR_GENERAL_ERROR, &bound, "prot-join-refused");
-    /* A pending digest would store its record, so GetID refuses too. */
+    /* A pending digest would store its record, so GetID refuses too,
+     * with the listed CKR_STATE_UNSAVEABLE (v3.2 5.21.2). */
     if (gpending) {
       CK_ULONG gid = ID_SENTINEL;
       expect_rv("C_AsyncGetID", "prot-getid-refused",
                 api->C_AsyncGetID(getter, digest_name, &gid),
-                CKR_TOKEN_WRITE_PROTECTED);
+                CKR_STATE_UNSAVEABLE);
       check("C_AsyncGetID", "prot-getid-id-zero", gid == 0);
     }
     live_set("write_protected = false\n");
@@ -1310,6 +1312,41 @@ static void protected_cancel_retries_refusal(void) {
   live_set("write_protected = false\n");
   fixture_close(target);
   if (source != CK_INVALID_HANDLE) fixture_close(source);
+}
+
+/* A joined cancel on a write-protected token refuses upfront with
+ * nothing touched: the durable mark the cancel needs cannot land,
+ * so success would cover a row that stays live. The retry refuses
+ * again; after the clear the cancel lands and a later join finds
+ * the record canceled instead of resurrecting it. */
+static void protected_cancel_joined(void) {
+  CK_SESSION_HANDLE source = fixture_session(1);
+  CK_SESSION_HANDLE target = fixture_session(1);
+  CK_SESSION_HANDLE late = fixture_session(1);
+  Output old, bound, lateout;
+  reset_output(&bound, 32);
+  reset_output(&lateout, 32);
+  if (submit(source, &old, 32, "jprot-submit")) {
+    CK_ULONG id = detach(source, &old, ID_SENTINEL, "jprot-detach");
+    join_ok(target, id, &bound, 32, "jprot-join");
+    live_set("write_protected = true\n");
+    expect_rv("C_SessionCancel", "jprot-cancel-refused",
+              api->C_SessionCancel(target, CKF_DIGEST),
+              CKR_OPERATION_CANCEL_FAILED);
+    expect_rv("C_SessionCancel", "jprot-cancel-retry-refused",
+              api->C_SessionCancel(target, CKF_DIGEST),
+              CKR_OPERATION_CANCEL_FAILED);
+    live_set("write_protected = false\n");
+    expect_rv("C_SessionCancel", "jprot-cancel-after-clear",
+              api->C_SessionCancel(target, CKF_DIGEST), CKR_OK);
+    refuse_join(late, digest_name, id, lateout.bytes, 32,
+                CKR_SAVED_STATE_INVALID, &lateout, "jprot-no-resurrect");
+    clean_output("C_AsyncGetID", "jprot-old-untouched", &old, 32);
+  }
+  live_set("write_protected = false\n");
+  fixture_close(late);
+  fixture_close(target);
+  fixture_close(source);
 }
 
 /* A session-only cancel on a write-protected token succeeds: with no
@@ -1571,6 +1608,59 @@ static void pending_polls_matrix(void) {
         refuse_sign_complete(session, sign_name, CKR_OPERATION_NOT_INITIALIZED,
                              &sout, "subreport-sign-retired");
         sign_init(session, CKM_SHA256_HMAC, key, "subreport-sign-reinit");
+      }
+    }
+    fixture_close(session);
+  }
+  /* An unrelated same-session operation between submit and drive
+   * must not stale the job: the reservation pins its own slot, so
+   * a sync encrypt while a sign pends delivers the signature. */
+  {
+    CK_SESSION_HANDLE session = fixture_session(1);
+    CK_OBJECT_HANDLE key = sign_import_hmac(session, CK_FALSE, "unrelated-key");
+    if (key != CK_INVALID_HANDLE) {
+      SigOutput sout;
+      if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
+                      "unrelated-sign")) {
+        CK_MECHANISM genmech = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+        CK_MECHANISM emech = { CKM_AES_ECB, NULL_PTR, 0 };
+        CK_OBJECT_CLASS skc = CKO_SECRET_KEY;
+        CK_KEY_TYPE akt = CKK_AES;
+        CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+        CK_ULONG keylen = 16;
+        CK_ATTRIBUTE tmpl[] = {
+          { CKA_CLASS, &skc, sizeof(skc) },
+          { CKA_KEY_TYPE, &akt, sizeof(akt) },
+          { CKA_TOKEN, &no, sizeof(no) },
+          { CKA_PRIVATE, &no, sizeof(no) },
+          { CKA_VALUE_LEN, &keylen, sizeof(keylen) },
+          { CKA_ENCRYPT, &yes, sizeof(yes) }
+        };
+        CK_OBJECT_HANDLE enckey = CK_INVALID_HANDLE;
+        CK_BYTE plain[16] = { 0 };
+        CK_BYTE cipher[16];
+        CK_ULONG cipherlen = sizeof(cipher);
+        Result result;
+        if (expect_rv("C_GenerateKey", "unrelated-enckey",
+                      api->C_GenerateKey(session, &genmech, tmpl, 6, &enckey),
+                      CKR_OK) && enckey != CK_INVALID_HANDLE) {
+          expect_rv("C_EncryptInit", "unrelated-encryptinit",
+                    api->C_EncryptInit(session, &emech, enckey), CKR_OK);
+          expect_rv("C_Encrypt", "unrelated-encrypt",
+                    api->C_Encrypt(session, plain, sizeof(plain), cipher,
+                                   &cipherlen), CKR_OK);
+        }
+        reset_result(&result, NULL);
+        expect_rv("C_AsyncComplete", "unrelated-pending",
+                  api->C_AsyncComplete(session, sign_name, &result.data),
+                  CKR_PENDING);
+        reset_result(&result, NULL);
+        if (expect_rv("C_AsyncComplete", "unrelated-complete",
+                      api->C_AsyncComplete(session, sign_name, &result.data),
+                      CKR_OK)) {
+          check("C_AsyncComplete", "unrelated-bytes",
+                memcmp(sout.bytes, hmac_abc, sizeof(hmac_abc)) == 0);
+        }
       }
     }
     fixture_close(session);
@@ -3104,6 +3194,7 @@ static void sqlite_leg(void) {
   protected_cancel_retries_refusal();
   protected_cancel_session_only();
   protected_cancel_stale_terminal();
+  protected_cancel_joined();
   failed_write_cancel_retries_write();
   fixture_finalize("sqlite");
   lifecycle("sqlite-after-finalize");

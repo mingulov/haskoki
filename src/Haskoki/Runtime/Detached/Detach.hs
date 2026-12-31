@@ -33,6 +33,7 @@ import Haskoki.Runtime.Async
 import Haskoki.Runtime.Attach
   ( TokenClaims (..)
   )
+import Haskoki.Runtime.Live (FlipWait)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , JobBody (..)
@@ -97,11 +98,12 @@ termCode (TermFailed code _) = code
 data DetachEffect = DetachEffect
   { deReport :: !(Maybe Word64)
   , deFlip :: !Bool
+  , deFlipRule :: !(Maybe FlipWait)
   }
 
 -- | No live effect (plain detaches and trampoline GetIDs).
 noDetachEffect :: DetachEffect
-noDetachEffect = DetachEffect Nothing False
+noDetachEffect = DetachEffect Nothing False Nothing
 
 -- | Detach a live job (GetID): validate under the attachment-change
 -- lease, prepare the pointer-free record, commit it durably, revoke
@@ -248,6 +250,7 @@ commitDetach dc table jid eff view execState body = do
                       , jrBody = body
                       , jrReport = deReport eff
                       , jrFlip = deFlip eff
+                      , jrFlipRule = deFlipRule eff
                       }
                     puts = case mSup of
                       Nothing -> [rec]

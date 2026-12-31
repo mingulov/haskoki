@@ -30,6 +30,7 @@ module Haskoki.Runtime.Live
     -- * What one call gets
   , Effect (..)
   , FiredRule (..)
+  , FlipWait (..)
   , firedText
   , noEffect
   , attributeAnswer
@@ -613,6 +614,16 @@ fired key text n = key ++ " " ++ text ++ ", call " ++ show n
 -- | The reason text of a fired rule, as it always read.
 firedText :: FiredRule -> String
 firedText fr = fired (frKind fr) (frText fr) (frOrdinal fr)
+
+-- | A submit-time output-flip rule waiting for terminal delivery:
+-- the slot the rule matched on and the rule itself. The trace
+-- row fires only when the flip actually lands on delivered bytes,
+-- so a cancel (or a zero-length delivery) leaves no row: an
+-- output rule has its line only when it changed something.
+data FlipWait = FlipWait
+  { fwSlot :: !(Maybe Int)
+  , fwRule :: !FiredRule
+  } deriving (Eq, Show)
 
 -- | The effect on a call of a function, from the settings that hold for it,
 -- the number that the call has for a function part in a list, where each

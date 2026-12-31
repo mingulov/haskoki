@@ -336,6 +336,8 @@ unsigned long haskoki_std_message_encrypt_next(void *ctx, unsigned long session,
     unsigned char *params, unsigned long paramsLen,
     unsigned char *part, unsigned long partLen,
     unsigned char *output, unsigned long *outputLen, unsigned long end);
+unsigned long haskoki_std_message_abort_next(void *ctx, unsigned long session,
+    unsigned long op);
 unsigned long haskoki_std_message_encrypt_final(void *ctx, unsigned long session);
 
 unsigned long haskoki_std_message_decrypt_init(void *ctx, unsigned long session,
@@ -3745,16 +3747,20 @@ CK_RV std_EncryptMessageNext(CK_SESSION_HANDLE hSession, void *pParameter, CK_UL
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pulCiphertextPartLen == NULL) return CKR_ARGUMENTS_BAD;
-  if (pParameter == NULL && ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
-  if (pPlaintextPart == NULL && ulPlaintextPartLen > 0) return CKR_ARGUMENTS_BAD;
-  if ((flags & ~CKF_END_OF_MESSAGE) != 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
   inst = live_std();
   if (inst == NULL) {
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  /* A malformed Next aborts the open message (v3.2 5.9.4): the
+   * refusal still reports bad arguments. */
+  if (pulCiphertextPartLen == NULL || (pParameter == NULL && ulParameterLen > 0) ||
+      (pPlaintextPart == NULL && ulPlaintextPartLen > 0) || ((flags & ~CKF_END_OF_MESSAGE) != 0)) {
+    rv = (CK_RV)haskoki_std_message_abort_next(inst, hSession, HSK_OP_MESSAGE_ENCRYPT);
+    (void)haskoki_state_unlock();
+    return rv;
   }
   rv = (CK_RV)haskoki_std_message_encrypt_next(inst, hSession, (unsigned char *)pParameter, ulParameterLen, pPlaintextPart, ulPlaintextPartLen, pCiphertextPart, pulCiphertextPartLen, (flags & CKF_END_OF_MESSAGE) ? 1UL : 0UL);
   (void)haskoki_state_unlock();
@@ -3842,16 +3848,20 @@ CK_RV std_DecryptMessageNext(CK_SESSION_HANDLE hSession, void *pParameter, CK_UL
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pulPlaintextPartLen == NULL) return CKR_ARGUMENTS_BAD;
-  if (pParameter == NULL && ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
-  if (pCiphertextPart == NULL && ulCiphertextPartLen > 0) return CKR_ARGUMENTS_BAD;
-  if ((flags & ~CKF_END_OF_MESSAGE) != 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
   inst = live_std();
   if (inst == NULL) {
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  /* A malformed Next aborts the open message (v3.2 5.11.4): the
+   * refusal still reports bad arguments. */
+  if (pulPlaintextPartLen == NULL || (pParameter == NULL && ulParameterLen > 0) ||
+      (pCiphertextPart == NULL && ulCiphertextPartLen > 0) || ((flags & ~CKF_END_OF_MESSAGE) != 0)) {
+    rv = (CK_RV)haskoki_std_message_abort_next(inst, hSession, HSK_OP_MESSAGE_DECRYPT);
+    (void)haskoki_state_unlock();
+    return rv;
   }
   rv = (CK_RV)haskoki_std_message_decrypt_next(inst, hSession, (unsigned char *)pParameter, ulParameterLen, pCiphertextPart, ulCiphertextPartLen, pPlaintextPart, pulPlaintextPartLen, (flags & CKF_END_OF_MESSAGE) ? 1UL : 0UL);
   (void)haskoki_state_unlock();
@@ -3937,14 +3947,19 @@ CK_RV std_SignMessageNext(CK_SESSION_HANDLE hSession, void *pParameter, CK_ULONG
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pParameter == NULL && ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
-  if (pDataPart == NULL && ulDataPartLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
   inst = live_std();
   if (inst == NULL) {
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  /* A malformed Next aborts the open message (v3.2 5.14.4): the
+   * refusal still reports bad arguments. */
+  if ((pParameter == NULL && ulParameterLen > 0) || (pDataPart == NULL && ulDataPartLen > 0)) {
+    rv = (CK_RV)haskoki_std_message_abort_next(inst, hSession, HSK_OP_MESSAGE_SIGN);
+    (void)haskoki_state_unlock();
+    return rv;
   }
   rv = (CK_RV)haskoki_std_message_sign_next(inst, hSession, (unsigned char *)pParameter, ulParameterLen, pDataPart, ulDataPartLen, pSignature, pulSignatureLen);
   (void)haskoki_state_unlock();
@@ -4030,15 +4045,20 @@ CK_RV std_VerifyMessageNext(CK_SESSION_HANDLE hSession, void *pParameter, CK_ULO
   void *inst;
   CK_RV lr, rv;
   if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;
-  if (pParameter == NULL && ulParameterLen > 0) return CKR_ARGUMENTS_BAD;
-  if (pDataPart == NULL && ulDataPartLen > 0) return CKR_ARGUMENTS_BAD;
-  if (pSignature == NULL && ulSignatureLen > 0) return CKR_ARGUMENTS_BAD;
   lr = haskoki_state_lock();
   if (lr != CKR_OK) return lr;
   inst = live_std();
   if (inst == NULL) {
     (void)haskoki_state_unlock();
     return CKR_CRYPTOKI_NOT_INITIALIZED;
+  }
+  /* A malformed Next aborts the open message (v3.2 5.14.4): the
+   * refusal still reports bad arguments. */
+  if ((pParameter == NULL && ulParameterLen > 0) || (pDataPart == NULL && ulDataPartLen > 0) ||
+      (pSignature == NULL && ulSignatureLen > 0)) {
+    rv = (CK_RV)haskoki_std_message_abort_next(inst, hSession, HSK_OP_MESSAGE_VERIFY);
+    (void)haskoki_state_unlock();
+    return rv;
   }
   rv = (CK_RV)haskoki_std_message_verify_next(inst, hSession, (unsigned char *)pParameter, ulParameterLen, pDataPart, ulDataPartLen, pSignature, ulSignatureLen);
   (void)haskoki_state_unlock();

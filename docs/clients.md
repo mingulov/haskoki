@@ -82,9 +82,9 @@ With `experimental_mechanisms = true`, the enabled proposed rows serve:
   the two nonces); a `CKA_VALUE_LEN` contradicts the row and refuses with
   `CKR_TEMPLATE_INCONSISTENT`.
 - `CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`): the FIPS 204 μ producer as a digest
-  over `CK_MU_GEN_PARAMS`: exactly one of an ML-DSA public-key handle (any
-  served set; a private handle refuses with
-  `CKR_KEY_FUNCTION_NOT_PERMITTED`) or an explicit 64-byte TR, plus a context
+  over `CK_MU_GEN_PARAMS`: exactly one of an ML-DSA key handle, public or
+  private (any served set; the private half reads TR at bytes 64..127 of
+  its expanded key), or an explicit 64-byte TR, plus a context
   of 0..255 bytes. Single-part and multipart serve; dual digest operations
   refuse.
 - `CKM_HASKOKI_SSH_KDF` (`0x80535348`, a vendor id: no OASIS allocation

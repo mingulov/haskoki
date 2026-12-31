@@ -121,6 +121,9 @@ cancelJoined dc table jid = do
       merr <- markResolved dc table jid (execStateOf t)
       pure (out, merr)
     CancelUnknown -> pure (out, Nothing)
+    -- The raw table cancel never fails this way (only the
+    -- wrapper maps mark failures here); pass through.
+    CancelFailed -> pure (out, Nothing)
 
 -- | Poll a possibly-joined job, marking the durable record with
 -- the observed terminal fate whenever this poll observes one (a

@@ -42,6 +42,7 @@ import Haskoki.Model
   , lookupObject
   , lookupSession
   , lookupTokenAuth
+  , initialOpRevs
   )
 import Haskoki.Operation
   ( ActiveOp
@@ -289,6 +290,7 @@ finisherProbeStep fid = CryptoStep
       , ssReadOnly = False
       , ssLogin = LoginPublic
       , ssOps = emptySessionOps
+      , ssOpRevs = initialOpRevs (Revision 1)
       }
   }
 
@@ -322,6 +324,7 @@ oneSessionModel = emptyModel
       , ssReadOnly = False
       , ssLogin = LoginPublic
       , ssOps = emptySessionOps
+      , ssOpRevs = initialOpRevs (Revision 1)
       }
   }
 
@@ -369,7 +372,9 @@ caseKnownSession = do
     Execute res _eff -> do
       assertEqual "operation" "digest" (resOperation res)
       assertEqual "deps"
-        [DepSession (SessionId 1) (Revision 1) (Generation 1)]
+        [ DepSession (SessionId 1) (Revision 1) (Generation 1)
+        , DepSessionOp (SessionId 1) SlotDigest (Revision 1)
+        ]
         (resDeps res)
     other -> fail ("expected Execute, got: " ++ show other)
 
@@ -680,6 +685,7 @@ h1Session = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 -- | A pinned step for a function/slot pair.

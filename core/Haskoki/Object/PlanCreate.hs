@@ -381,12 +381,12 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     | c == ckoSecretKey -> secretKey k
     | c == ckoPublicKey || c == ckoPrivateKey, not (isAsymmetricKeyType k) ->
         Left (CKR_TEMPLATE_INCONSISTENT, "symmetric key type on an asymmetric object")
-  -- A secret key names its type at creation (PKCS#11 v3.2 common
+  -- Every key names its type at creation (PKCS#11 v3.2 common
   -- key attributes, footnote 1); without it the object would
   -- answer CKR_ATTRIBUTE_TYPE_INVALID for CKA_KEY_TYPE.
   (Just c, Nothing)
-    | c == ckoSecretKey -> Left (CKR_TEMPLATE_INCOMPLETE,
-        "missing component: AttrKeyType")
+    | c == ckoSecretKey || c == ckoPublicKey || c == ckoPrivateKey ->
+        Left (CKR_TEMPLATE_INCOMPLETE, "missing component: AttrKeyType")
   _ -> Right attrs
   where
     classOf = case Map.lookup AttrClass attrs of

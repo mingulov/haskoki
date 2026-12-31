@@ -30,13 +30,13 @@ module Haskoki.Transition
   -- | Exposed for the FFI: aborts an open message after an
   -- over-bound part the FFI could not decode.
   , planMessageAbort
-  , OversizeInput (..)
+  , AbortInput (..)
   ) where
 
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 
 import Haskoki.Model
   ( HandleBinding (..)
@@ -49,6 +49,7 @@ import Haskoki.Model
   , liveRules
   , pinExpired
   , sessionsOnSlot
+  , slotRevision
   , tokenProtected
   )
 import Haskoki.Outcome
@@ -158,8 +159,8 @@ import Haskoki.Operation.Effect
   ( mkDeny
   )
 import Haskoki.Operation.Message
-  ( OversizeInput (..)
-  , abortMessageForOversize
+  ( AbortInput (..)
+  , abortMessageFor
   , finalizeMessage
   , finishMessage
   , planMessageBegin
@@ -586,7 +587,7 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
               then Execute
                 (Reservation
                   { resOperation = "digest"
-                  , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
+                  , resDeps = stepDeps st SlotDigest
                   , resResource = Nothing
                   , resStep = Just (CryptoStep func SlotDigest ""
                       (IntentBuffer 0) Nothing ops' st)
@@ -1418,7 +1419,7 @@ packStep req st kind ops' st' outcome
               ] -> Execute
               (Reservation
                 { resOperation = opName (reqFunction req)
-                , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
+                , resDeps = stepDeps st kind
                 , resResource = Nothing
                 , resStep = Just (CryptoStep (reqFunction req) kind ""
                     (IntentBuffer 0) Nothing ops' st'')
@@ -1435,7 +1436,7 @@ packStep req st kind ops' st' outcome
         Just (name, intent) -> Execute
           (Reservation
             { resOperation = opName (reqFunction req)
-            , resDeps = [DepSession (ssId st) (ssRevision st) (ssGeneration st)]
+            , resDeps = stepDeps st kind
             , resResource = Nothing
             , resStep = Just (CryptoStep (reqFunction req) kind name intent
                 (retriedInput req) ops' st'')
@@ -1483,11 +1484,11 @@ stepLoginDelta :: SessionState -> SessionState -> [DeltaOp]
 stepLoginDelta st st'' =
   [DeltaSetSessionLogin (ssId st) (ssLogin st'') | ssLogin st'' /= ssLogin st]
 
--- | Abort one family's open message after an over-bound Next input
--- the FFI could not decode ('abortMessageForOversize').
-planMessageAbort :: OversizeInput -> MsgFamily -> SessionState -> PlanResult
+-- | Abort one family's open message after a refused Next input
+-- the FFI could not decode ('abortMessageFor').
+planMessageAbort :: AbortInput -> MsgFamily -> SessionState -> PlanResult
 planMessageAbort what fam st =
-  case abortMessageForOversize what fam (ssOps st) st of
+  case abortMessageFor what fam (ssOps st) st of
     (ops', st', outcome) -> denyStep st st' ops' outcome
 
 -- | Drop a context grant with no pending operation left to spend it
@@ -1829,6 +1830,16 @@ runFinisher step res = case csFunction step of
 reservationStale :: Model -> Reservation -> Maybe RevisionDep
 reservationStale model res = firstStaleDep model (resDeps res)
 
+-- | The deps for a crypto step on one slot: the session's login
+-- revision plus the slot's own revision. A missing slot revision
+-- pins the session revision; the check fails closed on a miss, so
+-- the pin can only stale, never wrongly validate.
+stepDeps :: SessionState -> SlotKind -> [RevisionDep]
+stepDeps st kind =
+  [ DepSession (ssId st) (ssRevision st) (ssGeneration st)
+  , DepSessionOp (ssId st) kind (fromMaybe (ssRevision st) (slotRevision st kind))
+  ]
+
 -- | Find the first reservation dependency the model no longer
 -- satisfies, if any.
 firstStaleDep :: Model -> [RevisionDep] -> Maybe RevisionDep
@@ -1839,6 +1850,11 @@ firstStaleDep model (d : ds) = case d of
     Just st
       | ssRevision st /= rev || ssGeneration st /= gen -> Just d
       | otherwise -> firstStaleDep model ds
+  DepSessionOp sid kind rev -> case lookupSession model sid of
+    Nothing -> Just d
+    Just st -> case slotRevision st kind of
+      Just r | r == rev -> firstStaleDep model ds
+      _ -> Just d
   DepObject oid rev -> case lookupObject model oid of
     Nothing -> Just d
     Just ost

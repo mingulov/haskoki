@@ -24,7 +24,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
 import Data.Word (Word64)
-import Haskoki.Model (SessionState (..), emptyModel)
+import Haskoki.Model (SessionState (..), emptyModel, initialOpRevs)
 import Haskoki.Operation
   ( CryptoResult (..)
   , DigestStream (..)
@@ -215,6 +215,7 @@ mkSession sid = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 -- | The raw phase fields must be gone from every Haskell source

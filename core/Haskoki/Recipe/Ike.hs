@@ -13,8 +13,9 @@ base key (generic-secret or HMAC-typed) plus per-row inputs:
   data-as-key+rekey combination rejection);
 * @CKM_IKE1_PRF_DERIVE@ (0x4030): the single shot
   @PRF(K, g^xy | CKY-I | CKY-R | n)@ with the g^xy aux key
-  resolved from its params-carried handle (a prevkey is
-  refused: no oracle leg carries one);
+  resolved from its params-carried handle, plus an optional
+  previous-key handle whose material chains into the
+  derivation (0 = absent);
 * @CKM_IKE1_EXTENDED_DERIVE@ (0x4031): the prf-like
   iteration @T_i = PRF(K, T_{i-1} | g^xy | extra)@ (no
   counter), the aux keygxy optional, truncating the base

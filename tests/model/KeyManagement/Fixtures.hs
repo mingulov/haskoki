@@ -305,7 +305,7 @@ genKemPair answer m st = case planGenerateKeyPair defaultRules m st mlKemKeyPair
 -- | Finish planned work and demand an Immediate commit publishing
 -- exactly @n@ objects.
 finishCommit :: Model -> SessionState -> PendingWork -> CryptoResult -> Int -> IO PreparedCommit
-finishCommit m st pw res n = case finishWork m st pw res of
+finishCommit m st pw res n = case finishWork defaultRules m st pw res of
   Immediate c -> do
     let StateDelta ops = pcDelta c
         created = length [() | DeltaCreateObjectFull {} <- ops]

@@ -11,7 +11,7 @@ import qualified Data.ByteString as BS
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
-import Haskoki.Model (SessionState (..), emptyModel)
+import Haskoki.Model (SessionState (..), emptyModel, initialOpRevs)
 import Haskoki.Operation
   ( CipherSpec (..)
   , CryptoResult (..)
@@ -164,6 +164,7 @@ pinSession = SessionState
   , ssReadOnly = False
   , ssLogin = LoginPublic
   , ssOps = emptySessionOps
+  , ssOpRevs = initialOpRevs (Revision 1)
   }
 
 digestArgs :: InitArgs

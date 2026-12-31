@@ -19,6 +19,7 @@ module KeyManagement.Part5
   , caseRealHkdfMultiPrf
   , caseHkdfExtractOnly
   , caseHkdfDataPlans
+  , caseEncryptDataShortDataRange
   , caseRealHkdfDataVector
   , caseSp800Plans
   , caseRealSp800Vector
@@ -33,6 +34,7 @@ module KeyManagement.Part5
   , caseByteOpsProtection
   , caseKeyTemplatesRefuseHistory
   , caseDeriveTemplateRefusesUniqueId
+  , caseDeriveRefusesBadDates
   , caseSsl3DerivePlans
   , caseRealSsl3Vector
   , caseKeyMatPlans
@@ -153,6 +155,8 @@ import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
+import Haskoki.Registry (MechanismId (..))
+import Haskoki.Registry.Generated (ckm_AES_CBC_ENCRYPT_DATA)
 import Haskoki.Request (OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Transition (publishDelta)
@@ -620,7 +624,7 @@ caseRealWrapVector = withRealEnv $ \env -> do
   blob <- case planWrapKey m2 st aesCbcMech spIv wrapH targetH (IntentBuffer 32) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -886,6 +890,31 @@ caseHkdfDataPlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "usage data code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("usage data must deny, got: " ++ show other)
+
+-- | ENCRYPT_DATA with data shorter than the requested key refuses
+-- DATA_LEN_RANGE: the data is out of range, not the key size.
+caseEncryptDataShortDataRange :: IO ()
+caseEncryptDataShortDataRange = do
+  m0 <- seedModel
+  st <- getSession m0
+  (m1, baseH) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkAes)
+    , (AttrToken, ValBool False)
+    , (AttrDerive, ValBool True)
+    ] (BS.replicate 16 0x2a)
+  let frame = BS.replicate 16 0 <> BS.pack [0 .. 15]
+      kid =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkAes)
+        , (AttrValueLen, ValULong 32)
+        , (AttrToken, ValBool False)
+        ]
+      mech = MechanismId ckm_AES_CBC_ENCRYPT_DATA
+  case planDerive defaultRules m1 st mech baseH (encodeDeriveParams frame [kid]) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "short-data code" CKR_DATA_LEN_RANGE code
+    other -> assertFailure ("short data must refuse, got: " ++ show other)
 
 caseRealHkdfDataVector :: IO ()
 caseRealHkdfDataVector = withRealEnv $ \env -> do
@@ -2246,6 +2275,35 @@ caseDeriveTemplateRefusesUniqueId = do
     other -> assertFailure ("ID find must commit, got: " ++ show other) >> undefined
   assertEqual "find by ID hits the base" [labelH] hits
 
+-- | Derived keys obey the key-date rule like generated ones
+-- (#109 follow-up): malformed START_DATE/END_DATE refuse with
+-- VALUE_INVALID and plan no effect.
+caseDeriveRefusesBadDates :: IO ()
+caseDeriveRefusesBadDates = do
+  m0 <- seedModel
+  st <- getSession m0
+  (m1, baseH) <- plantKey m0 st
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkGenericSecret)
+    , (AttrToken, ValBool False)
+    , (AttrDerive, ValBool True)
+    ] (BS.pack [1 .. 16])
+  let kid =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrValueLen, ValULong 16)
+        , (AttrToken, ValBool False)
+        ]
+      blob = encodeHkdfInfo 4 0x02 BS.empty "derive-info"
+      deny label date =
+        case planDerive defaultRules m1 st hkdfDeriveMech baseH
+               (encodeDeriveParams blob [kid ++ [date]]) of
+          KeyDenied (KeyDeny code _) ->
+            assertEqual label CKR_ATTRIBUTE_VALUE_INVALID code
+          other -> assertFailure (label ++ " must deny, got: " ++ show other)
+  deny "short start date" (AttrStartDate, ValBytes "2025013")
+  deny "non-digit end date" (AttrEndDate, ValBytes "2025-01-3")
+
 -- | The SSL3 master template: the oracle's shape (48-byte
 -- generic secret, protection matching the base).
 ssl3MasterKid :: [(AttributeType, AttributeValue)]
@@ -2619,7 +2677,7 @@ caseRealAuthWrap = withRealEnv $ \env -> do
   blob <- case planAuthWrapKey m2 st gcmMech (gcmFrame spIv) wrapH targetH aad (IntentBuffer 64) of
     KeyEffect pw fx -> do
       res <- answer m2 fx
-      case finishWork m2 st pw res of
+      case finishWork defaultRules m2 st pw res of
         Immediate c -> case pcOutputs c of
           [NativeOutput (RegionBytes "wrapped" _) bs] -> pure bs
           o -> assertFailure ("one blob: " ++ show o) >> undefined
@@ -2699,7 +2757,7 @@ caseRealAesKem = withRealEnv $ \env -> do
       case res of
         GotCryptoError (CryptoBadKey _ _) -> pure ()
         other -> assertFailure ("must be a bad key, got: " ++ show other)
-      case finishWork m1 st pw res of
+      case finishWork defaultRules m1 st pw res of
         Reject r -> do
           assertEqual "code" CKR_FUNCTION_FAILED (rejCode r)
           assertEqual "zero objects" (StateDelta []) (rejDelta r)

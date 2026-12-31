@@ -852,7 +852,7 @@ planDerive rules model st mech baseH blob
                 "derived total exceeds the encrypted data width"
                 (FxDerive mech (Just (osId ost)) Nothing edBlob BS.empty)
                 (Just w)
-                CKR_KEY_SIZE_RANGE
+                CKR_DATA_LEN_RANGE
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "encrypt-data frame without an output width")
   | otherwise =
