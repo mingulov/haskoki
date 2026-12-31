@@ -13,11 +13,12 @@ module Haskoki.Ctl.Look
   ) where
 
 import Control.Exception (IOException, SomeException, bracket, onException, try)
+import Control.Monad (when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.Char (isPrint)
-import Data.List (dropWhileEnd, intercalate, sortOn)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
@@ -38,7 +39,8 @@ import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..), tokenBlank)
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, readStoreSnapshotAllowCold, resolveStoreSpelling, withOwnedStoreFile)
-import Haskoki.Runtime.Storage.SQLite.Records (loadCredentials, loadTokens)
+import Haskoki.Runtime.Storage.SQLite.Records (firstFailure, loadCredentials, loadMeta, loadTokens)
+import Haskoki.Runtime.Storage.SQLite.Statements (closeQuiet, execParams, putMetaStmt, rollbackQuiet, trySQLite)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 import Haskoki.Types (SlotId (..))
 
@@ -56,8 +58,8 @@ tokenReset = Command
   , cWords = ""
   , cConfig = True
   , cOptions = []
-  , cAbout = "put a token back as token new left it"
-  , cMore = ["The same keys, certificates, label and PINs. Stop every program that uses the token first."]
+  , cAbout = "put a token back as token new left it, keeping its IV counters"
+  , cMore = ["The same keys, certificates, label and PINs; the per-key IV counters carry across so the keys never mint repeated IVs. Stop every program that uses the token first."]
   , cRun = \args -> withStoreOf tokenReset args reset
   }
   where
@@ -81,6 +83,11 @@ tokenReset = Command
         then refused "token-reset-failed" (store ++ " was replaced during the reset")
         else do
           let temp = store ++ ".reset"
+          -- A killed earlier attempt leaves a stale staging copy
+          -- and a hot staging journal behind; both are ours alone
+          -- (resets serialize on the exclusive lock), so clearing
+          -- them first keeps one kill from blocking every retry.
+          cleanStaging temp
           copyFile copy temp
           -- The staged copy must read as a store before it may take
           -- the live name: a zero-byte, truncated or wrong-schema
@@ -88,16 +95,86 @@ tokenReset = Command
           usable <- readStoreSnapshotAllowCold temp
           case usable of
             Left err -> do
-              removeFile temp
+              cleanStaging temp
               let (_, why) = renderStoreRefusal err
               refused "token-reset-refused" ("the saved copy " ++ copy ++ " is not a usable store: " ++ why)
             Right _ -> do
-              -- An interrupted write of the old contents must not be
-              -- rolled back into the new ones.
-              journal <- doesFileExist (store ++ "-journal")
-              if journal then removeFile (store ++ "-journal") else pure ()
-              renameFile temp store `onException` removeFile temp
-              pure (0, "token reset: " ++ store ++ " is as token new left it\n", "")
+              -- The live per-key IV counters carry into the staged
+              -- copy before it takes the live name, so the same keys
+              -- never mint repeated IVs across the reset (NIST SP
+              -- 800-38D). A carry failure refuses the reset: staging
+              -- is cleared and the live store is untouched, never
+              -- silently rewound.
+              carried <- carryIvCounters store temp
+              case carried of
+                Left err -> do
+                  cleanStaging temp
+                  let (_, why) = renderStoreRefusal err
+                  refused "token-reset-refused" ("the IV counters cannot carry across: " ++ why)
+                Right () -> do
+                  -- An interrupted write of the old contents must not be
+                  -- rolled back into the new ones.
+                  journal <- doesFileExist (store ++ "-journal")
+                  if journal then removeFile (store ++ "-journal") else pure ()
+                  renameFile temp store `onException` removeFile temp
+                  pure (0, "token reset: " ++ store ++ " holds the token as token new left it; IV counters carried across\n", "")
+
+-- | Clear our staging files: the staged copy and its journal.
+-- Both belong to this command alone (resets serialize on the
+-- exclusive store lock), so leftovers can only come from a
+-- killed earlier attempt of our own.
+cleanStaging :: FilePath -> IO ()
+cleanStaging temp = mapM_ removeIfThere [temp, temp ++ "-journal"]
+  where
+    removeIfThere p = do
+      there <- doesFileExist p
+      when there (removeFile p)
+
+-- | Copy the live store's per-key IV-counter rows (@ivctr.*@ in
+-- @store_meta@) into the staged restore, verbatim: the rows are
+-- the durable IV-allocation history of keys the restore brings
+-- back identically, so they must survive the reset. Nothing else
+-- moves. Either side failing to read or write refuses the reset.
+-- The live store opens read-write: a serving process that died
+-- mid-commit leaves a hot journal, which a read-only connection
+-- cannot replay, so only a read-write open reads the committed
+-- counters. Exclusive ownership guarantees no live writer, so
+-- the replay can only roll back a dead one; the store file is
+-- replaced by the restore right after, and on a refused reset it
+-- stands in committed state, as any opener would leave it.
+carryIvCounters :: FilePath -> FilePath -> IO (Either StoreError ())
+carryIvCounters live temp = bracket
+  (trySQLite (S.open (T.pack live)))
+  (either (const (pure ())) closeQuiet)
+  $ \eRead -> case eRead of
+      Left err -> pure (Left err)
+      Right rdb -> do
+        begun <- trySQLite (S.exec rdb (T.pack "PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE"))
+        case begun of
+          Left err -> pure (Left err)
+          Right () -> do
+            eMeta <- loadMeta rdb
+            end <- trySQLite (S.exec rdb (T.pack "ROLLBACK"))
+            case (eMeta, end) of
+              (Left err, _) -> pure (Left err)
+              (_, Left err) -> pure (Left err)
+              (Right meta, Right ()) -> carry (filter (("ivctr." `isPrefixOf`) . fst) meta)
+  where
+    carry rows = bracket
+      (trySQLite (S.open (T.pack temp)))
+      (either (const (pure ())) closeQuiet)
+      $ \eWrite -> case eWrite of
+          Left err -> pure (Left err)
+          Right wdb -> writeRows wdb rows `onException` rollbackQuiet wdb
+    writeRows wdb rows = do
+      eBegin <- trySQLite (S.exec wdb (T.pack "BEGIN IMMEDIATE"))
+      case eBegin of
+        Left err -> pure (Left err)
+        Right () -> do
+          ePuts <- firstFailure [execParams wdb sql params | (sql, params) <- map putMetaStmt rows]
+          case ePuts of
+            Left err -> rollbackQuiet wdb >> pure (Left err)
+            Right () -> trySQLite (S.exec wdb (T.pack "COMMIT"))
 
 -- ---------------------------------------------------------------------------
 -- show

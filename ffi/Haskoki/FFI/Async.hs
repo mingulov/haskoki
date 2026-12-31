@@ -248,6 +248,7 @@ import Haskoki.Runtime.Detached
   , JoinRequest (..)
   , JoinedComplete (..)
   , cancelJoined
+  , claimSettledCancel
   , completeJoined
   , detachCode
   , detachJob
@@ -282,6 +283,7 @@ import Haskoki.Runtime.Storage
   , CredentialRecord (..)
   , Store (..)
   , StoreDelta (..)
+  , StoreError (..)
   , TokenRecord (..)
   , emptyDelta
   )
@@ -1864,20 +1866,30 @@ denyCode StartIncompatibleWork = CKR_ARGUMENTS_BAD
 -- the terminal code when this poll drives the failure. Stale
 -- handles and wrong pollers refuse typed with the job intact.
 -- Joined jobs poll through the detach wrapper so a driven failure
--- marks the durable record failed.
+-- marks the durable record failed. A poll that observes a local
+-- cancellation whose durable mark failed keeps its handle for the
+-- retry, like a failed cancel; every other terminal observation
+-- retires it.
 haskokiAsyncPoll
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong -> IO CULong
 haskokiAsyncPoll ctx h (CULong func) = withCtx ctx $ \c ->
   withLiveJob c h $ \jid -> case codeJobFunction func of
     Nothing -> pure (rvOf CKR_ARGUMENTS_BAD)
     Just jfunc -> do
-      out <- pollThrough c jfunc jid
+      (out, merr) <- pollThrough c jfunc jid
       case out of
         PollPending _ -> pure (rvOf CKR_PENDING)
         PollReady -> pure (rvOf CKR_OK)
         PollTerminal t -> do
-          freeJobHandle c h
-          pure (rvOf (termCode t))
+          -- A canceled job whose durable mark is outstanding
+          -- withholds its verdict: the client sees pending and
+          -- the handle stays for the retry, since a terminal
+          -- verdict now could be rolled back by a close.
+          case (t, merr) of
+            (TermCanceled, Just _) -> pure (rvOf CKR_PENDING)
+            _ -> do
+              freeJobHandle c h
+              pure (rvOf (termCode t))
         PollUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
         PollWrongFunction _ _ -> pure (rvOf CKR_ARGUMENTS_BAD)
 
@@ -1886,7 +1898,10 @@ haskokiAsyncPoll ctx h (CULong func) = withCtx ctx $ \c ->
 -- once and retire the handle; short buffers size with the job held.
 -- A null value pointer with a ready bytes job is a sizing probe.
 -- Joined jobs complete through the detach wrapper so delivery marks
--- the durable record delivered.
+-- the durable record delivered. A completion that observes a local
+-- cancellation whose durable mark failed keeps its handle for the
+-- retry, like a failed cancel; every other terminal observation
+-- retires it.
 haskokiAsyncComplete
   :: StablePtr AsyncCtx -> StablePtr JobHandle -> CULong
   -> Ptr AsyncData -> IO CULong
@@ -1907,15 +1922,21 @@ haskokiAsyncComplete ctx h (CULong func) pResult = withCtx ctx $ \c ->
                     , dWrite = writeFrame pResult
                     , dReportNeeded = pokeNeed pResult
                     }
-              out <- completeThrough c jfunc jid del
+              (out, merr) <- completeThrough c jfunc jid del
               case out of
                 CompletePending _ -> pure (rvOf CKR_PENDING)
                 CompleteDelivered _ -> do
                   freeJobHandle c h
                   pure (rvOf CKR_OK)
                 CompleteAlready t -> do
-                  freeJobHandle c h
-                  pure (rvOf (termCode t))
+                  -- A canceled job whose durable mark is
+                  -- outstanding withholds its verdict (see the
+                  -- poll arm); the delivery struct is untouched.
+                  case (t, merr) of
+                    (TermCanceled, Just _) -> pure (rvOf CKR_PENDING)
+                    _ -> do
+                      freeJobHandle c h
+                      pure (rvOf (termCode t))
                 CompleteUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
                 CompleteWrongFunction _ _ -> pure (rvOf CKR_ARGUMENTS_BAD)
                 CompleteShort _ -> pure (rvOf CKR_BUFFER_TOO_SMALL)
@@ -1965,18 +1986,29 @@ haskokiAsyncCancel ctx h = withCtx ctx $ \c ->
       CancelUnknown -> pure (rvOf CKR_ARGUMENTS_BAD)
       CancelFailed -> pure (rvOf CKR_OPERATION_CANCEL_FAILED)
 
--- | Abandon a live job for session close: the local job goes
--- terminal-canceled, a held join relinquishes, and the native
--- handle retires. Never fails; the durable row is untouched.
+-- | Abandon a live job for session close: a held join
+-- relinquishes first, then the local job goes
+-- terminal-canceled and the native handle retires. The durable
+-- row is untouched. If the unlock fails (ENOLCK under
+-- lock-memory pressure), the failure propagates with the
+-- binding still active on the still-live job, so the close
+-- reports and stays retryable.
 haskokiAsyncAbandon :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO ()
-haskokiAsyncAbandon ctx h = do
-  _ <- withCtx ctx $ \c -> do
-    mJid <- resolveJobHandle c h
-    forM_ mJid $ \jid -> do
-      abandonThrough c jid
-      freeJobHandle c h
-    pure (rvOf CKR_OK)
-  pure ()
+haskokiAsyncAbandon ctx h = mask $ \restore -> do
+  -- No 'guarded': a store failure (a failing unlock) propagates
+  -- so the close aborts with the session preserved for retry,
+  -- while a retired context stays a silent skip. Borrow
+  -- accounting mirrors 'withCtx'.
+  mC <- enterCtx ctx
+  case mC of
+    Nothing -> pure ()
+    Just c -> restore (body c) `finally` exitTableUse (acTable c)
+  where
+    body c = do
+      mJid <- resolveJobHandle c h
+      forM_ mJid $ \jid -> do
+        abandonThrough c jid
+        freeJobHandle c h
 
 -- | The production effect runner over the context backend. Keys
 -- resolve against a fresh model snapshot at drive time, so a key
@@ -1998,15 +2030,18 @@ asyncResolver m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
 -- ---------------------------------------------------------------------------
 
 -- | Complete through the detach wrapper when the context has detach
--- state, else straight through the attached path. A durable-mark error cannot
--- change the delivery verdict (the bytes already landed); the
--- attachment is terminal in memory either way.
-completeThrough :: AsyncCtx -> JobFunction -> JobId -> Delivery -> IO CompleteOutcome
+-- state, else straight through the attached path, with the
+-- durable-mark error when the mark failed. A durable-mark error cannot
+-- change the delivery verdict (the bytes already landed); a locally-canceled
+-- job holds its attachment and claim for the next completion, anything
+-- else is terminal in memory either way.
+completeThrough :: AsyncCtx -> JobFunction -> JobId -> Delivery -> IO (CompleteOutcome, Maybe StoreError)
 completeThrough c jfunc jid del = case acDetach c of
-  Nothing -> completeJob (acEnv c) (acTable c) jfunc jid del drain
-  Just dc -> jcOutcome <$> completeJoined dc (acEnv c) (acTable c) jfunc jid del drain
+  Nothing -> (, Nothing) <$> completeJob (acEnv c) (acTable c) jfunc jid del drain
+  Just dc -> toPair <$> completeJoined dc (acEnv c) (acTable c) jfunc jid del drain
   where
     drain rel = drainReleases (acBackend c) [rel]
+    toPair jc = (jcOutcome jc, jcMarkError jc)
 
 -- | Cancel through the detach wrapper when the context has detach
 -- state, else straight through the attached path. A joined job
@@ -2015,7 +2050,9 @@ completeThrough c jfunc jid del = case acDetach c of
 -- the retry refuses again instead of running against a locally
 -- dead job. A mark that fails anyway (the protection raced the
 -- cancel, or the store errored) fails the cancel too: success
--- must never cover a durable row that stayed live.
+-- must never cover a durable row that stayed live. A cancel that
+-- already settled needs no writability: it reuses its verdict
+-- instead of writing, so it bypasses the gate.
 cancelThrough :: AsyncCtx -> JobId -> IO CancelOutcome
 cancelThrough c jid = case acDetach c of
   Nothing -> cancelJob (acTable c) jid
@@ -2024,8 +2061,9 @@ cancelThrough c jid = case acDetach c of
     case mPid of
       Nothing -> cancelJob (acTable c) jid
       Just _ -> do
+        settled <- claimSettledCancel dc (acTable c) jid
         m <- snapshotModel (acEnv c)
-        if tokenProtected m (detachSlot dc)
+        if tokenProtected m (detachSlot dc) && not settled
           then pure CancelFailed
           else do
             (out, merr) <- cancelJoined dc (acTable c) jid
@@ -2034,13 +2072,17 @@ cancelThrough c jid = case acDetach c of
               (_, Nothing) -> out
               _ -> CancelFailed
 
--- | Abandon a job for session close: cancel it locally and, when
--- it holds a join, relinquish the attachment back to idle. The
--- durable row is never written, so close cannot fail and a later
--- session joins the still-live job (#97 for joined jobs).
+-- | Abandon a job for session close: when it holds a join,
+-- relinquish the attachment back to idle first, then cancel it
+-- locally. The durable row is never written, so a later session
+-- joins the still-live job (#97 for joined jobs). Relinquishing
+-- first keeps a failed close retryable: if the unlock fails
+-- (ENOLCK under lock-memory pressure), the local cancel is
+-- skipped and the binding stays active on the still-live job
+-- instead of pointing at a locally-canceled one a later join
+-- would durably cancel.
 abandonThrough :: AsyncCtx -> JobId -> IO ()
 abandonThrough c jid = do
-  _ <- cancelJob (acTable c) jid
   case acDetach c of
     Nothing -> pure ()
     Just dc -> do
@@ -2049,16 +2091,18 @@ abandonThrough c jid = do
       forM_ mPid $ \pid -> do
         _ <- relinquishActive dc pid tid jid
         pure ()
+  _ <- cancelJob (acTable c) jid
+  pure ()
 
 -- | Poll through the detach wrapper when the context has detach
 -- state, else straight through the attached path. A durable-mark
 -- error cannot change the poll verdict; a locally-canceled job
 -- holds its attachment and claim for the next poll, anything
 -- else is terminal in memory either way.
-pollThrough :: AsyncCtx -> JobFunction -> JobId -> IO PollOutcome
+pollThrough :: AsyncCtx -> JobFunction -> JobId -> IO (PollOutcome, Maybe StoreError)
 pollThrough c jfunc jid = case acDetach c of
-  Nothing -> pollJob (runAsyncEffect c) (acEnv c) (acTable c) jfunc jid
-  Just dc -> fst <$> pollJoined dc (runAsyncEffect c) (acEnv c) (acTable c) jfunc jid
+  Nothing -> (, Nothing) <$> pollJob (runAsyncEffect c) (acEnv c) (acTable c) jfunc jid
+  Just dc -> pollJoined dc (runAsyncEffect c) (acEnv c) (acTable c) jfunc jid
 
 -- ---------------------------------------------------------------------------
 -- Process-level stores and detach entry points

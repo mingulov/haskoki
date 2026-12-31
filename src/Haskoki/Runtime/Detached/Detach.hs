@@ -31,7 +31,8 @@ import Haskoki.Runtime.Async
   , withDetachLease
   )
 import Haskoki.Runtime.Attach
-  ( TokenClaims (..)
+  ( Attachment (..)
+  , TokenClaims (..)
   )
 import Haskoki.Runtime.Live (FlipWait)
 import Haskoki.Runtime.Storage
@@ -113,13 +114,39 @@ noDetachEffect = DetachEffect Nothing False Nothing
 detachJob :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> DetachEffect -> IO DetachOutcome
 detachJob dc table jid func eff =
   withDetachLease table jid $ \mView -> case mView of
-    Nothing -> pure DetachUnknown
+    Nothing -> resolveMissingDetach dc table jid func
     Just view -> do
       out <- detachUnder dc table jid func eff view
       case out of
         DetachOk _ -> clearOpaque dc table jid
         _ -> pure ()
       pure out
+
+-- | Resolve a detach whose table entry went missing (evicted)
+-- through the claim, like a poll or completion retry: the
+-- selector validates against the joined function first, then a
+-- still-outstanding cancel refuses unsaveable and a settled one
+-- reports its fate. Anything else stays unknown.
+resolveMissingDetach
+  :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> IO DetachOutcome
+resolveMissingDetach dc table jid func = do
+  mFunc <- joinedClaimFunction dc table jid
+  case mFunc of
+    Just rf | rf /= func -> pure (DetachWrongFunction rf func)
+    Nothing -> pure DetachUnknown
+    Just _ -> do
+      rev <- tcReverse <$> atomically (readClaims dc)
+      case Map.lookup (asyncTableId table, jid) rev of
+        Nothing -> pure DetachUnknown
+        Just pid -> do
+          pending <- hasPendingCancel dc pid
+          if pending
+            then pure (DetachUnsaveable "cancel mark outstanding")
+            else do
+              mAtt <- lookupAttachment dc pid
+              case mAtt of
+                Just (AttTerminal JobCanceled) -> pure (DetachAlready TermCanceled)
+                _ -> pure DetachUnknown
 
 -- | The detach body under a held lease (aborts on every refusal).
 detachUnder
@@ -138,6 +165,18 @@ detachUnder dc table jid func eff view = do
       if jobSnapshotFunction snap /= func
         then pure (DetachWrongFunction (jobSnapshotFunction snap) func)
         else case jobSnapshotState snap of
+          SnapTerminal TermCanceled -> do
+            -- A locally-canceled job whose durable mark is still
+            -- outstanding cannot hand off: the fate is not durable
+            -- yet, so the detach refuses unsaveable instead of
+            -- reporting it.
+            rev <- tcReverse <$> atomically (readClaims dc)
+            outstanding <- case Map.lookup (asyncTableId table, jid) rev of
+              Nothing -> pure False
+              Just pid -> hasPendingCancel dc pid
+            if outstanding
+              then pure (DetachUnsaveable "cancel mark outstanding")
+              else pure (DetachAlready TermCanceled)
           SnapTerminal t ->
             pure (DetachAlready t)
           SnapRunning ->

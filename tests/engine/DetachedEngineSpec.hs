@@ -46,11 +46,14 @@ import Haskoki.Engine.Driver (KeyResolver, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic (..))
 import Haskoki.FFI.Async
-  ( AsyncCtx (..)
+  ( AsyncAcquisition (..)
+  , AsyncCtx (..)
   , AsyncData
   , JobHandle
   , StoreBox (..)
+  , asyncAcquisition
   , asyncLiveHandles
+  , haskokiAsyncCancel
   , haskokiAsyncClose
   , haskokiAsyncComplete
   , haskokiAsyncDigestInit
@@ -62,8 +65,10 @@ import Haskoki.FFI.Async
   , haskokiAsyncStart
   , haskokiAsyncStoreClose
   , haskokiAsyncStoreOpen
+  , haskokiAsyncStoreOpenWith
   , registerBorrowedCtx
   , retireCtx
+  , rvOf
   )
 import Haskoki.FFI.Standard
   ( StdAcquisition (..), StdAsyncBinding (..), StdInstance (..), StdStore (..)
@@ -172,13 +177,16 @@ import Haskoki.Runtime.Storage
   , StoreDelta (..)
   , StoredDoc (..)
   , TokenRecord (..)
+  , defaultLimits
   , docTopKeys
   , emptyDelta
+  , noFaults
   )
 import Haskoki.Runtime.Storage.Memory
   ( MemoryWorld
   , newMemoryWorld
   , openMemoryStore
+  , openMemoryStoreWith
   )
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
@@ -208,11 +216,16 @@ spec envLock = testGroup "Detached engine"
   , testCase "SQLite file store survives close and reopen" caseSQLiteReopen
   , testCase "durable job docs carry no addresses" caseNoAddresses
   , testCase "FFI detach: get_id, close, reopen, join, KAT" (caseFfiDetachRejoin envLock)
+  , testCase "FFI poll withholds pending when a cancel mark fails" (caseFfiPollWithholdsOnFailedCancelMark envLock)
+  , testCase "FFI complete withholds pending when a cancel mark fails" (caseFfiCompleteWithholdsOnFailedCancelMark envLock)
+  , testCase "FFI cancel settles when the row is gone" (caseFfiCancelSettlesWhenRowGone envLock)
   , testCase "FFI detach without a store fails typed" (caseFfiNoStore envLock)
   , testCase "FFI join refusals are typed" (caseFfiJoinRefusals envLock)
   , testCase "FFI poll failure resolves failed" (caseFfiPollFailed envLock)
   , testCase "caseAsyncJoinBoundary" (caseAsyncJoinBoundary envLock)
   , testCase "caseAsyncReadyJoinCapacity" (caseAsyncReadyJoinCapacity envLock)
+  , testCase "complete withholds pending when a cancel mark fails" (caseSurfaceCompleteWithholdsOnFailedCancelMark envLock)
+  , testCase "get-id on a settled cancel answers not-initialized" (caseSurfaceGetIdSettledCancel envLock)
   , testCase "caseAsyncOpaqueSurface" (caseAsyncOpaqueSurface envLock)
   , testCase "restoreStoreState reloads tokens and objects" caseRestoreStoreState
   ]
@@ -956,6 +969,145 @@ caseFfiDetachRejoin envLock = do
   closeCtxSlot ctx2
   closeBoxSlot box
 
+-- | A box over a test-held memory world whose commits fail while
+-- the gate is set, for failed-mark retention tests.
+openGatedBox :: IO (StablePtr StoreBox, IORef Bool, IORef Bool)
+openGatedBox = do
+  world <- newMemoryWorld
+  gate <- newIORef False
+  loadGate <- newIORef False
+  let acq = asyncAcquisition
+        { aaOpenStore = \_ -> do
+            eSt <- openMemoryStoreWith world defaultLimits noFaults
+            pure $ case eSt of
+              Left _ -> Left ()
+              Right st -> Right st
+                { storeCommit = \delta -> do
+                    active <- readIORef gate
+                    if active
+                      then pure (NotCommitted (StoreIO "commit injection"))
+                      else storeCommit st delta
+                , storeLoadJobs = do
+                    active <- readIORef loadGate
+                    if active
+                      then pure (Right [])
+                      else storeLoadJobs st
+                }
+        }
+  box <- haskokiAsyncStoreOpenWith acq nullPtr
+  assertEqual "store opens" True (isLiveStable box)
+  pure (box, gate, loadGate)
+
+-- | Generation 1 detaches a digest; generation 2 joins it on the
+-- same box. Returns the joined handle and the persistent id.
+ffiJoinDigest :: MVar () -> StablePtr StoreBox -> IO (StablePtr AsyncCtx, StablePtr JobHandle, Word64)
+ffiJoinDigest envLock box = do
+  ctx1 <- withEnvLock envLock (haskokiAsyncOpenOn box)
+  sess1 <- ctxSession ctx1
+  rvInit <- ffiDigestInit ctx1 sess1
+  assertEqual "init ok" rvOK rvInit
+  (rvStart, job1) <- ffiStartDigest ctx1 sess1 "abc" 32 1
+  assertEqual "start pending" rvPending rvStart
+  pid <- alloca $ \pidOut -> do
+    rv <- haskokiAsyncGetId ctx1 job1 2 pidOut
+    assertEqual "get_id ok" rvOK rv
+    peek pidOut
+  closeCtxSlot ctx1
+  ctx2 <- withEnvLock envLock (haskokiAsyncOpenOn box)
+  sess2 <- ctxSession ctx2
+  rvInit2 <- ffiDigestInit ctx2 sess2
+  assertEqual "re-init ok" rvOK rvInit2
+  job2 <- alloca $ \hSlot -> alloca $ \needOut -> do
+    poke hSlot nullStable
+    poke needOut (0 :: Word64)
+    rv <- haskokiAsyncJoin ctx2 (CULong pid) 2 sess2 32 hSlot needOut
+    assertEqual "join pending" rvPending rv
+    peek hSlot
+  pure (ctx2, job2, pid)
+
+-- | Cancel a joined job while commits fail: cancel-failed with the
+-- handle kept (the existing failed-cancel shape the retention
+-- tests build on).
+ffiFailCancel :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO ()
+ffiFailCancel ctx job = do
+  rvCancel <- haskokiAsyncCancel ctx job
+  assertEqual "cancel fails" (rvOf CKR_OPERATION_CANCEL_FAILED) rvCancel
+  c <- deRefStablePtr ctx
+  asyncLiveHandles c >>= assertEqual "cancel keeps the handle" 1
+
+-- A poll that observes a local cancellation whose durable mark
+-- failed withholds its verdict for the retry: pending out, the
+-- handle kept; the retry lands the mark and retires.
+caseFfiPollWithholdsOnFailedCancelMark :: MVar () -> IO ()
+caseFfiPollWithholdsOnFailedCancelMark envLock = do
+  (box, gate, _) <- openGatedBox
+  (ctx2, job2, pid) <- ffiJoinDigest envLock box
+  c2 <- deRefStablePtr ctx2
+  writeIORef gate True
+  ffiFailCancel ctx2 job2
+  rvPoll <- haskokiAsyncPoll ctx2 job2 2
+  assertEqual "poll withholds pending" (rvOf CKR_PENDING) rvPoll
+  asyncLiveHandles c2 >>= assertEqual "poll keeps the handle" 1
+  writeIORef gate False
+  rvPoll2 <- haskokiAsyncPoll ctx2 job2 2
+  assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED) rvPoll2
+  asyncLiveHandles c2 >>= assertEqual "retry retires the handle" 0
+  sb <- deRefStablePtr box
+  eJobs <- storeLoadJobs (sbStore sb)
+  jobs <- either (assertFailure . show) pure eJobs
+  assertEqual "row canceled" [JobCanceled] [jrState r | r <- jobs, jrPersistentId r == pid]
+  closeCtxSlot ctx2
+  closeBoxSlot box
+
+-- A completion that observes a local cancellation whose durable
+-- mark failed withholds its verdict for the retry: pending out,
+-- the delivery struct untouched, the handle kept; the retry lands
+-- the mark and retires.
+caseFfiCompleteWithholdsOnFailedCancelMark :: MVar () -> IO ()
+caseFfiCompleteWithholdsOnFailedCancelMark envLock = do
+  (box, gate, _) <- openGatedBox
+  (ctx2, job2, pid) <- ffiJoinDigest envLock box
+  c2 <- deRefStablePtr ctx2
+  let complete = allocaBytes 40 $ \pRes -> allocaBytes 32 $ \pBuf -> do
+        pokeByteOff pRes 8 pBuf
+        poke (castPtr pRes `plusPtr` 16 :: Ptr CULong) (CULong 32)
+        pokeByteOff pBuf 0 (0xa5 :: Word8)
+        rv <- haskokiAsyncComplete ctx2 job2 2 (castPtr pRes :: Ptr AsyncData)
+        canary <- peekByteOff pBuf 0 :: IO Word8
+        pure (rv, canary)
+  writeIORef gate True
+  ffiFailCancel ctx2 job2
+  (rvComp, canary) <- complete
+  assertEqual "complete withholds pending" (rvOf CKR_PENDING) rvComp
+  assertEqual "delivery untouched" 0xa5 canary
+  asyncLiveHandles c2 >>= assertEqual "complete keeps the handle" 1
+  writeIORef gate False
+  (rvComp2, _) <- complete
+  assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED) rvComp2
+  asyncLiveHandles c2 >>= assertEqual "retry retires the handle" 0
+  sb <- deRefStablePtr box
+  eJobs <- storeLoadJobs (sbStore sb)
+  jobs <- either (assertFailure . show) pure eJobs
+  assertEqual "row canceled" [JobCanceled] [jrState r | r <- jobs, jrPersistentId r == pid]
+  closeCtxSlot ctx2
+  closeBoxSlot box
+
+-- A cancel whose durable row is gone settles instead of looping:
+-- nothing exists to disagree with the local fate, so the cancel
+-- succeeds and retires its handle.
+caseFfiCancelSettlesWhenRowGone :: MVar () -> IO ()
+caseFfiCancelSettlesWhenRowGone envLock = do
+  (box, _, loadGate) <- openGatedBox
+  (ctx2, job2, _) <- ffiJoinDigest envLock box
+  c2 <- deRefStablePtr ctx2
+  writeIORef loadGate True
+  rvCancel <- haskokiAsyncCancel ctx2 job2
+  assertEqual "cancel ok" rvOK rvCancel
+  asyncLiveHandles c2 >>= assertEqual "cancel retires the handle" 0
+  writeIORef loadGate False
+  closeCtxSlot ctx2
+  closeBoxSlot box
+
 -- A context with no bound store cannot detach or join: durability is
 -- unavailable, so both report typed failures with null outputs.
 caseFfiNoStore :: MVar () -> IO ()
@@ -1563,6 +1715,80 @@ caseAsyncReadyJoinCapacity envLock = do
         when public $ surfaceName "C_Digest" $ \name -> allocaBytes 40 $ \result ->
           surfaceRV "repeat public completion" CKR_OPERATION_NOT_INITIALIZED (haskokiStdAsyncComplete ctx target name result)
         writeIORef failMark False
+
+-- A completion that observes a joined cancellation whose durable
+-- mark failed withholds pending for the retry, keeping its
+-- binding and operation; the retry lands the mark and retires.
+-- The failed cancel first keeps its binding the same way (the
+-- existing cancel shape).
+caseSurfaceCompleteWithholdsOnFailedCancelMark :: MVar () -> IO ()
+caseSurfaceCompleteWithholdsOnFailedCancelMark envLock = do
+  failMark <- newIORef False
+  errors <- newIORef (0 :: Int)
+  let markFault store = store { storeCommit = \delta -> do
+        enabled <- readIORef failMark
+        if enabled && any ((== JobCanceled) . jrState) (sdPutJobs delta)
+          then modifyIORef' errors (+ 1) >> pure (NotCommitted (StoreIO "cancel mark injection"))
+          else storeCommit store delta }
+  withSurfaceStore envLock "complete-retains-binding" markFault $ \ctx inst store _dc ->
+    allocaBytes 32 $ \out -> do
+      source <- surfaceOpen ctx 0 True
+      surfaceStart ctx source out 32
+      pid <- surfaceDetach ctx inst source
+      target <- surfaceOpen ctx 0 True
+      surfaceInit ctx target
+      surfaceRV "join" CKR_OK (surfaceJoin ctx target pid out 32)
+      writeIORef failMark True
+      surfaceRV "cancel fails" CKR_OPERATION_CANCEL_FAILED (haskokiStdSessionCancel ctx target 0x400)
+      _ <- surfaceBinding inst target
+      surfaceName "C_Digest" $ \name -> allocaBytes 40 $ \result -> do
+        surfaceRV "complete withholds pending" CKR_PENDING (haskokiStdAsyncComplete ctx target name result)
+        _ <- surfaceBinding inst target
+        writeIORef failMark False
+        surfaceRV "retry observes cancel" CKR_FUNCTION_CANCELED (haskokiStdAsyncComplete ctx target name result)
+        surfaceEmpty inst target
+      readIORef errors >>= assertEqual "two failed marks" 2
+      records <- loadJobs store
+      assertEqual "row canceled" [JobCanceled] (map jrState records)
+
+-- GetID on a settled cancellation answers not-initialized (its
+-- listed codes carry no canceled) with the id word zeroed and
+-- the binding kept; completion still reports the verdict. A
+-- competitor's join settles the held cancel first, so the
+-- owner's handle is live on a canceled entry with no mark owed.
+caseSurfaceGetIdSettledCancel :: MVar () -> IO ()
+caseSurfaceGetIdSettledCancel envLock = do
+  failMark <- newIORef False
+  errors <- newIORef (0 :: Int)
+  let markFault store = store { storeCommit = \delta -> do
+        enabled <- readIORef failMark
+        if enabled && any ((== JobCanceled) . jrState) (sdPutJobs delta)
+          then modifyIORef' errors (+ 1) >> pure (NotCommitted (StoreIO "cancel mark injection"))
+          else storeCommit store delta }
+  withSurfaceStore envLock "getid-settled-cancel" markFault $ \ctx inst _store _dc ->
+    allocaBytes 32 $ \out -> do
+      source <- surfaceOpen ctx 0 True
+      surfaceStart ctx source out 32
+      pid <- surfaceDetach ctx inst source
+      target <- surfaceOpen ctx 0 True
+      surfaceInit ctx target
+      surfaceRV "join" CKR_OK (surfaceJoin ctx target pid out 32)
+      writeIORef failMark True
+      surfaceRV "cancel fails" CKR_OPERATION_CANCEL_FAILED (haskokiStdSessionCancel ctx target 0x400)
+      writeIORef failMark False
+      rival <- surfaceOpen ctx 0 True
+      surfaceInit ctx rival
+      surfaceRV "rival heals" CKR_SAVED_STATE_INVALID (surfaceJoin ctx rival pid out 32)
+      surfaceName "C_Digest" $ \name -> alloca $ \pId -> do
+        poke pId 0xa5a5a5a5a5a5a5a5
+        surfaceRV "get-id on settled cancel" CKR_OPERATION_NOT_INITIALIZED (haskokiStdAsyncGetId ctx target name pId)
+        peek pId >>= assertEqual "id word zeroed" 0
+        _ <- surfaceBinding inst target
+        pure ()
+      surfaceName "C_Digest" $ \name -> allocaBytes 40 $ \result -> do
+        surfaceRV "complete still reports cancel" CKR_FUNCTION_CANCELED (haskokiStdAsyncComplete ctx target name result)
+        surfaceEmpty inst target
+      readIORef errors >>= assertEqual "one failed mark" 1
 
 caseAsyncOpaqueSurface :: MVar () -> IO ()
 caseAsyncOpaqueSurface envLock = do

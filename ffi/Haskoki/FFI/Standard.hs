@@ -355,6 +355,7 @@ import Haskoki.FFI.Async
   , readAsyncFunctionName
   , registerBorrowedCtx
   , releaseBorrowedView
+  , resolveJobHandle
   )
 import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.Encode
@@ -557,7 +558,7 @@ import Haskoki.Runtime.Async
   , sessionJobs, snapshotJob, jobSnapshotState
   )
 import Haskoki.Runtime.Attach (Attachment (..), JobExecState (..))
-import Haskoki.Runtime.Detached (DetachCtx, detachSlot, openDetached, retireLiveTable)
+import Haskoki.Runtime.Detached (DetachCtx, claimSettledCancel, detachSlot, openDetached, retireLiveTable)
 import Haskoki.Runtime.Detached.Context (dcStore, lookupAttachment)
 import Haskoki.Runtime.Detached.JoinComplete (markStateCancel)
 import Haskoki.Runtime.Config
@@ -1658,10 +1659,12 @@ cancelStdAsyncJobs inst sid = mask_ $ do
       pure ()
   dropStdAsyncBindings inst sid
 
--- | Abandon a closing session's async jobs: the local jobs go
--- terminal-canceled and held joins relinquish back to idle with
--- their rows live and joinable, so close cannot fail and strand
--- a claimed job behind a dead owner (#97 for joined jobs).
+-- | Abandon a closing session's async jobs: held joins relinquish
+-- back to idle with their rows live and joinable, then the local
+-- jobs go terminal-canceled, so close cannot strand a claimed job
+-- behind a dead owner (#97 for joined jobs). A failed unlock
+-- propagates with the session and its bindings preserved for
+-- retry.
 abandonStdAsyncJobs :: StdInstance -> SessionId -> IO ()
 abandonStdAsyncJobs inst sid = mask_ $ do
   views <- readIORef (siAsyncViews inst)
@@ -2320,7 +2323,17 @@ haskokiStdAsyncGetId ctx h name pId =
         -- on a drive refusal; the drive overwrites it on success.
         else do
           poke pId 0
-          jobRecordWritable inst sid $
+          -- A settled cancel needs no writability (V3's rule): it
+          -- reports without writing, so it bypasses the gate and
+          -- protection cannot mask its verdict. Anything else
+          -- (including an unresolvable handle) stays gated.
+          c <- deRefStablePtr view
+          mJid <- resolveJobHandle c (sabHandle binding)
+          settled <- case (acDetach c, mJid) of
+            (Just dc, Just jid) -> claimSettledCancel dc (acTable c) jid
+            _ -> pure False
+          let run = if settled then id else jobRecordWritable inst sid
+          run $
             -- Supported ABI is LP64; never silently narrow a persistent scalar id.
             if sizeOf (undefined :: CULong) /= sizeOf (undefined :: Word64)
               then pure ckrGeneralError
@@ -2335,7 +2348,13 @@ haskokiStdAsyncGetId ctx h name pId =
                   removeStdAsyncBinding inst sid function
                   pid <- peek pId
                   recordStdAsyncDetached inst sid function (fromIntegral pid)
-                pure rv
+                -- GetID's listed codes carry no canceled: a settled
+                -- cancellation answers not-initialized (no operation
+                -- is active), while completion still reports the
+                -- verdict.
+                if rv == stdRvOf CKR_FUNCTION_CANCELED
+                  then pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+                  else pure rv
 
 haskokiStdAsyncJoin
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong

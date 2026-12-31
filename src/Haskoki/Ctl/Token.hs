@@ -294,8 +294,9 @@ make tk p modulePath existed = do
   case report of
     Left err -> pure (Left err)
     Right objects -> do
-      -- The module is finalized: this is the token as `token reset`
-      -- puts it back.
+      -- The module is finalized: this is the token contents as
+      -- `token reset` puts them back (the IV counters carry
+      -- across from the live store instead).
       let store = pDir p </> "token.sqlite"
       copyFile store (pristinePath store)
       writePrivate (pDir p </> "env.sh") (envText p config modulePath)

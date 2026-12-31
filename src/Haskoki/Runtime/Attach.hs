@@ -115,18 +115,25 @@ data ClaimPrior
 -- | One token's claim state on one store handle: the attachment
 -- registry (persistent id to state), the live-job reverse map
 -- keyed by table and job identity, the opaque\/saveability marks
--- keyed by table and job identity, and the retired-table set
--- (a retired table's late claims and commits are refused).
+-- keyed by table and job identity, the pending-cancel marks
+-- (a canceled mark the store has not taken yet, surviving the
+-- table entry's eviction so a retry re-drives it), the joined
+-- functions (durable names keyed like the reverse map, so a
+-- retry validates its selector even after the row is gone), and
+-- the retired-table set (a retired table's late claims and
+-- commits are refused).
 data TokenClaims = TokenClaims
   { tcAttach :: !(Map Word64 Attachment)
   , tcReverse :: !(Map (AsyncTableId, JobId) Word64)
   , tcOpaque :: !(Map (AsyncTableId, JobId) String)
+  , tcPendingCancel :: !(Set Word64)
+  , tcFunction :: !(Map (AsyncTableId, JobId) String)
   , tcRetired :: !(Set AsyncTableId)
   }
 
 -- | No attachments, no marks, nothing retired.
 emptyTokenClaims :: TokenClaims
-emptyTokenClaims = TokenClaims Map.empty Map.empty Map.empty Set.empty
+emptyTokenClaims = TokenClaims Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty
 
 -- | The store-handle-owned claim authority. 'Eq' is identity of
 -- the underlying 'TVar': two values are equal exactly when they

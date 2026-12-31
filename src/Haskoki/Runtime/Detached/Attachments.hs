@@ -23,7 +23,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Unique (Unique)
 import Data.Word (Word64)
-import Haskoki.Runtime.Async (AsyncTableId)
+import Haskoki.Runtime.Async (AsyncTableId, JobFunction)
 import Haskoki.Runtime.Attach
   ( Attachment (..)
   , ClaimPrior (..)
@@ -40,6 +40,7 @@ import Haskoki.Types
   , SessionId (..)
   )
 import Haskoki.Runtime.Detached.Context
+import Haskoki.Runtime.Detached.Recipes (jobFunctionName)
 
 -- ---------------------------------------------------------------------------
 -- Attachments
@@ -159,18 +160,19 @@ rollbackClaim dc pid tid sid uniq prior = do
   when ours (storeUnmark (dcStore dc) (WorkingOn pid))
 
 -- | Commit only our own claim attempt to the live attachment,
--- recording the forward entry (owned by our table) and the
--- reverse entry keyed by our table and job identity, in one STM
--- step - unless our table retired while we were away, in which
--- case there is nothing to commit to. Reports 'False' -
+-- recording the forward entry (owned by our table), the reverse
+-- entry keyed by our table and job identity, and the joined
+-- function under the same key, in one STM step - unless our
+-- table retired while we were away, in which case there is
+-- nothing to commit to. Reports 'False' -
 -- committing nothing - when the claim is no longer ours or our
 -- table retired; the transfer retires its fresh job rather than
 -- stranding it, and rolls back (a no-op after a retirement
 -- rollback, by construction).
 commitClaim
   :: DetachCtx -> Word64 -> AsyncTableId -> SessionId -> Unique
-  -> JobId -> IO Bool
-commitClaim dc pid tid sid uniq jid = atomically $ do
+  -> JobId -> JobFunction -> IO Bool
+commitClaim dc pid tid sid uniq jid func = atomically $ do
   tc <- readClaims dc
   case Map.lookup pid (tcAttach tc) of
     Just (AttClaim tid' sid' uniq' _)
@@ -179,6 +181,7 @@ commitClaim dc pid tid sid uniq jid = atomically $ do
           writeClaims dc tc
             { tcAttach = Map.insert pid (AttActive tid jid) (tcAttach tc)
             , tcReverse = Map.insert (tid, jid) pid (tcReverse tc)
+            , tcFunction = Map.insert (tid, jid) (jobFunctionName func) (tcFunction tc)
             }
           pure True
     _ -> pure False
@@ -189,19 +192,31 @@ commitClaim dc pid tid sid uniq jid = atomically $ do
 -- table's active, a terminal, a claim, or nothing - is left
 -- untouched. The durable row is never written: session close
 -- abandons joined jobs this way so the row stays live and
--- joinable (#97 for joined jobs).
+-- joinable (#97 for joined jobs). The file lock releases BEFORE
+-- the idle publishes: a same-box joiner sneaking between sees
+-- the still-active binding and waits, so it can never take a
+-- lock this call would then remove (same file description).
 relinquishActive :: DetachCtx -> Word64 -> AsyncTableId -> JobId -> IO Bool
 relinquishActive dc pid tid jid = do
-  ours <- atomically $ do
+  mine <- atomically $ do
     tc <- readClaims dc
-    case Map.lookup pid (tcAttach tc) of
-      Just (AttActive tid' jid')
-        | tid' == tid && jid' == jid -> do
-            writeClaims dc tc
-              { tcAttach = Map.insert pid AttIdle (tcAttach tc)
-              , tcReverse = Map.delete (tid, jid) (tcReverse tc)
-              }
-            pure True
-      _ -> pure False
-  when ours (storeUnmark (dcStore dc) (WorkingOn pid))
-  pure ours
+    pure $ case Map.lookup pid (tcAttach tc) of
+      Just (AttActive tid' jid') -> tid' == tid && jid' == jid
+      _ -> False
+  if not mine
+    then pure False
+    else do
+      storeUnmark (dcStore dc) (WorkingOn pid)
+      atomically $ do
+        tc <- readClaims dc
+        case Map.lookup pid (tcAttach tc) of
+          Just (AttActive tid' jid')
+            | tid' == tid && jid' == jid -> do
+                writeClaims dc tc
+                  { tcAttach = Map.insert pid AttIdle (tcAttach tc)
+                  , tcReverse = Map.delete (tid, jid) (tcReverse tc)
+                  , tcPendingCancel = Set.delete pid (tcPendingCancel tc)
+                  , tcFunction = Map.delete (tid, jid) (tcFunction tc)
+                  }
+                pure True
+          _ -> pure False

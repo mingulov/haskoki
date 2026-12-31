@@ -71,6 +71,7 @@ module Haskoki.Runtime.Detached
   , detachToken
   , detachSlot
   , sameDetachCtx
+  , claimSettledCancel
     -- * Saveability
   , markJobOpaque
     -- * Recipes (pointer-free pending records)

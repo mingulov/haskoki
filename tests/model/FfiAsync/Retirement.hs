@@ -12,6 +12,7 @@ module FfiAsync.Retirement
   , caseStoreThrowInRetirementStillCloses
   , caseCommitThrowReportsOnlyUncommitted
   , caseFailedCommitStillReleasesRetiredJob
+  , caseFailedUnlockKeepsAbandonRetryable
   , caseNullClosesAreSilent
   , caseRepeatedCloseFreesOnce
   , caseFailedStoreCloseKeepsBoxSlot
@@ -78,6 +79,7 @@ import Haskoki.FFI.Async
   , asyncLiveHandles
   , closeCtxSlotWith
   , closeStoreBoxSlotWith
+  , haskokiAsyncAbandon
   , haskokiAsyncClose
   , haskokiAsyncStart
   , haskokiAsyncStoreClose
@@ -545,7 +547,7 @@ caseStoreThrowInRetirementStillCloses = do
     gateAfter <- inspectTableGate (acTable ctx)
     assertEqual "closed, no borrowers" (0, True) gateAfter
     av <- inspectAttachment dc pid
-    assertEqual "attachment terminal in memory" (Just (AvTerminal JobCanceled)) av
+    assertEqual "attachment idle for adoption in memory" (Just AvIdle) av
     jobs <- loadFfiJobs throwing
     case jobs of
       [rec] -> do
@@ -679,7 +681,7 @@ caseCommitThrowReportsOnlyUncommitted = do
     av0 <- inspectAttachment dc pid0
     assertEqual "first attachment terminal" (Just (AvTerminal JobCanceled)) av0
     av1 <- inspectAttachment dc pid1
-    assertEqual "second attachment terminal" (Just (AvTerminal JobCanceled)) av1
+    assertEqual "second attachment idle for adoption" (Just AvIdle) av1
     jobs <- loadFfiJobs throwing
     let stateOf q = [jrState r | r <- jobs, jrPersistentId r == q]
     assertEqual "first row durable canceled" [JobCanceled] (stateOf pid0)
@@ -703,9 +705,8 @@ caseCommitThrowReportsOnlyUncommitted = do
 -- | A full disk during retirement reports the error but still
 -- releases the job: with one active join and the commit path
 -- reporting full-disk, retirement carries the failure for the row,
--- marks the attachment terminal in memory, and leaves the row
--- durable-queued. A failed retire must not leave a dead attachment
--- active (#97 follow-up).
+-- relinquishes the attachment for adoption in memory, and leaves
+-- the row durable-queued (#97 follow-up).
 caseFailedCommitStillReleasesRetiredJob :: IO ()
 caseFailedCommitStillReleasesRetiredJob = do
   armed <- newIORef False
@@ -738,10 +739,67 @@ caseFailedCommitStillReleasesRetiredJob = do
     [(p, Just (StoreFull _))] -> assertEqual "retired pid" pid p
     other -> assertFailure ("expected one full-disk row, got " ++ show other)
   av <- inspectAttachment dc pid
-  assertEqual "attachment terminal" (Just (AvTerminal JobCanceled)) av
+  assertEqual "attachment idle for adoption" (Just AvIdle) av
   jobs <- loadFfiJobs store
   let stateOf q = [jrState r | r <- jobs, jrPersistentId r == q]
   assertEqual "row still durable queued" [JobQueued] (stateOf pid)
+
+-- | A failing unlock during abandon propagates with the binding
+-- still active on the still-live job: the relinquish runs before
+-- the local cancel, so a retryable close failure cannot strand an
+-- active binding on a locally-canceled job (which a later join
+-- would durably cancel).
+caseFailedUnlockKeepsAbandonRetryable :: IO ()
+caseFailedUnlockKeepsAbandonRetryable = do
+  (_world, plain) <- mkFfiStoreWith noFaults
+  armed <- newIORef False
+  let failing = plain
+        { storeUnmark = \m -> do
+            on <- readIORef armed
+            if on
+              then throwIO (userError "injected unmark throw")
+              else storeUnmark plain m
+        }
+  dc <- mkFfiDetached failing
+  ctx <- mkFfiGen dc
+  j0 <- startFfiDigest ctx "abc" 32 1
+  eDet <- detachJob dc (acTable ctx) j0 JobDigest noDetachEffect
+  pid <- case eDet of
+    DetachOk p -> pure p
+    other -> assertFailure ("detach failed: " ++ show other)
+  eJoin <- joinJob dc (acEnv ctx) (acTable ctx) JoinRequest
+    { jqPid = pid
+    , jqFunction = JobDigest
+    , jqSession = acSession ctx
+    , jqCapacity = 32
+    }
+  jB <- case eJoin of
+    JoinOk j -> pure j
+    other -> assertFailure ("join failed: " ++ show other)
+  h <- allocJobHandle ctx jB
+  sp <- newStablePtr ctx
+  registerFixtureCtx sp (acTable ctx)
+  writeIORef armed True
+  r <- try (haskokiAsyncAbandon sp h) :: IO (Either SomeException ())
+  writeIORef armed False
+  case r of
+    Left _ -> pure ()
+    Right () -> assertFailure "abandon must propagate the unlock failure"
+  av <- inspectAttachment dc pid
+  assertEqual "binding still active" (Just (AvActive jB)) av
+  mLive <- resolveJobHandle ctx h
+  assertEqual "handle still live" (Just jB) mLive
+  (liveAfter, _, _) <- tableStats (acTable ctx)
+  assertEqual "job still live" 1 liveAfter
+  -- The retry succeeds once the unlock works.
+  haskokiAsyncAbandon sp h
+  av2 <- inspectAttachment dc pid
+  assertEqual "retry relinquishes" (Just AvIdle) av2
+  mStale <- resolveJobHandle ctx h
+  assertEqual "retry retires the handle" Nothing mStale
+  (liveFinal, _, _) <- tableStats (acTable ctx)
+  assertEqual "retry cancels the job" 0 liveFinal
+  freeStablePtr sp
 
 -- Standalone ownership: close accounting, slot state and fresh reopen
 

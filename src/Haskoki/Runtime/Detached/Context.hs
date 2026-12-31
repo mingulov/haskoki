@@ -11,6 +11,11 @@ module Haskoki.Runtime.Detached.Context
   , writeClaims
   , lookupAttachment
   , putAttachment
+  , notePendingCancel
+  , dropPendingCancel
+  , hasPendingCancel
+  , joinedClaimFunction
+  , claimSettledCancel
   , dcStore
   , dcToken
   , dcSlot
@@ -31,10 +36,11 @@ import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word64)
-import Haskoki.Runtime.Async (AsyncTableId)
+import Haskoki.Runtime.Async (AsyncTable, AsyncTableId, JobFunction, asyncTableId)
 import Haskoki.Runtime.Attach
   ( Attachment (..)
   , ClaimAuthority
+  , JobExecState (..)
   , TokenClaims (..)
   , readTokenClaims
   , writeTokenClaims
@@ -44,8 +50,10 @@ import Haskoki.Runtime.Storage
   , StoreError (..)
   , TokenRecord (..)
   )
+import Haskoki.Runtime.Detached.Recipes (nameJobFunction)
 import Haskoki.Types
-  ( SlotId (..)
+  ( JobId (..)
+  , SlotId (..)
   , TokenId (..)
   )
 
@@ -177,3 +185,48 @@ putAttachment :: DetachCtx -> Word64 -> Attachment -> IO ()
 putAttachment dc pid att = atomically $ do
   tc <- readClaims dc
   writeClaims dc tc { tcAttach = Map.insert pid att (tcAttach tc) }
+
+-- | Record a canceled mark the store has not taken yet. The mark
+-- lives with the claim (not the table entry) so a retry finds it
+-- even after the entry's eviction; it clears when the mark lands,
+-- the row proves gone, or the claim is relinquished (a retire
+-- whose mark fails relinquishes instead of owing).
+notePendingCancel :: DetachCtx -> Word64 -> IO ()
+notePendingCancel dc pid = atomically $ do
+  tc <- readClaims dc
+  writeClaims dc tc { tcPendingCancel = Set.insert pid (tcPendingCancel tc) }
+
+-- | Clear a persistent id's pending-cancel mark.
+dropPendingCancel :: DetachCtx -> Word64 -> IO ()
+dropPendingCancel dc pid = atomically $ do
+  tc <- readClaims dc
+  writeClaims dc tc { tcPendingCancel = Set.delete pid (tcPendingCancel tc) }
+
+-- | Whether a persistent id owes the store a canceled mark.
+hasPendingCancel :: DetachCtx -> Word64 -> IO Bool
+hasPendingCancel dc pid =
+  Set.member pid . tcPendingCancel <$> atomically (readClaims dc)
+
+-- | The function a table and job identity joined with, for
+-- validating a retry selector after the table entry went missing
+-- (the joined function never changes, so the claim answers even
+-- after the row is gone). Nothing when the binding never joined
+-- or was relinquished.
+joinedClaimFunction :: DetachCtx -> AsyncTable -> JobId -> IO (Maybe JobFunction)
+joinedClaimFunction dc table jid = do
+  tc <- atomically (readClaims dc)
+  pure (Map.lookup (asyncTableId table, jid) (tcFunction tc) >>= nameJobFunction)
+
+-- | Whether a joined binding's cancel already settled with no
+-- mark owed: the attachment is terminal-canceled and no pending
+-- cancel is noted. Settled bindings reuse their verdict instead
+-- of writing (and need no writability to do it).
+claimSettledCancel :: DetachCtx -> AsyncTable -> JobId -> IO Bool
+claimSettledCancel dc table jid = do
+  rev <- tcReverse <$> atomically (readClaims dc)
+  case Map.lookup (asyncTableId table, jid) rev of
+    Nothing -> pure False
+    Just pid -> do
+      mAtt <- lookupAttachment dc pid
+      pending <- hasPendingCancel dc pid
+      pure (mAtt == Just (AttTerminal JobCanceled) && not pending)

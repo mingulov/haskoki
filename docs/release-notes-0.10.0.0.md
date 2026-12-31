@@ -5,8 +5,8 @@ canceled jobs cannot deliver, failed calls preserve the required state, and
 fixture changes survive reopening by another client.
 AEAD counter generators (`CKG_GENERATE_COUNTER`,
 `CKG_GENERATE_COUNTER_XOR`) now count per key instead of per operation:
-token keys keep their counter across restarts (NIST SP 800-38D), and
-copies of one key share it. A key's numbering map and fixed-bits
+token keys keep their counter across restarts and across `token reset`
+(NIST SP 800-38D), and copies of one key share it. A key's numbering map and fixed-bits
 layout pin on first use: plain counting and a zero-basis XOR share
 the plain map, while a generator switch or a layout change across
 operations is refused instead of minting a repeat; within one

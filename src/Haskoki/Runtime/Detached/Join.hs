@@ -248,8 +248,20 @@ attachmentGate dc table pid rec
                           SnapTerminal t -> execStateOf t
                           _ -> JobCanceled
                         Nothing -> JobCanceled
-                  _ <- markState dc pid rec st
-                  pure (Just (JoinTerminal st))
+                  -- A locally-canceled job heals with the cancel
+                  -- rule: while the durable mark fails, the
+                  -- competitor is refused and the claim stays held
+                  -- instead of releasing a still-live row; a job
+                  -- that ran heals as before.
+                  if st == JobCanceled
+                    then do
+                      merr <- markStateCancel dc pid rec st
+                      case merr of
+                        Nothing -> pure (Just (JoinTerminal st))
+                        Just _ -> pure (Just (JoinAlreadyAttached joinPolicyName))
+                    else do
+                      _ <- markState dc pid rec st
+                      pure (Just (JoinTerminal st))
         -- Idle here says nothing about other processes: the record does.
         _ -> case jrState rec of
           JobDelivered -> healTerminal JobDelivered
@@ -462,7 +474,7 @@ joinClaimed dc env table req st recFunc recipe mSeed =
                 Left deny -> rollback >> pure (JoinDenied deny)
                 Right jid -> do
                   hook <- readTVarIO (dcJoinHook dc)
-                  committed <- (restoreStart hook >> commitClaim dc pid tid sid uniq jid)
+                  committed <- (restoreStart hook >> commitClaim dc pid tid sid uniq jid recFunc)
                     `onException` mask_ (retireFresh table jid >> rollback)
                   if committed
                     then do

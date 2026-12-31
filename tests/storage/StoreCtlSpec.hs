@@ -14,7 +14,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf)
+import Data.List (find, isInfixOf, isPrefixOf, isSuffixOf, sortOn)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
@@ -27,8 +27,9 @@ import System.FilePath ((</>))
 import System.Posix.Files (createNamedPipe, createSymbolicLink, removeLink)
 import System.Posix.IO (OpenMode (..), closeFd, defaultFileFlags, openFd)
 import System.Posix.IO.ByteString (fdRead)
+import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.User (getEffectiveUserID)
-import System.Process (CreateProcess (..), createProcess, proc, readProcess, terminateProcess, waitForProcess)
+import System.Process (CreateProcess (..), createProcess, getPid, proc, readProcess, terminateProcess, waitForProcess)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -42,6 +43,7 @@ import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Storage (CommitResult (..), CredentialRecord (..), ObjectPut (..), ObjectRecord (..), Store (..), StoreDelta (..), StoreError (..), TokenRecord (..), emptyDelta)
 import Haskoki.Runtime.Storage.SQLite (MigrationHooks (..), noMigrationHooks, openSQLiteStore)
+import Haskoki.Runtime.Storage.SQLite.Snapshot (journalMagic)
 import Haskoki.Session (AdmitDeny (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Types (ObjectId (..), Revision (..), TokenId (..))
 
@@ -55,6 +57,9 @@ spec mkScope = testGroup "Store commands"
   , testCase "config check refuses pending seeds on a read-only store" caseReadOnlySeeds
   , testCase "token reset refuses a store in use" caseTokenResetLive
   , testCase "token reset refuses a damaged saved copy" caseTokenResetBadPristine
+  , testCase "token reset carries the IV counters across" caseTokenResetCarriesIvCounters
+  , testCase "token reset clears stale staging" caseTokenResetCleansStaleStaging
+  , testCase "token reset recovers a hot live journal" (caseTokenResetRecoversHotLiveJournal mkScope)
   , testCase "unlock refuses a live store" caseUnlockLive
   , testCase "unlock: usage errors exit 2" caseUnlockUsage
   , testCase "unlock: a missing store is refused, nothing created" caseUnlockMissing
@@ -219,6 +224,112 @@ caseTokenReset = withScratch "ctl-token" $ \dir -> do
   none <- runCtl ["token", "reset", "--dir", dir]
   assertEqual "no copy, no reset" 1 (ceCode none)
   assertBool "says so" ("token.sqlite.pristine" `isInfixOf` ceErr none)
+
+-- | The reset restores the token contents but carries the live
+-- store's per-key IV-counter rows across (NIST SP 800-38D: the
+-- same keys must never mint repeated IVs, even across a reset).
+caseTokenResetCarriesIvCounters :: IO ()
+caseTokenResetCarriesIvCounters = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  let rows =
+        [ ("ivctr." ++ replicate 64 'a', "(5,GenPlain,Just 12)")
+        , ("ivctr." ++ replicate 64 'b', "(9,GenXor 7,Just 3)")
+        ]
+  st <- openSQLiteStore (dir </> "token.sqlite") >>= either (assertFailure . show) pure
+  r <- storeCommit st emptyDelta { sdPutMeta = rows }
+  storeClose st
+  assertEqual "counter rows land" Committed r
+  reset <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual ("reset exits 0: " ++ ceErr reset) 0 (ceCode reset)
+  st2 <- openSQLiteStore (dir </> "token.sqlite") >>= either (assertFailure . show) pure
+  eMeta <- storeLoadMeta st2
+  storeClose st2
+  meta <- either (assertFailure . show) pure eMeta
+  let carried = [(k, v) | (k, v) <- meta, "ivctr." `isPrefixOf` k]
+  assertEqual "counter rows survive the reset" (sortOn fst rows) (sortOn fst carried)
+
+-- | A killed earlier attempt leaves a stale staging copy and a
+-- hot staging journal behind; the next reset clears both and
+-- succeeds, and a refusal clears them too so a later retry with
+-- a repaired copy is not blocked.
+caseTokenResetCleansStaleStaging :: IO ()
+caseTokenResetCleansStaleStaging = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  let db = dir </> "token.sqlite"
+      temp = db ++ ".reset"
+      journal = temp ++ "-journal"
+      stale = do
+        BS.writeFile temp "partial staged copy"
+        BS.writeFile journal (journalMagic <> "junk")
+  st <- openSQLiteStore db >>= either (assertFailure . show) pure
+  r <- storeCommit st emptyDelta
+    { sdPutMeta = [("ivctr." ++ replicate 64 'c', "(3,GenPlain,Just 1)")] }
+  storeClose st
+  assertEqual "counter row lands" Committed r
+  stale
+  reset <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual ("reset exits 0: " ++ ceErr reset) 0 (ceCode reset)
+  st2 <- openSQLiteStore db >>= either (assertFailure . show) pure
+  eMeta <- storeLoadMeta st2
+  storeClose st2
+  meta <- either (assertFailure . show) pure eMeta
+  assertBool "counter row carried"
+    (("ivctr." ++ replicate 64 'c', "(3,GenPlain,Just 1)") `elem` meta)
+  doesFileExist temp >>= assertEqual "staging removed" False
+  doesFileExist journal >>= assertEqual "staging journal removed" False
+  stale
+  BS.writeFile (db ++ ".pristine") "damaged"
+  refused <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual "reset refuses" 1 (ceCode refused)
+  doesFileExist temp >>= assertEqual "staging removed on refusal" False
+  doesFileExist journal >>= assertEqual "journal removed on refusal" False
+
+-- | A serving process that died mid-commit leaves a hot journal
+-- on the live store; the reset replays it under the exclusive
+-- lock and carries the committed counters (the killed
+-- transaction's row rolls back). The hot journal comes from a
+-- real killed writer, not a staged file.
+caseTokenResetRecoversHotLiveJournal :: IO EnvScope -> IO ()
+caseTokenResetRecoversHotLiveJournal mkScope = withScratch "ctl-token" $ \dir -> do
+  seedTokenDir dir
+  let db = dir </> "token.sqlite"
+      ready = dir </> "holder-ready"
+      committed = ("ivctr." ++ replicate 64 'c', "(3,GenPlain,Just 1)")
+  st <- openSQLiteStore db >>= either (assertFailure . show) pure
+  r <- storeCommit st emptyDelta { sdPutMeta = [committed] }
+  storeClose st
+  assertEqual "counter row lands" Committed r
+  frozenEnv <- mkScope
+  exe <- getExecutablePath
+  (_, _, _, ph) <- createProcess
+    ((proc exe ["--rel-child", "hold-write", db, "-", ready, "-"])
+      { cwd = Just dir, close_fds = True, env = Just frozenEnv })
+  let await = do
+        there <- doesFileExist ready
+        unless there (threadDelay 50000 >> await)
+  awaited <- timeout 10000000 await
+  case awaited of
+    Nothing -> do
+      terminateProcess ph
+      _ <- waitForProcess ph
+      assertFailure "holder child never opened its transaction"
+    Just () -> pure ()
+  mPid <- getPid ph
+  case mPid of
+    Nothing -> assertFailure "holder child has no pid"
+    Just pid -> signalProcess sigKILL pid
+  _ <- waitForProcess ph
+  magic <- BS.take 8 <$> BS.readFile (db ++ "-journal")
+  assertEqual "killed writer left a hot journal" journalMagic magic
+  reset <- runCtl ["token", "reset", "--dir", dir]
+  assertEqual ("reset exits 0: " ++ ceErr reset) 0 (ceCode reset)
+  st2 <- openSQLiteStore db >>= either (assertFailure . show) pure
+  eMeta <- storeLoadMeta st2
+  storeClose st2
+  meta <- either (assertFailure . show) pure eMeta
+  assertBool "committed row carried" (committed `elem` meta)
+  assertBool "killed row rolled back"
+    (("ivctr." ++ replicate 64 'd') `notElem` map fst meta)
 
 caseTokenResetLive :: IO ()
 caseTokenResetLive = withScratch "ctl-token" $ \dir -> do
@@ -1708,19 +1819,34 @@ caseCheckInterrupt130 = withScratch "ctl-check" $ \dir -> do
 -- directory) and report the outcome to a result file as a 'show'n
 -- tuple the parent reads back. @mode@ is @check@, @migrate@ or
 -- @open@; @backups@ is used only by @migrate@.
+-- | Open a store, start a spilling write transaction, signal
+-- readiness, and sleep until killed: the parent kills this child
+-- to stage a hot journal from a real interrupted writer. Reads
+-- @relpath@ as the database and @backups@ as the ready path.
+holdWriteChild :: FilePath -> FilePath -> IO ()
+holdWriteChild dbpath ready = do
+  db <- S.open (T.pack dbpath)
+  S.exec db "PRAGMA cache_size = 10; BEGIN IMMEDIATE"
+  S.exec db (T.pack ("INSERT INTO store_meta(key, value) VALUES ('ivctr."
+    ++ replicate 64 'd' ++ "', '" ++ replicate 100000 'x' ++ "')"))
+  writeFile ready "ready"
+  threadDelay maxBound
+
 relChildMain :: String -> FilePath -> FilePath -> FilePath -> FilePath -> IO ()
-relChildMain mode relpath cfgPath backups result = do
-  body <- case mode of
-    "check" -> do
-      CtlExit code out err <- runCtl ["store", "check", "--path", relpath, "--config", cfgPath]
-      pure (show (code, out, err))
-    "migrate" -> do
-      CtlExit code out err <-
-        runCtl ["store", "migrate", "--path", relpath, "--config", cfgPath, "--backup-dir", backups]
-      pure (show (code, out, err))
-    "open" -> show <$> openRelStore cfgPath
-    _ -> pure (show (False, "unknown rel-child mode: " ++ mode))
-  writeFile result body
+relChildMain mode relpath cfgPath backups result = case mode of
+  "hold-write" -> holdWriteChild relpath backups
+  _ -> do
+    body <- case mode of
+      "check" -> do
+        CtlExit code out err <- runCtl ["store", "check", "--path", relpath, "--config", cfgPath]
+        pure (show (code, out, err))
+      "migrate" -> do
+        CtlExit code out err <-
+          runCtl ["store", "migrate", "--path", relpath, "--config", cfgPath, "--backup-dir", backups]
+        pure (show (code, out, err))
+      "open" -> show <$> openRelStore cfgPath
+      _ -> pure (show (False, "unknown rel-child mode: " ++ mode))
+    writeFile result body
 
 -- | The serving open of the config's own storage path (the same
 -- 'openStdStore' the instance open threads), closed at once.

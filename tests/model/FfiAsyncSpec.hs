@@ -128,6 +128,7 @@ spec = inOrderTestGroup "FFI acquisition"
       , testCase "store throw in retirement still closes and keeps the record joinable" (counted "m3-standalone-ownership" "store-throw-in-retirement-still-closes-and-keeps-the-record-joinable" caseStoreThrowInRetirementStillCloses)
       , testCase "commit throw reports only the uncommitted rows" (counted "m3-standalone-ownership" "commit-throw-reports-only-the-uncommitted-rows" caseCommitThrowReportsOnlyUncommitted)
       , testCase "failed commit still releases the retired job" (counted "m3-standalone-ownership" "failed-commit-still-releases-the-retired-job" caseFailedCommitStillReleasesRetiredJob)
+      , testCase "failed unlock keeps abandon retryable" (counted "m3-standalone-ownership" "failed-unlock-keeps-abandon-retryable" caseFailedUnlockKeepsAbandonRetryable)
       , testCase "value-level close killed in a lease wait resumes" (counted "m3-standalone-ownership" "value-level-close-killed-in-a-lease-wait-resumes" caseValueCloseKilledInLeaseWaitResumes)
       , testCase "block wait rejects other block reasons" (counted "m3-standalone-ownership" "block-wait-rejects-other-block-reasons" caseBlockWaitRejectsOtherReasons)
       , testCase "null slot and null pointer closes are silent" (counted "m3-standalone-ownership" "null-slot-and-null-pointer-closes-are-silent" caseNullClosesAreSilent)

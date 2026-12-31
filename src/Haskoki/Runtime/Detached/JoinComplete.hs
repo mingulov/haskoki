@@ -52,6 +52,7 @@ import Haskoki.Runtime.Attach
   , ClaimPrior (..)
   , TokenClaims (..)
   )
+import Haskoki.Runtime.Detached.Attachments (relinquishActive)
 import Haskoki.Runtime.Lifecycle (Env)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -77,8 +78,10 @@ import Haskoki.Runtime.Detached.Context
 -- | One joined completion: the async outcome plus the durable-mark
 -- error, if the fate mark failed to commit. The verdict itself
 -- already happened (the job lease decided); a mark error means the
--- durable record lags the live table, and the in-memory attachment
--- is terminal regardless so this generation never rejoins.
+-- durable record lags the live table. A locally-canceled job holds
+-- its attachment and claim for the next completion; anything else
+-- is terminal in memory either way, so this generation never
+-- rejoins a job that ran.
 data JoinedComplete = JoinedComplete
   { jcOutcome :: !CompleteOutcome
   , jcMarkError :: !(Maybe StoreError)
@@ -104,8 +107,27 @@ completeJoined dc env table func jid del release = do
       merr <- markResolved dc table jid JobFailed
       pure (JoinedComplete out merr)
     CompleteAlready TermCanceled -> do
-      merr <- markResolved dc table jid JobCanceled
+      -- A locally-canceled job resolves with the cancel rule
+      -- (the in-memory mark follows the durable write only),
+      -- like a cancel or a poll observation: a failed mark holds
+      -- the claim for the next completion instead of releasing a
+      -- still-live row.
+      merr <- markResolvedCancel dc table jid JobCanceled
       pure (JoinedComplete out merr)
+    CompleteUnknown -> do
+      -- The entry may be missing after a held or settled
+      -- cancel; the claim resolves the retry then, but the
+      -- selector still validates against the saved function
+      -- first (a mismatch marks nothing).
+      mFunc <- joinedClaimFunction dc table jid
+      case mFunc of
+        Just rf | rf /= func ->
+          pure (JoinedComplete (CompleteWrongFunction rf func) Nothing)
+        _ -> do
+          mMerr <- resolveMissingCancel dc table jid
+          case mMerr of
+            Nothing -> pure (JoinedComplete out Nothing)
+            Just merr -> pure (JoinedComplete (CompleteAlready TermCanceled) merr)
     _ -> pure (JoinedComplete out Nothing)
 
 -- | Cancel a possibly-joined job, marking the durable record with
@@ -126,7 +148,14 @@ cancelJoined dc table jid = do
             | otherwise = markResolved
       merr <- mark dc table jid (execStateOf t)
       pure (out, merr)
-    CancelUnknown -> pure (out, Nothing)
+    CancelUnknown -> do
+      -- The entry may be missing after a held or settled
+      -- cancel; the claim resolves the retry then.
+      mMerr <- resolveMissingCancel dc table jid
+      case mMerr of
+        Nothing -> pure (out, Nothing)
+        Just Nothing -> pure (CancelAlready TermCanceled, Nothing)
+        Just merr -> pure (CancelFailed, merr)
     -- The raw table cancel never fails this way (only the
     -- wrapper maps mark failures here); pass through.
     CancelFailed -> pure (out, Nothing)
@@ -153,41 +182,113 @@ pollJoined dc run env table func jid = do
             | otherwise = markResolved
       merr <- mark dc table jid (execStateOf t)
       pure (out, merr)
+    PollUnknown -> do
+      -- The entry may be missing after a held or settled
+      -- cancel; the claim resolves the retry then, but the
+      -- selector still validates against the saved function
+      -- first (a mismatch marks nothing).
+      mFunc <- joinedClaimFunction dc table jid
+      case mFunc of
+        Just rf | rf /= func -> pure (PollWrongFunction rf func, Nothing)
+        _ -> do
+          mMerr <- resolveMissingCancel dc table jid
+          case mMerr of
+            Nothing -> pure (out, Nothing)
+            Just merr -> pure (PollTerminal TermCanceled, merr)
     _ -> pure (out, Nothing)
+
+-- | Resolve a missing table entry (evicted) through the claim:
+-- when the claim still owes the store a canceled mark, re-drive
+-- it; when the claim already settled canceled (a competitor's
+-- join healed it), report the settled fate without writing.
+-- Returns Nothing when there is nothing to resolve (never
+-- joined, relinquished, retired, or a ran job whose result the
+-- eviction took with the entry).
+resolveMissingCancel
+  :: DetachCtx -> AsyncTable -> JobId -> IO (Maybe (Maybe StoreError))
+resolveMissingCancel dc table jid = do
+  rev <- tcReverse <$> atomically (readClaims dc)
+  case Map.lookup (asyncTableId table, jid) rev of
+    Nothing -> pure Nothing
+    Just pid -> do
+      pending <- hasPendingCancel dc pid
+      if pending
+        then do
+          merr <- markResolvedCancel dc table jid JobCanceled
+          case merr of
+            Just err -> pure (Just (Just err))
+            -- A clean mark settles unless the claim went away
+            -- under us (relinquished or retired): only a terminal
+            -- attachment proves the mark.
+            Nothing -> do
+              mAtt <- lookupAttachment dc pid
+              case mAtt of
+                Just (AttTerminal _) -> pure (Just Nothing)
+                _ -> pure Nothing
+        else do
+          -- Settled claims stay silent: no mark is owed, so the
+          -- retry observes the verdict without writing. Only a
+          -- cancellation synthesizes (it carries no bytes); a ran
+          -- job's result went with its entry.
+          mAtt <- lookupAttachment dc pid
+          case mAtt of
+            Just (AttTerminal JobCanceled) -> pure (Just Nothing)
+            _ -> pure Nothing
 
 -- | Mark a joined live job's durable record resolved, resolving
 -- through the reverse map by the job's own table and job
 -- identity. Unknown (never joined) jobs report clean with no
 -- write; a colliding local job id on a sibling table resolves to
--- that table's own record, never this one.
+-- that table's own record, never this one. A lookup failure
+-- releases like a write failure: the job ran, so this generation
+-- never rejoins it.
 markResolved :: DetachCtx -> AsyncTable -> JobId -> JobExecState -> IO (Maybe StoreError)
-markResolved dc table jid st = markResolvedWith dc table jid st markState
+markResolved dc table jid st = markResolvedWith dc table jid st markState False
 
 -- | The cancel flavor of 'markResolved': the in-memory mark
 -- follows the durable write only, so a failed mark holds the
 -- attachment and the cross-process claim for the retry instead
--- of releasing a still-live row to a sibling join.
+-- of releasing a still-live row to a sibling join. A lookup
+-- failure holds the same way: the row may still be live. Only a
+-- lookup that proves the row gone retires, like the resolving
+-- flavor: nothing remains for a sibling to join. A claim that
+-- already settled canceled with no mark owed reuses its verdict
+-- instead of rewriting the row (a rewrite could only fail
+-- against a protection the settle predates, or land under a
+-- sibling that joined since).
 markResolvedCancel :: DetachCtx -> AsyncTable -> JobId -> JobExecState -> IO (Maybe StoreError)
-markResolvedCancel dc table jid st = markResolvedWith dc table jid st markStateCancel
+markResolvedCancel dc table jid st = do
+  settled <- claimSettledCancel dc table jid
+  if settled then pure Nothing
+  else markResolvedWith dc table jid st markStateCancel True
 
 markResolvedWith
   :: DetachCtx -> AsyncTable -> JobId -> JobExecState
   -> (DetachCtx -> Word64 -> JobRecord -> JobExecState -> IO (Maybe StoreError))
+  -> Bool
   -> IO (Maybe StoreError)
-markResolvedWith dc table jid st mark = do
+markResolvedWith dc table jid st mark holdOnLookupErr = do
   rev <- tcReverse <$> atomically (readClaims dc)
   case Map.lookup (asyncTableId table, jid) rev of
     Nothing -> pure Nothing
     Just pid -> do
       eJobs <- storeLoadJobs (dcStore dc)
       case eJobs of
-        Left err -> do
-          setTerminal dc pid st
-          pure (Just err)
+        Left err
+          | holdOnLookupErr -> do
+              notePendingCancel dc pid
+              pure (Just err)
+          | otherwise -> do
+              setTerminal dc pid st
+              pure (Just err)
         Right jobs -> case [r | r <- jobs, jrPersistentId r == pid] of
           [] -> do
+            -- The row is gone: nothing exists to disagree with
+            -- the local fate, so the resolve settles cleanly
+            -- (a mark error here would hold-or-loop a retry
+            -- against a job that no longer exists anywhere).
             setTerminal dc pid st
-            pure (Just (StoreRevisionConflict "durable job is gone"))
+            pure Nothing
           (rec : _) -> mark dc pid rec st
 
 -- | Retire every live table this context served (provider close):
@@ -208,9 +309,10 @@ markResolvedWith dc table jid st mark = do
 -- callers sharing one context across tables retire with
 -- 'retireLiveTableFor' so a closing table never cancels a
 -- sibling's attachments. A synchronous Store throw during the
--- durable marks reports like a failed load: the attachments
--- still resolve canceled in memory, rows already committed
--- keeping their mark errors and the rest carrying the throw.
+-- durable marks reports like a failed load: rows already
+-- committed keep their mark errors and the rest carry the
+-- throw, and every unmarked attachment relinquishes for
+-- adoption instead of settling.
 retireLiveTable :: DetachCtx -> IO [(Word64, Maybe StoreError)]
 retireLiveTable dc = do
   retireMatching dc Nothing
@@ -235,9 +337,10 @@ retireLiveTable dc = do
 -- table's opaque marks drop with it whenever this context served
 -- or marked it (see 'retireMatching'); sibling tables' marks
 -- stay. A synchronous Store throw during the durable marks
--- reports like a failed load: the attachments still resolve
--- canceled in memory, rows already committed keeping their mark
--- errors and the rest carrying the throw.
+-- reports like a failed load: rows already committed keep
+-- their mark errors and the rest carry the throw, and every
+-- unmarked attachment relinquishes for adoption instead of
+-- settling.
 retireLiveTableFor
   :: DetachCtx -> AsyncTableId -> IO [(Word64, Maybe StoreError)]
 retireLiveTableFor dc tid = retireMatching dc (Just tid)
@@ -283,8 +386,8 @@ retireMatching dc mTid = do
             opaque' =
               Map.filterWithKey (\(t, _) _ -> t `Set.notMember` unmark) (tcOpaque tc)
             actives =
-              [ pid
-              | (pid, AttActive owner _) <- Map.toList attach
+              [ (pid, owner, jid)
+              | (pid, AttActive owner jid) <- Map.toList attach
               , owned owner
               ]
             claims =
@@ -312,50 +415,63 @@ retireMatching dc mTid = do
         Left e -> case (fromException e :: Maybe SomeAsyncException) of
           Just _ -> throwIO e
           -- A synchronous load throw reports like a failed load:
-          -- the attachments still resolve canceled in memory, each
+          -- the attachments relinquish for adoption, each
           -- carrying the throw as its mark error, so retirement
           -- never fails a close.
           Nothing -> do
-            mapM_ (\pid -> setTerminal dc pid JobCanceled) actives
+            mapM_ relinquishRetired actives
             let err = StoreIO (displayException e)
-            pure [(pid, Just err) | pid <- actives]
+            pure [(pid, Just err) | (pid, _, _) <- actives]
         Right (Left err) -> do
-          mapM_ (\pid -> setTerminal dc pid JobCanceled) actives
-          pure [(pid, Just err) | pid <- actives]
+          mapM_ relinquishRetired actives
+          pure [(pid, Just err) | (pid, _, _) <- actives]
         Right (Right jobs) -> go jobs actives []
   where
-    go :: [JobRecord] -> [Word64] -> [(Word64, Maybe StoreError)]
+    go :: [JobRecord] -> [(Word64, AsyncTableId, JobId)] -> [(Word64, Maybe StoreError)]
       -> IO [(Word64, Maybe StoreError)]
     go _ [] acc = pure (reverse acc)
-    go jobs (pid : rest) acc = do
-      r <- try (retireOne jobs pid)
+    go jobs (triple@(pid, _, _) : rest) acc = do
+      r <- try (retireOne jobs triple)
       case r of
         Right out -> go jobs rest (out : acc)
         Left e -> case (fromException e :: Maybe SomeAsyncException) of
           Just _ -> throwIO e
           -- A synchronous commit throw keeps the rows already
           -- committed and reports only the rest: the current and
-          -- later attachments still resolve canceled in memory,
-          -- each carrying the throw as its mark error.
+          -- later attachments relinquish for adoption, each
+          -- carrying the throw as its mark error.
           Nothing -> do
-            mapM_ (\p -> setTerminal dc p JobCanceled) (pid : rest)
+            mapM_ relinquishRetired (triple : rest)
             let err = StoreIO (displayException e)
-            pure (reverse acc ++ [(p, Just err) | p <- pid : rest])
+            pure (reverse acc ++ [(p, Just err) | (p, _, _) <- triple : rest])
     -- | Roll one retired claim back to what it replaced.
     rollbackClaimed
       :: (Word64, ClaimPrior) -> Map Word64 Attachment -> Map Word64 Attachment
     rollbackClaimed (pid, prior) attach = case prior of
       ClaimHadIdle -> Map.insert pid AttIdle attach
       ClaimHadNone -> Map.delete pid attach
-    retireOne :: [JobRecord] -> Word64 -> IO (Word64, Maybe StoreError)
-    retireOne jobs pid =
+    -- | Relinquish a retired attachment whose durable mark
+    -- failed: idle, cleared and unmarked, so the next context on
+    -- this store adopts the live row (a terminal entry would
+    -- refuse same-box joins even after the lock released).
+    relinquishRetired :: (Word64, AsyncTableId, JobId) -> IO ()
+    relinquishRetired (pid, tid, jid) =
+      relinquishActive dc pid tid jid >> pure ()
+    retireOne :: [JobRecord] -> (Word64, AsyncTableId, JobId) -> IO (Word64, Maybe StoreError)
+    retireOne jobs triple@(pid, _, _) =
       case [r | r <- jobs, jrPersistentId r == pid] of
         [] -> do
           setTerminal dc pid JobCanceled
           pure (pid, Just (StoreRevisionConflict "durable job is gone"))
         (rec : _) -> do
-          merr <- markState dc pid rec JobCanceled
-          pure (pid, merr)
+          -- The cancel flavor holds everything for the retry on a
+          -- failed mark; the retirement then relinquishes instead
+          -- of settling, so the live row stays adoptable. A landed
+          -- mark settles exactly like before.
+          merr <- markStateCancel dc pid rec JobCanceled
+          case merr of
+            Nothing -> pure (pid, Nothing)
+            Just err -> relinquishRetired triple >> pure (pid, Just err)
 
 -- | Write one durable terminal state and record it in memory. The
 -- in-memory mark lands even when the commit fails, so this context
@@ -377,14 +493,19 @@ markStateWith :: DetachCtx -> Word64 -> JobRecord -> JobExecState -> Bool -> IO 
 markStateWith dc pid rec st keepStale = do
   let rec' = rec { jrState = st }
       delta = emptyDelta { sdPutJobs = [rec'] }
-      noteStale = if keepStale then setTerminal dc pid st else pure ()
+      -- The cancel flavor holds everything for the retry on a
+      -- failed mark, recording the pending cancel with the claim
+      -- so a retry finds it even after the entry's eviction.
+      noteHold
+        | keepStale = setTerminal dc pid st
+        | otherwise = notePendingCancel dc pid
   res <- storeCommit (dcStore dc) delta
   case res of
     Committed -> do
       setTerminal dc pid st
       pure Nothing
     NotCommitted err -> do
-      noteStale
+      noteHold
       pure (Just err)
     CommitUnknown err -> do
       _ <- storeReload (dcStore dc)
@@ -394,14 +515,16 @@ markStateWith dc pid rec st keepStale = do
           setTerminal dc pid st
           pure Nothing
         _ -> do
-          noteStale
+          noteHold
           pure (Just err)
 
 -- | Record a terminal attachment. The mark that kept other processes
--- off the job goes too: from here its record answers them.
+-- off the job goes too: from here its record answers them. A
+-- settled attachment owes no pending cancel.
 setTerminal :: DetachCtx -> Word64 -> JobExecState -> IO ()
 setTerminal dc pid st = do
   putAttachment dc pid (AttTerminal st)
+  dropPendingCancel dc pid
   storeUnmark (dcStore dc) (WorkingOn pid)
 
 -- | Project a terminal state onto its durable execution state.

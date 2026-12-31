@@ -902,7 +902,7 @@ caseStoreFailureInRetirement = do
     gateAfter <- inspectTableGate (acTable ctx)
     assertEqual "closed, no borrowers" (0, True) gateAfter
     av <- inspectAttachment dc pid
-    assertEqual "attachment terminal in memory" (Just (AvTerminal JobCanceled)) av
+    assertEqual "attachment idle for adoption in memory" (Just AvIdle) av
     jobs <- loadFfiJobs failing
     case jobs of
       [rec] -> do
