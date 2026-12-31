@@ -200,7 +200,10 @@ the restart, was not a proxy issue: it was the Haskoki `CKA_PRIVATE`
 defect described above, now fixed.
 
 All four are recorded in `proxy_owned_divergences` of the
-[findings ledger](../../spec/findings-ledger.json).
+[findings ledger](../../spec/findings-ledger-proxy.json). The ledger is
+partitioned by record group across `spec/findings-ledger-*.json`
+(todo/planned rows, unsupported rows, exclusions/findings, retired,
+proxy-owned).
 
 ## Ledger rows
 

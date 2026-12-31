@@ -26,12 +26,11 @@ consumers:
 module RecipeOtpSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u64be)
 import Haskoki.Engine.Driver (hotpParamsFor)
@@ -105,14 +104,6 @@ spec = testGroup "OTP recipe"
 -- ---------------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------------
-
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
 hotpMech :: MechanismId
 hotpMech = MechanismId ckm_HOTP
 

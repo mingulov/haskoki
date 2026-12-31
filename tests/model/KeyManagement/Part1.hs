@@ -60,7 +60,7 @@ import Haskoki.Types
   )
 import KeyManagement.Fixtures
 import KeyManagement.Part2Fixtures
-import KeyManagement.Premaster
+import KeyManagement.Templates
 
 -- ---------------------------------------------------------------------------
 -- Part 1

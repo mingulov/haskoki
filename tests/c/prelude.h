@@ -1,0 +1,416 @@
+/* tests/c/prelude.h -- shared C consumer prelude (header-only).
+ *
+ * The standalone C consumers (tests/c/consumer_*.c) each pasted the same
+ * ~60-line prelude: CHECK verdict macros, a hermetic HASKOKI_CONFIG
+ * writer, module load (dlopen + C_GetFunctionList/C_GetInterface),
+ * first-slot/session helpers, and the initialize/finalize + unlink +
+ * PASS/FAIL framing. This header owns that prelude; every participating
+ * consumer includes it and deletes its copy.
+ *
+ * Oracle independence (enforced by the driver scripts' guards): this
+ * header includes ONLY the pinned vendor pkcs11.h (via the including
+ * TU, see below) and system headers. It must never include
+ * provider-generated artifacts (the generated ABI header, stubs, or
+ * inventory), and there is deliberately no prelude.c unit: every
+ * helper is static inline, so each consumer binary stays
+ * self-contained exactly as before.
+ *
+ * Include AFTER "pkcs11.h" (with the TU's CK_* defines) and the TU's
+ * _POSIX_C_SOURCE/_GNU_SOURCE feature macro; the helpers need the
+ * 3.2 table types and mkstemp/setenv. The TU keeps its own
+ * `g_failures`/`g_isProxy` globals: the CHECK macros expand at the use
+ * site, and the checked helpers take file/line/failures explicitly so
+ * failure lines keep the consumer's file with the call-site line.
+ * Success output is byte-identical to the historical pasted prelude.
+ *
+ * Define HSK_PRELUDE_CRYPTO_CHECK before including to get the
+ * "crypto:"-prefixed CHECK spelling (template_attrs, termination);
+ * the default CHECK is the plain "ok:"/"FAIL" spelling.
+ */
+#ifndef HASKOKI_CONSUMER_PRELUDE_H
+#define HASKOKI_CONSUMER_PRELUDE_H
+
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#ifdef HSK_PRELUDE_CRYPTO_CHECK
+#define CHECK(cond, ...)                                                   \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    } else {                                                               \
+      printf("crypto: ok: ");                                              \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+    }                                                                      \
+  } while (0)
+#else
+#define CHECK(cond, ...)                                                   \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    } else {                                                               \
+      printf("ok: ");                                                      \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+    }                                                                      \
+  } while (0)
+#endif
+
+#define CHECKC(cond, ...)                                                  \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    } else {                                                               \
+      printf("crypto: ok: ");                                              \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+    }                                                                      \
+  } while (0)
+
+#define CHECKM(cond, ...)                                                  \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("invent: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    } else {                                                               \
+      printf("invent: ok: ");                                              \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+    }                                                                      \
+  } while (0)
+
+/* The default hermetic config body every plain consumer wrote. A
+ * string-literal macro (not a static array) so TUs that only write
+ * experimental bodies pay no -Wunused-const-variable price. */
+#define HSK_DEFAULT_CONFIG                                                 \
+  "schema_version = 1\n"                                                   \
+  "[storage]\n"                                                           \
+  "kind = \"memory\"\n"                                                   \
+  "[trace]\n"                                                            \
+  "enabled = false\n"
+
+/* The loaded module: dlopen handle plus the fetched tables. */
+struct hsk_mod {
+  void *handle;
+  CK_FUNCTION_LIST_PTR legacy;
+  CK_FUNCTION_LIST_3_2_PTR tab32;
+  CK_C_GetInterface pGetInterface;
+};
+
+/* One verdict line in the CHECK shape, for the checked helpers below:
+ * kind ' ' = CHECK, 'c' = CHECKC, 'm' = CHECKM. The caller passes its
+ * own __FILE__/__LINE__ so failures blame the call site. */
+static inline void hsk_report(int *failures, const char *file, int line,
+                              char kind, int cond, const char *fmt, ...) {
+  va_list ap;
+  if (cond) {
+    if (kind == 'c')
+      printf("crypto: ok: ");
+    else if (kind == 'm')
+      printf("invent: ok: ");
+    else
+      printf("ok: ");
+  } else {
+    if (kind == 'c')
+      printf("crypto: FAIL [%s:%d]: ", file, line);
+    else if (kind == 'm')
+      printf("invent: FAIL [%s:%d]: ", file, line);
+    else
+      printf("FAIL [%s:%d]: ", file, line);
+  }
+  va_start(ap, fmt);
+  vprintf(fmt, ap);
+  va_end(ap);
+  printf("\n");
+  if (!cond)
+    (*failures)++;
+}
+
+/* The experimental-mechanisms config body the two-phase consumers
+ * snprintf; out must hold it (256 sufficed historically). */
+static inline void hsk_experimental_body(int on, char *out, size_t n) {
+  snprintf(out, n,
+           "schema_version = 1\n"
+           "experimental_mechanisms = %s\n"
+           "[storage]\n"
+           "kind = \"memory\"\n"
+           "[trace]\n"
+           "enabled = false\n",
+           on ? "true" : "false");
+}
+
+/* The [control] variant (mechobj's live-allowlist leg); live == NULL
+ * writes the plain experimental body. */
+static inline void hsk_control_body(int on, const char *live, char *out,
+                                    size_t n) {
+  if (live == NULL) {
+    hsk_experimental_body(on, out, n);
+    return;
+  }
+  snprintf(out, n,
+           "schema_version = 1\n"
+           "experimental_mechanisms = %s\n"
+           "[storage]\n"
+           "kind = \"memory\"\n"
+           "[trace]\n"
+           "enabled = false\n"
+           "[control]\n"
+           "file = \"%s\"\n",
+           on ? "true" : "false", live);
+}
+
+/* Hermetic config mechanics: mkstemp /tmp/haskoki-<tag>-XXXXXX on first
+ * write (empty path), truncate-and-rewrite on later writes; point
+ * HASKOKI_CONFIG at it. Exits 2 with perror exactly like the pasted
+ * copies did. */
+static inline void hsk_write_config(char *path, size_t pathlen,
+                                    const char *tag, const char *body,
+                                    size_t bodylen) {
+  char tmpl[128];
+  int fd;
+  snprintf(tmpl, sizeof(tmpl), "/tmp/haskoki-%s-XXXXXX", tag);
+  if (path[0] == '\0') {
+    fd = mkstemp(tmpl);
+    if (fd < 0) {
+      perror("mkstemp");
+      exit(2);
+    }
+    snprintf(path, pathlen, "%s", tmpl);
+  } else {
+    fd = open(path, O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      perror("open");
+      exit(2);
+    }
+  }
+  if (write(fd, body, bodylen) != (ssize_t)bodylen) {
+    perror("write");
+    exit(2);
+  }
+  close(fd);
+  if (setenv("HASKOKI_CONFIG", path, 1) != 0) {
+    perror("setenv");
+    exit(2);
+  }
+}
+
+/* First token slot, or ~0UL when none is listed. */
+static inline CK_SLOT_ID hsk_pick_slot(CK_FUNCTION_LIST_3_2_PTR f) {
+  CK_SLOT_ID slots[8];
+  CK_ULONG n = sizeof(slots) / sizeof(slots[0]);
+  if (f->C_GetSlotList(CK_TRUE, slots, &n) != CKR_OK || n == 0)
+    return (CK_SLOT_ID)(~0UL);
+  return slots[0];
+}
+
+/* One RW session on the slot, or 0 when it does not open. */
+static inline CK_SESSION_HANDLE
+hsk_open_session(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot) {
+  CK_SESSION_HANDLE sess = 0;
+  if (f->C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                       NULL_PTR, NULL_PTR, &sess) != CKR_OK)
+    return 0;
+  return sess;
+}
+
+/* 1 when the slot lists the mechanism, 0 when absent, -1 on error. */
+static inline int hsk_list_has(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
+                               CK_MECHANISM_TYPE want) {
+  CK_MECHANISM_TYPE list[560];
+  CK_ULONG n = sizeof(list) / sizeof(list[0]);
+  CK_ULONG i;
+  if (f->C_GetMechanismList(slot, list, &n) != CKR_OK)
+    return -1;
+  for (i = 0; i < n; i++) {
+    if (list[i] == want)
+      return 1;
+  }
+  return 0;
+}
+
+/* Shared argv-to-3.2-table prefix: usage check, topology detect+print,
+ * config write, dlopen, discovery/legacy/3.2 fetch with the historical
+ * CHECK lines. Returns 0 with *m filled, or 2 (the caller returns 2)
+ * after printing through the failing stage. */
+static inline int hsk_open_tables(const char *file, int line, int *failures,
+                                  int *isProxy, int argc, char **argv,
+                                  const char *cfg_tag, const char *cfg_body,
+                                  size_t cfg_len, char *cfg_path,
+                                  size_t cfg_pathlen, struct hsk_mod *m) {
+  CK_C_GetFunctionList pGetList;
+  CK_INTERFACE_PTR pIf = NULL_PTR;
+  CK_VERSION v;
+  CK_RV rv;
+  const char *topo;
+  if (argc != 2) {
+    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+    return 2;
+  }
+  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
+  *isProxy = topo && strcmp(topo, "proxy") == 0;
+  printf("topology: %s\n", *isProxy ? "proxy" : "direct");
+  hsk_write_config(cfg_path, cfg_pathlen, cfg_tag, cfg_body, cfg_len);
+  m->handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!m->handle) {
+    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    return 2;
+  }
+  pGetList = (CK_C_GetFunctionList)dlsym(m->handle, "C_GetFunctionList");
+  m->pGetInterface =
+      (CK_C_GetInterface)dlsym(m->handle, "C_GetInterface");
+  hsk_report(failures, file, line, ' ', pGetList && m->pGetInterface,
+             "discovery symbols resolve");
+  if (!pGetList || !m->pGetInterface)
+    return 2;
+  m->legacy = NULL_PTR;
+  rv = pGetList(&m->legacy);
+  hsk_report(failures, file, line, ' ',
+             rv == CKR_OK && m->legacy != NULL_PTR, "legacy table fetched");
+  if (!m->legacy)
+    return 2;
+  v.major = 3;
+  v.minor = 2;
+  rv = m->pGetInterface((CK_UTF8CHAR_PTR)"PKCS 11", &v, &pIf, 0);
+  hsk_report(failures, file, line, ' ',
+             rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.2");
+  m->tab32 = NULL_PTR;
+  if (pIf != NULL_PTR)
+    m->tab32 = (CK_FUNCTION_LIST_3_2_PTR)pIf->pFunctionList;
+  if (!m->tab32)
+    return 2;
+  return 0;
+}
+
+/* Full two-phase prelude (ike2, sshkdf, mugen, kmac, mechobj):
+ * hsk_open_tables, C_Initialize (0x rv spelling), first slot, default
+ * session. Returns 0 with slot and sess filled, else 2. */
+static inline int hsk_begin_session(const char *file, int line, int *failures,
+                                    int *isProxy, int argc, char **argv,
+                                    const char *cfg_tag, const char *cfg_body,
+                                    size_t cfg_len, char *cfg_path,
+                                    size_t cfg_pathlen, struct hsk_mod *m,
+                                    CK_SLOT_ID *slot,
+                                    CK_SESSION_HANDLE *sess) {
+  CK_RV rv;
+  if (hsk_open_tables(file, line, failures, isProxy, argc, argv, cfg_tag,
+                      cfg_body, cfg_len, cfg_path, cfg_pathlen, m) != 0)
+    return 2;
+  rv = m->legacy->C_Initialize(NULL_PTR);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK,
+             "C_Initialize ok (rv=0x%lx)", (unsigned long)rv);
+  if (rv != CKR_OK)
+    return 2;
+  *slot = hsk_pick_slot(m->tab32);
+  hsk_report(failures, file, line, ' ',
+             *slot != (CK_SLOT_ID)(~0UL), "token slot found");
+  if (*slot == (CK_SLOT_ID)(~0UL))
+    return 2;
+  *sess = hsk_open_session(m->tab32, *slot);
+  hsk_report(failures, file, line, ' ', *sess != 0,
+             "default session opens");
+  if (*sess == 0)
+    return 2;
+  return 0;
+}
+
+/* Single-phase prelude (authwrap, kem, session_cancel): hsk_open_tables
+ * plus C_Initialize in the historical %lu rv spelling. The caller runs
+ * its own scenario legs (they open their own sessions). When tab30 is
+ * not NULL (session_cancel's second scenario family) the 3.0 table is
+ * fetched between the 3.2 fetch and the initialize, exactly as the
+ * pasted prelude did. Returns 0 with *m (and *tab30) filled, else 2. */
+static inline int hsk_begin_init(const char *file, int line, int *failures,
+                                 int *isProxy, int argc, char **argv,
+                                 const char *cfg_tag, const char *cfg_body,
+                                 size_t cfg_len, char *cfg_path,
+                                 size_t cfg_pathlen, struct hsk_mod *m,
+                                 CK_FUNCTION_LIST_3_0_PTR *tab30) {
+  CK_INTERFACE_PTR pIf;
+  CK_VERSION v;
+  CK_RV rv;
+  if (hsk_open_tables(file, line, failures, isProxy, argc, argv, cfg_tag,
+                      cfg_body, cfg_len, cfg_path, cfg_pathlen, m) != 0)
+    return 2;
+  if (tab30 != NULL) {
+    pIf = NULL_PTR;
+    v.major = 3;
+    v.minor = 0;
+    rv = m->pGetInterface((CK_UTF8CHAR_PTR)"PKCS 11", &v, &pIf, 0);
+    hsk_report(failures, file, line, ' ',
+               rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.0");
+    *tab30 = NULL_PTR;
+    if (pIf != NULL_PTR)
+      *tab30 = (CK_FUNCTION_LIST_3_0_PTR)pIf->pFunctionList;
+    if (!*tab30)
+      return 2;
+  }
+  rv = m->legacy->C_Initialize(NULL_PTR);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK,
+             "C_Initialize ok (rv=%lu)", (unsigned long)rv);
+  if (rv != CKR_OK)
+    return 2;
+  return 0;
+}
+
+/* The opt-in re-initialization between the default and experimental
+ * phases: finalize (CHECKC "re-init finalize ok", no early return),
+ * config rewrite, initialize (CHECKC "opt-in C_Initialize ok",
+ * return 2 on failure), fresh slot+session (CHECKC "opt-in session
+ * opens" only when the session fails). Returns 0, else 2. */
+static inline int hsk_optin(const char *file, int line, int *failures,
+                            struct hsk_mod *m, const char *cfg_tag,
+                            const char *cfg_body, size_t cfg_len,
+                            char *cfg_path, size_t cfg_pathlen,
+                            CK_SLOT_ID *slot, CK_SESSION_HANDLE *sess) {
+  CK_RV rv = m->tab32->C_Finalize(NULL_PTR);
+  hsk_report(failures, file, line, 'c', rv == CKR_OK,
+             "re-init finalize ok (rv=0x%lx)", (unsigned long)rv);
+  hsk_write_config(cfg_path, cfg_pathlen, cfg_tag, cfg_body, cfg_len);
+  rv = m->legacy->C_Initialize(NULL_PTR);
+  hsk_report(failures, file, line, 'c', rv == CKR_OK,
+             "opt-in C_Initialize ok (rv=0x%lx)", (unsigned long)rv);
+  if (rv != CKR_OK)
+    return 2;
+  *slot = hsk_pick_slot(m->tab32);
+  *sess = hsk_open_session(m->tab32, *slot);
+  if (*sess == 0) {
+    hsk_report(failures, file, line, 'c', 0, "opt-in session opens");
+    return 2;
+  }
+  return 0;
+}
+
+/* Standard teardown: C_Finalize ("C_Finalize ok"), config unlink, the
+ * FAIL/PASS summary. Returns the process exit code (0/1). */
+static inline int hsk_finish(const char *file, int line, int *failures,
+                             CK_RV (*pFinalize)(CK_VOID_PTR),
+                             const char *cfg_path, const char *tag) {
+  CK_RV rv = pFinalize(NULL_PTR);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK, "C_Finalize ok");
+  unlink(cfg_path);
+  if (*failures) {
+    printf("FAIL: %d check(s) failed\n", *failures);
+    return 1;
+  }
+  printf("PASS: %s\n", tag);
+  return 0;
+}
+
+#endif /* HASKOKI_CONSUMER_PRELUDE_H */

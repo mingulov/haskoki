@@ -13,6 +13,10 @@
  *   run time - the probe loads the built libhaskoki.so given as argv[1]
  *     and checks the REAL legacy table: version {2,40}, all 68 entries
  *     non-NULL, plus spot behaviors through pinned offsets.
+ *
+ * NOTE: this probe deliberately does not include layout_cases.h (see
+ * that header): the --negative leg compiles a scratch copy of this
+ * file standalone, so its pins and CHECK_FN list stay literal here.
  */
 
 #define CK_PTR *

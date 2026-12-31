@@ -180,7 +180,7 @@ import Haskoki.Types
 import KeyManagement.Fixtures
 import KeyManagement.KeygenSweep
 import KeyManagement.Part2Fixtures
-import KeyManagement.Premaster
+import KeyManagement.Templates
 import KeyManagement.Part6
 
 -- ---------------------------------------------------------------------------

@@ -20,11 +20,13 @@ import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import Data.Bits (xor)
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
+import EngineVectors (aes256Ct, aes256Iv, aes256Key, aes256Pt, hmacKey1, hmacMsg1, hmacOut1, longMsg, sha256Long)
+import OpenSSL.Fixtures (ecMsg, ecPrivDer, ecPubDer, ecSigRaw)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend
   ( AeadSpec (..)
@@ -176,54 +178,8 @@ spec = testGroup "operations over the real backend"
 -- Vectors (same independent oracles as OpenSSLSpec)
 -- ---------------------------------------------------------------------------
 
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
-sha256Long :: ByteString
-sha256Long = hex "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-
-longMsg :: ByteString
-longMsg = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-
-hmacKey1 :: ByteString
-hmacKey1 = BS.replicate 20 0x0b
-
-hmacMsg1 :: ByteString
-hmacMsg1 = "Hi There"
-
-hmacOut1 :: ByteString
-hmacOut1 = hex "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
-
-aes256Key :: ByteString
-aes256Key = hex "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
-
-aes256Iv :: ByteString
-aes256Iv = hex "000102030405060708090a0b0c0d0e0f"
-
-aes256Pt :: ByteString
-aes256Pt = hex "6bc1bee22e409f96e93d7e117393172a"
-
-aes256Ct :: ByteString
-aes256Ct = hex "f58c4c04d6e5f1ba779eabfb5f7bfbd6"
-
 sha256OfAesPt :: ByteString
 sha256OfAesPt = hex "a063df83a8c28a49daf4aeba0e29ee7b2177e8511072944c3d299cf77dc83e7a"
-
-ecMsg :: ByteString
-ecMsg = hex "543037206563647361206b6174206d657373616765"
-
-ecPrivDer :: ByteString
-ecPrivDer = hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420e9032e4f06ee6b5397252cfb48e73a8d3f7717d4024dd4cc5b98bbf041c11bb3a14403420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
-
-ecPubDer :: ByteString
-ecPubDer = hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
-
-ecSigRaw :: ByteString
-ecSigRaw = hex "debdbb00072c928d38bf43791d32f0eefe8a562d8444869adabdf77820cbed4963cc0a678a74c3e006c7387907210825f12920ff5f15b96709291e48b84ddc21"
 
 -- | Fixed RSA-2048 recover fixture (committed DER, generated once
 -- with host OpenSSL): raw-RSA round-trips are deterministic, so

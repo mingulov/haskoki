@@ -484,8 +484,9 @@ static int g_have_negotiated = 0;
 static pthread_mutex_t g_internal_mu = PTHREAD_MUTEX_INITIALIZER;
 
 /* The same bodies with wider linkage, so the routed bodies
- * in cbits/standard_surface.c (which declare
- * haskoki_state_lock/unlock) honor the negotiated-mutex contract.
+ * in cbits/stdsurf_route_*.c (which declare
+ * haskoki_state_lock/unlock via cbits/stdsurf_internal.h) honor
+ * the negotiated-mutex contract.
  * In-TU callers keep the short static wrappers. */
 CK_RV haskoki_state_lock(void) {
   if (g_have_negotiated) {
@@ -741,7 +742,7 @@ CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
   return rv;
 }
 
-/* Mechanism list/info moved to cbits/standard_surface.c
+/* Mechanism list/info moved to cbits/stdsurf_route_general.c
  * (std_GetMechanismList/std_GetMechanismInfo, served from the
  * generated real-tested catalog). */
 

@@ -23,7 +23,9 @@ import OpenSSL.Cipher
 import OpenSSL.Rsa
 import OpenSSL.Ecdsa
 import OpenSSL.Dsa
-import OpenSSL.Pqc
+import OpenSSL.MlDsa
+import OpenSSL.MlKem
+import OpenSSL.SlhDsa
 import OpenSSL.Agreement
 import OpenSSL.Aead
 import OpenSSL.Random

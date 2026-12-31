@@ -413,7 +413,7 @@ def main():
         "\n".join(h) + "\n", encoding="utf-8")
 
     # 6. Implementations and wrappers for exports.c. Every function new in
-    # 3.x is std_<name> in cbits/standard_surface.c; the discovery entries
+    # 3.x is std_<name> in cbits/stdsurf_route_*.c; the discovery entries
     # are themselves; the 2.40 functions that cbits/function_tables.c keeps
     # are named here.
     proto32 = {f["name"]: f["prototype"]

@@ -25,14 +25,8 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver (cipherSpecFor)
 import Haskoki.Recipe.Cipher (encodeCtrParams)
 import Haskoki.Registry (MechanismId (..))
+import EngineVectors (aes256Ct, aes256Key)
 import OpenSSL.Fixtures
-
--- NIST SP 800-38A F.2.5 AES-256-CBC, first block.
-aes256Key :: ByteString
-aes256Key = hex "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
-
-aes256Ct :: ByteString
-aes256Ct = hex "f58c4c04d6e5f1ba779eabfb5f7bfbd6"
 
 aes192Key :: ByteString
 aes192Key = hex "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b"

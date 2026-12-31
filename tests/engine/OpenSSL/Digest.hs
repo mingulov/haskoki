@@ -29,6 +29,7 @@ import Haskoki.Engine.Backend
   , MacSpec (..)
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
+import EngineVectors (hmacOut1, longMsg, sha256Long)
 import OpenSSL.Fixtures
 
 expectNative :: Show a => String -> EngineResult a -> IO ()
@@ -38,15 +39,6 @@ expectNative label r = case r of
 
 sha256Empty :: ByteString
 sha256Empty = hex "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
-sha256Long :: ByteString
-sha256Long = hex "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-
-longMsg :: ByteString
-longMsg = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-
-hmacOut1 :: ByteString
-hmacOut1 = hex "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
 
 -- Poly1305 KAT (OpenSSL 4.0.2 CLI `openssl mac POLY1305` and
 -- python-cryptography agreeing byte for byte, independent of this

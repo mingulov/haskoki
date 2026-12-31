@@ -23,12 +23,12 @@ recipe and its consumers:
 module RecipeEddsaSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Engine.Backend
   ( EcSpec (..)
   , KeyMaterial (..)
@@ -221,14 +221,6 @@ caseInitParams = do
     (runInit (InitArgs OpSign eddsaMech pureImage (Just badKey) Nothing Nothing))
   assertEqual "empty passes params" CKR_KEY_HANDLE_INVALID
     (runInit (InitArgs OpSign eddsaMech BS.empty (Just badKey) Nothing Nothing))
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
 -- | Real key bytes: Ed25519/Ed448 SPKI + PKCS#8 (pinned-CLI
 -- genpkey, the KeyImportSpec goldens).
 ed19Pub, ed19Priv, ed48Pub, ed48Priv :: KeyMaterial

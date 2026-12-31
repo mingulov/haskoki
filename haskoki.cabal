@@ -303,10 +303,23 @@ library haskoki-internal
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
     Haskoki.FFI.Exports
+    Haskoki.FFI.Guards
     Haskoki.FFI.KeyOutputs
     Haskoki.FFI.MessageParams
     Haskoki.FFI.NativeParams
     Haskoki.FFI.Standard
+    Haskoki.FFI.Standard.Async
+    Haskoki.FFI.Standard.Cipher
+    Haskoki.FFI.Standard.Crypto
+    Haskoki.FFI.Standard.Instance
+    Haskoki.FFI.Standard.Message
+    Haskoki.FFI.Standard.Object
+    Haskoki.FFI.Standard.Provision
+    Haskoki.FFI.Standard.Publish
+    Haskoki.FFI.Standard.Pure
+    Haskoki.FFI.Standard.Session
+    Haskoki.FFI.Standard.Sign
+    Haskoki.FFI.Standard.Wrap
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
     Haskoki.Runtime
@@ -486,10 +499,23 @@ foreign-library haskoki
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
     Haskoki.FFI.Exports
+    Haskoki.FFI.Guards
     Haskoki.FFI.MessageParams
     Haskoki.FFI.OpenSSL4.Raw
     Haskoki.FFI.NativeParams
     Haskoki.FFI.Standard
+    Haskoki.FFI.Standard.Async
+    Haskoki.FFI.Standard.Cipher
+    Haskoki.FFI.Standard.Crypto
+    Haskoki.FFI.Standard.Instance
+    Haskoki.FFI.Standard.Message
+    Haskoki.FFI.Standard.Object
+    Haskoki.FFI.Standard.Provision
+    Haskoki.FFI.Standard.Publish
+    Haskoki.FFI.Standard.Pure
+    Haskoki.FFI.Standard.Session
+    Haskoki.FFI.Standard.Sign
+    Haskoki.FFI.Standard.Wrap
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
     Haskoki.FFI.Types
@@ -564,6 +590,10 @@ foreign-library haskoki
     cbits/ossl4_ctx.c
     cbits/notify_guard.c
     cbits/standard_surface.c
+    cbits/stdsurf_route_general.c
+    cbits/stdsurf_route_crypto.c
+    cbits/stdsurf_route_message.c
+    cbits/stdsurf_template.c
     cbits/table_mint.c
     cbits/context_registry.c
   -- Pinned PD 3.2 headers (declare all layouts + CK_C_* typedefs)
@@ -710,8 +740,13 @@ test-suite haskoki-model-tests
     Sp800Frame
     TestSession
     AcquisitionCounters
+    CertImportBattery
+    HexBytes
     AdmissionSpec
     AsyncSpec
+    AsyncTests.Admission
+    AsyncTests.Delivery
+    AsyncTests.Fixtures
     ByteFormatSpec
     BytesSpec
     CertificateSpec
@@ -722,6 +757,10 @@ test-suite haskoki-model-tests
     DecodedRequestSpec
     DenominatorSpec
     DetachedSpec
+    Detached.Admission
+    Detached.Persistence
+    Detached.Claims
+    Detached.Fixtures
     ErrorDetailSpec
     ErrorInterpSpec
     ErrorPinSpec
@@ -746,6 +785,10 @@ test-suite haskoki-model-tests
     LifecycleSpec
     LiveSpec
     KeyImportSpec
+    ImportTests.Classical
+    ImportTests.Common
+    ImportTests.DhDsa
+    ImportTests.Pq
     KeyManagementSpec
     KeyManagement.Fixtures
     KeyManagement.Part1
@@ -753,6 +796,11 @@ test-suite haskoki-model-tests
     KeyManagement.Part2
     KeyManagement.KeygenSweep
     KeyManagement.Premaster
+    KeyManagement.Keygen
+    KeyManagement.Wrap
+    KeyManagement.Kdf
+    KeyManagement.KeyMaterial
+    KeyManagement.Templates
     KeyManagement.Part3
     KeyManagement.Part4
     KeyManagement.Part5
@@ -765,12 +813,29 @@ test-suite haskoki-model-tests
     MechanismExhaustivenessSpec
     MessageFlagBatterySpec
     MessageSpec
+    MessageTests.Dialogue
+    MessageTests.NativeParams
+    MessageTests.Vertical
+    MessageTests.Fixtures
     MultiSessionSpec
     MultiTokenSpec
     NotificationsSpec
     ObjectSpec
+    ObjectTests.Attributes
+    ObjectTests.Mutation
+    ObjectTests.Visibility
+    ObjectTests.Handles
+    ObjectTests.Fixtures
     OperationSpec
+    OperationTests.Admission
+    OperationTests.CipherSign
+    OperationTests.Dual
+    OperationTests.Fixtures
     OwnershipSpec
+    OwnershipTests.Leases
+    OwnershipTests.NativeLifetime
+    OwnershipTests.Publication
+    OwnershipTests.Fixtures
     OutputSpec
     RecipeByteOpsSpec
     RecipeCbcMacSpec
@@ -814,6 +879,7 @@ test-suite haskoki-model-tests
     RecipeXcbcMacSpec
     RecipeWrapCompRsaSpec
     RecipeWrapCompSpec
+    PqcBattery
     RegistrySpec
     RoutingSpec
     SimStressSpec
@@ -861,6 +927,11 @@ test-suite haskoki-engine-tests
     Haskoki.Engine.Synthetic.Codecs
     OwnershipCounters
     AcquisitionCounters
+    CapsBattery
+    CertImportBattery
+    EngineVectors
+    HexBytes
+    SweepBounds
     AsyncEngineSpec
     CertificateEngineSpec
     CryptoExportSpec
@@ -872,6 +943,9 @@ test-suite haskoki-engine-tests
     Sp800Frame
     FfiAcquireSpec
     InitDiagnosticSpec
+    InitDiagnostic.Fixtures
+    InitDiagnostic.Paths
+    InitDiagnostic.Processes
     LeaseWedgeDenseSpec
     LazyWalk
     LeaseWedgeSpec
@@ -883,7 +957,12 @@ test-suite haskoki-engine-tests
     OpenSSL.Rsa
     OpenSSL.Ecdsa
     OpenSSL.Dsa
-    OpenSSL.Pqc
+    OpenSSL.MlDsa
+    OpenSSL.MlDsaVectors
+    OpenSSL.SlhDsa
+    OpenSSL.SlhDsaVectors
+    OpenSSL.MlKem
+    OpenSSL.MlKemVectors
     OpenSSL.Agreement
     OpenSSL.Aead
     OpenSSL.Random
@@ -892,8 +971,15 @@ test-suite haskoki-engine-tests
     OpenSSL.Fixtures
     OperationSmokeSpec
     RoutingE2ESpec
+    RoutingTests.Families
+    RoutingTests.Fixtures
+    RoutingTests.Shapes
     SnapshotEngineSpec
     SyntheticSpec
+    SyntheticTests.Contract
+    SyntheticTests.Families
+    SyntheticTests.Fixtures
+    SyntheticTests.Resources
   build-depends:
     base        >= 4.14 && < 5,
     bytestring  >= 0.10 && < 0.13,
@@ -918,13 +1004,44 @@ test-suite haskoki-storage-tests
   hs-source-dirs:   tests/storage
   other-modules:
     CommitSpec
+    Commit.Decisions
+    Commit.Failures
+    Commit.Fixtures
+    Commit.Identity
+    Commit.Limits
+    Commit.Protocol
     MultiSessionSpec
+    MultiSession.Auth
+    MultiSession.Concurrency
+    MultiSession.Fixtures
+    MultiSession.Journey
+    MultiSession.Seams
     PreflightSpec
+    Preflight.Fixtures
+    Preflight.Migrate
+    Preflight.Open
+    Preflight.Owned
+    Preflight.Plan
+    Preflight.Recovery
     SQLiteSeams
     StoreCtlSpec
+    StoreCtl.Check
+    StoreCtl.Fixtures
+    StoreCtl.Migrate
+    StoreCtl.Relative
+    StoreCtl.Seed
+    StoreCtl.Token
+    StoreCtl.Unlock
     StoreFixtures
     StoreSpec
     Store.Contract
+    Store.Contract.Credentials
+    Store.Contract.Fixtures
+    Store.Contract.Identity
+    Store.Contract.Ownership
+    Store.Contract.Persistence
+    Store.Contract.Reservations
+    Store.Contract.Tokens
     Store.Files
     Store.UriTwins
     Store.Ownership
@@ -967,7 +1084,16 @@ test-suite haskoki-core-tests
     FfiHygieneSpec
     MechanismExhaustivenessSpec
     ObjectSpec
+    ObjectTests.Attributes
+    ObjectTests.Mutation
+    ObjectTests.Visibility
+    ObjectTests.Handles
+    ObjectTests.Fixtures
     OperationSpec
+    OperationTests.Admission
+    OperationTests.CipherSign
+    OperationTests.Dual
+    OperationTests.Fixtures
     RegistrySpec
     SessionSpec
     SlotInsertSpec

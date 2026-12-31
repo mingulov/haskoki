@@ -9,7 +9,6 @@ module CryptoExportSpec (spec) where
 import Control.Concurrent.MVar (MVar)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
 import Data.Word (Word8)
 import EnvLock (withEnvLock)
 import Foreign.C.Types (CULong (..))
@@ -20,6 +19,7 @@ import Foreign.Storable (peek, poke)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
+import EngineVectors (sha256Abc)
 import Haskoki.FFI.Encode (nativeToWrite)
 import Haskoki.FFI.Exports
   ( CryptoCtx
@@ -39,16 +39,6 @@ spec envLock = testGroup "Crypto exports"
   , testCase "size query reports length; short then recall" (caseExportIntents envLock)
   , testCase "nativeToWrite round-trips byte regions" caseNativeToWrite
   ]
-
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
-sha256Abc :: ByteString
-sha256Abc = hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 -- Pinned CK_RV values (PKCS#11 v2.40).
 rvOK, rvActive, rvMech, rvSession, rvNotInit, rvShort :: CULong

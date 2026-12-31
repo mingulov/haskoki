@@ -47,7 +47,7 @@ import Foreign.StablePtr
   )
 import Foreign.Storable (poke)
 
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.FFI.Guards (guarded, rvOf)
 import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.SlotEvents
@@ -66,11 +66,6 @@ import Haskoki.Runtime.Config
 import Haskoki.Runtime.Trace (Tracer, drainTracer, emitTrace, initRefusal, newFileTracer, tellUser)
 import Haskoki.Types (ReturnCode (..), SlotId (..))
 
--- | Typed return code to @CK_RV@ (single authority:
--- 'returnCodeToRV'; no literals at use sites).
-rvOf :: ReturnCode -> CULong
-rvOf = CULong . fromIntegral . returnCodeToRV
-
 -- ---------------------------------------------------------------------------
 -- Instance
 -- ---------------------------------------------------------------------------
@@ -87,15 +82,6 @@ data Instance = Instance
 -- @CKF_OS_LOCKING_OK@; the C proof caught the mixup).
 ckfDontBlock :: CULong
 ckfDontBlock = 0x00000001
-
--- | Mandatory top-level exception boundary: no Haskell exception may
--- cross into C. Ordinary failure is @CKR_GENERAL_ERROR@.
-guarded :: IO CULong -> IO CULong
-guarded body = do
-  r <- try body
-  case r of
-    Right rv -> pure rv
-    Left (_ :: SomeException) -> pure (rvOf CKR_GENERAL_ERROR)
 
 -- ---------------------------------------------------------------------------
 -- Liveness cell

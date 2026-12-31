@@ -26,8 +26,9 @@
  *     where the attribute table has none; a raw value re-imports as
  *     the same key
  *
- * This TU deliberately includes ONLY the pinned vendor headers; it
- * never consumes provider-generated artifacts (enforced by the
+ * This TU deliberately includes ONLY the pinned vendor headers plus
+ * tests/c/prelude.h (shared harness prelude, likewise independent);
+ * it never consumes provider-generated artifacts (enforced by the
  * driver script's independence guard).
  *
  * Compile with -Ispec/vendor. Part of scripts/test-consumers.sh.
@@ -55,51 +56,16 @@
 #include <string.h>
 #include <unistd.h>
 
-static int g_failures = 0;
+/* The crypto-prefixed CHECK spelling (all scenario lines here are
+ * topology-scoped). */
+#define HSK_PRELUDE_CRYPTO_CHECK 1
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 /* Hermetic config: real-crypto engine, trace off (no stray files),
  * memory storage. */
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-consumer-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 /* Length of an attribute, or CK_UNAVAILABLE_INFORMATION; the call's
  * return value lands in *rv. */
@@ -365,6 +331,44 @@ static CK_RV import_point(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   return rv;
 }
 
+/* AES-128 session keygen with caller-supplied trailing attributes
+ * (nextra <= 4); returns the C_GenerateKey rv with the key in *out. */
+static CK_RV gen_aes_key(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                         CK_ATTRIBUTE *extra, CK_ULONG nextra,
+                         CK_OBJECT_HANDLE *out) {
+  CK_MECHANISM kgm;
+  CK_ATTRIBUTE ktmpl[8];
+  CK_OBJECT_CLASS scls = CKO_SECRET_KEY;
+  CK_KEY_TYPE akkt = CKK_AES;
+  CK_ULONG alen = 16;
+  CK_BBOOL no = CK_FALSE;
+  CK_ULONG n = 0;
+  CK_ULONG i;
+  kgm.mechanism = CKM_AES_KEY_GEN;
+  kgm.pParameter = NULL_PTR;
+  kgm.ulParameterLen = 0;
+  ktmpl[n].type = CKA_CLASS;
+  ktmpl[n].pValue = &scls;
+  ktmpl[n].ulValueLen = sizeof(scls);
+  n++;
+  ktmpl[n].type = CKA_KEY_TYPE;
+  ktmpl[n].pValue = &akkt;
+  ktmpl[n].ulValueLen = sizeof(akkt);
+  n++;
+  ktmpl[n].type = CKA_VALUE_LEN;
+  ktmpl[n].pValue = &alen;
+  ktmpl[n].ulValueLen = sizeof(alen);
+  n++;
+  ktmpl[n].type = CKA_TOKEN;
+  ktmpl[n].pValue = &no;
+  ktmpl[n].ulValueLen = sizeof(no);
+  n++;
+  for (i = 0; i < nextra && n < 8; i++)
+    ktmpl[n++] = extra[i];
+  *out = 0;
+  return f->C_GenerateKey(sess, &kgm, ktmpl, n, out);
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -401,7 +405,8 @@ int main(int argc, char **argv) {
   topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   isProxy = topo && strcmp(topo, "proxy") == 0;
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
-  write_config();
+  hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "consumer",
+                   HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (handle == NULL) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());
@@ -550,37 +555,11 @@ int main(int argc, char **argv) {
 
   /* ---- 3. COPYABLE / DESTROYABLE ---- */
   {
-    CK_MECHANISM kgm;
-    CK_ATTRIBUTE ktmpl[8];
-    int n = 0;
-    CK_OBJECT_CLASS scls = CKO_SECRET_KEY;
-    CK_KEY_TYPE akkt = CKK_AES;
-    CK_ULONG alen = 16;
-    kgm.mechanism = CKM_AES_KEY_GEN;
-    kgm.pParameter = NULL_PTR;
-    kgm.ulParameterLen = 0;
-    ktmpl[n].type = CKA_CLASS;
-    ktmpl[n].pValue = &scls;
-    ktmpl[n].ulValueLen = sizeof(scls);
-    n++;
-    ktmpl[n].type = CKA_KEY_TYPE;
-    ktmpl[n].pValue = &akkt;
-    ktmpl[n].ulValueLen = sizeof(akkt);
-    n++;
-    ktmpl[n].type = CKA_VALUE_LEN;
-    ktmpl[n].pValue = &alen;
-    ktmpl[n].ulValueLen = sizeof(alen);
-    n++;
-    ktmpl[n].type = CKA_TOKEN;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
-    ktmpl[n].type = CKA_COPYABLE;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
+    CK_ATTRIBUTE extra[] = {
+        {CKA_COPYABLE, &bFalse, sizeof(bFalse)},
+    };
     key = 0;
-    rv = f->C_GenerateKey(sess, &kgm, ktmpl, (CK_ULONG)n, &key);
+    rv = gen_aes_key(f, sess, extra, 1, &key);
     CHECK(rv == CKR_OK, "keygen COPYABLE=false ok");
     if (key != 0) {
       key2 = 0;
@@ -592,37 +571,11 @@ int main(int argc, char **argv) {
     }
   }
   {
-    CK_MECHANISM kgm;
-    CK_ATTRIBUTE ktmpl[8];
-    int n = 0;
-    CK_OBJECT_CLASS scls = CKO_SECRET_KEY;
-    CK_KEY_TYPE akkt = CKK_AES;
-    CK_ULONG alen = 16;
-    kgm.mechanism = CKM_AES_KEY_GEN;
-    kgm.pParameter = NULL_PTR;
-    kgm.ulParameterLen = 0;
-    ktmpl[n].type = CKA_CLASS;
-    ktmpl[n].pValue = &scls;
-    ktmpl[n].ulValueLen = sizeof(scls);
-    n++;
-    ktmpl[n].type = CKA_KEY_TYPE;
-    ktmpl[n].pValue = &akkt;
-    ktmpl[n].ulValueLen = sizeof(akkt);
-    n++;
-    ktmpl[n].type = CKA_VALUE_LEN;
-    ktmpl[n].pValue = &alen;
-    ktmpl[n].ulValueLen = sizeof(alen);
-    n++;
-    ktmpl[n].type = CKA_TOKEN;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
-    ktmpl[n].type = CKA_DESTROYABLE;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
+    CK_ATTRIBUTE extra[] = {
+        {CKA_DESTROYABLE, &bFalse, sizeof(bFalse)},
+    };
     key = 0;
-    rv = f->C_GenerateKey(sess, &kgm, ktmpl, (CK_ULONG)n, &key);
+    rv = gen_aes_key(f, sess, extra, 1, &key);
     CHECK(rv == CKR_OK, "keygen DESTROYABLE=false ok");
     if (key != 0) {
       rv = f->C_DestroyObject(sess, key);
@@ -634,41 +587,12 @@ int main(int argc, char **argv) {
 
   /* ---- 4. C_SetAttributeValue ---- */
   {
-    CK_MECHANISM kgm;
-    CK_ATTRIBUTE ktmpl[8];
-    int n = 0;
-    CK_OBJECT_CLASS scls = CKO_SECRET_KEY;
-    CK_KEY_TYPE akkt = CKK_AES;
-    CK_ULONG alen = 16;
-    kgm.mechanism = CKM_AES_KEY_GEN;
-    kgm.pParameter = NULL_PTR;
-    kgm.ulParameterLen = 0;
-    ktmpl[n].type = CKA_CLASS;
-    ktmpl[n].pValue = &scls;
-    ktmpl[n].ulValueLen = sizeof(scls);
-    n++;
-    ktmpl[n].type = CKA_KEY_TYPE;
-    ktmpl[n].pValue = &akkt;
-    ktmpl[n].ulValueLen = sizeof(akkt);
-    n++;
-    ktmpl[n].type = CKA_VALUE_LEN;
-    ktmpl[n].pValue = &alen;
-    ktmpl[n].ulValueLen = sizeof(alen);
-    n++;
-    ktmpl[n].type = CKA_TOKEN;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
-    ktmpl[n].type = CKA_LABEL;
-    ktmpl[n].pValue = label0;
-    ktmpl[n].ulValueLen = sizeof(label0) - 1;
-    n++;
-    ktmpl[n].type = CKA_ID;
-    ktmpl[n].pValue = id0;
-    ktmpl[n].ulValueLen = sizeof(id0);
-    n++;
+    CK_ATTRIBUTE extra[] = {
+        {CKA_LABEL, label0, sizeof(label0) - 1},
+        {CKA_ID, id0, sizeof(id0)},
+    };
     key = 0;
-    rv = f->C_GenerateKey(sess, &kgm, ktmpl, (CK_ULONG)n, &key);
+    rv = gen_aes_key(f, sess, extra, 2, &key);
     CHECK(rv == CKR_OK, "setattr keygen ok");
   }
   if (key != 0) {
@@ -991,37 +915,11 @@ int main(int argc, char **argv) {
 
   /* ---- 7. encapsulate on AES keygen refused ---- */
   {
-    CK_MECHANISM kgm;
-    CK_ATTRIBUTE ktmpl[8];
-    int n = 0;
-    CK_OBJECT_CLASS scls = CKO_SECRET_KEY;
-    CK_KEY_TYPE akkt = CKK_AES;
-    CK_ULONG alen = 16;
-    kgm.mechanism = CKM_AES_KEY_GEN;
-    kgm.pParameter = NULL_PTR;
-    kgm.ulParameterLen = 0;
-    ktmpl[n].type = CKA_CLASS;
-    ktmpl[n].pValue = &scls;
-    ktmpl[n].ulValueLen = sizeof(scls);
-    n++;
-    ktmpl[n].type = CKA_KEY_TYPE;
-    ktmpl[n].pValue = &akkt;
-    ktmpl[n].ulValueLen = sizeof(akkt);
-    n++;
-    ktmpl[n].type = CKA_VALUE_LEN;
-    ktmpl[n].pValue = &alen;
-    ktmpl[n].ulValueLen = sizeof(alen);
-    n++;
-    ktmpl[n].type = CKA_TOKEN;
-    ktmpl[n].pValue = &bFalse;
-    ktmpl[n].ulValueLen = sizeof(bFalse);
-    n++;
-    ktmpl[n].type = CKA_ENCAPSULATE;
-    ktmpl[n].pValue = &bTrue;
-    ktmpl[n].ulValueLen = sizeof(bTrue);
-    n++;
+    CK_ATTRIBUTE extra[] = {
+        {CKA_ENCAPSULATE, &bTrue, sizeof(bTrue)},
+    };
     tmp = 0;
-    rv = f->C_GenerateKey(sess, &kgm, ktmpl, (CK_ULONG)n, &tmp);
+    rv = gen_aes_key(f, sess, extra, 1, &tmp);
     CHECK(rv != CKR_OK, "ENCAPSULATE on AES keygen refused");
     if (rv == CKR_OK) f->C_DestroyObject(sess, tmp);
   }

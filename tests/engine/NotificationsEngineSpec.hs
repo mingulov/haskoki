@@ -801,7 +801,9 @@ withFinalizeProbe use = withPrivateDir $ \tmp -> do
       quote s = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"
   child "compile" ["cc", "-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
     "-ffunction-sections", "-fdata-sections", "-Icbits", "-Ispec/vendor",
-    src, "cbits/standard_surface.c", "cbits/notify_guard.c",
+    src, "cbits/standard_surface.c", "cbits/stdsurf_route_general.c",
+    "cbits/stdsurf_route_crypto.c", "cbits/stdsurf_route_message.c",
+    "cbits/stdsurf_template.c", "cbits/notify_guard.c",
     "-Wl,--gc-sections", "-lpthread", "-o", bin]
   -- Preserve the actual engine-built executable before Docker removes /tmp.
   cwd <- getCurrentDirectory

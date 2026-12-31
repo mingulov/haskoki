@@ -387,7 +387,7 @@ def main():
     INC_PATH.write_text(render_inc(inc_rows))
     # The build does not reliably track the generated C includes, so a
     # regen alone can leave stale catalog rows behind: touch the includer.
-    os.utime(REPO / "cbits" / "standard_surface.c", None)
+    os.utime(REPO / "cbits" / "stdsurf_route_general.c", None)
     print(f"generate-experimental: {len(mechs)} mechanisms, "
           f"{len(key_types)} key types, {len(attrs)} attributes -> "
           f"{HS_PATH.relative_to(REPO)}, {ATTR_PATH.relative_to(REPO)}, "

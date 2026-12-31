@@ -258,12 +258,12 @@ run_build_native() {
         printf 'BUILD-NATIVE-FAIL: token_fixture did not compile\n' >&2
         return 1
     fi
-    # The consumer lines duplicate scripts/test-consumers.sh:146-149;
-    # the width matrix leaf does not apply to journey fixtures.
+    # The consumer builds share scripts/compile-consumer.sh; the width
+    # matrix leaf does not apply to journey fixtures.
+    . "$_src/scripts/compile-consumer.sh"
     for _c in consumer_aead consumer_certlink; do
-        if ! (CDPATH= cd -- "$_src" && cc -std=c11 -O2 -g -Wall -Wextra -Werror \
-            -Ispec/vendor \
-            -o "$_dest/$_c" "tests/c/$_c.c" -ldl -lpthread); then
+        if ! (CDPATH= cd -- "$_src" && compile_consumer \
+            -o "$_dest/$_c" "tests/c/$_c.c"); then
             printf 'BUILD-NATIVE-FAIL: %s did not compile\n' "$_c" >&2
             return 1
         fi

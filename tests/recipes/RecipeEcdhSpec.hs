@@ -22,7 +22,6 @@ the recipe and its three consumers:
 module RecipeEcdhSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -30,6 +29,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Der (curveTable)
 import Haskoki.Engine.Backend (EcdhSpec (..))
@@ -159,14 +159,6 @@ caseCodec = do
 -- ---------------------------------------------------------------------------
 -- Fixtures: real DER bytes (CLI fixtures, copied verbatim)
 -- ---------------------------------------------------------------------------
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
 p256Priv, p256Pub, p384Pub, p521Pub :: BS.ByteString
 p256Priv = hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420e9032e4f06ee6b5397252cfb48e73a8d3f7717d4024dd4cc5b98bbf041c11bb3a14403420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
 p256Pub = hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"

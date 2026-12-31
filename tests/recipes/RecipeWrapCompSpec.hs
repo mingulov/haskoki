@@ -16,12 +16,12 @@ engines) pin their own layers against this table.
 module RecipeWrapCompSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Recipe.WrapComp
   ( WrapCompDomain (..)
@@ -60,14 +60,6 @@ spec = testGroup "wrap-composition ECDH recipe"
 
 expectJust :: String -> Maybe a -> IO a
 expectJust label = maybe (assertFailure ("expected Just: " ++ label)) pure
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
 -- Weierstrass fixtures (RecipeEcdhSpec vectors, copied verbatim).
 p256Priv, p256Pub, p384Pub, p521Pub :: BS.ByteString
 p256Priv = hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420e9032e4f06ee6b5397252cfb48e73a8d3f7717d4024dd4cc5b98bbf041c11bb3a14403420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"

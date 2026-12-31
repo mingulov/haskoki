@@ -19,7 +19,6 @@ values, @dhSecretAB@ the agreement secret A<->B.
 module RecipeDhSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
@@ -27,6 +26,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DhSpec (..))
 import Haskoki.Engine.Driver (dhParamsFor)
@@ -83,14 +83,6 @@ import TestSession (testSession)
 -- ---------------------------------------------------------------------------
 -- Fixtures (OpenSSL 4.0.2 output, ffdhe2048)
 -- ---------------------------------------------------------------------------
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [] = []
-    go _ = error "odd hex"
-
 dhPrivA :: BS.ByteString
 dhPrivA = hex "3082013f0201003082011706092a864886f70d010301308201080282010100ffffffffffffffffadf85458a2bb4a9aafdc5620273d3cf1d8b9c583ce2d3695a9e13641146433fbcc939dce249b3ef97d2fe363630c75d8f681b202aec4617ad3df1ed5d5fd65612433f51f5f066ed0856365553ded1af3b557135e7f57c935984f0c70e0e68b77e2a689daf3efe8721df158a136ade73530acca4f483a797abc0ab182b324fb61d108a94bb2c8e3fbb96adab760d7f4681d4f42a3de394df4ae56ede76372bb190b07a7c8ee0a6d709e02fce1cdf7e2ecc03404cd28342f619172fe9ce98583ff8e4f1232eef28183c3fe3b1b4c6fad733bb5fcbc2ec22005c58ef1837d1683b2c6f34a26c1b2effa886b423861285c97ffffffffffffffff020102041f021d009fa3ef2b4c8dfa3c47df391c7a7bc8018609291f24a761a569699de1"
 

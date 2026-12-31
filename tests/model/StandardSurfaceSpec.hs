@@ -325,7 +325,7 @@ attr t v = word t <> word (fromIntegral (BS.length v)) <> v
 
 casePolicyPins :: IO ()
 casePolicyPins = do
-  -- The C token-info record duplicates these (standard_surface.c);
+  -- The C token-info record duplicates these (stdsurf_route_general.c);
   -- this pin fails loudly if the Haskell side ever moves.
   assertEqual "max sessions" 1024 (rulesMaxSessions defaultRules)
   assertEqual "max PIN attempts" 3 (rulesMaxPinAttempts defaultRules)

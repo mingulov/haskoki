@@ -24,6 +24,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 /* Experimental id (local define: no OASIS allocation at the pin). */
 #define MECH_SSH_KDF ((CK_MECHANISM_TYPE)0x80535348UL)
 
@@ -40,105 +42,7 @@ typedef struct {
 static int g_failures = 0;
 static int g_isProxy = 0;
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
 static char g_cfg_path[256];
-
-static void write_config(int experimental) {
-  char body[256];
-  char tmpl[] = "/tmp/haskoki-sshkdf-XXXXXX";
-  int fd;
-  size_t want;
-  snprintf(body, sizeof(body),
-           "schema_version = 1\n"
-           "experimental_mechanisms = %s\n"
-           "[storage]\n"
-           "kind = \"memory\"\n"
-           "[trace]\n"
-           "enabled = false\n",
-           experimental ? "true" : "false");
-  if (g_cfg_path[0] == '\0') {
-    fd = mkstemp(tmpl);
-    if (fd < 0) {
-      perror("mkstemp");
-      exit(2);
-    }
-    snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  } else {
-    fd = open(g_cfg_path, O_WRONLY | O_TRUNC);
-    if (fd < 0) {
-      perror("open");
-      exit(2);
-    }
-  }
-  want = strlen(body);
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
-
-static int list_has(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
-                    CK_MECHANISM_TYPE want) {
-  CK_MECHANISM_TYPE list[560];
-  CK_ULONG n = sizeof(list) / sizeof(list[0]);
-  CK_ULONG i;
-  if (f->C_GetMechanismList(slot, list, &n) != CKR_OK)
-    return -1;
-  for (i = 0; i < n; i++) {
-    if (list[i] == want)
-      return 1;
-  }
-  return 0;
-}
-
-static CK_SLOT_ID pick_slot(CK_FUNCTION_LIST_3_2_PTR f) {
-  CK_SLOT_ID slots[8];
-  CK_ULONG n = sizeof(slots) / sizeof(slots[0]);
-  if (f->C_GetSlotList(CK_TRUE, slots, &n) != CKR_OK || n == 0)
-    return (CK_SLOT_ID)(~0UL);
-  return slots[0];
-}
-
-static CK_SESSION_HANDLE open_session(CK_FUNCTION_LIST_3_2_PTR f,
-                                      CK_SLOT_ID slot) {
-  CK_SESSION_HANDLE sess = 0;
-  if (f->C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                       NULL_PTR, NULL_PTR, &sess) != CKR_OK)
-    return 0;
-  return sess;
-}
 
 /* Phase 1: default config hides and refuses the id. Retained. */
 static void run_default_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
@@ -152,7 +56,7 @@ static void run_default_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
   dt[0].type = CKA_CLASS;
   dt[0].pValue = &cls;
   dt[0].ulValueLen = sizeof(cls);
-  CHECK(list_has(f, slot, MECH_SSH_KDF) == 0, "default hides ssh-kdf");
+  CHECK(hsk_list_has(f, slot, MECH_SSH_KDF) == 0, "default hides ssh-kdf");
   CHECK(f->C_GetMechanismInfo(slot, MECH_SSH_KDF, &info) == CKR_MECHANISM_INVALID,
         "default info refuses ssh-kdf");
   memset(&p, 0, sizeof(p));
@@ -214,7 +118,7 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
   CK_RV rv;
   CK_OBJECT_HANDLE base, out;
 
-  CHECKC(list_has(f, slot, MECH_SSH_KDF) == 1, "opt-in lists ssh-kdf");
+  CHECKC(hsk_list_has(f, slot, MECH_SSH_KDF) == 1, "opt-in lists ssh-kdf");
   rv = f->C_GetMechanismInfo(slot, MECH_SSH_KDF, &info);
   CHECKC(rv == CKR_OK && info.ulMinKeySize == 0 && info.ulMaxKeySize == 0 &&
              (info.flags & CKF_DERIVE) != 0,
@@ -492,72 +396,23 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
 }
 
 int main(int argc, char **argv) {
-  void *handle;
-  CK_C_GetFunctionList pGetList;
-  CK_C_GetInterface pGetInterface;
-  CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
-  CK_FUNCTION_LIST_3_2_PTR tab32 = NULL_PTR;
-  CK_INTERFACE_PTR pIf = NULL_PTR;
-  CK_VERSION v;
+  struct hsk_mod m;
+  CK_FUNCTION_LIST_3_2_PTR tab32;
   CK_RV rv;
   CK_SLOT_ID slot;
   CK_SESSION_HANDLE sess;
   CK_OBJECT_HANDLE base;
-  const char *topo;
+  char body[256];
 
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+  hsk_experimental_body(0, body, sizeof(body));
+  if (hsk_begin_session(__FILE__, __LINE__, &g_failures, &g_isProxy, argc,
+                        argv, "sshkdf", body, strlen(body), g_cfg_path,
+                        sizeof(g_cfg_path), &m, &slot, &sess) != 0) {
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  g_isProxy = topo && strcmp(topo, "proxy") == 0;
-  printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
-  write_config(0);
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  pGetInterface = (CK_C_GetInterface)dlsym(handle, "C_GetInterface");
-  CHECK(pGetList && pGetInterface, "discovery symbols resolve");
-  if (!pGetList || !pGetInterface) {
-    return 2;
-  }
-  rv = pGetList(&legacy);
-  CHECK(rv == CKR_OK && legacy != NULL_PTR, "legacy table fetched");
-  if (!legacy) {
-    return 2;
-  }
-
-  v.major = 3;
-  v.minor = 2;
-  rv = pGetInterface((CK_UTF8CHAR_PTR)"PKCS 11", &v, &pIf, 0);
-  CHECK(rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.2");
-  if (pIf != NULL_PTR) {
-    tab32 = (CK_FUNCTION_LIST_3_2_PTR)pIf->pFunctionList;
-  }
-  if (!tab32) {
-    return 2;
-  }
-
-  rv = legacy->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok (rv=0x%lx)", (unsigned long)rv);
-  if (rv != CKR_OK) {
-    return 2;
-  }
-  slot = pick_slot(tab32);
-  CHECK(slot != (CK_SLOT_ID)(~0UL), "token slot found");
-  if (slot == (CK_SLOT_ID)(~0UL)) {
-    return 2;
-  }
+  tab32 = m.tab32;
 
   /* Phase 1 (both topologies): default config. */
-  sess = open_session(tab32, slot);
-  CHECK(sess != 0, "default session opens");
-  if (sess == 0) {
-    return 2;
-  }
   {
     CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
     CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
@@ -582,19 +437,10 @@ int main(int argc, char **argv) {
 
   if (!g_isProxy) {
     /* Phase 2 (direct only): re-initialize opted in. */
-    rv = tab32->C_Finalize(NULL_PTR);
-    CHECKC(rv == CKR_OK, "re-init finalize ok (rv=0x%lx)", (unsigned long)rv);
-    write_config(1);
-    rv = legacy->C_Initialize(NULL_PTR);
-    CHECKC(rv == CKR_OK, "opt-in C_Initialize ok (rv=0x%lx)",
-           (unsigned long)rv);
-    if (rv != CKR_OK) {
-      return 2;
-    }
-    slot = pick_slot(tab32);
-    sess = open_session(tab32, slot);
-    if (sess == 0) {
-      CHECKC(0, "opt-in session opens");
+    hsk_experimental_body(1, body, sizeof(body));
+    if (hsk_optin(__FILE__, __LINE__, &g_failures, &m, "sshkdf", body,
+                  strlen(body), g_cfg_path, sizeof(g_cfg_path), &slot,
+                  &sess) != 0) {
       return 2;
     }
     run_experimental_phase(tab32, slot, sess);
@@ -603,14 +449,6 @@ int main(int argc, char **argv) {
            "experimental legs skipped\n");
   }
 
-  rv = tab32->C_Finalize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Finalize ok");
-
-  unlink(g_cfg_path);
-  if (g_failures) {
-    printf("FAIL: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  printf("PASS: sshkdf consumer\n");
-  return 0;
+  return hsk_finish(__FILE__, __LINE__, &g_failures, m.tab32->C_Finalize,
+                    g_cfg_path, "sshkdf consumer");
 }

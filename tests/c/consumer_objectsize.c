@@ -39,50 +39,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
 static int g_isProxy = 0;
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-objsize-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 typedef CK_RV (*fn_open_session)(CK_SLOT_ID, CK_FLAGS, CK_VOID_PTR,
                                 CK_NOTIFY, CK_SESSION_HANDLE_PTR);
@@ -187,7 +149,8 @@ int main(int argc, char **argv) {
   topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   g_isProxy = topo && strcmp(topo, "proxy") == 0;
   printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
-  write_config();
+  hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "objsize",
+                   HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());

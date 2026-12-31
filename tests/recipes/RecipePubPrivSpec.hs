@@ -27,11 +27,11 @@ defaults at the planner.
 module RecipePubPrivSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
+import HexBytes (hex)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Der (ecPkcs8HasPub, ecPrivateDer, ecSec1HasPub)
 import Haskoki.Operation.KeyManagement
@@ -68,14 +68,6 @@ spec = testGroup "pub-from-priv recipe"
   , testCase "EC halves need the embedded point" caseEmbeddedPub
   , testCase "material gate by type" caseMatGate
   ]
-
--- | Decode a hex string (whitespace-tolerant).
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
 
 -- | Provider P-256 PKCS#8 (pinned openssl CLI output, public
 -- half embedded as SEC1 [1]).

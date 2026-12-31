@@ -13,10 +13,10 @@
  * The generated cbits/abi_stubs.inc lists the entries in the pinned order.
  * C_GetInterfaceList and C_GetInterface remain discovery
  * globals callable before initialization. C_SessionCancel and all twenty
- * message-family entries use standard_surface.c bodies in every 3.x
+ * message-family entries use stdsurf_route_message.c bodies in every 3.x
  * table; C_EncapsulateKey and C_DecapsulateKey retain their existing 3.2
  * routes. C_AsyncComplete, C_AsyncGetID and C_AsyncJoin also route through
- * standard_surface.c in the 3.2 table only. Their adapter resolves the
+ * stdsurf_route_general.c in the 3.2 table only. Their adapter resolves the
  * session/function identity, retains submission/Join-bound output storage,
  * publishes completion version 0, and returns CKR_OK after successful
  * Join binding installation. Private proof exports retain context/job-token

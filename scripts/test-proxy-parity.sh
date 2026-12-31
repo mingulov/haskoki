@@ -151,6 +151,10 @@ fail() {
   exit 1
 }
 
+# Shared consumer compile recipe (sourced; the manifest in
+# compile-consumer.sh appends extra units for multi-source drivers).
+. scripts/compile-consumer.sh
+
 [ -f tests/c/message_routed.c ] || fail "message consumer missing"
 [ -f tests/c/async_routed.c ] || fail "async consumer missing"
 [ -f tests/c/notifications_routed.c ] || fail "notifications consumer missing"
@@ -287,7 +291,7 @@ fi
 # mint them in. They now read CKA_PRIVATE false, and the re-find, the
 # CKA_PRIVATE readback and the CKA_PRIVATE find are compared proxied.
 # Two proxy behaviors branch on topology (printed on topology: lines,
-# recorded in proxy_owned_divergences of spec/findings-ledger.json):
+# recorded in proxy_owned_divergences of spec/findings-ledger-proxy.json):
 #   stale handle: restart-stale-fault (sqlite) and
 #     restart-memory-stale-fault (memory) rv=0x150 proxied, 0x82
 #     direct. The proxy's virtual object handles are per client context
@@ -598,16 +602,11 @@ compile_scenario() {
   base=$(basename "$1" .c)
   if [ "$base" = "rts_midfork_probe" ]; then
     rts_incdir_parity
-    cc -std=c11 -O2 -g -Wall -Wextra -Werror \
-      -Ispec/vendor \
-      -I"$RTS_INCDIR_PARITY" \
-      -rdynamic \
-      -o "$TMPD/$base" "$1" -ldl -lpthread \
+    compile_consumer --rts-incdir "$RTS_INCDIR_PARITY" \
+      -o "$TMPD/$base" "$1" \
       || fail "$base did not compile"
   else
-    cc -std=c11 -O2 -g -Wall -Wextra -Werror \
-      -Ispec/vendor \
-      -o "$TMPD/$base" "$1" -ldl -lpthread \
+    compile_consumer -o "$TMPD/$base" "$1" \
       || fail "$base did not compile"
   fi
   echo "scenario compiled: $TMPD/$base"

@@ -52,8 +52,9 @@
  * ("ok:"), so the parity script still diffs the shared transcript
  * direct-vs-proxied.
  *
- * This TU deliberately includes ONLY the pinned vendor headers; it
- * never consumes provider-generated artifacts (enforced by the
+ * This TU deliberately includes ONLY the pinned vendor headers plus
+ * tests/c/prelude.h (shared harness prelude, likewise independent);
+ * it never consumes provider-generated artifacts (enforced by the
  * driver script's independence guard).
  *
  * Compile with -Ispec/vendor. Part of
@@ -75,54 +76,15 @@
 #include <string.h>
 #include <unistd.h>
 
-static int g_failures = 0;
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 /* Topology-scoped checks (mirrors consumer_streaming.c): per-table
  * scenario lines carry "crypto:" and 3.1-discovery lines "invent:",
  * so the parity script excludes exactly the lines that legitimately
- * diverge behind the shim (no 3.1 table there). */
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-#define CHECKM(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("invent: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("invent: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
+ * diverge behind the shim (no 3.1 table there). CHECKC/CHECKM live in
+ * prelude.h. */
 static char g_cfg_path[256];
 
 /* Session-notification probe: the module accepts a non-NULL
@@ -138,32 +100,6 @@ static CK_RV err_notify_cb(CK_SESSION_HANDLE hSession, CK_NOTIFICATION event,
   (void)pApplication;
   g_notify_calls++;
   return CKR_OK;
-}
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-errors-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
 }
 
 /* Per-table error probes. The table expression has that table's own
@@ -690,7 +626,8 @@ int main(int argc, char **argv) {
   isProxy = topo && strcmp(topo, "proxy") == 0;
   g_isProxy = isProxy;
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
-  write_config();
+  hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "errors",
+                   HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());

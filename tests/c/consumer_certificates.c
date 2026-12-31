@@ -27,6 +27,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "cert_helpers.h"
+
 _Static_assert(sizeof(CK_ULONG) == 8, "LP64 consumer");
 #define SENTINEL 0xa5a5a5a5a5a5a5a5UL
 #define N(a) (sizeof(a) / sizeof((a)[0]))
@@ -69,7 +71,6 @@ static int expect(CK_RV, CK_RV, const char *);
 static int filled(const void *, size_t);
 static int topology_check(int, const char *, const char *);
 static void setup_error(const char *);
-static void sha256(const CK_BYTE *, size_t, CK_BYTE[32]);
 static void load_fixture(void);
 static void configure(int);
 static void load_table(const char *, unsigned);
@@ -672,116 +673,6 @@ static void setup_error(const char *what) {
   /* Process exit, never a semantic-red relabel. Parent reaps this child. */
   _Exit(2);
 }
-/* Compact SHA-256 (FIPS 180-4) for the fixture pin and digest status. */
-static uint32_t rotr32(uint32_t x, unsigned n) { return (x >> n) | (x << (32 - n)); }
-static void sha256(const CK_BYTE *msg, size_t len, CK_BYTE out[32]) {
-  static const uint32_t k[64] = {0x428a2f98UL, 0x71374491UL, 0xb5c0fbcfUL,
-    0xe9b5dba5UL, 0x3956c25bUL, 0x59f111f1UL, 0x923f82a4UL, 0xab1c5ed5UL,
-    0xd807aa98UL, 0x12835b01UL, 0x243185beUL, 0x550c7dc3UL, 0x72be5d74UL,
-    0x80deb1feUL, 0x9bdc06a7UL, 0xc19bf174UL, 0xe49b69c1UL, 0xefbe4786UL,
-    0x0fc19dc6UL, 0x240ca1ccUL, 0x2de92c6fUL, 0x4a7484aaUL, 0x5cb0a9dcUL,
-    0x76f988daUL, 0x983e5152UL, 0xa831c66dUL, 0xb00327c8UL, 0xbf597fc7UL,
-    0xc6e00bf3UL, 0xd5a79147UL, 0x06ca6351UL, 0x14292967UL, 0x27b70a85UL,
-    0x2e1b2138UL, 0x4d2c6dfcUL, 0x53380d13UL, 0x650a7354UL, 0x766a0abbUL,
-    0x81c2c92eUL, 0x92722c85UL, 0xa2bfe8a1UL, 0xa81a664bUL, 0xc24b8b70UL,
-    0xc76c51a3UL, 0xd192e819UL, 0xd6990624UL, 0xf40e3585UL, 0x106aa070UL,
-    0x19a4c116UL, 0x1e376c08UL, 0x2748774cUL, 0x34b0bcb5UL, 0x391c0cb3UL,
-    0x4ed8aa4aUL, 0x5b9cca4fUL, 0x682e6ff3UL, 0x748f82eeUL, 0x78a5636fUL,
-    0x84c87814UL, 0x8cc70208UL, 0x90befffaUL, 0xa4506cebUL, 0xbef9a3f7UL,
-    0xc67178f2UL};
-  uint32_t h[8] = {0x6a09e667UL, 0xbb67ae85UL, 0x3c6ef372UL, 0xa54ff53aUL,
-    0x510e527fUL, 0x9b05688cUL, 0x1f83d9abUL, 0x5be0cd19UL};
-  size_t off = 0;
-  uint64_t bitlen = (uint64_t)len * 8;
-  CK_BYTE block[64];
-  while (off + 64 <= len) {
-    uint32_t w[64];
-    for (unsigned i = 0; i < 16; ++i)
-      w[i] = ((uint32_t)msg[off + 4 * i] << 24) | ((uint32_t)msg[off + 4 * i + 1] << 16) |
-        ((uint32_t)msg[off + 4 * i + 2] << 8) | (uint32_t)msg[off + 4 * i + 3];
-    for (unsigned i = 16; i < 64; ++i) {
-      uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-      uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6],
-      hh = h[7];
-    for (unsigned i = 0; i < 64; ++i) {
-      uint32_t s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-      uint32_t ch = (e & f) ^ (~e & g);
-      uint32_t t1 = hh + s1 + ch + k[i] + w[i];
-      uint32_t s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-      uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
-      uint32_t t2 = s0 + mj;
-      hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-    }
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g;
-    h[7] += hh;
-    off += 64;
-  }
-  size_t rem = len - off;
-  memset(block, 0, sizeof block);
-  memcpy(block, msg + off, rem);
-  block[rem] = 0x80;
-  if (rem >= 56) {
-    for (unsigned r = 0; r < 2; ++r) {
-      uint32_t w[64];
-      for (unsigned i = 0; i < 16; ++i)
-        w[i] = ((uint32_t)block[4 * i] << 24) | ((uint32_t)block[4 * i + 1] << 16) |
-          ((uint32_t)block[4 * i + 2] << 8) | (uint32_t)block[4 * i + 3];
-      for (unsigned i = 16; i < 64; ++i) {
-        uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-      }
-      uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6],
-        hh = h[7];
-      for (unsigned i = 0; i < 64; ++i) {
-        uint32_t s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-        uint32_t ch = (e & f) ^ (~e & g);
-        uint32_t t1 = hh + s1 + ch + k[i] + w[i];
-        uint32_t s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-        uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
-        uint32_t t2 = s0 + mj;
-        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-      }
-      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g;
-      h[7] += hh;
-      if (r == 0) {
-        memset(block, 0, sizeof block);
-        for (unsigned i = 0; i < 8; ++i) block[56 + i] = (CK_BYTE)(bitlen >> (56 - 8 * i));
-      }
-    }
-  } else {
-    for (unsigned i = 0; i < 8; ++i) block[56 + i] = (CK_BYTE)(bitlen >> (56 - 8 * i));
-    uint32_t w[64];
-    for (unsigned i = 0; i < 16; ++i)
-      w[i] = ((uint32_t)block[4 * i] << 24) | ((uint32_t)block[4 * i + 1] << 16) |
-        ((uint32_t)block[4 * i + 2] << 8) | (uint32_t)block[4 * i + 3];
-    for (unsigned i = 16; i < 64; ++i) {
-      uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-      uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-      w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6],
-      hh = h[7];
-    for (unsigned i = 0; i < 64; ++i) {
-      uint32_t s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-      uint32_t ch = (e & f) ^ (~e & g);
-      uint32_t t1 = hh + s1 + ch + k[i] + w[i];
-      uint32_t s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-      uint32_t mj = (a & b) ^ (a & c) ^ (b & c);
-      uint32_t t2 = s0 + mj;
-      hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-    }
-    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g;
-    h[7] += hh;
-  }
-  for (unsigned i = 0; i < 8; ++i) {
-    out[4 * i] = (CK_BYTE)(h[i] >> 24); out[4 * i + 1] = (CK_BYTE)(h[i] >> 16);
-    out[4 * i + 2] = (CK_BYTE)(h[i] >> 8); out[4 * i + 3] = (CK_BYTE)h[i];
-  }
-}
 /* Minimal DER walker (mirrors the T-C02 derSubject shape, extended to
  * serial/issuer/SPKI): one TLV header plus constructed children. */
 static int tlv_at(const CK_BYTE *der, size_t len, size_t off, CK_BYTE *tag,
@@ -819,7 +710,7 @@ static void load_fixture(void) {
   int eos = feof(f);
   if (fclose(f) || !eos || der_len == 0 || der_len == sizeof der)
     setup_error("fixture-read");
-  sha256(der, der_len, fixture_sha);
+  cert_sha256(der, der_len, fixture_sha);
   char hex[65];
   for (unsigned i = 0; i < 32; ++i) sprintf(hex + 2 * i, "%02x", fixture_sha[i]);
   if (strcmp(hex, pin_hex)) setup_error("fixture-sha-mismatch");
@@ -853,7 +744,7 @@ static void load_fixture(void) {
   spki = tv + toff[6]; spki_len = tend[6] - toff[6];
   /* Opaque supplied hashes derived from the real SPKI bytes; the
    * fixture is self-signed, so issuer and subject share the key. */
-  sha256(spki, spki_len, hsubj);
+  cert_sha256(spki, spki_len, hsubj);
   memcpy(hiss, hsubj, sizeof hiss);
   printf("certificates:%s/fixture/%s/%s bytes=%lu sha256=match "
     "subject=%lu issuer=%lu serial=%lu spki=%lu\n", leg, version, storage,
@@ -979,7 +870,7 @@ static void logout(CK_SESSION_HANDLE h) {
 }
 static void print_digest(const char *name, const CK_BYTE *bytes, CK_ULONG n, int match) {
   CK_BYTE sum[32];
-  sha256(bytes, (size_t)n, sum);
+  cert_sha256(bytes, (size_t)n, sum);
   printf("certificates:%s/%s/%s/%s length=%lu digest=", leg, name, version,
     storage, (unsigned long)n);
   for (unsigned i = 0; i < 32; ++i) printf("%02x", sum[i]);

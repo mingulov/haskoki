@@ -363,9 +363,9 @@ def main():
     # Cabal does not track the .inc as a dependency of its C
     # consumer, so a changed catalog would link stale (the .so
     # keeps serving the old count). Touch the consumer when the
-    # bytes moved, forcing a rebuild of standard_surface.o.
+    # bytes moved, forcing a rebuild of stdsurf_route_general.o.
     if inc_text != inc_before:
-        surf = REPO / "cbits" / "standard_surface.c"
+        surf = REPO / "cbits" / "stdsurf_route_general.c"
         surf.touch()
         print(f"touched {surf} (catalog changed)")
     # The Haskell flags projection for the mechanism objects (the

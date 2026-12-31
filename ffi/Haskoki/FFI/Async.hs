@@ -186,7 +186,7 @@ import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..)
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Decode (decodeInputBytes)
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.FFI.Guards (guarded, guardedPtr, guardedUnit, nullStable, rvOf)
 import Haskoki.Model (Model (..), tokenProtected)
 import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Outcome
@@ -435,34 +435,6 @@ canonicalAsyncFunctionName JobGenKeyPair = "C_GenerateKeyPair"
 asyncLiveHandles :: AsyncCtx -> IO Int
 asyncLiveHandles ctx = Set.size <$> readIORef (acLive ctx)
 
--- ---------------------------------------------------------------------------
--- Export boundary helpers (mirroring Haskoki.FFI.Exports)
--- ---------------------------------------------------------------------------
-
-
-rvOf :: ReturnCode -> CULong
-rvOf = CULong . fromIntegral . returnCodeToRV
-
-guarded :: IO CULong -> IO CULong
-guarded body = do
-  r <- try body
-  case r of
-    Right rv -> pure rv
-    Left (_ :: SomeException) -> pure (rvOf CKR_GENERAL_ERROR)
-
-guardedPtr :: IO (StablePtr a) -> IO (StablePtr a)
-guardedPtr body = do
-  r <- try body
-  case r of
-    Right p -> pure p
-    Left (_ :: SomeException) -> pure (castPtrToStablePtr nullPtr)
-
-guardedUnit :: IO () -> IO ()
-guardedUnit body = do
-  r <- try body
-  case r of
-    Right () -> pure ()
-    Left (_ :: SomeException) -> pure ()
 
 isNullStable :: StablePtr a -> Bool
 isNullStable p = castStablePtrToPtr p == nullPtr
@@ -1330,10 +1302,6 @@ holdingBackend acq be body = do
   where
     settle failed Nothing = pure failed
     settle _ (Just kill) = throwIO kill
-
--- | The NULL handle.
-nullStable :: StablePtr a
-nullStable = castPtrToStablePtr nullPtr
 
 -- | Map a typed open result to the C contract: any failure is NULL.
 fromAcquired :: Either AcquireFailure (StablePtr a) -> StablePtr a

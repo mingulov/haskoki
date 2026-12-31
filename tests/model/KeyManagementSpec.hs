@@ -21,6 +21,11 @@ import KeyManagement.Part1
 import KeyManagement.Part2
 import KeyManagement.KeygenSweep
 import KeyManagement.Premaster
+import KeyManagement.Keygen
+import KeyManagement.Wrap
+import KeyManagement.Kdf
+import KeyManagement.KeyMaterial
+import KeyManagement.Templates
 import KeyManagement.Part3
 import KeyManagement.Part4
 import KeyManagement.Part5

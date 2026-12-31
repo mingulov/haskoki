@@ -16,7 +16,6 @@ import Control.Monad (forM, forM_, replicateM, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
-import Data.Char (digitToInt, isHexDigit)
 import Data.IORef (IORef, newIORef, readIORef, modifyIORef', writeIORef)
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
@@ -41,6 +40,8 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import OwnershipCounters (assertZero, counted)
+import HexBytes (hex)
+import EngineVectors (sha256Abc)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
@@ -235,17 +236,6 @@ spec envLock = testGroup "Async engine"
   , testCase "close retires the session find cursor" (counted "m3-async-engine" "close-retires-the-session-find-cursor" (caseCloseRetiresFindCursor envLock))
   , testCase "a refused digest call releases its live context" (caseRefusalReleasesDigest envLock)
   ]
-
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
--- FIPS 180-4: SHA-256("abc").
-sha256Abc :: ByteString
-sha256Abc = hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 -- RFC 4231 case 1: key = 0x0b * 20, data = "Hi There".
 rfc4231Case1 :: ByteString
@@ -1805,31 +1795,44 @@ caseAsyncCleanupSurface envLock = do
 -- live handle, reverse entry, and KAT delivery all survive. The
 -- closing table retires only its own attachments.
 caseFfiCloseOneKeepsOther :: MVar () -> IO ()
+-- | Two digest-initialized contexts on one store with a started
+-- job: the shared setup of the close-one and join-race cases.
+data TwoCtx = TwoCtx (StablePtr AsyncCtx) (StablePtr AsyncCtx) CULong CULong Word64
+
+openTwoCtx :: MVar ()
+  -> Ptr (StablePtr StoreBox)
+  -> Ptr (StablePtr AsyncCtx)
+  -> Ptr (StablePtr AsyncCtx)
+  -> IO TwoCtx
+openTwoCtx envLock pBox pA pB = do
+  box <- haskokiAsyncStoreOpen nullPtr
+  assertBool "store opens" (castStablePtrToPtr box /= nullPtr)
+  poke pBox box
+  (ctxA, ctxB) <- withEnvLock envLock
+    ((,) <$> haskokiAsyncOpenOn box <*> haskokiAsyncOpenOn box)
+  assertBool "ctxA opens" (castStablePtrToPtr ctxA /= nullPtr)
+  assertBool "ctxB opens" (castStablePtrToPtr ctxB /= nullPtr)
+  poke pA ctxA
+  poke pB ctxB
+  hA <- hSessionOf ctxA
+  hB <- hSessionOf ctxB
+  rvInitA <- initDigestFfi ctxA hA
+  assertEqual "init A ok" rvOK rvInitA
+  rvInitB <- initDigestFfi ctxB hB
+  assertEqual "init B ok" rvOK rvInitB
+  (rvStart, hJobA) <- startFfi ctxA hA fnDigest "abc" 32 1
+  assertEqual "start pending" rvPending rvStart
+  pid <- alloca $ \(pidOut :: Ptr Word64) -> do
+    rv <- haskokiAsyncGetId ctxA hJobA fnDigest pidOut
+    assertEqual "get_id ok" rvOK rv
+    peek pidOut
+  pure (TwoCtx ctxA ctxB hA hB pid)
+
 caseFfiCloseOneKeepsOther envLock =
   alloca $ \(pBox :: Ptr (StablePtr StoreBox)) ->
   alloca $ \(pA :: Ptr (StablePtr AsyncCtx)) ->
   alloca $ \(pB :: Ptr (StablePtr AsyncCtx)) -> do
-    box <- haskokiAsyncStoreOpen nullPtr
-    assertBool "store opens" (castStablePtrToPtr box /= nullPtr)
-    poke pBox box
-    (ctxA, ctxB) <- withEnvLock envLock
-      ((,) <$> haskokiAsyncOpenOn box <*> haskokiAsyncOpenOn box)
-    assertBool "ctxA opens" (castStablePtrToPtr ctxA /= nullPtr)
-    assertBool "ctxB opens" (castStablePtrToPtr ctxB /= nullPtr)
-    poke pA ctxA
-    poke pB ctxB
-    hA <- hSessionOf ctxA
-    hB <- hSessionOf ctxB
-    rvInitA <- initDigestFfi ctxA hA
-    assertEqual "init A ok" rvOK rvInitA
-    rvInitB <- initDigestFfi ctxB hB
-    assertEqual "init B ok" rvOK rvInitB
-    (rvStart, hJobA) <- startFfi ctxA hA fnDigest "abc" 32 1
-    assertEqual "start pending" rvPending rvStart
-    pid <- alloca $ \(pidOut :: Ptr Word64) -> do
-      rv <- haskokiAsyncGetId ctxA hJobA fnDigest pidOut
-      assertEqual "get_id ok" rvOK rv
-      peek pidOut
+    TwoCtx _ ctxB _ hB pid <- openTwoCtx envLock pBox pA pB
     assertEqual "persistent id" 1 pid
     hJobB <- alloca $ \(hSlot :: Ptr (StablePtr JobHandle)) ->
       alloca $ \(needOut :: Ptr Word64) -> do
@@ -1893,27 +1896,7 @@ caseFfiJoinRace envLock =
   alloca $ \(pBox :: Ptr (StablePtr StoreBox)) ->
   alloca $ \(pA :: Ptr (StablePtr AsyncCtx)) ->
   alloca $ \(pB :: Ptr (StablePtr AsyncCtx)) -> do
-    box <- haskokiAsyncStoreOpen nullPtr
-    assertBool "store opens" (castStablePtrToPtr box /= nullPtr)
-    poke pBox box
-    (ctxA, ctxB) <- withEnvLock envLock
-      ((,) <$> haskokiAsyncOpenOn box <*> haskokiAsyncOpenOn box)
-    assertBool "ctxA opens" (castStablePtrToPtr ctxA /= nullPtr)
-    assertBool "ctxB opens" (castStablePtrToPtr ctxB /= nullPtr)
-    poke pA ctxA
-    poke pB ctxB
-    hA <- hSessionOf ctxA
-    hB <- hSessionOf ctxB
-    rvInitA <- initDigestFfi ctxA hA
-    assertEqual "init A ok" rvOK rvInitA
-    rvInitB <- initDigestFfi ctxB hB
-    assertEqual "init B ok" rvOK rvInitB
-    (rvStart, hJobA) <- startFfi ctxA hA fnDigest "abc" 32 1
-    assertEqual "start pending" rvPending rvStart
-    pid <- alloca $ \(pidOut :: Ptr Word64) -> do
-      rv <- haskokiAsyncGetId ctxA hJobA fnDigest pidOut
-      assertEqual "get_id ok" rvOK rv
-      peek pidOut
+    TwoCtx ctxA ctxB hA hB pid <- openTwoCtx envLock pBox pA pB
     go <- newEmptyMVar
     outA <- newEmptyMVar
     outB <- newEmptyMVar

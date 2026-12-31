@@ -44,14 +44,11 @@ module Haskoki.FFI.Exports
   ) where
 
 import Control.Exception
-  ( AsyncException
-  , Exception (fromException)
-  , SomeException
+  ( Exception
   , catch
   , mask
   , onException
   , throwIO
-  , try
   )
 import qualified Data.ByteString as BS
 import Data.Word (Word32, Word64, Word8)
@@ -59,7 +56,6 @@ import Foreign.C.Types (CULong (..))
 import Foreign.Ptr (Ptr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
-  , castPtrToStablePtr
   , castStablePtrToPtr
   , deRefStablePtr
   , freeStablePtr
@@ -73,6 +69,7 @@ import Haskoki.Engine.Driver (drainReleases, encodeResult, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Decode (decodeInputBytes, decodeIntent)
 import Haskoki.FFI.NativeParams (normalizeMechParams)
+import Haskoki.FFI.Guards (guarded, guardedPtr, guardedSyncPtr, guardedUnit, nullStable, rvOf)
 import Haskoki.FFI.Encode
   ( BoundBuffer (..)
   , EncodeReport (..)
@@ -140,22 +137,9 @@ import Haskoki.Types
 toRV :: Word32 -> CULong
 toRV = CULong . fromIntegral
 
--- | Run an export body with the mandatory top-level exception boundary
--- (section 03.8): no Haskell exception may cross into C. Ordinary failure
--- surfaces as 'CKR_GENERAL_ERROR'.
-guarded :: IO CULong -> IO CULong
-guarded body = do
-  r <- try body
-  case r of
-    Right rv -> pure rv
-    Left (_ :: SomeException) -> pure (toRV (returnCodeToRV CKR_GENERAL_ERROR))
-
 -- ---------------------------------------------------------------------------
 -- Routed crypto exports (digest proof path)
 -- ---------------------------------------------------------------------------
-
-rvOf :: ReturnCode -> CULong
-rvOf = toRV . returnCodeToRV
 
 -- | Opaque routed-crypto context: an 'Env' (model cell plus gate),
 -- a live OpenSSL4 backend, and the proof session opened at
@@ -177,39 +161,6 @@ foreign export ccall "haskoki_hs_crypto_digest_init" haskokiCryptoDigestInit
 foreign export ccall "haskoki_hs_crypto_digest" haskokiCryptoDigest
   :: StablePtr CryptoCtx -> CULong -> Ptr Word8 -> CULong
   -> Ptr Word8 -> Ptr CULong -> IO CULong
-
--- | The null context: open failures report NULL, never a dangling pointer.
-nullStable :: StablePtr a
-nullStable = castPtrToStablePtr nullPtr
-
--- | Exception boundary for context-returning exports: failure is NULL.
-guardedPtr :: IO (StablePtr a) -> IO (StablePtr a)
-guardedPtr body = do
-  r <- try body
-  case r of
-    Right p -> pure p
-    Left (_ :: SomeException) -> pure nullStable
-
--- | Sync-failure boundary for the inner opens: an unexpected SYNC
--- exception becomes NULL (explicit sync failures already return
--- NULL directly); ASYNC exceptions propagate after the bracket
--- unwind, so a kill aborts the open instead of being swallowed
--- The @foreign export@ boundary ('haskokiCryptoOpen')
--- keeps its catch-all: no Haskell exception crosses into C.
-guardedSyncPtr :: IO (StablePtr a) -> IO (StablePtr a)
-guardedSyncPtr body = catch body $ \e ->
-  case (fromException e :: Maybe AsyncException) of
-    Just ae -> throwIO ae
-    Nothing -> pure nullStable
-
--- | Exception boundary for unit exports: failure is silent (the
--- context is already unusable; there is no channel to report on).
-guardedUnit :: IO () -> IO ()
-guardedUnit body = do
-  r <- try body
-  case r of
-    Right () -> pure ()
-    Left (_ :: SomeException) -> pure ()
 
 -- | Run against a live context or report a general error on a null
 -- or dead one. No Haskell exception crosses into C.

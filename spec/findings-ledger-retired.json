@@ -1,0 +1,1374 @@
+{
+ "schema_version": 1,
+ "scope": "WP12 case ledger: checker findings, frozen exclusions, planned/unsupported/n-a mechanism rows, old TODO categories (partition: retired rows)",
+ "retired": [
+  {
+   "id": "finding:test_ec_curves.py::TestECDSASubgroupOrder::test_sign_width_is_two_order_len[secp160r1]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_ec_curves.py::TestECDSASubgroupOrder::test_sign_width_is_two_order_len[secp160r1]",
+   "expected": "Raw r||s is exactly 2*nLen (PKCS#11 v3.2 6.3.1): 42 bytes secp160r1, 58 secp224k1.",
+   "observed": "Provider returned 40/56 (field clamp); checker expected 42/58 and was right (SEC 2 orders are 161/225-bit). Fixed in 0.6.0.0.",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0.0: order-width sign halves (drop the field clamp); order-width scalar bound (SEC1 2.3.6).",
+   "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
+   "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "cc41235"
+   ],
+   "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
+  },
+  {
+   "id": "finding:test_ec_curves.py::TestECDSASubgroupOrder::test_sign_width_is_two_order_len[secp224k1]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_ec_curves.py::TestECDSASubgroupOrder::test_sign_width_is_two_order_len[secp224k1]",
+   "expected": "Raw r||s is exactly 2*nLen (PKCS#11 v3.2 6.3.1): 42 bytes secp160r1, 58 secp224k1.",
+   "observed": "Provider returned 40/56 (field clamp); checker expected 42/58 and was right (SEC 2 orders are 161/225-bit). Fixed in 0.6.0.0.",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0.0: order-width sign halves (drop the field clamp); order-width scalar bound (SEC1 2.3.6).",
+   "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
+   "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "cc41235"
+   ],
+   "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
+  },
+  {
+   "id": "finding:test_ec_curves.py::TestECDSASubgroupOrder::test_token_signature_verifies_independently[secp160r1]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_ec_curves.py::TestECDSASubgroupOrder::test_token_signature_verifies_independently[secp160r1]",
+   "expected": "Raw r||s is exactly 2*nLen (PKCS#11 v3.2 6.3.1): 42 bytes secp160r1, 58 secp224k1.",
+   "observed": "Provider returned 40/56 (field clamp); checker expected 42/58 and was right (SEC 2 orders are 161/225-bit). Fixed in 0.6.0.0.",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0.0: order-width sign halves (drop the field clamp); order-width scalar bound (SEC1 2.3.6).",
+   "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
+   "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "cc41235"
+   ],
+   "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
+  },
+  {
+   "id": "finding:test_ec_curves.py::TestECDSASubgroupOrder::test_token_signature_verifies_independently[secp224k1]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_ec_curves.py::TestECDSASubgroupOrder::test_token_signature_verifies_independently[secp224k1]",
+   "expected": "Raw r||s is exactly 2*nLen (PKCS#11 v3.2 6.3.1): 42 bytes secp160r1, 58 secp224k1.",
+   "observed": "Provider returned 40/56 (field clamp); checker expected 42/58 and was right (SEC 2 orders are 161/225-bit). Fixed in 0.6.0.0.",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0.0: order-width sign halves (drop the field clamp); order-width scalar bound (SEC1 2.3.6).",
+   "test": "tests/engine/OpenSSL/Ecdsa.hs::newCurveLens roundtrip + caseEcdsaShortForms; tests/model/KeyImportSpec.hs::caseEcScalarOrderWidths",
+   "receipt": "tests/c/consumer_siglen_range.c::ecdsa-secp160r1 legs",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "cc41235"
+   ],
+   "refreeze_evidence": "fast lane no-data run at b0467f4 (checker 289cc4e): 11366 collected, 45 failed; IDs absent from failed set"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageInit::test_registry_message_sign_init[AES_GMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageInit::test_registry_message_sign_init[AES_GMAC]",
+   "expected": "CKR_MECHANISM_PARAM_INVALID (0x71) xfail or supported refusal; checker hard-fails 0x7",
+   "observed": "CKR_ARGUMENTS_BAD (0x7): CK_GCM_MESSAGE_PARAMS misread as CK_GCM_PARAMS; flag still advertised",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: withdraw GMAC message sign/verify flags (ruling 2, Task 4; 0x71 per ruling 5, Task 3)",
+   "test": "tests/model/MessageFlagBatterySpec.hs::withdrawnRows (0x108e) + scratch mutation",
+   "receipt": "tests/c/message_routed.c::gmac_shape_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it; GMAC withdrew its message flags, so its 10 message test ids are no longer collected (full-lane total 10,993 -> 10,983; the 10,993 baseline is inferred from the October-era sample, no id list exists)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageInit::test_registry_message_sign_init[HOTP]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageInit::test_registry_message_sign_init[HOTP]",
+   "expected": "NULL params accepted or refused with 0x71 (checker registry: param_required=False)",
+   "observed": "CKR_ARGUMENTS_BAD (0x7): NULL params; non-standard 16-byte counter/digits image required",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: HOTP leaves the message API (PKCS#11 v3.2 defines no per-message parameter shape for it): no message routes or flags, and message init refuses CKR_MECHANISM_INVALID; classic init takes the standard CK_OTP_PARAMS and the 16-byte image is retired; sign without CK_OTP_COUNTER refuses 0x71 (supported refusal, PKCS#11 v3.2 section 6.53.7.1 last sentence: no token counter is kept, so the counter is mandatory; GAP-OTP-STATEFUL)",
+   "test": "tests/model/MessageFlagBatterySpec.hs::caseRoutelessInit",
+   "receipt": "tests/c/message_routed.c::hotp_message_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it; HOTP's message tests are still collected and now xfail in both lanes (expected: no message routes, message init refuses CKR_MECHANISM_INVALID)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageInit::test_registry_message_verify_init[AES_GMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageInit::test_registry_message_verify_init[AES_GMAC]",
+   "expected": "CKR_MECHANISM_PARAM_INVALID (0x71) xfail or supported refusal; checker hard-fails 0x7",
+   "observed": "CKR_ARGUMENTS_BAD (0x7): CK_GCM_MESSAGE_PARAMS misread as CK_GCM_PARAMS; flag still advertised",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: withdraw GMAC message sign/verify flags (ruling 2, Task 4; 0x71 per ruling 5, Task 3)",
+   "test": "tests/model/MessageFlagBatterySpec.hs::withdrawnRows (0x108e) + scratch mutation",
+   "receipt": "tests/c/message_routed.c::gmac_shape_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it; GMAC withdrew its message flags, so its 10 message test ids are no longer collected (full-lane total 10,993 -> 10,983; the 10,993 baseline is inferred from the October-era sample, no id list exists)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageInit::test_registry_message_verify_init[HOTP]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageInit::test_registry_message_verify_init[HOTP]",
+   "expected": "NULL params accepted or refused with 0x71 (checker registry: param_required=False)",
+   "observed": "CKR_ARGUMENTS_BAD (0x7): NULL params; non-standard 16-byte counter/digits image required",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: HOTP leaves the message API (PKCS#11 v3.2 defines no per-message parameter shape for it): no message routes or flags, and message init refuses CKR_MECHANISM_INVALID; classic init takes the standard CK_OTP_PARAMS and the 16-byte image is retired; verify requires CK_OTP_COUNTER (PKCS#11 v3.2 section 6.53.9.3) and refuses 0x71 without it",
+   "test": "tests/model/MessageFlagBatterySpec.hs::caseRoutelessInit",
+   "receipt": "tests/c/message_routed.c::hotp_message_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it; HOTP's message tests are still collected and now xfail in both lanes (expected: no message routes, message init refuses CKR_MECHANISM_INVALID)"
+  },
+  {
+   "id": "exclusion:ckr/test_ckr_decrypt.py::TestDecryptDataErrors::test_key_handle_invalid",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "ckr/test_ckr_decrypt.py::TestDecryptDataErrors::test_key_handle_invalid",
+   "expected": "CKR_KEY_HANDLE_INVALID (0x60) for a stale/unknown key handle at keyed C_*Init and C_DigestKey (PKCS#11 3.0 section 5.2 return codes; derive path already does)",
+   "observed": "CKR_OBJECT_HANDLE_INVALID (0x82) from checkKeyBinding (core/Haskoki/Operation.hs:547,550) and C_DigestKey (ffi/Haskoki/FFI/Standard.hs:4084,4089); evidence none: outer-workspace ws/r3-evidence r3g-237 stand-direct-results 'rejected with CKR_OBJECT_HANDLE_INVALID, spec prefers CKR_KEY_HANDLE_INVALID' [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: stale/unknown key handle -> CKR_KEY_HANDLE_INVALID at keyed C_*Init and C_DigestKey (ruling 5 extended, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:ckr/test_ckr_sign.py::TestSignInitErrors::test_key_handle_invalid",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "ckr/test_ckr_sign.py::TestSignInitErrors::test_key_handle_invalid",
+   "expected": "CKR_KEY_HANDLE_INVALID (0x60) for a stale/unknown key handle at keyed C_*Init and C_DigestKey (PKCS#11 3.0 section 5.2 return codes; derive path already does)",
+   "observed": "CKR_OBJECT_HANDLE_INVALID (0x82) from checkKeyBinding (core/Haskoki/Operation.hs:547,550) and C_DigestKey (ffi/Haskoki/FFI/Standard.hs:4084,4089); evidence none: outer-workspace ws/r3-evidence r3g-237 stand-direct-results 'rejected with CKR_OBJECT_HANDLE_INVALID, spec prefers CKR_KEY_HANDLE_INVALID' [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: stale/unknown key handle -> CKR_KEY_HANDLE_INVALID at keyed C_*Init and C_DigestKey (ruling 5 extended, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:ckr/test_ckr_verify.py::TestVerifyInitErrors::test_key_handle_invalid",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "ckr/test_ckr_verify.py::TestVerifyInitErrors::test_key_handle_invalid",
+   "expected": "CKR_KEY_HANDLE_INVALID (0x60) for a stale/unknown key handle at keyed C_*Init and C_DigestKey (PKCS#11 3.0 section 5.2 return codes; derive path already does)",
+   "observed": "CKR_OBJECT_HANDLE_INVALID (0x82) from checkKeyBinding (core/Haskoki/Operation.hs:547,550) and C_DigestKey (ffi/Haskoki/FFI/Standard.hs:4084,4089); evidence none: outer-workspace ws/r3-evidence r3g-237 stand-direct-results 'rejected with CKR_OBJECT_HANDLE_INVALID, spec prefers CKR_KEY_HANDLE_INVALID' [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: stale/unknown key handle -> CKR_KEY_HANDLE_INVALID at keyed C_*Init and C_DigestKey (ruling 5 extended, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:security/test_operation_state_uaf.py::TestDigestOperationStateUAF::test_digest_key_after_destroy_does_not_crash",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "security/test_operation_state_uaf.py::TestDigestOperationStateUAF::test_digest_key_after_destroy_does_not_crash",
+   "expected": "CKR_KEY_HANDLE_INVALID (0x60) for a stale/unknown key handle at keyed C_*Init and C_DigestKey (PKCS#11 3.0 section 5.2 return codes; derive path already does)",
+   "observed": "CKR_OBJECT_HANDLE_INVALID (0x82) from checkKeyBinding (core/Haskoki/Operation.hs:547,550) and C_DigestKey (ffi/Haskoki/FFI/Standard.hs:4084,4089); evidence none: outer-workspace ws/r3-evidence r3g-237 stand-direct-results 'rejected with CKR_OBJECT_HANDLE_INVALID, spec prefers CKR_KEY_HANDLE_INVALID' [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: stale/unknown key handle -> CKR_KEY_HANDLE_INVALID at keyed C_*Init and C_DigestKey (ruling 5 extended, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[AES_CTR]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[AES_CTR]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[BLOWFISH_CBC]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[BLOWFISH_CBC]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[BLOWFISH_CBC_PAD]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[BLOWFISH_CBC_PAD]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[CAMELLIA_CTR]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[CAMELLIA_CTR]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[CHACHA20]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[CHACHA20]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_CBC]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_CBC]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_CBC_PAD]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_CBC_PAD]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_ECB]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RC2_ECB]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RSA_PKCS_OAEP]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_decrypt_missing_required_param[RSA_PKCS_OAEP]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[AES_CTR]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[AES_CTR]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[BLOWFISH_CBC]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[BLOWFISH_CBC]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[BLOWFISH_CBC_PAD]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[BLOWFISH_CBC_PAD]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[CAMELLIA_CTR]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[CAMELLIA_CTR]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[CHACHA20]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[CHACHA20]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_CBC]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_CBC]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_CBC_PAD]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_CBC_PAD]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_ECB]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RC2_ECB]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "exclusion:test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RSA_PKCS_OAEP]",
+   "kind": "exclusion",
+   "dimension": "checker",
+   "source": "G-inversion examples/release/compare-classify/frozen-subset.tsv (R9 frozen parity subset)",
+   "input": "test_mech_message.py::TestRegistryMessageBadParameters::test_registry_message_encrypt_missing_required_param[RSA_PKCS_OAEP]",
+   "expected": "same outcome in direct and proxy lanes",
+   "observed": "direct/proxy = skipped passed: proxy returns spec-preferred codes the backend does not [RETIRED: converged in the v0.5 re-freeze]",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.5.0.0: 0x7 -> 0x71 for mechanism parameters (ruling 5, Task 3); re-freeze in Task 7",
+   "test": "tests/c/consumer_errors.c::refusal_code_legs",
+   "receipt": "tests/c/consumer_errors.c::refusal_code_legs",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "fcc57be"
+   ],
+   "refreeze_evidence": "compare run compare-20261015T224130Z-1-q1lX7H (demo image sha256 from explore-image-id.txt, checker 0.2.3, proxy v0.2.2), ws/evidence/v050-wp12/task7/explore-out: line absent from diff.txt (exclusion) or shared-findings.txt (finding); check-direct-full and check-proxy-full findings.txt also lack it"
+  },
+  {
+   "id": "finding:ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_empty_selector",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_empty_selector",
+   "expected": "module returns a CKR for GetID selector errors",
+   "observed": "failed in direct and proxy lanes",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/dev/pkcs11-check-upstream-issues.md (nothing new to file)",
+   "test": "tests/c/async_routed.c",
+   "receipt": "docs/dev/pkcs11-oracle-triage.md",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_no_operation",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "ckr/test_ckr_v32_raw.py::TestAsyncErrors::test_async_get_id_no_operation",
+   "expected": "module returns a CKR for GetID selector errors",
+   "observed": "failed in direct and proxy lanes",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "pkcs11-check #49 (ctypes binding c_ubyte* vs c_char buffer; inputs never reach the module); covered by the open upstream report https://github.com/mingulov/pkcs11-check/issues/49, linked from docs/dev/pkcs11-check-upstream-issues.md (nothing new to file)",
+   "test": "tests/c/async_routed.c",
+   "receipt": "docs/dev/pkcs11-oracle-triage.md",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_160_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_160_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_160_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_160_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_256_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_256_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_256_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_256_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_384_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_384_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_384_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_384_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_512_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_512_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_512_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_sign_wrong_key_type[BLAKE2B_512_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_160_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_160_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_160_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_160_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_256_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_256_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_256_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_256_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_384_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_384_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_384_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_384_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_512_HMAC]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_512_HMAC]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_512_HMAC_GENERAL]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (R9 F-9 re-freeze)",
+   "input": "test_mech_message.py::TestRegistryMessageWrongKeyType::test_registry_message_verify_wrong_key_type[BLAKE2B_512_HMAC_GENERAL]",
+   "expected": "CKR_KEY_TYPE_INCONSISTENT for a generic-secret key (checker assumption)",
+   "observed": "generic-secret key accepted (matrix KeyMatrix.hs permits CKK_GENERIC_SECRET), so the checker's wrong-key probe passes the init",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "ruling 1: spec permits generic-secret keys for BLAKE2B-*-HMAC; upstream issue text and native legs in WP12 Task 6; stays in frozen shared set while pin unchanged",
+   "test": "tests/c/consumer_roundtrip.c::blake2b-key-type (generic secret accepted, AES refused)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md::Pending upstream reports",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_x942_dh.py::TestX942DHDerive::test_derive_shared_secret",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (v0.5 derive-default re-freeze)",
+   "input": "test_x942_dh.py::TestX942DHDerive::test_derive_shared_secret",
+   "expected": "CKR_OK from derive on the generated pair (checker assumes CKA_DERIVE defaults true)",
+   "observed": "CKR_KEY_FUNCTION_NOT_PERMITTED from derive in the direct and proxy lanes: the checker generates X9.42 pairs without CKA_DERIVE=TRUE and Haskoki follows PKCS#11 3.2 Table 26 (default false)",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
+   "test": "tests/c/consumer_x942_derive.c::positive legs (both parties derive the same AES key)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_x942_dh.py::TestX942DHDerive::test_derived_key_encrypts",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (v0.5 derive-default re-freeze)",
+   "input": "test_x942_dh.py::TestX942DHDerive::test_derived_key_encrypts",
+   "expected": "CKR_OK from derive, then the derived key encrypts (checker assumes CKA_DERIVE defaults true)",
+   "observed": "CKR_KEY_FUNCTION_NOT_PERMITTED from derive in the direct and proxy lanes: the checker generates X9.42 pairs without CKA_DERIVE=TRUE and Haskoki follows PKCS#11 3.2 Table 26 (default false)",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
+   "test": "tests/c/consumer_x942_derive.c::derived-key AES-ECB round-trip leg",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_x942_dh.py::TestX942DHDerive::test_different_exchanges_produce_different_secrets",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (v0.5 derive-default re-freeze)",
+   "input": "test_x942_dh.py::TestX942DHDerive::test_different_exchanges_produce_different_secrets",
+   "expected": "CKR_OK from both derives with different secrets (checker assumes CKA_DERIVE defaults true)",
+   "observed": "CKR_KEY_FUNCTION_NOT_PERMITTED from derive in the direct and proxy lanes: the checker generates X9.42 pairs without CKA_DERIVE=TRUE and Haskoki follows PKCS#11 3.2 Table 26 (default false)",
+   "owner": "checker",
+   "decision": "checker-fix",
+   "target": "checker relies on a non-spec CKA_DERIVE default for X9.42 key pairs; Haskoki follows PKCS#11 3.2 Table 26; stays in the frozen shared set while the pin is unchanged; filed upstream as https://github.com/mingulov/pkcs11-check/issues/62",
+   "test": "tests/c/consumer_x942_derive.c::different-exchange leg (third exchange differs)",
+   "receipt": "docs/dev/pkcs11-check-upstream-issues.md",
+   "checker_pin": "pkcs11-check 0.2.3 (demo image); framework v0.2.1 (CI lanes); unchanged in 0.5.0.0 (ruling 7)",
+   "retired_by": [
+    "9d675276c130107acf36ec32e256fc4dbaae4cec"
+   ],
+   "refreeze_evidence": "0.3.0 re-freeze (compare-20261119T135220Z-1-wAnToJ / check-direct-full-20261119T135223Z-1-MsMr9e, CI run 44530783308): id passes at 0.3.0 (16 BLAKE2B + 2 async + 3 X9.42 checker-side fixes verified by re-run)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-CDMF]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-CDMF]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES2]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES2]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES3]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES3]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_DATA-DES]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-CDMF]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-CDMF]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES2]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES2]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES3]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES3]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_BASE_AND_KEY-DES]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-CDMF]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-CDMF]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES2]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES2]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES3]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES3]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_CONCATENATE_DATA_AND_BASE-DES]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-CDMF]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-CDMF]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES2]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES2]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES3]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES3]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_EXTRACT_KEY_FROM_KEY-DES]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-CDMF]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-CDMF]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES2]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES2]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES3]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES3]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES]",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_byte_derive_des_parity[CKM_XOR_BASE_AND_DATA-DES]",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker)"
+  },
+  {
+   "id": "finding:test_misc_kdf.py::TestDerivedDesParity::test_sha1_derive_des_parity",
+   "kind": "finding",
+   "dimension": "checker",
+   "source": "examples/release/compare-classify/frozen-shared.txt (0.3.0 re-freeze)",
+   "input": "test_misc_kdf.py::TestDerivedDesParity::test_sha1_derive_des_parity",
+   "expected": "Derived DES/DES2/DES3/CDMF key bytes carry odd parity per FIPS 46-3.",
+   "observed": "Derived key bytes have even parity; adjustment missing (0.3.0 newly probes derive parity). Fixed in 0.6.0.0 (FIPS 46-3 adjustment at derive finish).",
+   "owner": "provider",
+   "decision": "provider-fix",
+   "target": "0.6.0 P-07: parity adjustment on derive (was unscheduled for 0.5.0).",
+   "test": "tests/model/KeyManagement/Premaster.hs::caseDeriveDesParity",
+   "receipt": "spec/pkcs11-check/baseline-fast-3d75c264569f195e2b90417dd8b792ffdac012a3-openssl-memory.json",
+   "checker_pin": "pkcs11-check 0.3.0 (demo image); framework v0.3.0 (CI lanes)",
+   "retired_by": [
+    "dcfee896"
+   ],
+   "refreeze_evidence": "fast lane + demo full/compare (checker f19a7e1): 12213 collected, 24 failed, 645 xfailed; 20 byte-concat parity ids absent from failed and shared sets (71 parity ids fixed: 49 pass + 22 DES2 xfail on the unserved-ECB KAT marker). This id was renamed at 0.3.1; its successors [CDMF] and [DES] pass, [DES2] xfails."
+  }
+ ]
+}

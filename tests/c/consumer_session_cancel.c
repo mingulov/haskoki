@@ -23,8 +23,9 @@
  * parity diff; asserted strictly per mode). Proxy mode NULL-guards
  * the 3.x slot: a shim without C_SessionCancel skips via "invent:".
  *
- * This TU deliberately includes ONLY the pinned vendor headers; it
- * never consumes provider-generated artifacts (enforced by the
+ * This TU deliberately includes ONLY the pinned vendor headers plus
+ * tests/c/prelude.h (shared harness prelude, likewise independent);
+ * it never consumes provider-generated artifacts (enforced by the
  * driver script's independence guard).
  *
  * Compile with -Ispec/vendor. Part of
@@ -47,78 +48,12 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
 static int g_isProxy = 0;
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-#define CHECKM(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("invent: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("invent: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-cancel-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 /* The cancel scenario over raw function pointers, so one body covers
  * the 3.0 and 3.2 table layouts. */
@@ -217,66 +152,17 @@ static void run_cancel_scenario(const char *tag, fn_open_session pOpen,
 }
 
 int main(int argc, char **argv) {
-  void *handle;
-  CK_C_GetFunctionList pGetList;
-  CK_C_GetInterface pGetInterface;
-  CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
-  CK_FUNCTION_LIST_3_0_PTR tab30 = NULL_PTR;
-  CK_FUNCTION_LIST_3_2_PTR tab32 = NULL_PTR;
-  CK_INTERFACE_PTR pIf = NULL_PTR;
-  CK_VERSION v;
-  CK_RV rv;
-  const char *topo;
+  struct hsk_mod m;
+  CK_FUNCTION_LIST_3_0_PTR tab30;
+  CK_FUNCTION_LIST_3_2_PTR tab32;
 
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+  if (hsk_begin_init(__FILE__, __LINE__, &g_failures, &g_isProxy, argc, argv,
+                     "cancel", HSK_DEFAULT_CONFIG,
+                     sizeof(HSK_DEFAULT_CONFIG) - 1, g_cfg_path,
+                     sizeof(g_cfg_path), &m, &tab30) != 0) {
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  g_isProxy = topo && strcmp(topo, "proxy") == 0;
-  printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
-  write_config();
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  pGetInterface = (CK_C_GetInterface)dlsym(handle, "C_GetInterface");
-  CHECK(pGetList && pGetInterface, "discovery symbols resolve");
-  if (!pGetList || !pGetInterface) {
-    return 2;
-  }
-  rv = pGetList(&legacy);
-  CHECK(rv == CKR_OK && legacy != NULL_PTR, "legacy table fetched");
-  if (!legacy) {
-    return 2;
-  }
-
-  v.major = 3;
-  v.minor = 2;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &pIf, 0);
-  CHECK(rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.2");
-  if (pIf != NULL_PTR) {
-    tab32 = (CK_FUNCTION_LIST_3_2_PTR)pIf->pFunctionList;
-  }
-  pIf = NULL_PTR;
-  v.minor = 0;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &pIf, 0);
-  CHECK(rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.0");
-  if (pIf != NULL_PTR) {
-    tab30 = (CK_FUNCTION_LIST_3_0_PTR)pIf->pFunctionList;
-  }
-  if (!tab32 || !tab30) {
-    return 2;
-  }
-
-  rv = legacy->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok (rv=%lu)",
-        (unsigned long)rv);
-  if (rv != CKR_OK) {
-    return 2;
-  }
+  tab32 = m.tab32;
 
   run_cancel_scenario("3.2", tab32->C_OpenSession, tab32->C_CloseSession,
                       tab32->C_DigestInit, tab32->C_Digest, tab32->C_SessionCancel,
@@ -285,14 +171,6 @@ int main(int argc, char **argv) {
                       tab30->C_DigestInit, tab30->C_Digest, tab30->C_SessionCancel,
                       tab30->C_GetSlotList);
 
-  rv = tab32->C_Finalize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Finalize ok");
-
-  unlink(g_cfg_path);
-  if (g_failures) {
-    printf("FAIL: %d check(s) failed\n", g_failures);
-    return 1;
-  }
-  printf("PASS: session-cancel consumer\n");
-  return 0;
+  return hsk_finish(__FILE__, __LINE__, &g_failures, m.tab32->C_Finalize,
+                    g_cfg_path, "session-cancel consumer");
 }

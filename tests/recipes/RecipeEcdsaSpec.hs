@@ -26,13 +26,13 @@ the recipe and its three consumers:
 module RecipeEcdsaSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
 import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import HexBytes (hex)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   , EcSpec (..)
@@ -227,14 +227,6 @@ caseInitParams = do
     (runInit (InitArgs OpSign rawMech "PEM" (Just badKey) Nothing Nothing))
   assertEqual "raw RAW passes params" CKR_KEY_HANDLE_INVALID
     (runInit (InitArgs OpSign rawMech "RAW" (Just badKey) Nothing Nothing))
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
 -- | Real key bytes: the P-256 SPKI + PKCS#8 from the OpenSSLSpec
 -- fixtures and the P-384/P-521 SPKIs (pinned-CLI genpkey).
 p256Pub, p256Priv, p384Pub, p521Pub :: KeyMaterial

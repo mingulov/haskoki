@@ -49,56 +49,24 @@ recipe and its consumers:
 module RecipeSlhDsaSpec (spec) where
 
 import qualified Data.ByteString as BS
-import Data.Char (digitToInt, isHexDigit)
-import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import qualified Data.Text as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend
   ( KeyMaterial (..)
   , PqcSigAlg (..)
   , SigSpec (..)
   )
 import Haskoki.Engine.Driver (slhdsaLevelOfKey, slhdsaSpecFor)
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
 import Haskoki.Operation
-  ( CryptoResult (..)
-  , InitArgs (..)
-  , InitOutcome (..)
-  , KeyPolicy (..)
-  , OpEnv (..)
-  , SlotKind (..)
-  , StepOutcome (..)
-  , activeSlots
-  , emptySessionOps
-  , initOperation
-  , retryStaged
+  ( InitArgs (..)
+  , OpEnv
   )
 import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
-  , encodePrehashOuter
   , prehashCkm
-  , prehashOfCkm
-  , prehashOid
-  , prehashOutLen
-  )
-import Haskoki.Operation.Signature
-  ( finishSign
-  , planSignFinal
-  , planSignOneShot
-  , planSignUpdate
-  , planVerifyFinal
-  , planVerifyOneShot
-  , planVerifyUpdate
-  , retrySignFinal
   )
 import Haskoki.Recipe.SlhDsa
   ( SlhdsaHedge (..)
@@ -119,8 +87,6 @@ import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
   , ParameterCodec (..)
-  , curatedRegistry
-  , mkCapabilities
   )
 import Haskoki.Registry.Generated
   ( mustGeneratedId
@@ -130,15 +96,23 @@ import Haskoki.Registry.Generated
   , ckm_ML_DSA
   , ckm_SLH_DSA
   )
-import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
+import Haskoki.Types (ReturnCode (..))
+import PqcBattery
+  ( badKey
+  , defaultImage
+  , ed19Pub
+  , genericFinalsCase
+  , genericLengthCase
+  , levelSniffCase
+  , p256Pub
+  , planEnvFor
+  , prehashEncodingCase
+  , runInitFor
+  , signKey
+  , slhdsa44Pub
+  , testEnvFor
+  , word64
   )
-import TestSession (testSession)
 
 spec :: TestTree
 spec = testGroup "SLH-DSA recipe"
@@ -199,11 +173,6 @@ caseLookup = do
   assertEqual "raw id resolves" (Just "CKM_SLH_DSA")
     (rslName <$> slhdsaRecipeFor (MechanismId ckm_SLH_DSA))
 
--- | Canonical default-params image: two zero words (hedge 0 =
--- preferred, length 0).
-defaultImage :: BS.ByteString
-defaultImage = BS.replicate 16 0x00
-
 caseCodec :: IO ()
 caseCodec = do
   assertEqual "slhdsa codec" (ParameterCodec "slhdsa-params" 1) slhdsaCodec
@@ -251,10 +220,6 @@ recipeOf name =
   case slhdsaRecipeFor (MechanismId (mustGeneratedId name)) of
     Just r -> r
     Nothing -> error ("test recipe missing: " ++ T.unpack name)
-
--- | Big-endian u64 word (canonical codec byte order).
-word64 :: Int -> BS.ByteString
-word64 n = BS.pack [fromIntegral ((n `div` (256 ^ s)) `mod` 256) | s <- ([7, 6 .. 0] :: [Int])]
 
 caseParams :: IO ()
 caseParams = do
@@ -347,25 +312,10 @@ variantMech :: MechanismId
 variantMech = MechanismId (mustGeneratedId "CKM_HASH_SLH_DSA_SHA256")
 
 testEnv :: OpEnv
-testEnv = OpEnv
-  { oeRegistry = curatedRegistry
-  , oeCaps = mkCapabilities
-      [ (slhdsaMech, OpSign)
-      , (genericMech, OpSign), (genericMech, OpVerify)
-      , (variantMech, OpSign), (variantMech, OpVerify)
-      ]
-  , oeModel = emptyModel
-  }
-
--- | Unknown handle: valid parameters proceed PAST the parameter check
--- to key resolution ('CKR_KEY_HANDLE_INVALID', proving acceptance);
--- bad parameters stop at 'CKR_MECHANISM_PARAM_INVALID' (PKCS#11 v3.1
--- section 5.1.6: invalid parameters supplied to the mechanism).
-badKey :: KeyPolicy
-badKey = KeyPolicy (ExternalHandle 999) [OpSign] False
+testEnv = testEnvFor slhdsaMech genericMech variantMech
 
 runInit :: InitArgs -> ReturnCode
-runInit args = ioCode (snd (initOperation testEnv emptySessionOps testSession args))
+runInit = runInitFor testEnv
 
 caseInitParams :: IO ()
 caseInitParams = do
@@ -539,221 +489,37 @@ caseDriverPrehash = do
     headOf [] = assertFailure "no fixtures" >> undefined
 
 casePrehashEncoding :: IO ()
-casePrehashEncoding = do
-  -- M' golden: ctx "CTX", SHA2-256, PH("abc") - the expected
-  -- bytes come from the python-hashlib oracle (independent of
-  -- this tree's encoders).
-  assertEqual "M' matches its oracle" (hex oracleM)
-    (encodePrehashOuter "CTX" PH_SHA256 (hex phAbc))
-  -- The digest table: DER OIDs plus output widths (the R-11
-  -- probe table, byte for byte; SHAKE widths calibrated).
-  mapM_ (\(digest, oid, width) -> do
-    assertEqual ("oid " ++ show digest) (hex oid) (prehashOid digest)
-    assertEqual ("width " ++ show digest) width (prehashOutLen digest))
-    [ (PH_SHA224, "0609608648016503040204", 28)
-    , (PH_SHA256, "0609608648016503040201", 32)
-    , (PH_SHA384, "0609608648016503040202", 48)
-    , (PH_SHA512, "0609608648016503040203", 64)
-    , (PH_SHA3_224, "0609608648016503040207", 28)
-    , (PH_SHA3_256, "0609608648016503040208", 32)
-    , (PH_SHA3_384, "0609608648016503040209", 48)
-    , (PH_SHA3_512, "060960864801650304020a", 64)
-    , (PH_SHAKE128, "060960864801650304020b", 32)
-    , (PH_SHAKE256, "060960864801650304020c", 64)
-    ]
-  -- Generic hash ids roundtrip through the table.
-  mapM_ (\d -> assertEqual ("hash id roundtrips " ++ show d) (Just d)
-    (prehashOfCkm (prehashCkm d))) [minBound .. maxBound]
-  assertEqual "hash id zero refused" Nothing (prehashOfCkm 0)
-  assertEqual "hash id garbage refused" Nothing (prehashOfCkm 0x4712)
-  assertEqual "MD5 refused" Nothing (prehashOfCkm (mustGeneratedId "CKM_MD5"))
-  assertEqual "SHA-1 refused" Nothing (prehashOfCkm (mustGeneratedId "CKM_SHA_1"))
-  where
-    phAbc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    oracleM = "01034354580609608648016503040201" ++ phAbc
-
--- | Planner environment with a bound signing key (mirrors the
--- OperationSpec DSA floor harness).
-signKey :: KeyPolicy
-signKey = KeyPolicy (ExternalHandle 7) [OpSign, OpVerify] False
-
-testSlot :: SlotId
-testSlot = SlotId 7
-
--- | Model holding one public key object bound to handle 7.
-modelWithKey :: Model
-modelWithKey =
-  let ost = ObjectState
-        { osId = ObjectId 9
-        , osRevision = Revision 1
-        , osAttrs = Map.fromList
-            [ (AttrClass, ValULong 4)
-            , (AttrPrivate, ValBool False)
-            ]
-        , osOwner = Nothing
-        , osSlot = testSlot
-        }
-  in emptyModel
-    { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 7)
-        (HandleBinding (ObjectId 9))
-    }
+casePrehashEncoding = prehashEncodingCase
 
 planEnv :: OpEnv
-planEnv = OpEnv
-  { oeRegistry = curatedRegistry
-  , oeCaps = mkCapabilities
-      [ (genericMech, OpSign), (genericMech, OpVerify)
-      , (variantMech, OpSign), (variantMech, OpVerify)
-      ]
-  , oeModel = modelWithKey
-  }
+planEnv = planEnvFor genericMech variantMech
 
 caseGenericLength :: IO ()
-caseGenericLength = do
-  let sha256 = prehashCkm PH_SHA256
-      genArgs op = InitArgs op genericMech
-        (encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256)
-        (Just signKey) Nothing Nothing
-      varArgs op = InitArgs op variantMech BS.empty (Just signKey) Nothing Nothing
-  -- Sign one-shot off-width refuses and terminates.
-  let (ops0, i0) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-  assertEqual "generic sign init ok" CKR_OK (ioCode i0)
-  let (ops1, _, o1) = planSignOneShot ops0 testSession "signature" (BS.replicate 7 0)
-  assertEqual "short digest code" CKR_DATA_LEN_RANGE (soCode o1)
-  assertEqual "short digest plans nothing" [] (soEffects o1)
-  assertEqual "short digest frees" [] (activeSlots ops1)
-  let (ops1b, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-      (_, _, o1b) = planSignOneShot ops1b testSession "signature" (BS.replicate 33 0)
-  assertEqual "long digest code" CKR_DATA_LEN_RANGE (soCode o1b)
-  -- A 32-byte digest plans one effect.
-  let (ops2, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-      (_, _, o2) = planSignOneShot ops2 testSession "signature" (BS.replicate 32 0)
-  assertEqual "exact digest plans" 1 (length (soEffects o2))
-  -- Generic rows are single-part only (spec Table 293
-  -- prose): updates refuse and terminate, and the orphaned
-  -- final finds no operation.
-  let (ops3, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-      (ops4, _, o3) = planSignUpdate ops3 testSession (BS.replicate 7 0)
-  assertEqual "sign update code" CKR_MECHANISM_INVALID (soCode o3)
-  assertEqual "sign update plans nothing" [] (soEffects o3)
-  assertEqual "sign update frees" [] (activeSlots ops4)
-  let (_, _, o3b) = planSignFinal ops4 testSession "signature"
-  assertEqual "orphaned final code" CKR_OPERATION_NOT_INITIALIZED (soCode o3b)
-  -- Verify takes any length (spec Table 293): short input
-  -- plans, and mismatches at the engine, never refuses here;
-  -- but verify updates refuse like sign updates.
-  let (ops9, i9) = initOperation planEnv emptySessionOps testSession (genArgs OpVerify)
-  assertEqual "generic verify init ok" CKR_OK (ioCode i9)
-  let (_, _, o5) = planVerifyOneShot ops9 testSession "verify"
-        (BS.replicate 7 0) "sig-witness"
-  assertEqual "short verify plans" 1 (length (soEffects o5))
-  let (ops10, _) = initOperation planEnv emptySessionOps testSession (genArgs OpVerify)
-      (ops11, _, o6) = planVerifyUpdate ops10 testSession (BS.replicate 7 0)
-  assertEqual "verify update code" CKR_MECHANISM_INVALID (soCode o6)
-  assertEqual "verify update frees" [] (activeSlots ops11)
-  -- Hash-specific variants hash arbitrary messages: short and
-  -- empty inputs plan on both sign and verify, single-part
-  -- AND multipart (updates join, then the total signs).
-  let (ops12, i12) = initOperation planEnv emptySessionOps testSession (varArgs OpSign)
-  assertEqual "variant sign init ok" CKR_OK (ioCode i12)
-  let (_, _, o7) = planSignOneShot ops12 testSession "signature" (BS.replicate 7 0)
-  assertEqual "variant short plans" 1 (length (soEffects o7))
-  let (ops13, _) = initOperation planEnv emptySessionOps testSession (varArgs OpSign)
-      (_, _, o8) = planSignOneShot ops13 testSession "signature" BS.empty
-  assertEqual "variant empty plans" 1 (length (soEffects o8))
-  let (ops14, i14) = initOperation planEnv emptySessionOps testSession (varArgs OpVerify)
-  assertEqual "variant verify init ok" CKR_OK (ioCode i14)
-  let (_, _, o9) = planVerifyOneShot ops14 testSession "verify" BS.empty "sig-witness"
-  assertEqual "variant verify empty plans" 1 (length (soEffects o9))
-  let (ops15, _) = initOperation planEnv emptySessionOps testSession (varArgs OpSign)
-      (ops16, _, _) = planSignUpdate ops15 testSession (BS.replicate 20 0)
-      (ops17, _, _) = planSignUpdate ops16 testSession (BS.replicate 12 0)
-      (_, _, o10) = planSignFinal ops17 testSession "signature"
-  assertEqual "variant multipart joins" 1 (length (soEffects o10))
-  let (ops18, _) = initOperation planEnv emptySessionOps testSession (varArgs OpVerify)
-      (ops19, _, _) = planVerifyUpdate ops18 testSession (BS.replicate 7 0)
-      (_, _, o11) = planVerifyFinal ops19 testSession "verify" "sig-witness"
-  assertEqual "variant verify multipart joins" 1 (length (soEffects o11))
+-- Generic rows are single-part only (spec Table 293 prose);
+-- verify takes any length.
+caseGenericLength = genericLengthCase planEnv genArgs varArgs
+  where
+    sha256 = prehashCkm PH_SHA256
+    genArgs op = InitArgs op genericMech
+      (encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256)
+      (Just signKey) Nothing Nothing
+    varArgs op = InitArgs op variantMech BS.empty (Just signKey) Nothing Nothing
 
 caseGenericFinals :: IO ()
-caseGenericFinals = do
-  let sha256 = prehashCkm PH_SHA256
-      genArgs op = InitArgs op genericMech
-        (encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256)
-        (Just signKey) Nothing Nothing
-      varArgs op = InitArgs op variantMech BS.empty (Just signKey) Nothing Nothing
-  -- A final directly after init refuses the mechanism shape
-  -- (single-part only, the update code) and terminates the slot.
-  let (opsS, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-      (opsS', _, oS) = planSignFinal opsS testSession "signature"
-  assertEqual "sign final code" CKR_MECHANISM_INVALID (soCode oS)
-  assertEqual "sign final plans nothing" [] (soEffects oS)
-  assertEqual "sign final frees" [] (activeSlots opsS')
-  let (opsV, _) = initOperation planEnv emptySessionOps testSession (genArgs OpVerify)
-      (opsV', _, oV) = planVerifyFinal opsV testSession "verify" "sig-witness"
-  assertEqual "verify final code" CKR_MECHANISM_INVALID (soCode oV)
-  assertEqual "verify final plans nothing" [] (soEffects oV)
-  assertEqual "verify final frees" [] (activeSlots opsV')
-  -- A final recall against staged one-shot output refuses the
-  -- same code and terminates the operation; the proper one-shot
-  -- retry on the staged state (control) still drains it.
-  let (ops0, _) = initOperation planEnv emptySessionOps testSession (genArgs OpSign)
-      (ops1, _, o1) = planSignOneShot ops0 testSession "signature" (BS.replicate 32 0)
-  assertEqual "exact digest plans" 1 (length (soEffects o1))
-  let sig = BS.replicate 7856 0xAB
-      (ops2, fin) = finishSign F_Sign ops1 SlotSign "signature"
-        (GotBytes sig) (IntentBuffer 2)
-  assertEqual "short buffer stages" CKR_BUFFER_TOO_SMALL (soCode fin)
-  let (ops3, retry) = retrySignFinal ops2 (IntentBuffer 7856)
-  assertEqual "staged final code" CKR_MECHANISM_INVALID (soCode retry)
-  assertEqual "staged final terminates the slot" [] (activeSlots ops3)
-  let (ops4, drain) = retryStaged ops2 SlotSign (IntentBuffer 7856)
-  assertEqual "one-shot retry still drains" CKR_OK (soCode drain)
-  assertEqual "drain frees" [] (activeSlots ops4)
-  -- Non-generic rows keep the classic recall: a staged variant
-  -- final drains through the final retry.
-  let (ops5, _) = initOperation planEnv emptySessionOps testSession (varArgs OpSign)
-      (ops6, _, _) = planSignOneShot ops5 testSession "signature" "hello"
-      (ops7, _) = finishSign F_Sign ops6 SlotSign "signature"
-        (GotBytes sig) (IntentBuffer 2)
-      (ops8, drainV) = retrySignFinal ops7 (IntentBuffer 7856)
-  assertEqual "variant staged final drains" CKR_OK (soCode drainV)
-  assertEqual "variant drain frees" [] (activeSlots ops8)
+caseGenericFinals = genericFinalsCase planEnv genArgs varArgs 7856
+  where
+    sha256 = prehashCkm PH_SHA256
+    genArgs op = InitArgs op genericMech
+      (encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256)
+      (Just signKey) Nothing Nothing
+    varArgs op = InitArgs op variantMech BS.empty (Just signKey) Nothing Nothing
 
 caseLevelSniff :: IO ()
 caseLevelSniff = do
   keys <- loadKeys
-  mapM_ (\(alg, pub, priv) -> do
-    assertEqual ("SPKI sniffs " ++ show alg) (Just alg) (slhdsaLevelOfKey pub)
-    assertEqual ("PKCS#8 sniffs " ++ show alg) (Just alg) (slhdsaLevelOfKey priv)
-    case pub of
-      KeyDer der -> assertEqual ("SPKI as KeyBytes " ++ show alg) (Just alg)
-        (slhdsaLevelOfKey (KeyBytes der))
-      _ -> assertFailure "fixture not DER"
-    ) keys
-  assertEqual "raw bytes unscannable" Nothing
-    (slhdsaLevelOfKey (KeyBytes (BS.replicate 32 0)))
-  assertEqual "garbage unscannable" Nothing
-    (slhdsaLevelOfKey (KeyDer "bogus"))
-  assertEqual "Ed25519 SPKI unscannable" Nothing
-    (slhdsaLevelOfKey (KeyDer ed19Pub))
-  assertEqual "P-256 SPKI unscannable" Nothing
-    (slhdsaLevelOfKey (KeyDer p256Pub))
-  assertEqual "ML-DSA-44 SPKI unscannable" Nothing
-    (slhdsaLevelOfKey (KeyDer slhdsa44Pub))
+  levelSniffCase slhdsaLevelOfKey keys
+    [ ("Ed25519 SPKI", KeyDer ed19Pub)
+    , ("P-256 SPKI", KeyDer p256Pub)
+    , ("ML-DSA-44 SPKI", KeyDer slhdsa44Pub)
+    ]
 
--- | Foreign keys the SLH-DSA sniff must never claim (the
--- RecipeEddsaSpec Ed25519 SPKI, the RecipeEcdsaSpec P-256
--- SPKI, and the tests/fixtures ML-DSA-44 SPKI head).
-ed19Pub, p256Pub, slhdsa44Pub :: BS.ByteString
-ed19Pub = hex "302a300506032b6570032100e3066819aa9f7d91c3c4ebad5584adeef588d8a1cbf2a09a8081d41cc5183402"
-p256Pub = hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
-slhdsa44Pub = hex "3082020230200d06096086480165030403113000"
-
-hex :: String -> BS.ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"

@@ -20,6 +20,7 @@ module OpenSSL.Fixtures
   , hex
   , hmacKey1
   , hmacMsg1
+  , loadFixtureFile
   , mkEc
   , mkKem
   , sha256Abc
@@ -29,8 +30,10 @@ module OpenSSL.Fixtures
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
+import System.Directory (doesFileExist)
 import Test.Tasty.HUnit (assertFailure)
+import EngineVectors (aes256Iv, aes256Pt, hmacKey1, hmacMsg1, sha256Abc)
+import HexBytes (hex)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , BackendError (..)
@@ -41,17 +44,6 @@ import Haskoki.Engine.Backend
   , PqcKemAlg (..)
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
-
--- | Decode a hex string (whitespace-tolerant).
-hex :: String -> ByteString
-hex s =
-  let h = filter isHexDigit s
-  in BS.pack (go h)
-  where
-    go [] = []
-    go (a:b:rest) =
-      fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
 
 withBackend :: (BackendEnv OpenSSL4 -> IO ()) -> IO ()
 withBackend action = do
@@ -90,23 +82,6 @@ expectBadKey label r = case r of
   EngineFail (BackendBadKey _ _) -> pure ()
   other -> assertFailure (label ++ ": expected BackendBadKey, got " ++ show other)
 
--- FIPS 180-4 section B.1 / section B.2.
-sha256Abc :: ByteString
-sha256Abc = hex "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-
--- RFC 4231 test case 1: key = 0x0b * 20, data = "Hi There".
-hmacKey1 :: ByteString
-hmacKey1 = BS.replicate 20 0x0b
-
-hmacMsg1 :: ByteString
-hmacMsg1 = "Hi There"
-
-aes256Iv :: ByteString
-aes256Iv = hex "000102030405060708090a0b0c0d0e0f"
-
-aes256Pt :: ByteString
-aes256Pt = hex "6bc1bee22e409f96e93d7e117393172a"
-
 -- NIST SP 800-38A F.1/F.2 AES rows (128/192 CBC+ECB, 256
 -- ECB; 256 CBC is caseAesKat). Generated on the OpenSSL 4.0.2 CLI,
 -- cross-checked byte-identical on the system 3.5.5 CLI.
@@ -129,6 +104,20 @@ ecSigDer = hex "3045022100debdbb00072c928d38bf43791d32f0eefe8a562d8444869adabdf7
 
 ecSigRaw :: ByteString
 ecSigRaw = hex "debdbb00072c928d38bf43791d32f0eefe8a562d8444869adabdf77820cbed4963cc0a678a74c3e006c7387907210825f12920ff5f15b96709291e48b84ddc21"
+
+-- | Fixture DER keys (pinned-CLI genpkey halves under
+-- tests/fixtures/), located cwd-tolerantly like the shim reads.
+loadFixtureFile :: String -> IO ByteString
+loadFixtureFile name = findFixture
+  [ "tests/fixtures/" ++ name
+  , "../tests/fixtures/" ++ name
+  , "haskoki/tests/fixtures/" ++ name
+  ]
+  where
+    findFixture [] = assertFailure ("fixture not found from test cwd: " ++ name)
+    findFixture (p : ps) = do
+      exists <- doesFileExist p
+      if exists then BS.readFile p else findFixture ps
 
 mkEc :: String -> String -> EcSpec
 mkEc curve enc = EcSpec { ecCurve = curve, ecEncoding = enc }

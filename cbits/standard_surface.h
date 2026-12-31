@@ -13,7 +13,7 @@
  * value:len bytes). The packer signature is Cryptoki-type-free so
  * this header stays includable from both the mirror TU
  * (cbits/function_tables.c) and the pinned-header TU
- * (cbits/standard_surface.c); both spellings are ABI-identical
+ * (cbits/stdsurf_template.c); both spellings are ABI-identical
  * (unsigned long + pointers on LP64).
  *
  * Discipline: this header includes only <stdint.h>. It never takes

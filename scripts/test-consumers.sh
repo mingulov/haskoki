@@ -82,6 +82,10 @@ fail() {
   exit 1
 }
 
+# Shared consumer compile recipe (sourced; the manifest in
+# compile-consumer.sh appends extra units for multi-source drivers).
+. scripts/compile-consumer.sh
+
 # Width leg: strict (only 64 exists), validated before the build so
 # a bogus hint fails fast without a toolchain.
 WIDTH_FLAGS=""
@@ -189,10 +193,7 @@ run_scenario() {
   base=$(basename "$1" .c)
   BIN="$TMPD/$base"
   # shellcheck disable=SC2086
-  if ! cc -std=c11 -O2 -g -Wall -Wextra -Werror \
-    -Ispec/vendor \
-    $WIDTH_FLAGS \
-    -o "$BIN" "$1" -ldl -lpthread; then
+  if ! compile_consumer ${WIDTH_FLAGS:+--width-64} -o "$BIN" "$1"; then
     echo "FAIL: $base did not compile"
     FAILURES="$FAILURES $base(compile)"
     return 0
@@ -292,12 +293,9 @@ if [ "$RUN_MIDFORK" = "1" ]; then
   [ -f tests/c/rts_midfork_probe.c ] || fail "RTS mid-init fork probe missing"
   MIDFORK_BIN="$TMPD/rts_midfork_probe"
   # shellcheck disable=SC2086
-  if ! cc -std=c11 -O2 -g -Wall -Wextra -Werror \
-      -Ispec/vendor \
-      -I"$RTS_INCDIR" \
-      -rdynamic \
-      $WIDTH_FLAGS \
-      -o "$MIDFORK_BIN" tests/c/rts_midfork_probe.c -ldl -lpthread; then
+  if ! compile_consumer ${WIDTH_FLAGS:+--width-64} \
+      --rts-incdir "$RTS_INCDIR" \
+      -o "$MIDFORK_BIN" tests/c/rts_midfork_probe.c; then
     echo "FAIL: rts_midfork_probe did not compile"
     FAILURES="$FAILURES rts_midfork_probe(compile)"
   else
