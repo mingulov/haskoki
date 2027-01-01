@@ -414,7 +414,7 @@ unwrapWith ctx h mid func pIv (CULong ivLen) prepare (CULong wrapH) pBlob (CULon
                     plan = withKeyTemplate AttrUnwrapTemplate m st key [entries] $
                       planner m st key blob . concat
                     fid = keyPlanFunction func plan
-                eHs <- runKeyPlan inst m st plan
+                eHs <- runUnwrapPlan inst m st plan
                 landNewKey phKey (usdtTerminalKey inst fid mid params (Just key)) eHs
 
 -- | Plan an unwrap from the unwrapping key, the blob and the template.

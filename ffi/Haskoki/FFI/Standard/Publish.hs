@@ -17,10 +17,12 @@ module Haskoki.FFI.Standard.Publish
   , setStdTokenPresenceWith
   , InitTokenOutcome (..)
   , faultRv
+  , unwrapFaultRv
   , publishCommit
   , commitWith
   , refuseWith
   , publishPlan
+  , publishPlanAs
   , publishRejection
   , publishStd
   , genAllowance
@@ -881,6 +883,7 @@ faultRv :: ModelFault -> CULong
 faultRv fault = case fault of
   FaultStoreFull _ -> rvOf CKR_DEVICE_MEMORY
   FaultAttributeValue _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
+  FaultKeyMaterial _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
   _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:
@@ -939,8 +942,8 @@ publishCommitWithCred :: StdInstance -> Maybe CredentialUpdate -> PreparedCommit
 publishCommitWithCred inst mCred pc = do
   settled <- settleComputed (siBackend inst) (pcDelta pc)
   pr <- case settled of
-    Nothing -> pure (Left (FaultAttributeValue "a supplied value is not the computed one"))
-    Just delta -> publishStdWithCred inst mCred delta
+    Left fault -> pure (Left fault)
+    Right delta -> publishStdWithCred inst mCred delta
   case pr of
     -- Drain-then-report - a faulted publish still drains
     -- (same orphan analysis as 'commitAndTryDeliver''s fault arm:
@@ -953,9 +956,18 @@ publishCommitWithCred inst mCred pc = do
       drainReleases (siBackend inst) (pcReleases pc)
       pure (Right ())
 
+-- | 'faultRv' where the key material came wrapped.
+unwrapFaultRv :: ModelFault -> CULong
+unwrapFaultRv fault = case fault of
+  FaultKeyMaterial _ -> rvOf CKR_WRAPPED_KEY_INVALID
+  _ -> faultRv fault
+
 -- | Publish a commit and answer its code, or the code of the fault.
 commitWith :: StdInstance -> PreparedCommit -> IO CULong
-commitWith inst pc = either faultRv (const (rvOf (pcCode pc))) <$> publishCommit inst pc
+commitWith = commitAs faultRv
+
+commitAs :: (ModelFault -> CULong) -> StdInstance -> PreparedCommit -> IO CULong
+commitAs codeOf inst pc = either codeOf (const (rvOf (pcCode pc))) <$> publishCommit inst pc
 
 -- | Publish a refusal and answer its code.
 refuseWith :: StdInstance -> Rejection -> IO CULong
@@ -964,10 +976,15 @@ refuseWith inst rej = rvOf (rejCode rej) <$ publishRejection inst rej
 -- | Publish a plan that needs no engine work: its outputs, or the code of
 -- the failure.
 publishPlan :: StdInstance -> PlanResult -> IO (Either CULong [NativeOutput])
-publishPlan inst = \case
+publishPlan = publishPlanAs faultRv
+
+-- | 'publishPlan' with the code of a commit that did not land.
+publishPlanAs
+  :: (ModelFault -> CULong) -> StdInstance -> PlanResult -> IO (Either CULong [NativeOutput])
+publishPlanAs codeOf inst = \case
   Reject rej -> Left <$> refuseWith inst rej
   Immediate pc -> do
-    rv <- commitWith inst pc
+    rv <- commitAs codeOf inst pc
     pure (if rv == ckrOk then Right (pcOutputs pc) else Left rv)
   Execute _ _ -> pure (Left ckrGeneralError)
 

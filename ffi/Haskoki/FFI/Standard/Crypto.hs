@@ -21,6 +21,7 @@ module Haskoki.FFI.Standard.Crypto
   , outputCall
   , cryptoOutput
   , runKeyPlan
+  , runUnwrapPlan
   , runPlanWith
   , withDigestSurrender
   , encodeSilent
@@ -150,6 +151,7 @@ import Haskoki.Operation.KeyManagement
 import Haskoki.Outcome
   ( DeltaOp (..)
   , EffectRequest (..)
+  , ModelFault
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -1004,9 +1006,10 @@ foreign export ccall "haskoki_std_generate_key_pair" haskokiStdGenerateKeyPair
 -- | Publish one key-management 'PlanResult': rejections publish
 -- their termination and report; Immediate commits publish and
 -- their handle outputs decode; anything off-shape fails closed.
-publishKeyResult :: StdInstance -> PlanResult -> IO (Either CULong [Word64])
-publishKeyResult inst pr =
-  (>>= maybe (Left ckrGeneralError) Right . decodeHandles) <$> publishPlan inst pr
+publishKeyResult
+  :: (ModelFault -> CULong) -> StdInstance -> PlanResult -> IO (Either CULong [Word64])
+publishKeyResult codeOf inst pr =
+  (>>= maybe (Left ckrGeneralError) Right . decodeHandles) <$> publishPlanAs codeOf inst pr
 
 -- | Finish key work under the write lock when it makes token objects.
 -- The engine work is done by then: a slow key generation does not keep
@@ -1041,7 +1044,12 @@ runPlanWith inst m st kp refuse publish = case kp of
 -- | 'runPlanWith' for the handles of the new objects.
 runKeyPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [Word64])
-runKeyPlan inst m st kp = runPlanWith inst m st kp Left (publishKeyResult inst)
+runKeyPlan inst m st kp = runPlanWith inst m st kp Left (publishKeyResult faultRv inst)
+
+-- | 'runKeyPlan' for a key that comes wrapped.
+runUnwrapPlan
+  :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [Word64])
+runUnwrapPlan inst m st kp = runPlanWith inst m st kp Left (publishKeyResult unwrapFaultRv inst)
 
 -- | 'runPlanWith' for all outputs: the handles and the IVs of a
 -- key-material derivation.

@@ -177,6 +177,7 @@ data ModelFault
   | FaultUnknownSlot !SlotId
   | FaultStoreFull !String
   | FaultAttributeValue !String
+  | FaultKeyMaterial !String -- ^ a key that the engine cannot load
   | FaultInternal !String
   deriving (Eq, Show)
 
