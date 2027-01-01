@@ -23,6 +23,7 @@ dist-release/
 dist-bundle/
 dist-release-evidence/
 dist-coverage/
+dist-usdt-off/
 coverage/
 test-logs/
 driver-logs/

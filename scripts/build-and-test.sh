@@ -26,11 +26,11 @@ for s in $(sed -n 's/^test-suite  *//p' haskoki.cabal client/haskoki-client.caba
   dir=.; [ "$s" != haskoki-client-tests ] || dir=client
   start "$s" env -C "$dir" "$b" --hide-successes
 done
-# What is built is what we ship: no test hooks, no probes unless asked for.
+# What is built is what we ship: no test hooks, and the probes.
 ctl=$(bin "$@" exe:haskoki-ctl) || exit 1
 start hook-gate sh scripts/make-release.sh --check-hooks-only \
   "$module" C_GetFunctionList "$ctl" 'main|hs_main'
-start usdt-off python3 scripts/check-usdt-probes.py --so "$module" --expect-off
+start usdt-probes python3 scripts/check-usdt-probes.py --so "$module"
 start logout-journey "$(bin "$@" exe:logout-journey)"
 
 rc=0

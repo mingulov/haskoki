@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/test-usdt-live.sh -- USDT live-capture publish gate.
 #
-# Builds flib:haskoki --flags=+usdt, proves the probe manifest
+# Builds flib:haskoki, proves the probe manifest
 # (readelf exact-manifest gate), compiles the capture workload
 # (tests/c/usdt_live.c: fixture matrix + edge scenarios with
 # PHASE markers), runs it under the committed GDB recipe
@@ -21,6 +21,8 @@
 # Usage:
 #   scripts/test-usdt-live.sh
 #
+# Then it builds once more with --flags=-usdt, which leaves no probe.
+#
 # Needs sys/sdt.h, python3 and gdb: run it in the toolchain image.
 set -u
 
@@ -35,7 +37,7 @@ REPO="$PWD"
 echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
   || fail "sys/sdt.h missing (use the toolchain image)"
 
-cabal build flib:haskoki --flags=+usdt || fail "cabal build flib:haskoki --flags=+usdt failed"
+cabal build flib:haskoki || fail "cabal build flib:haskoki failed"
 
 SO_LIST=$(sh scripts/find-module.sh dist-newstyle)
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
@@ -69,5 +71,11 @@ grep -q "^NEW " cap.out || fail "capture holds no pk records"
 
 python3 "$REPO/scripts/usdt-live-check.py" "$TMPD/cap.out" \
   || fail "capture analysis failed"
+
+cd "$REPO" || fail "cannot enter $REPO"
+cabal build flib:haskoki --flags=-usdt --builddir=dist-usdt-off \
+  || fail "cabal build flib:haskoki --flags=-usdt failed"
+python3 scripts/check-usdt-probes.py --expect-off --so "$(sh scripts/find-module.sh dist-usdt-off)" \
+  || fail "a build without probes has probes"
 
 echo "PASS: test-usdt-live.sh (live capture analyzed clean)"

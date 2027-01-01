@@ -22,7 +22,7 @@
 #if __has_include(<sys/sdt.h>)
 #include <sys/sdt.h>
 #else
-#error "HSK_USDT requires <sys/sdt.h> (systemtap-sdt-dev)"
+#error "The USDT probes need <sys/sdt.h> (systemtap-sdt-dev). Build without them: cabal build --flags=-usdt"
 #endif
 #else
 #include <sys/sdt.h>
