@@ -573,7 +573,6 @@ commitRestore inst sid m0 old new = do
         (DeltaSetSessionOps sid (ssOps new)
           : [ DeltaSetSessionLogin sid (ssLogin new)
             | ssLogin new /= ssLogin old ])
-    , pcPersist = []
     , pcOutputs = []
     , pcReleases = [ReleaseEngineResource rid | rid <- replaced]
     , pcReasons = ["restored saved operation state"]

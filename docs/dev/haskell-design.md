@@ -176,8 +176,8 @@ teaches one checked rule — logout/object lifetime (PKCS #11
 `planCall` (`Reject` / `Immediate` / `Execute`), effect request,
 `finishEffect`, commit decision (`PreparedCommit`), in-memory
 publication (`publishDelta`), and model readback. Durability
-itself (`pcPersist` performed by storage) is a runtime step the
-program names but does not perform. Build and run with
+itself (storage of the change) is a runtime step the program
+names but does not perform. Build and run with
 `cabal build exe:logout-journey` and `cabal run exe:logout-journey`;
 any violated expectation exits nonzero, so the run is the check.
 (Wired as an `executable` stanza: the pinned cabal-install

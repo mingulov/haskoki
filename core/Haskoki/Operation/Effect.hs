@@ -168,19 +168,15 @@ data StepDeny = StepDeny
 sdReason :: StepDeny -> String
 sdReason = prettyDeny . sdDetail
 
--- | The unified typed error: every failure the core reports
--- reaches the edge as one of these and is interpreted exactly once.
+-- | The typed error: every crypto failure reaches the edge as one
+-- of these and is interpreted exactly once. Denials are not here:
+-- a 'StepDeny' already carries its code.
 data TypedError
-  = TyDeny !StepDeny
-  | TyCrypto !CryptoError
+  = TyCrypto !CryptoError
   deriving (Eq, Show)
 
 -- | The single total 'CryptoError' interpreter: the ONLY production
--- mapping from crypto failures to return codes. Denials keep their
--- pinned code by identity ('TyDeny' projects 'sdCode'), including
--- the closings that bypass textually ('rejectDeny', 'rejectOf',
--- 'rejCode'/'StepOutcome' literals - semantic identity by review);
--- crypto failures map here: unsupported stays
+-- mapping from crypto failures to return codes. Unsupported stays
 -- mechanism-invalid (never a silent substitution); a bytes-shaped
 -- authentication failure (rejected KEM ciphertext or wrap tag) is
 -- encrypted-data-invalid; a signature disproved by length alone
@@ -237,7 +233,6 @@ engineErrorCode = interpretError F_GetInfo . TyCrypto
 
 interpretError :: FunctionId -> TypedError -> ReturnCode
 interpretError fid terr = case terr of
-  TyDeny d -> sdCode d
   TyCrypto e -> case e of
     CryptoFailed _ -> CKR_GENERAL_ERROR
     CryptoUnsupported _ _ -> CKR_MECHANISM_INVALID

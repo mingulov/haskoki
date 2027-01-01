@@ -764,12 +764,12 @@ finishVerify fid ops kind name result _intent
       Right sc -> case result of
         GotValid True ->
           ( removeSingle SlotVerify ops
-          , StepOutcome CKR_OK [] (Just (verdictPlan name CKR_OK "verify valid"))
+          , StepOutcome CKR_OK [] (Just (verdictPlan name CKR_OK))
               ["verify valid"] [] Nothing)
         GotValid False ->
           ( removeSingle SlotVerify ops
           , StepOutcome CKR_SIGNATURE_INVALID []
-              (Just (verdictPlan name CKR_SIGNATURE_INVALID "signature mismatch"))
+              (Just (verdictPlan name CKR_SIGNATURE_INVALID))
               ["signature mismatch"] [] Nothing)
         GotBytes _ ->
           ( removeSingle SlotVerify ops
@@ -964,7 +964,7 @@ finishVerifyRecover fid ops kind name result intent
           GotValid False ->
             ( removeSingle SlotVerify ops
             , StepOutcome CKR_SIGNATURE_INVALID []
-                (Just (verdictPlan name CKR_SIGNATURE_INVALID "recovery mismatch"))
+                (Just (verdictPlan name CKR_SIGNATURE_INVALID))
                 ["recovery mismatch"] [] Nothing)
           GotValid True ->
             ( removeSingle SlotVerify ops

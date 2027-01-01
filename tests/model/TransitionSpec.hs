@@ -208,7 +208,7 @@ caseUnbindHandle :: IO ()
 caseUnbindHandle = do
   let oid = ObjectId 42
       handle = ExternalHandle 17
-      seeded = publishDelta emptyModel (StateDelta [DeltaCreateObject oid, DeltaBindHandle handle oid])
+      seeded = publishDelta emptyModel (StateDelta [DeltaCreateObjectFull oid Map.empty Nothing (SlotId 0), DeltaBindHandle handle oid])
   case seeded of
     Left fault -> assertBool (show fault) False
     Right before -> do
@@ -369,7 +369,7 @@ caseErrorWithEffects = do
   -- A modeled error that changes operation disposition: finishEffect on
   -- a backend failure yields a rejection (not a commit) that still
   -- carries diagnostic reasons.
-  let res = Reservation "digest" [] Nothing Nothing
+  let res = Reservation "digest" [] Nothing
       result = GotCryptoError (CryptoBadParam "digest" "bad mechanism")
   case finishEffect oneSessionModel res result of
     Left rej -> do
@@ -381,7 +381,7 @@ caseErrorWithEffects = do
   let rej = Rejection
         { rejCode = CKR_BUFFER_TOO_SMALL
         , rejOutputs = [NativeOutput (RegionBytes "part" IntentNull) "partial"]
-        , rejDelta = StateDelta [DeltaBumpGeneration (SessionId 1) (Generation 2)]
+        , rejDelta = StateDelta [DeltaSetSessionLogin (SessionId 1) LoginUser]
         , rejReleases = []
         , rejReasons = ["partial attribute-style result"]
         , rejCause = Nothing
@@ -419,7 +419,7 @@ caseFinishCause = do
   assertEqual "init ok" CKR_OK (ioCode out0)
   let (ops1, _, _) = planDigestOneShot ops0 st "digest" "hello"
       step = (finisherProbeStep F_Digest) { csOps = ops1 }
-      res = Reservation "digest" [] Nothing (Just step)
+      res = Reservation "digest" [] (Just step)
   case finishEffect oneSessionModel res
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> do
@@ -435,13 +435,13 @@ caseFinishCause = do
       assertEqual "defensive no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
   -- No finishing leg, no cause (routing failure, not selection).
-  let resInit = Reservation "sign-init" [] Nothing (Just (finisherProbeStep F_SignInit))
+  let resInit = Reservation "sign-init" [] (Just (finisherProbeStep F_SignInit))
   case finishEffect oneSessionModel resInit
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "unrouted no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
   -- Stepless legacy failures carry no cause (no function to name).
-  let resBare = Reservation "bare" [] Nothing Nothing
+  let resBare = Reservation "bare" [] Nothing
   case finishEffect oneSessionModel resBare
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "stepless no cause" Nothing (rejCause rej)
@@ -450,7 +450,7 @@ caseFinishCause = do
 caseStaleReservation :: IO ()
 caseStaleReservation = do
   let res = Reservation "digest"
-        [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
+        [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing
   case finishEffect oneSessionModel res (GotBytes "x") of
     Left rej -> assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
     Right _ -> fail "stale reservation must not commit"
@@ -460,7 +460,7 @@ caseStaleReservation = do
 -- @pcReleases@ stayed @[]@ here).
 caseLegacyResourceRelease :: IO ()
 caseLegacyResourceRelease = do
-  let res = Reservation "legacy" [] Nothing Nothing
+  let res = Reservation "legacy" [] Nothing
       rid = EngineResourceId 7
   case finishEffect oneSessionModel res (GotResource rid) of
     Right pc -> assertEqual "release carried"
@@ -569,12 +569,11 @@ genOp s0 =
       pick = fromIntegral (s1 `mod` 5) :: Int
       sid = SessionId (1 + fromIntegral (s2 `mod` 3))
       oid = ObjectId (1 + fromIntegral (s2 `mod` 5))
-      gen = Generation (1 + fromIntegral ((s2 `div` 7) `mod` 4))
   in case pick of
-    0 -> (DeltaTouchSession sid, s2)
+    0 -> (DeltaSetSessionLogin sid LoginUser, s2)
     1 -> (DeltaCloseSession sid, s2)
-    2 -> (DeltaBumpGeneration sid gen, s2)
-    3 -> (DeltaCreateObject oid, s2)
+    2 -> (DeltaSetSessionOps sid emptySessionOps, s2)
+    3 -> (DeltaCreateObjectFull oid Map.empty Nothing (SlotId 0), s2)
     _ -> (DeltaDestroyObject oid, s2)
 
 -- | A deterministic op sequence of the requested length from a seed.
@@ -622,7 +621,7 @@ caseNamespaces = mapM_ check corpus
           Map.empty (mSessions m :: Map SessionId SessionState)
     isSessionOp :: DeltaOp -> Bool
     isSessionOp op = case op of
-      DeltaCreateObject _ -> False
+      DeltaCreateObjectFull {} -> False
       DeltaDestroyObject _ -> False
       _ -> True
 
@@ -634,7 +633,7 @@ caseUnknownDestroy = mapM_ check [0 .. 20]
   where
     check :: Int -> IO ()
     check k = do
-      let prefix = [DeltaCreateObject (ObjectId i) | i <- [1 .. k]]
+      let prefix = [DeltaCreateObjectFull (ObjectId i) Map.empty Nothing (SlotId 0) | i <- [1 .. k]]
           ops = prefix ++ [DeltaDestroyObject (ObjectId 9999)]
       case publishDelta emptyModel (StateDelta ops) of
         Left (FaultUnknownObject (ObjectId 9999)) -> pure ()
@@ -689,7 +688,7 @@ h1Step fid slot = CryptoStep
 
 -- | A stepped reservation pinning a function/slot pair.
 h1Res :: FunctionId -> SlotKind -> Reservation
-h1Res fid slot = Reservation "h1" [] Nothing (Just (h1Step fid slot))
+h1Res fid slot = Reservation "h1" [] (Just (h1Step fid slot))
 
 -- | One effect representative per call shape: digest one-shot, stream
 -- allocation, stream feed, stream consume, cipher directions, the
@@ -870,7 +869,7 @@ caseCallEffectMatrix = do
 caseCallLegacySplit :: IO ()
 caseCallLegacySplit = mapM_ check allReps
   where
-    res = Reservation "legacy" [] Nothing Nothing
+    res = Reservation "legacy" [] Nothing
     check fx = do
       let eff = EffectCrypto fx
           ctx = " (" ++ show fx ++ ")"
@@ -883,7 +882,7 @@ caseCallLegacySplit = mapM_ check allReps
 caseFixtureConstructsUnstepped :: IO ()
 caseFixtureConstructsUnstepped = mapM_ check allReps
   where
-    res = Reservation "legacy" [] Nothing Nothing
+    res = Reservation "legacy" [] Nothing
     check fx = do
       let eff = EffectCrypto fx
           ctx = " (" ++ show fx ++ ")"
@@ -1472,7 +1471,7 @@ caseInitTokenLockedSoBadDeniesLocked = do
 caseStaleResourceReleases :: IO ()
 caseStaleResourceReleases = do
   let res = Reservation "digest"
-        [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
+        [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing
       rid = EngineResourceId 7
   case finishEffect oneSessionModel res (GotResource rid) of
     Left rej -> do

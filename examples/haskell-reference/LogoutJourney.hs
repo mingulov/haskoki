@@ -3,8 +3,8 @@
 A user call becomes a 'Request' ADT, the planner answers Reject,
 Immediate, or Execute, effects finish through 'finishEffect',
 commits are decided as 'PreparedCommit' values and land through
-'publishDelta' (in-memory publication; the runtime performs
-'pcPersist' for durability, which this program does not do), and
+'publishDelta' (in-memory publication; the runtime also stores
+the change for durability, which this program does not do), and
 the printed facts at the end are read back from the model. The
 rule being taught:
 

@@ -200,7 +200,7 @@ caseCallCompletionIn = do
     (Just (CompBytes "out"))
     (callCompletion "eng" [NativeOutput (RegionBytes "r" IntentNull) "out"])
 
--- | S5a OUT-matrix: multi-output, handle, scalar, and nested shapes
+-- | S5a OUT-matrix: multi-output, handle, and scalar shapes
 -- are rejected (loud 'Nothing' - the caller fails the job, never
 -- silently drops or partially delivers).
 caseCallCompletionOut :: IO ()
@@ -208,15 +208,12 @@ caseCallCompletionOut = do
   let bytesOut = NativeOutput (RegionBytes "r" IntentNull) "out"
       handleOut = NativeOutput (RegionHandle "k") "h"
       scalarOut = NativeOutput (RegionScalar "s") "s"
-      nestedOut = NativeOutput (RegionNested "n" []) "n"
   assertEqual "two bytes outputs rejected"
     Nothing (callCompletion "eng" [bytesOut, bytesOut])
   assertEqual "handle output on call path rejected"
     Nothing (callCompletion "eng" [handleOut])
   assertEqual "scalar output rejected"
     Nothing (callCompletion "eng" [scalarOut])
-  assertEqual "nested output rejected"
-    Nothing (callCompletion "eng" [nestedOut])
   assertEqual "mixed bytes+handle rejected"
     Nothing (callCompletion "eng" [bytesOut, handleOut])
 
@@ -305,7 +302,7 @@ digestHandRequest :: SessionId -> Int -> JobRequest
 digestHandRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = (mkFixtureCallWork (Reservation "m5-claim-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "m5-claim-test" [] Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64

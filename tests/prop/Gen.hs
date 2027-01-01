@@ -11,6 +11,7 @@ module Gen
   ( lcgNext
   , lcgBytes
   , genSeq
+  , createObject
   , genOpAll
   , genOpBelow
   , genSeqAll
@@ -63,7 +64,6 @@ import Haskoki.Session
   )
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , SessionId (..)
   , SlotId (..)
@@ -80,6 +80,10 @@ lcgBytes seed n = BS.pack (take n (map wordByte (iterate lcgNext seed)))
     wordByte :: Word64 -> Word8
     wordByte w = fromIntegral (w `shiftR` 32)
 
+-- | Make an empty token-less object on slot 0.
+createObject :: ObjectId -> DeltaOp
+createObject oid = DeltaCreateObjectFull oid Map.empty Nothing (SlotId 0)
+
 -- | One delta op drawn from the generator state (precedent copy).
 genOp :: Word64 -> (DeltaOp, Word64)
 genOp s0 =
@@ -88,12 +92,11 @@ genOp s0 =
       pick = fromIntegral (s1 `mod` 5) :: Int
       sid = SessionId (1 + fromIntegral (s2 `mod` 3))
       oid = ObjectId (1 + fromIntegral (s2 `mod` 5))
-      gen = Generation (1 + fromIntegral ((s2 `div` 7) `mod` 4))
   in case pick of
-    0 -> (DeltaTouchSession sid, s2)
+    0 -> (DeltaSetSessionLogin sid LoginUser, s2)
     1 -> (DeltaCloseSession sid, s2)
-    2 -> (DeltaBumpGeneration sid gen, s2)
-    3 -> (DeltaCreateObject oid, s2)
+    2 -> (DeltaSetSessionOps sid emptySessionOps, s2)
+    3 -> (createObject oid, s2)
     _ -> (DeltaDestroyObject oid, s2)
 
 -- | A deterministic op sequence of the requested length from a seed.
@@ -161,7 +164,7 @@ chunking seed j bs =
     takeDrop a b = BS.take (b - a) (BS.drop a bs)
 
 -- ---------------------------------------------------------------------------
--- Full 13-constructor delta corpus + seed discipline
+-- Full delta corpus (all 10 constructors) + seed discipline
 -- ---------------------------------------------------------------------------
 
 -- | Every DeltaOp constructor by short name. Deliberately
@@ -170,10 +173,7 @@ chunking seed j bs =
 -- hit obligations keyed on these names.
 ctorName :: DeltaOp -> String
 ctorName op = case op of
-  DeltaTouchSession _ -> "TouchSession"
   DeltaCloseSession _ -> "CloseSession"
-  DeltaBumpGeneration _ _ -> "BumpGeneration"
-  DeltaCreateObject _ -> "CreateObject"
   DeltaDestroyObject _ -> "DestroyObject"
   DeltaCreateObjectFull {} -> "CreateObjectFull"
   DeltaSetAttributes _ _ -> "SetAttributes"
@@ -193,13 +193,13 @@ constructorHits ops =
 -- by hit obligations, never by reading this line).
 hitSummary :: Map String Int -> String
 hitSummary hits =
-  show (Map.size hits) ++ "/13 constructors, "
+  show (Map.size hits) ++ "/10 constructors, "
     ++ show (sum (Map.elems hits)) ++ " ops"
 
 -- | One full delta op drawn from the generator state over small id
--- spaces (covers all 13 constructors). Id ranges match the frozen
--- 12-constructor corpus (sessions 1..3, objects/handles 1..5,
--- slots 0..1), so the seeded bases park outside them unchanged;
+-- spaces (covers all 10 constructors). Sessions are 1..3,
+-- objects/handles 1..5 and slots 0..1, so the seeded bases park
+-- outside them;
 -- the attribute arm always carries a nonempty overlay.
 genOpAll :: Word64 -> (DeltaOp, Word64)
 genOpAll = genOpBelow 14
@@ -216,7 +216,6 @@ genOpBelow n s0 =
       oid = ObjectId (1 + fromIntegral ((s2 `div` 9) `mod` 5))
       hdl = ExternalHandle (1 + fromIntegral ((s2 `div` 45) `mod` 5))
       slotV = SlotId (fromIntegral ((s2 `div` 225) `mod` 2))
-      genV = Generation (1 + fromIntegral ((s2 `div` 450) `mod` 4))
       readOnly = s3 `mod` 2 == 1
       attrs =
         if even (s3 `div` 2)
@@ -242,10 +241,10 @@ genOpBelow n s0 =
           (s3 `div` 15360 `mod` 2 == 1)
           False
   in case pick of
-    0 -> (DeltaTouchSession sid, s3)
+    0 -> (DeltaSetSessionLogin sid loginV, s3)
     1 -> (DeltaCloseSession sid, s3)
-    2 -> (DeltaBumpGeneration sid genV, s3)
-    3 -> (DeltaCreateObject oid, s3)
+    2 -> (DeltaSetSessionOps sid emptySessionOps, s3)
+    3 -> (createObject oid, s3)
     4 -> (DeltaDestroyObject oid, s3)
     5 -> (DeltaCreateObjectFull oid attrs owner slotV, s3)
     6 -> (DeltaBindHandle hdl oid, s3)

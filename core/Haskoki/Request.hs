@@ -132,12 +132,11 @@ data OutputIntent
     IntentBuffer { intentCapacity :: !Word64 }
   deriving (Eq, Show)
 
--- | One described output region: scalar, handle, byte-vector, or nested.
+-- | One described output region: scalar, handle, or byte-vector.
 data OutputRegion
   = RegionScalar { regionName :: !String }
   | RegionHandle { regionName :: !String }
   | RegionBytes { regionName :: !String, regionIntent :: !OutputIntent }
-  | RegionNested { regionName :: !String, regionFields :: ![OutputRegion] }
   deriving (Eq, Show)
 
 -- | A normalized call request: version + function + decoded arguments +

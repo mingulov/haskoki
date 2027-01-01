@@ -569,9 +569,7 @@ dumpRegistry reg =
       FamilyWrap -> "wrap"
       FamilyKem -> "kem"
       FamilyOtp -> "otp"
-      FamilyStateful -> "stateful"
       FamilyPqc -> "pqc"
-      FamilySpecial -> "special"
     keyUnitName u = case u of
       KeyBits -> "bits"
       KeyBytes -> "bytes"

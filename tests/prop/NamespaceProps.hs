@@ -40,7 +40,6 @@ import Haskoki.Session
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , SessionId (..)
   , SlotId (..)
@@ -69,10 +68,7 @@ spec count =
 -- a side silently.
 isSessionOp :: DeltaOp -> Bool
 isSessionOp op = case op of
-  DeltaTouchSession _ -> True
   DeltaCloseSession _ -> True
-  DeltaBumpGeneration _ _ -> True
-  DeltaCreateObject _ -> False
   DeltaDestroyObject _ -> False
   DeltaCreateObjectFull {} -> False
   DeltaSetAttributes _ _ -> False
@@ -114,10 +110,10 @@ caseNamespaces count = do
 
 constOps :: [DeltaOp]
 constOps =
-  [ DeltaTouchSession (SessionId 1)
+  [ DeltaSetSessionLogin (SessionId 1) LoginUser
   , DeltaCloseSession (SessionId 1)
-  , DeltaBumpGeneration (SessionId 1) (Generation 2)
-  , DeltaCreateObject (ObjectId 1)
+  , DeltaSetSessionOps (SessionId 1) emptySessionOps
+  , DeltaCreateObjectFull (ObjectId 1) Map.empty Nothing (SlotId 0)
   , DeltaDestroyObject (ObjectId 1)
   , DeltaUnbindHandle (ExternalHandle 9)
   , DeltaSetAttributes (ObjectId 9)
@@ -132,7 +128,7 @@ caseConstNamespaces =
     check (op, len) = checkSeparation (replicate len op)
 
 -- ---------------------------------------------------------------------------
--- Full 13-constructor partition
+-- Full constructor partition
 -- ---------------------------------------------------------------------------
 
 -- | Namespace class: object ops touch objects/handles only, session
@@ -146,10 +142,7 @@ data OpClass = OCObject | OCSession | OCToken
 
 opClass :: DeltaOp -> OpClass
 opClass op = case op of
-  DeltaTouchSession _ -> OCSession
   DeltaCloseSession _ -> OCSession
-  DeltaBumpGeneration _ _ -> OCSession
-  DeltaCreateObject _ -> OCObject
   DeltaDestroyObject _ -> OCObject
   DeltaCreateObjectFull {} -> OCObject
   DeltaSetAttributes _ _ -> OCObject
@@ -161,8 +154,8 @@ opClass op = case op of
   DeltaSetSessionOps _ _ -> OCSession
 
 -- | One full delta op drawn from the generator state over small id
--- spaces (covers the original 12 constructors; traces frozen -
--- the full 13-constructor corpus lives in Gen.genSeqAll).
+-- spaces (all constructors but DeltaSetAttributes; the full
+-- corpus lives in Gen.genSeqAll).
 genOpFull :: Word64 -> (DeltaOp, Word64)
 genOpFull = genOpBelow 12
 
@@ -212,10 +205,7 @@ tokenAuth0 = TokenAuth (Just AuthUser) (Just "test-user") 1 0 0 False False Fals
 -- target a seeded object so the success path executes).
 constOpsFull :: [DeltaOp]
 constOpsFull =
-  [ DeltaTouchSession (SessionId 1)
-  , DeltaCloseSession (SessionId 1)
-  , DeltaBumpGeneration (SessionId 1) (Generation 2)
-  , DeltaCreateObject (ObjectId 1)
+  [ DeltaCloseSession (SessionId 1)
   , DeltaDestroyObject (ObjectId 1)
   , DeltaCreateObjectFull (ObjectId 1) Map.empty Nothing (SlotId 0)
   , DeltaSetAttributes (ObjectId 9)
@@ -430,19 +420,9 @@ caseConstructorWitnesses = mapM_ check witnesses
   where
     witnesses :: [(String, DeltaOp, Model -> IO ())]
     witnesses =
-      [ ("touch", DeltaTouchSession (SessionId 1), \m ->
-            assertEqual "touch keeps sessions"
-              (mSessions seedBase) (mSessions m))
-      , ("close", DeltaCloseSession (SessionId 3), \m ->
+      [ ("close", DeltaCloseSession (SessionId 3), \m ->
             assertEqual "close drops session" True
               (not (Map.member (SessionId 3) (mSessions m))))
-      , ("bump-generation",
-          DeltaBumpGeneration (SessionId 1) (Generation 9), \m ->
-            assertBool "bump changes sessions"
-              (mSessions seedBase /= mSessions m))
-      , ("create", DeltaCreateObject (ObjectId 1), \m ->
-            assertEqual "create inserts" True
-              (Map.member (ObjectId 1) (mObjects m)))
       , ("destroy", DeltaDestroyObject (ObjectId 10), \m ->
             assertEqual "destroy removes" True
               (not (Map.member (ObjectId 10) (mObjects m))))

@@ -59,4 +59,4 @@ kemPrivTmpl =
 
 keyReservation :: SessionState -> String -> Reservation
 keyReservation st op = Reservation op
-  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing Nothing
+  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing

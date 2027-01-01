@@ -981,7 +981,7 @@ caseSubmitRefusesInit = do
   let jr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = (mkFixtureCallWork (Reservation "construct" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "construct" [] Nothing)
             (EffectCrypto (FxDigestInit sha256Mech)))
         , jrTicks = 1
         , jrCapacity = 64
@@ -999,7 +999,7 @@ caseSubmitAcceptsCoherent = do
   let signJr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = (mkFixtureCallWork (Reservation "construct-sign" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "construct-sign" [] Nothing)
             (EffectCrypto (FxSign hmacMech Nothing BS.empty "hello")))
         , jrTicks = 1
         , jrCapacity = 64

@@ -11,6 +11,7 @@ module LifecycleSpec (spec) where
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
+import Haskoki.Session (SessionLogin (..))
 import Haskoki.Model (addToken, emptyModel)
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -56,10 +57,10 @@ caseConflict = do
   _ <- publish env (StateDelta [DeltaOpenSession (SessionId 2) slot0 False])
   let resA = Reservation "digest"
         [DepSession (SessionId 1) (Revision 1) (Generation 1)]
-        Nothing Nothing
+        Nothing
       resB = Reservation "digest"
         [DepSession (SessionId 2) (Revision 2) (Generation 1)]
-        Nothing Nothing
+        Nothing
   -- Both hold before invalidation.
   staleA0 <- checkReservation env resA
   staleB0 <- checkReservation env resB
@@ -76,7 +77,7 @@ caseConflict = do
   model <- case publishDelta (addToken emptyModel slot0)
     (StateDelta [ DeltaOpenSession (SessionId 1) slot0 False
                 , DeltaOpenSession (SessionId 2) slot0 False
-                , DeltaBumpGeneration (SessionId 1) (Generation 2)
+                , DeltaSetSessionLogin (SessionId 1) LoginUser
                 ]) of
     Left fault -> fail ("setup fault: " ++ show fault)
     Right m -> pure m

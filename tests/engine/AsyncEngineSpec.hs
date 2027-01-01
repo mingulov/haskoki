@@ -311,7 +311,7 @@ caseHmacSign = withBackend $ \be -> do
       req = JobRequest
         { jrSession = ssId st
         , jrFunction = JobSign
-        , jrWork = (mkFixtureCallWork (Reservation "async-hmac-sign" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "async-hmac-sign" [] Nothing)
             (EffectCrypto (FxSign (MechanismId 0x251)
               (Just (ObjectId 7)) BS.empty "Hi There")))
         , jrTicks = 1

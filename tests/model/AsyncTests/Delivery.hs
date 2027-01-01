@@ -174,7 +174,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -766,7 +766,7 @@ bigDigestRequest :: SessionId -> Int -> ByteString -> JobRequest
 bigDigestRequest sid ticks input = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) input)))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -905,7 +905,7 @@ caseByteAccountingFields = do
       fxReq fx = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] Nothing)
             (EffectCrypto fx))
         , jrTicks = 1
         , jrCapacity = 64
@@ -981,7 +981,7 @@ caseByteAccountingFields = do
       snapReq ops = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] Nothing (Just (CryptoStep
+        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] (Just (CryptoStep
               F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops) ops)))
             (EffectCrypto base))
         , jrTicks = 1
@@ -1192,7 +1192,7 @@ caseCipherSlicesIndependent = do
   let snapReq = JobRequest
         { jrSession = sid1
         , jrFunction = JobDigest
-        , jrWork = (mkFixtureCallWork (Reservation "tail-snap" [] Nothing (Just (CryptoStep
+        , jrWork = (mkFixtureCallWork (Reservation "tail-snap" [] (Just (CryptoStep
               F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) Nothing opsE
               (st { ssOps = opsE }) opsE)))
             (EffectCrypto (FxCipher DirEncrypt (MechanismId 0x251) Nothing BS.empty "tail")))

@@ -44,7 +44,6 @@ import Haskoki.Types
   , ObjectId (..)
   , Revision (..)
   , SessionId (..)
-  , SlotId (..)
   )
 
 -- | Publish a state delta: apply every op in order, atomically. Any
@@ -62,27 +61,9 @@ publishDelta model (StateDelta ops) = go model ops
 -- | Apply one delta op.
 applyOp :: Model -> DeltaOp -> Either ModelFault Model
 applyOp m op = case op of
-  DeltaTouchSession sid -> case lookupSession m sid of
-    Nothing -> Left (FaultUnknownSession sid)
-    Just _st -> Right m
   DeltaCloseSession sid -> case Map.lookup sid (mSessions m) of
     Nothing -> Left (FaultUnknownSession sid)
     Just _ -> Right m { mSessions = Map.delete sid (mSessions m) }
-  DeltaBumpGeneration sid gen -> case lookupSession m sid of
-    Nothing -> Left (FaultUnknownSession sid)
-    Just st -> Right m
-      { mSessions = Map.insert sid (st { ssGeneration = gen }) (mSessions m) }
-  DeltaCreateObject oid -> case Map.lookup oid (mObjects m) of
-    Just _ -> Left (FaultDuplicateObject oid)
-    Nothing ->
-      let ost = ObjectState
-            { osId = oid
-            , osRevision = Revision 1
-            , osAttrs = Map.empty
-            , osOwner = Nothing
-            , osSlot = SlotId 0
-            }
-      in Right m { mObjects = Map.insert oid ost (mObjects m) }
   DeltaDestroyObject oid -> case Map.lookup oid (mObjects m) of
     Nothing -> Left (FaultUnknownObject oid)
     Just _ -> Right m

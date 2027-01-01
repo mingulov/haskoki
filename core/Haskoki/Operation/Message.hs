@@ -799,7 +799,7 @@ finishMessage fid fam ops kind name result intent
       "driver gave a message step another kind of answer")
     verdict ms code why =
       ( storeMessage ops (deliverMessage ms)
-      , StepOutcome code [] (Just (verdictPlan name code why)) [why] [] Nothing)
+      , StepOutcome code [] (Just (verdictPlan name code)) [why] [] Nothing)
     failureCode ms err = case err of
       CryptoAuthFailed _
         | fam == MsgDecrypt, isMessageAead (commonMech (msCommon ms)) -> CKR_AEAD_DECRYPT_FAILED

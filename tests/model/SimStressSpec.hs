@@ -253,7 +253,7 @@ signRequest :: SessionId -> Int -> JobRequest
 signRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobSign
-  , jrWork = (mkFixtureCallWork (Reservation "stress-sign" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "stress-sign" [] Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -488,7 +488,7 @@ pinReservation :: Model -> SessionId -> IO Reservation
 pinReservation m sid = do
   st <- expectJust ("session " ++ show sid) (lookupSession m sid)
   pure (Reservation "stress-session"
-    [DepSession sid (ssRevision st) (ssGeneration st)] Nothing Nothing)
+    [DepSession sid (ssRevision st) (ssGeneration st)] Nothing)
 
 -- | A closed session reads back absent (never resurrected).
 assertClosed :: Model -> SessionId -> IO ()

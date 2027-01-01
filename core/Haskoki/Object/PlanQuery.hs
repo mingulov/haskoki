@@ -102,7 +102,6 @@ planFindObjects rules model st tmpl = case checkDuplicates tmpl of
     in Immediate PreparedCommit
       { pcCode = CKR_OK
       , pcDelta = StateDelta binds
-      , pcPersist = []
       , pcOutputs = outs
       , pcReleases = []
       , pcReasons = ["find matched " ++ show (length outs) ++ " objects"]
@@ -265,7 +264,6 @@ planGetAttributes model st h wanted = case resolveHandle model h of
       then Immediate PreparedCommit
         { pcCode = CKR_OK
         , pcDelta = StateDelta []
-        , pcPersist = []
         , pcOutputs = outs
         , pcReleases = []
         , pcReasons = reasons
@@ -306,7 +304,6 @@ planGetObjectSize model st h = case resolveHandle model h of
     in Immediate PreparedCommit
       { pcCode = CKR_OK
       , pcDelta = StateDelta []
-      , pcPersist = []
       , pcOutputs =
           [ NativeOutput (RegionScalar "size")
               (encodeValue (ValULong (fromIntegral size)))

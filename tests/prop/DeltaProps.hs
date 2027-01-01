@@ -12,6 +12,7 @@ import Test.Tasty.QuickCheck (Property, forAllShrink)
 
 import Gen
   ( constructorHits
+  , createObject
   , freshSeeds
   , genDeltaSeq
   , genSeq
@@ -34,7 +35,6 @@ import Haskoki.Session
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
   ( ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
   , SessionId (..)
   , SlotId (..)
@@ -83,10 +83,10 @@ caseSplit count = do
 -- | One representative op per DeltaOp constructor.
 constOps :: [DeltaOp]
 constOps =
-  [ DeltaTouchSession (SessionId 1)
+  [ DeltaSetSessionLogin (SessionId 1) LoginUser
   , DeltaCloseSession (SessionId 1)
-  , DeltaBumpGeneration (SessionId 1) (Generation 2)
-  , DeltaCreateObject (ObjectId 1)
+  , DeltaSetSessionOps (SessionId 1) emptySessionOps
+  , createObject (ObjectId 1)
   , DeltaDestroyObject (ObjectId 1)
   , DeltaUnbindHandle (ExternalHandle 1)
   ]
@@ -118,9 +118,9 @@ caseConst = mapM_ check [(op, len) | op <- constOps, len <- [0 .. 12]]
 caseUnbind :: IO ()
 caseUnbind = mapM_ check
   [ [DeltaUnbindHandle h]
-  , [DeltaCreateObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h]
-  , [DeltaCreateObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h, DeltaUnbindHandle h]
-  , [DeltaCreateObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h, DeltaDestroyObject (ObjectId 99)]
+  , [createObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h]
+  , [createObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h, DeltaUnbindHandle h]
+  , [createObject oid, DeltaBindHandle h oid, DeltaUnbindHandle h, DeltaDestroyObject (ObjectId 99)]
   ]
   where
     h = ExternalHandle 7
@@ -178,8 +178,8 @@ loginTrace =
   [ DeltaOpenSession (SessionId 4) (SlotId 0) False
   , DeltaSetSessionLogin (SessionId 4) LoginUser
   , DeltaSetSessionOps (SessionId 4) emptySessionOps
-  , DeltaTouchSession (SessionId 4)
-  , DeltaBumpGeneration (SessionId 4) (Generation 2)
+  , DeltaSetSessionLogin (SessionId 4) LoginPublic
+  , DeltaSetSessionOps (SessionId 4) emptySessionOps
   , DeltaCloseSession (SessionId 4)
   ]
 
@@ -232,7 +232,7 @@ caseLifecycle = do
           assertFailure (label ++ " trace faulted: " ++ show fault)
         Right m -> effects m
 
--- | Hit obligations over the seeded generated corpus: all 13
+-- | Hit obligations over the seeded generated corpus: all 10
 -- constructors appear, so the populated-state split law exercises
 -- every op shape. The corpus size is fixed (PROP_SEED shifts it,
 -- never shrinks it) so tiny case counts cannot starve an arm.
@@ -247,7 +247,7 @@ caseSeededHits _count = do
         ]
       hits = constructorHits corpus
   putStrLn ("delta seeded corpus: " ++ hitSummary hits)
-  assertEqual "seeded corpus covers all constructors" 13 (Map.size hits)
+  assertEqual "seeded corpus covers all constructors" 10 (Map.size hits)
   assertBool "every constructor hit" (all (>= 1) (Map.elems hits))
 
 -- | The seeded split law as a shrinking QuickCheck property:

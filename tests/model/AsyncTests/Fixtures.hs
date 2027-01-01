@@ -90,7 +90,7 @@ signRequest :: SessionId -> Int -> JobRequest
 signRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobSign
-  , jrWork = (mkFixtureCallWork (Reservation "async-sign-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-sign-test" [] Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = 64

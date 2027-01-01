@@ -1,5 +1,5 @@
-{- | Error laws: 'interpretError' exhaustiveness over every
-'TypedError' constructor, pinned to the code snapshot.
+{- | Error laws: 'interpretError' over every 'CryptoError', pinned
+to the code snapshot, and denials keeping their own code.
 -}
 module ErrorProps (spec) where
 
@@ -8,6 +8,7 @@ import Test.Tasty.HUnit (assertEqual, testCase)
 import Test.Tasty.QuickCheck (Gen, Property, elements, forAll)
 
 import Gen (propWith)
+import Haskoki.Operation (StepOutcome (..), denyOutcome)
 import Haskoki.Operation.Effect
   ( CryptoCause (..)
   , CryptoError (..)
@@ -96,10 +97,10 @@ allDetails =
 genDeny :: Gen StepDeny
 genDeny = StepDeny <$> elements allCodes <*> elements allDetails
 
--- | Denials keep their pinned code through the interpreter.
+-- | Denials keep their pinned code in the served outcome.
 pDenyPassthrough :: Property
 pDenyPassthrough = forAll genDeny $ \d ->
-  interpretError F_GetInfo (TyDeny d) == sdCode d
+  soCode (denyOutcome d) == sdCode d
 
 -- | The full 38x7=266 (code,detail) space, enumerated
 -- deterministically: the QC sampler above can miss codes
@@ -111,9 +112,9 @@ caseDenyExhaustive =
   where
     check :: (ReturnCode, DenyDetail) -> IO ()
     check (code, det) =
-      assertEqual ("interpret (TyDeny " ++ show code ++ " " ++ show det ++ ")")
+      assertEqual ("denyOutcome (StepDeny " ++ show code ++ " " ++ show det ++ ")")
         code
-        (interpretError F_GetInfo (TyDeny (StepDeny code det)))
+        (soCode (denyOutcome (StepDeny code det)))
 
 -- | Every crypto failure maps to its pinned code. Four rows
 -- (Failed, Unsupported, BadKey, AuthFailed) cross-check

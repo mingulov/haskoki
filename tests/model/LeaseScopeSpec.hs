@@ -131,7 +131,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = (mkFixtureCallWork (Reservation "lease-scope" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "lease-scope" [] Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64

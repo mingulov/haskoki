@@ -268,7 +268,6 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                       [ DeltaCreateObjectFull oid merged owner (ssSlot st)
                       , DeltaBindHandle h2 oid
                       ]
-                  , pcPersist = []
                   , pcOutputs = [NativeOutput (RegionHandle "object") (encodeHandle h2)]
                   , pcReleases = []
                   , pcReasons = ["copied object " ++ show (osId src) ++ " to " ++ show oid]

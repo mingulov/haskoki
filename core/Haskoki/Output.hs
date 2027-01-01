@@ -36,14 +36,13 @@ import Haskoki.Types
 
 -- | The explicit plan for one call's outputs: the overall code, the
 -- typed writes to apply, the required lengths to report per leaf
--- path (size answers survive short buffers), one disposition per
--- result, and diagnostic reasons.
+-- path (size answers survive short buffers), and one disposition per
+-- result.
 data OutputPlan = OutputPlan
   { opCode :: !ReturnCode
   , opWrites :: ![TypedWrite]
   , opLengths :: ![([String], Word64)]
   , opDispositions :: ![ResultDisposition]
-  , opReasons :: ![String]
   } deriving (Eq, Show)
 
 -- | One permitted typed write: the nested path it targets, the
@@ -72,13 +71,12 @@ data ResultDisposition = ResultDisposition
 
 -- | A terminating plan with no output bytes, for verification
 -- verdicts: the code plus a single terminating disposition.
-verdictPlan :: String -> ReturnCode -> String -> OutputPlan
-verdictPlan name code why = OutputPlan
+verdictPlan :: String -> ReturnCode -> OutputPlan
+verdictPlan name code = OutputPlan
   { opCode = code
   , opWrites = []
   , opLengths = []
   , opDispositions = [ResultDisposition [name] code OpTerminate]
-  , opReasons = [why]
   }
 
 -- | How a caller's buffer answers an output of a known length.
@@ -114,7 +112,6 @@ planOneShot OpDead name _ _ =
       , opWrites = []
       , opLengths = []
       , opDispositions = [ResultDisposition [name] CKR_GENERAL_ERROR OpTerminate]
-      , opReasons = ["operation already terminated"]
       }
   )
 planOneShot (OpLive (Consumption n)) name out intent =
@@ -130,7 +127,6 @@ planOneShot (OpLive (Consumption n)) name out intent =
           , opWrites = []
           , opLengths = [([name], required)]
           , opDispositions = disp CKR_OK OpKeep
-          , opReasons = ["size query"]
           }
       )
     FitShort ->
@@ -140,7 +136,6 @@ planOneShot (OpLive (Consumption n)) name out intent =
           , opWrites = []
           , opLengths = [([name], required)]
           , opDispositions = disp CKR_BUFFER_TOO_SMALL OpKeep
-          , opReasons = ["short buffer: retry with the reported length"]
           }
       )
     FitWhole ->
@@ -150,7 +145,6 @@ planOneShot (OpLive (Consumption n)) name out intent =
           , opWrites = [TypedWrite [name] region out]
           , opLengths = [([name], required)]
           , opDispositions = disp CKR_OK OpTerminate
-          , opReasons = ["exact write; input consumed"]
           }
       )
 

@@ -76,6 +76,7 @@ import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)
   , ReturnCode (..)
+  , SlotId (..)
   )
 import KeyManagement.Fixtures
 import KeyManagement.Part2Fixtures
@@ -197,8 +198,8 @@ denialDelta m plan = case plan of
   KeyImmediate pr -> case pr of
     Immediate pc -> pcDelta pc
     Reject rej -> rejDelta rej
-    Execute _ _ -> StateDelta [DeltaCreateObject (ObjectId (mNextObject m))]
-  KeyEffect _ _ -> StateDelta [DeltaCreateObject (ObjectId (mNextObject m))]
+    Execute _ _ -> StateDelta [DeltaCreateObjectFull (ObjectId (mNextObject m)) Map.empty Nothing (SlotId 0)]
+  KeyEffect _ _ -> StateDelta [DeltaCreateObjectFull (ObjectId (mNextObject m)) Map.empty Nothing (SlotId 0)]
 
 -- | A history attribute in a generation template refuses
 -- inconsistent at the strict choke point and allocates nothing:

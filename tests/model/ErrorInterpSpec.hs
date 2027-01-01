@@ -1,6 +1,6 @@
 {- | A single total edge interpreter for 'CryptoError' to
 'ReturnCode' ('interpretError'); denial legs are the identity on
-their carried code ('TyDeny' projects 'sdCode'). Each constructor
+their carried code ('denyOutcome' serves 'sdCode'). Each constructor
 maps to its pinned code (see the code snapshot). A source-funnel
 test pins that the routed production call sites use the
 interpreter (a textual 'interpretError'-presence pin: it
@@ -36,8 +36,8 @@ import Haskoki.Types (EngineResourceId (..), ReturnCode (..))
 spec :: TestTree
 spec = testGroup "Single interpreter"
   [ testCase "every crypto error maps to its pinned code" caseCryptoCodes
-  , testCase "every denial keeps its code through the interpreter" caseDenyCodes
-  , testCase "denyOutcome routes through the interpreter" caseDenyRoutes
+  , testCase "every denial keeps its code" caseDenyCodes
+  , testCase "denyOutcome serves the denial code" caseDenyRoutes
   , testCase "routed call sites use the interpreter" caseFunnel
   , testCase "bad key maps per function" caseBadKeyCells
   , testCase "bad param maps per function" caseBadParamCells
@@ -79,9 +79,9 @@ caseCryptoCodes =
 
 caseDenyCodes :: IO ()
 caseDenyCodes = do
-  mapM_ (\(c, m) -> assertEqual ("interpret deny " ++ show c) c
-    (interpretError F_GetInfo (TyDeny (mkDeny c m)))) sampleDenies
-  -- Every DenyDetail category is reachable through the interpreter.
+  mapM_ (\(c, m) -> assertEqual ("deny code " ++ show c) c
+    (sdCode (mkDeny c m))) sampleDenies
+  -- Every DenyDetail category is reachable through mkDeny.
   let details = map (sdDetail . uncurry mkDeny) sampleDenies
   assertEqual "detail category count" 7 (length details)
   mapM_ (\d -> case d of
@@ -96,7 +96,7 @@ caseDenyCodes = do
 caseDenyRoutes :: IO ()
 caseDenyRoutes =
   mapM_ (\(c, m) -> assertEqual ("denyOutcome " ++ show c)
-    (interpretError F_GetInfo (TyDeny (mkDeny c m)))
+    c
     (soCode (denyOutcome (mkDeny c m)))) sampleDenies
 
 -- | Per-function bad-key cells: the backend rejected bound key

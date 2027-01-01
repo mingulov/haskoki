@@ -329,7 +329,7 @@ caseLegacyUnsteppedAdmitted = do
   r <- startFixtureJob table JobRequest
     { jrSession = sid1
     , jrFunction = JobSign
-    , jrWork = (mkFixtureCallWork (Reservation "legacy-blind" [] Nothing Nothing)
+    , jrWork = (mkFixtureCallWork (Reservation "legacy-blind" [] Nothing)
         (EffectCrypto (FxGenerateKey (MechanismId 0x1082) BS.empty "genargs")))
     , jrTicks = 1
     , jrCapacity = 64
@@ -408,13 +408,13 @@ caseSubmitUnsteppedRefused = do
           , jrCapacity = 64
           }
         assertEqual ("refused: " ++ tag) (Left StartIncompatibleWork) r
-  bad (Reservation "legacy-blind" [] Nothing Nothing)
+  bad (Reservation "legacy-blind" [] Nothing)
     (EffectCrypto (FxGenerateKey (MechanismId 0x1082) BS.empty "genargs"))
     "unstepped key-mgmt effect"
-  bad (Reservation "legacy-sign" [] Nothing Nothing)
+  bad (Reservation "legacy-sign" [] Nothing)
     (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello"))
     "unstepped sign effect"
-  bad (Reservation "legacy-digest" [] Nothing Nothing)
+  bad (Reservation "legacy-digest" [] Nothing)
     (EffectCrypto (FxDigest (MechanismId 0x250) "abc"))
     "unstepped digest effect"
   after <- tableStats table
@@ -454,10 +454,10 @@ caseFixtureAdmitsUnstepped = do
         , jrCapacity = 64
         }
   Right j0 <- startFixtureJob table
-    (req (Reservation "legacy-blind" [] Nothing Nothing)
+    (req (Reservation "legacy-blind" [] Nothing)
       (EffectCrypto (FxGenerateKey (MechanismId 0x1082) BS.empty "genargs")))
   Right j1 <- startFixtureJob table
-    (req (Reservation "legacy-sign" [] Nothing Nothing)
+    (req (Reservation "legacy-sign" [] Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   assertEqual "fixture ids are consecutive" [JobId 0, JobId 1] [j0, j1]
   p <- pollJob (countingRunner runs) env table JobSign j0

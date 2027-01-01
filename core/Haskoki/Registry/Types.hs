@@ -46,6 +46,8 @@ data ParameterCodec = ParameterCodec
 -- own permitted operations. Recipes extend the original set with the
 -- name-shape families from @scripts/generate-mechanisms.py@: family is
 -- a catalog grouping hint for recipe planning, never a behavior claim.
+-- The catalog's @stateful@ and @special@ families have no constructor:
+-- no registry row uses them.
 data Family
   = FamilyDigest
   | FamilyMac
@@ -60,9 +62,7 @@ data Family
   | FamilyWrap
   | FamilyKem
   | FamilyOtp
-  | FamilyStateful
   | FamilyPqc
-  | FamilySpecial
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | PKCS#11 operations a route may permit. Labels match the

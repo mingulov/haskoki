@@ -16,10 +16,8 @@ module Haskoki.Outcome
   , CryptoStep (..)
   , RevisionDep (..)
   , EffectRequest (..)
-  , EngineEnv (..)
   , ModelFault (..)
   , NativeOutput (..)
-  , PersistOp (..)
   , ResourceRelease (..)
   ) where
 
@@ -79,13 +77,12 @@ refusal code why = Rejection
   }
 
 -- | A fully determined commit: API outcome, typed state delta,
--- persistent mutations, native output values, resource releases, and
+-- native output values, resource releases, and
 -- structured diagnostic reasons. Never contains a captured caller
 -- pointer or an unevaluated IO action.
 data PreparedCommit = PreparedCommit
   { pcCode :: !ReturnCode
   , pcDelta :: !StateDelta
-  , pcPersist :: ![PersistOp]
   , pcOutputs :: ![NativeOutput]
   , pcReleases :: ![ResourceRelease]
   , pcReasons :: ![String]
@@ -96,7 +93,6 @@ success :: [DeltaOp] -> [String] -> PreparedCommit
 success ops why = PreparedCommit
   { pcCode = CKR_OK
   , pcDelta = StateDelta ops
-  , pcPersist = []
   , pcOutputs = []
   , pcReleases = []
   , pcReasons = why
@@ -104,10 +100,7 @@ success ops why = PreparedCommit
 
 -- | Typed state-delta operations applied atomically by 'publishDelta'.
 data DeltaOp
-  = DeltaTouchSession !SessionId
-  | DeltaCloseSession !SessionId
-  | DeltaBumpGeneration !SessionId !Generation
-  | DeltaCreateObject !ObjectId
+  = DeltaCloseSession !SessionId
   | DeltaDestroyObject !ObjectId
   | DeltaCreateObjectFull !ObjectId !(Map AttributeType AttributeValue) !(Maybe SessionId) !SlotId
   | DeltaSetAttributes !ObjectId !(Map AttributeType AttributeValue)
@@ -120,7 +113,7 @@ data DeltaOp
   deriving (Eq, Show)
 
 -- | An ordered list of delta operations. Order is significant and
--- preserved through planning, persistence, and publication.
+-- preserved through planning and publication.
 newtype StateDelta = StateDelta { unStateDelta :: [DeltaOp] }
   deriving (Eq, Show)
 
@@ -132,7 +125,6 @@ newtype StateDelta = StateDelta { unStateDelta :: [DeltaOp] }
 data RevisionDep
   = DepSession !SessionId !Revision !Generation
   | DepSessionOp !SessionId !SlotKind !Revision
-  | DepObject !ObjectId !Revision
   deriving (Eq, Show)
 
 -- | Identifies the affected operation and the revisions that must
@@ -141,7 +133,6 @@ data RevisionDep
 data Reservation = Reservation
   { resOperation :: !String
   , resDeps :: ![RevisionDep]
-  , resResource :: !(Maybe EngineResourceId)
   , resStep :: !(Maybe CryptoStep)
   } deriving (Eq, Show)
 
@@ -168,22 +159,14 @@ data CryptoStep = CryptoStep
   } deriving (Eq, Show)
 
 -- | A request for effect execution outside the model gate (crypto,
--- callbacks, persistence IO). This converges the engine-facing
--- abstractions on one: planned crypto ('EffectCrypto'); earlier stub
--- constructors retired with the original record.
+-- callbacks, persistence IO). Today the only kind is planned crypto
+-- ('EffectCrypto').
 data EffectRequest
   = EffectCrypto !CryptoEffect
   deriving (Eq, Show)
 
--- | Opaque engine environment handle for effect execution. The pure
--- core names it but never inspects it; only the runtime holds one.
-data EngineEnv = EngineEnv
-  { envBackend :: !String
-  } deriving (Eq, Show)
-
 -- | A model-level fault: the delta could not be published against the
--- current model (missing entity, generation mismatch, internal
--- inconsistency) or the durable store has no room for it. Distinct from
+-- current model (missing entity, internal inconsistency) or the durable store has no room for it. Distinct from
 -- call rejections.
 data ModelFault
   = FaultUnknownSession !SessionId
@@ -191,9 +174,7 @@ data ModelFault
   | FaultDuplicateObject !ObjectId
   | FaultDuplicateSession !SessionId
   | FaultDuplicateHandle !ExternalHandle
-  | FaultUnknownHandle !ExternalHandle
   | FaultUnknownSlot !SlotId
-  | FaultGenerationMismatch !SessionId !Generation !Generation
   | FaultStoreFull !String
   | FaultAttributeValue !String
   | FaultInternal !String
@@ -205,12 +186,6 @@ data NativeOutput = NativeOutput
   { outRegion :: !OutputRegion
   , outBytes :: !ByteString
   } deriving (Eq, Show)
-
--- | One persistent mutation request for the storage backend.
-data PersistOp
-  = PersistStoreObject !ObjectId !ByteString
-  | PersistDropObject !ObjectId
-  deriving (Eq, Show)
 
 -- | One runtime resource release to run after the native call returns.
 data ResourceRelease

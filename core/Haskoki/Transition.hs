@@ -37,9 +37,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing)
 import Haskoki.CallWork (runFinisher)
 import Haskoki.Model
   ( Model (..)
-  , ObjectState (..)
   , SessionState (..)
-  , lookupObject
   , lookupSession
   , liveRules
   , pinExpired
@@ -463,7 +461,6 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
                 (Reservation
                   { resOperation = "digest"
                   , resDeps = stepDeps st SlotDigest
-                  , resResource = Nothing
                   , resStep = Just (CryptoStep func SlotDigest ""
                       (IntentBuffer 0) Nothing ops' st (ssOps st))
                   })
@@ -709,7 +706,6 @@ packStep req st kind ops' st' outcome
               (Reservation
                 { resOperation = opName (reqFunction req)
                 , resDeps = stepDeps st kind
-                , resResource = Nothing
                 , resStep = Just (CryptoStep (reqFunction req) kind ""
                     (IntentBuffer 0) Nothing ops' st'' (ssOps st))
                 })
@@ -722,7 +718,6 @@ packStep req st kind ops' st' outcome
           (Reservation
             { resOperation = opName (reqFunction req)
             , resDeps = stepDeps st kind
-            , resResource = Nothing
             , resStep = Just (CryptoStep (reqFunction req) kind name intent
                 (retriedInput req) ops' st'' (ssOps st))
             })
@@ -889,7 +884,6 @@ finishStep model step result = case runFinisher step result of
     Just plan -> Right PreparedCommit
       { pcCode = soCode outcome
       , pcDelta = StateDelta (stepDelta ops'')
-      , pcPersist = []
       , pcOutputs = planToOutputs plan
       , pcReleases = soReleases outcome
       , pcReasons = soReasons outcome
@@ -954,8 +948,3 @@ firstStaleDep model (d : ds) = case d of
     Just st -> case slotRevision st kind of
       Just r | r == rev -> firstStaleDep model ds
       _ -> Just d
-  DepObject oid rev -> case lookupObject model oid of
-    Nothing -> Just d
-    Just ost
-      | osRevision ost /= rev -> Just d
-      | otherwise -> firstStaleDep model ds

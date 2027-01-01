@@ -118,7 +118,7 @@ testCloseInvalidates = do
   st <- expectJust "session 1" (lookupSession m (SessionId 1))
   let res = Reservation "close-invalidates"
         [DepSession (SessionId 1) (ssRevision st) (ssGeneration st)]
-        Nothing Nothing
+        Nothing
   held <- checkReservation env res
   assertEqual "holds while open" Nothing held
   eClose <- publish env (StateDelta [DeltaCloseSession (SessionId 1)])
@@ -151,10 +151,10 @@ testNarrowness = do
   st2 <- expectJust "session 2" (lookupSession m (SessionId 2))
   let res1 = Reservation "narrow-1"
         [DepSession (SessionId 1) (ssRevision st1) (ssGeneration st1)]
-        Nothing Nothing
+        Nothing
       res2 = Reservation "narrow-2"
         [DepSession (SessionId 2) (ssRevision st2) (ssGeneration st2)]
-        Nothing Nothing
+        Nothing
   eClose <- publish env (StateDelta [DeltaCloseSession (SessionId 2)])
   case eClose of
     Left fault -> assertFailure ("close failed: " ++ show fault)

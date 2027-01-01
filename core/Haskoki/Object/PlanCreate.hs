@@ -110,7 +110,6 @@ planCreateObject model st tmpl = case readTemplate Nothing tmpl of
                       [ DeltaCreateObjectFull oid stored owner (ssSlot st)
                       , DeltaBindHandle h oid
                       ]
-                  , pcPersist = []
                   , pcOutputs = [NativeOutput (RegionHandle "object") (encodeHandle h)]
                   , pcReleases = []
                   , pcReasons = ["created object " ++ show oid]

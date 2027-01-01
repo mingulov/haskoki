@@ -22,8 +22,6 @@ module Haskoki.Types
     -- * One-shot liveness
   , OpState (..)
   , Consumption (..)
-    -- * Outcomes
-  , Outcome (..)
     -- * Redacted rendering
   , redactShown
     -- * Retained-size accounting
@@ -103,15 +101,6 @@ newtype Consumption = Consumption { consCount :: Int }
 data OpState
   = OpLive !Consumption
   | OpDead
-  deriving (Eq, Show)
-
--- | Explicit call outcome placeholder. Per @06-call-and-output-contracts.md@,
--- return values, partial outputs, and error-dependent state changes form one
--- explicit outcome; implementations must not collapse that to @Either@ of a
--- bare return code.
-data Outcome a
-  = OutcomeOk a
-  | OutcomeErr ReturnCode
   deriving (Eq, Show)
 
 -- | Trace-shaped redaction marker: the payload class plus

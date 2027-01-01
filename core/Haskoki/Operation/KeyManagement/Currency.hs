@@ -382,7 +382,6 @@ finishWork rules model st pw res
       Right (delta, [pubH, privH]) -> Immediate PreparedCommit
         { pcCode = CKR_OK
         , pcDelta = delta
-        , pcPersist = []
         , pcOutputs =
             [ NativeOutput (RegionHandle "public") (encodeValue (ValULong (fromIntegral (unExternalHandle pubH))))
             , NativeOutput (RegionHandle "private") (encodeValue (ValULong (fromIntegral (unExternalHandle privH))))
@@ -402,7 +401,6 @@ finishWork rules model st pw res
         made (delta, hs) = Immediate PreparedCommit
           { pcCode = CKR_OK
           , pcDelta = delta
-          , pcPersist = []
           , pcOutputs =
               [ NativeOutput (RegionHandle "key")
                   (encodeValue (ValULong (fromIntegral (unExternalHandle h))))
@@ -417,7 +415,6 @@ finishWork rules model st pw res
       Right (delta, [h]) -> Immediate PreparedCommit
         { pcCode = CKR_OK
         , pcDelta = delta
-        , pcPersist = []
         , pcOutputs = extraOutputs
             ++ [NativeOutput (RegionHandle "key") (encodeValue (ValULong (fromIntegral (unExternalHandle h))))]
         , pcReleases = []

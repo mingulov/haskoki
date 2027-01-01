@@ -442,7 +442,7 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
 -- partially delivers): 2+ outputs of any regions (no per-function
 -- join semantics exist - concatenate? first-wins? per-region
 -- routing? - and no async-path finisher emits them);
--- 'RegionHandle', 'RegionScalar'\/'RegionNested' anywhere (the
+-- 'RegionHandle', 'RegionScalar' anywhere (the
 -- completion codec encodes bytes only). Rationale:
 -- one delivery carries exactly one payload shape; adding rebind
 -- would need a producer (none exists), per-family join semantics

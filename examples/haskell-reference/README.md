@@ -25,15 +25,14 @@ user call (C_Logout, C_Login, C_Sign, ...)
   -> planCall: Reject | Immediate PreparedCommit | Execute Reservation EffectRequest
   -> effect runs outside the model gate (crypto backend)
   -> finishEffect: Reservation + EngineResult -> commit or rejection
-  -> commit decision: PreparedCommit (code, delta, persist ops, outputs)
-  -> durability (runtime): the storage backend performs pcPersist
+  -> commit decision: PreparedCommit (code, delta, outputs, releases)
+  -> durability (runtime): the storage backend stores the change
   -> publication: publishDelta applies the StateDelta to the Model
   -> read the facts back from the Model
 ```
 
 This program performs no storage IO: it shows the commit decision
-(the `PreparedCommit`, whose `pcPersist` names the writes the
-runtime would durably perform) and the in-memory publication
+(the `PreparedCommit`) and the in-memory publication
 (`publishDelta`). Durability itself lives in the runtime/storage
 layer, outside this example.
 
