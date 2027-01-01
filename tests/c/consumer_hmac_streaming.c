@@ -343,15 +343,13 @@ int main(int argc, char **argv) {
   CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR f = NULL_PTR;
   CK_RV rv;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   if (isProxy) {
     /* 16 MiB single messages exceed the proxy's message cap, and

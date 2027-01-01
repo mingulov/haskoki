@@ -393,7 +393,6 @@ int main(int argc, char **argv) {
   CK_BYTE der[64];
   CK_ULONG certType;
   CK_BYTE *big = NULL;
-  const char *topo;
   int isProxy;
   size_t i;
 
@@ -401,8 +400,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "consumer",
                    HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);

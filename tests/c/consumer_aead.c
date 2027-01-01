@@ -117,7 +117,6 @@ int main(int argc, char **argv) {
   CK_OBJECT_HANDLE key = 0, other = 0;
   CK_BYTE ct[64], pt[64], work[64];
   CK_ULONG ctLen, ptLen;
-  const char *topo;
   static const CK_ULONG kWidths[] = { 128, 120, 112, 104, 96, 64, 32 };
   size_t i;
 
@@ -125,9 +124,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   printf("topology: %s\n",
-         (topo && strcmp(topo, "proxy") == 0) ? "proxy" : "direct");
+         proxied() ? "proxy" : "direct");
   hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "aead");
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {

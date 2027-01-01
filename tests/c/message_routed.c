@@ -164,8 +164,7 @@ static void init_iv_legs(MessageApi *a);
 int main(int argc, char **argv) {
   if (argc != 2) return 2;
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
-  const char *topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  proxy=topology && strcmp(topology,"proxy")==0;
+  proxy=proxied();
   hsk_write_default_config(configPath, sizeof(configPath), "message-config");
   void *module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }

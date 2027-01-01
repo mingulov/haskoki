@@ -65,7 +65,6 @@ static int routed_main(int argc, char **argv, const char *configTag,
   void *module;
   CK_C_GetFunctionList getList;
   CK_C_GetInterface getInterface;
-  const char *topology;
   int argi, known=0, ran=0;
   unsigned v;
   if (argc<2) return 2;
@@ -79,8 +78,7 @@ static int routed_main(int argc, char **argv, const char *configTag,
   for (v=0;v<4;++v) if (onlyVer==NULL || strcmp(onlyVer,labels[v])==0) known=1;
   if (!known) return 2;
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
-  topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
+  printf("topology: %s\n",proxied() ? "proxy" : "direct");
   hsk_write_default_config(configPath, sizeof(configPath), configTag);
   module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }

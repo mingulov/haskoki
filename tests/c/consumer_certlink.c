@@ -263,15 +263,13 @@ int main(int argc, char **argv) {
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE found[8];
   CK_ULONG nfound = 0;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   load_fixture();
   make_dir();

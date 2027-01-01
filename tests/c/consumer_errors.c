@@ -904,15 +904,13 @@ int main(int argc, char **argv) {
   struct hsk_catalog cat;
   int rc;
   CK_SESSION_HANDLE lsess = 0;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   g_isProxy = isProxy;
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "errors",

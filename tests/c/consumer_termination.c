@@ -65,15 +65,13 @@ int main(int argc, char **argv) {
   CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
   CK_BYTE buf[64];
   CK_ULONG len;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "consumer",
                    HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);

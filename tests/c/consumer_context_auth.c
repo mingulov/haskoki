@@ -596,7 +596,6 @@ int main(int argc, char **argv) {
   CK_INTERFACE_PTR pIf = NULL_PTR;
   CK_VERSION v;
   CK_RV rv;
-  const char *topo;
   CK_SLOT_ID slots[8];
   CK_ULONG nslots = 8;
   CK_SESSION_HANDLE s1 = 0, s2 = 0;
@@ -607,8 +606,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  g_isProxy = topo && strcmp(topo, "proxy") == 0;
+  g_isProxy = proxied();
   printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
   for (i = 0; i < sizeof(g_keyA); i++) {
     g_keyA[i] = 0xaa;

@@ -137,15 +137,13 @@ int main(int argc, char **argv) {
   void *dl = NULL;
   CK_SLOT_ID slots[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
   CK_ULONG nslots = 8;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   write_mem_config();
   use_config(g_mem_cfg);

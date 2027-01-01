@@ -70,12 +70,6 @@ static CK_ULONG read_attr(CK_OBJECT_HANDLE h, CK_ATTRIBUTE_TYPE type,
   return f->C_GetAttributeValue(s, h, &a, 1) == CKR_OK ? a.ulValueLen : 0;
 }
 
-/* The module is the proxy's shim, not Haskoki itself. */
-static int proxied(void) {
-  const char *t = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  return t != NULL && strcmp(t, "proxy") == 0;
-}
-
 /* The pre-master key carries the version the client asked for; the
  * derive call returns it, and the key length is implicit. */
 static void tls_master(void) {

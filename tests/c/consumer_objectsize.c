@@ -140,14 +140,12 @@ int main(int argc, char **argv) {
   CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
   CK_RV rv;
-  const char *topo;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  g_isProxy = topo && strcmp(topo, "proxy") == 0;
+  g_isProxy = proxied();
   printf("topology: %s\n", g_isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "objsize",
                    HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);

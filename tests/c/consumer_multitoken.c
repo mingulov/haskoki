@@ -330,7 +330,6 @@ int main(int argc, char **argv) {
   CK_ULONG i = 0;
   CK_SLOT_INFO si;
   CK_TOKEN_INFO ti;
-  const char *topo;
   int isProxy;
   CK_ULONG expect;
 
@@ -338,8 +337,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   /* Serving shape: 3token self-config direct, single-token server
    * backend proxied. Fixed per topology (the config override does
    * NOT move it, so sensitivity runs fail loudly). */

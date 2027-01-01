@@ -430,7 +430,7 @@ static void validation_flags(CK_SESSION_HANDLE s) {
          CKR_SESSION_HANDLE_INVALID, T, "unknown session");
   CHECK(flags == 5, "%s: a refusal writes nothing", T);
   /* pkcs11-proxy-ng answers CKR_ARGUMENTS_BAD itself. */
-  if (getenv("HASKOKI_CONSUMER_TOPOLOGY") == NULL) {
+  if (!proxied()) {
     printf("invent: ");
     EXPECT(F->C_GetSessionValidationFlags(s, CKS_LAST_VALIDATION_OK, NULL_PTR),
            CKR_FUNCTION_FAILED, T, "NULL output");

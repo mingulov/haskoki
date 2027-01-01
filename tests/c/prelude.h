@@ -40,6 +40,12 @@
 #include <string.h>
 #include <unistd.h>
 
+/* The module is the proxy's shim, not Haskoki itself. */
+static inline int proxied(void) {
+  const char *t = getenv("HASKOKI_CONSUMER_TOPOLOGY");
+  return t != NULL && strcmp(t, "proxy") == 0;
+}
+
 #if defined(CHECK)
 /* The consumer's own spelling. */
 #elif defined(HSK_PRELUDE_QUIET_CHECK)
@@ -388,13 +394,11 @@ static inline int hsk_open_module(int argc, char **argv, int *isProxy,
                                   const char *cfg_tag, const char *cfg_body,
                                   size_t cfg_len, char *cfg_path,
                                   size_t cfg_pathlen, void **handle) {
-  const char *topo;
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  *isProxy = topo && strcmp(topo, "proxy") == 0;
+  *isProxy = proxied();
   printf("topology: %s\n", *isProxy ? "proxy" : "direct");
   hsk_write_config(cfg_path, cfg_pathlen, cfg_tag, cfg_body, cfg_len);
   *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);

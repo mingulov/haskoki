@@ -1017,7 +1017,6 @@ int main(int argc, char **argv) {
   CK_MECHANISM mech;
   Guarded vec;
   CK_ULONG vec_len;
-  const char *topo;
 
   setvbuf(stdout, NULL, _IONBF, 0);
   if (argc != 2) {
@@ -1214,8 +1213,7 @@ int main(int argc, char **argv) {
   }
 
   /* Behind the proxy the module and its configuration live elsewhere. */
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  if (topo == NULL || strcmp(topo, "proxy") != 0) reinit_phase(f);
+  if (!proxied()) reinit_phase(f);
 
   alarm(0);
   bad = atomic_load(&g_bad);

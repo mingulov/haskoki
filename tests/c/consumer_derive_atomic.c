@@ -628,15 +628,13 @@ int main(int argc, char **argv) {
   CK_RV rv;
   CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  const char *topo;
   int isProxy;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
+  isProxy = proxied();
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   if (!isProxy) {
     write_sql_config();

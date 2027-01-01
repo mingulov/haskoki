@@ -72,13 +72,8 @@ static int g_failures = 0;
 static char g_cfg_path[256];
 static int g_cfg_ours = 0;
 
-static int proxy_mode(void) {
-  const char *t = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  return t != NULL && strcmp(t, "proxy") == 0;
-}
-
 static void write_config(const char *body) {
-  if (proxy_mode()) {
+  if (proxied()) {
     if (getenv("HASKOKI_CONFIG") != NULL) {
       unsetenv("HASKOKI_CONFIG");
     }
@@ -353,7 +348,7 @@ static int child_limit2(const char *sop, const char *mode) {
   write_config(toml_limit2());
   fl = load_module(sop);
   rv = init_with(fl, mode);
-  if (proxy_mode() && strcmp(mode, "app") == 0) {
+  if (proxied() && strcmp(mode, "app") == 0) {
     /* Supported refusal of the pinned proxy shim: it cannot carry
      * application mutex callbacks across the process boundary, so it
      * refuses CKR_CANT_LOCK (observed on the pinned pair). Asserted
@@ -678,7 +673,7 @@ static int child_pin_refuse(const char *sop, const char *user_pin,
   CK_FUNCTION_LIST_PTR fl;
   CK_RV rv;
   CK_ULONG n = 0;
-  if (proxy_mode()) {
+  if (proxied()) {
     /* The bad config would fail at the daemon's backend load, not at a
      * C_Initialize the consumer can observe. */
     printf("policy:pin-refuse proxy-mode unsupported\n");
