@@ -871,8 +871,11 @@ static void length_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(rv == CKR_ENCRYPTED_DATA_LEN_RANGE, "length: CCM decrypt final (0x%lx)", rv);
 
   rv = make_secret(T, s, CKK_HOTP, val, 20, &k);
-  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 0, CKR_OK, "HOTP");
-  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 1, CKR_DATA_LEN_RANGE, "HOTP");
+  /* The shim refuses every CKM_HOTP with a parameter before it forwards. */
+  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 0,
+             g_isProxy ? CKR_MECHANISM_PARAM_INVALID : CKR_OK, "HOTP");
+  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 1,
+             g_isProxy ? CKR_MECHANISM_PARAM_INVALID : CKR_DATA_LEN_RANGE, "HOTP");
 
   for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
     CK_MECHANISM m = { keys[i].mech, NULL_PTR, 0 };
