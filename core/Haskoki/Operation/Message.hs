@@ -31,7 +31,6 @@ module Haskoki.Operation.Message
   , aeadMessageLength
   , lookupMessage
   , messageBuffered
-  , messageKeyRefusal
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -51,7 +50,7 @@ import Data.ByteString (ByteString)
 import Data.Maybe (isJust, isNothing)
 
 import Haskoki.ByteBuffer (ByteBuffer, bufferBytes, bufferFrom, bufferLength, emptyBuffer)
-import Haskoki.Model (ObjectState, SessionState)
+import Haskoki.Model (SessionState)
 import Haskoki.Operation
   ( SlotCommon
   , CipherDir (..)
@@ -120,7 +119,7 @@ import Haskoki.Recipe.RsaOaep (rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509RecipeFor)
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Types (ObjectId, ReturnCode (..))
+import Haskoki.Types (ReturnCode (..))
 
 -- ---------------------------------------------------------------------------
 -- Per-message codecs
@@ -332,30 +331,19 @@ checkMsgAad fam mech aad = checkAad fam aad >> rowRule
 
 -- | The parameters that come with a message. An AEAD message needs them,
 -- in its own form ('decodeAeadMessage'). Every other mechanism takes the
--- parameters of its Init, or none.
-checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()
-checkMsgCipherParams mech params
+-- parameters of its Init, or none, and they must fit the key.
+checkMsgParams :: MsgState -> ByteString -> Either StepDeny ()
+checkMsgParams ms params
   | if isMessageAead mech
       then isNothing (decodeAeadMessage mech params)
       else not (BS.null params || paramsServed mech params) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
         "message parameters rejected by the recipe")
+  | not (BS.null params || paramsFitKey mech params (msKeyLimits ms)) =
+      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+        "message parameters do not fit the key")
   | otherwise = Right ()
-
--- | Why the parameters of this message do not fit the key of its operation.
--- The operation goes on, as after every wrong parameter of a message.
-messageKeyRefusal
-  :: (ObjectId -> Maybe ObjectState) -> SessionOps -> MsgFamily -> ByteString
-  -> Maybe StepDeny
-messageKeyRefusal object ops fam params
-  | BS.null params = Nothing
-  | otherwise = do
-      ms <- either (const Nothing) Just (withMessageSlot ops fam)
-      key <- commonKey (msCommon ms) >>= object
-      if paramsFitKey (commonMech (msCommon ms)) params key
-        then Nothing
-        else Just (mkDeny CKR_MECHANISM_PARAM_INVALID
-          "message parameters do not fit the key")
+  where mech = commonMech (msCommon ms)
 
 -- | Check the parameters a message starts with. An AEAD message gets its
 -- IV here, and the parameters that are kept name that IV. The new state
@@ -365,7 +353,7 @@ messageKeyRefusal object ops fam params
 -- keep their per-message requirement (#120).
 openParams :: MsgState -> ByteString -> Either StepDeny (MsgState, ByteString)
 openParams ms params = do
-  checkMsgCipherParams mech params
+  checkMsgParams ms params
   case decodeAeadMessage mech params of
     Nothing
       | isMessageAead mech -> Right (ms, params)
@@ -382,16 +370,17 @@ openParams ms params = do
 
 -- | The parameters after a message part. An AEAD message keeps those it
 -- started with; the last part brings the tag, so its tag length counts.
-partParams :: MechanismId -> ByteString -> ByteString -> Bool -> Either StepDeny ByteString
-partParams mech stored incoming end
+partParams :: MsgState -> ByteString -> ByteString -> Bool -> Either StepDeny ByteString
+partParams ms stored incoming end
   | not (isMessageAead mech) = Right (nextParams stored incoming)
   | BS.null incoming = Right stored
   | otherwise = do
-      checkMsgCipherParams mech incoming
+      checkMsgParams ms incoming
       Right $ case (decodeAeadMessage mech stored, decodeAeadMessage mech incoming) of
         (Just kept, Just new) | end ->
           encodeAeadMessage mech kept { amTagLen = amTagLen new }
         _ -> stored
+  where mech = commonMech (msCommon ms)
 
 -- | CCM names the length of the message in its parameters (6.13.4).
 checkDataLen :: CipherDir -> MechanismId -> ByteString -> Int -> Either StepDeny ()
@@ -451,11 +440,13 @@ prehashParams mech params
 -- generic hash id ride the init) and refuse any per-message bytes. Every
 -- other row keeps the 'nextParams' merge; a call that supplies no block at
 -- all runs on the init parameters.
-msgEffectParams :: MechanismId -> ByteString -> ByteString -> ByteString -> Either StepDeny ByteString
-msgEffectParams mech initPa stored incoming
+msgEffectParams :: MsgState -> ByteString -> ByteString -> Either StepDeny ByteString
+msgEffectParams ms stored incoming
   | isPrehashMech mech = initPa <$ prehashParams mech incoming
-  | otherwise = effective <$ checkMsgCipherParams mech merged
+  | otherwise = effective <$ checkMsgParams ms merged
   where
+    mech = commonMech (msCommon ms)
+    initPa = commonParams (msCommon ms)
     merged = nextParams stored incoming
     effective = nextParams initPa merged
 
@@ -646,10 +637,10 @@ runCipherNext ops st fam dir params part end = case openMessage ops fam of
       let sc = msCommon ms'
           mech = commonMech sc
           -- The length is checked before the parts are joined.
-          joined = (,) <$> partParams mech storedPa params end
+          joined = (,) <$> partParams ms' storedPa params end
             <*> growBuffer (messageTooLong fam) buf part
           whole pa buf' = do
-            checkMsgCipherParams mech pa
+            checkMsgParams ms' pa
             checkDataLen dir mech pa (bufferLength buf')
             engineInput dir ms' (bufferBytes buf')
       in case joined of
@@ -682,7 +673,7 @@ runSignatureNext ops st fam params part kind = case openMessage ops fam of
     Right (o, s, ms') ->
       let sc = msCommon ms'
           inner = MsgOpen (nextParams storedPa params) BS.empty
-          joined = (,) <$> msgEffectParams (commonMech sc) (commonParams sc) storedPa params
+          joined = (,) <$> msgEffectParams ms' storedPa params
             <*> growBuffer (messageTooLong fam) buf part
       in case joined of
         Left d -> endDenied o s ms' d
@@ -777,8 +768,7 @@ runSignatureOneShot ops st fam params input signature = case idleMessage ops fam
     | Just sig <- signature, BS.null sig -> (ops, st, emptySignature)
     | otherwise -> either (\d -> (ops, st, denyOutcome d)) id $ do
         oneShotBound [params, input]
-        pa <- msgEffectParams (commonMech (msCommon ms)) (commonParams (msCommon ms))
-          BS.empty params
+        pa <- msgEffectParams ms BS.empty params
         maybe (Right ()) Left (x931InputDeny (msCommon ms) input)
         pure $ case gateMessage ops st ms of
           Left denied -> denied

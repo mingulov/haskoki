@@ -1464,7 +1464,8 @@ static void hotp_message_legs(MessageApi *a) {
   rv("hotp-message","close",a->C_CloseSession(s),CKR_OK);
 }
 
-/* What does not fit the key is refused for a message as it is at Init. */
+/* What does not fit the key is refused for a message as it is at Init. In
+ * C_SignMessageNext it ends the message, as every other error there. */
 static void sweep_key_rule(MessageApi *a, CK_SESSION_HANDLE session, const char *label, CK_MECHANISM *m, CK_MECHANISM *wrong, CK_OBJECT_HANDLE priv, CK_OBJECT_HANDLE pub) {
   static CK_BYTE in[16], sig[512];
   CK_ULONG n=sizeof(sig);
@@ -1474,9 +1475,15 @@ static void sweep_key_rule(MessageApi *a, CK_SESSION_HANDLE session, const char 
   KEY_RULE("message-init",a->C_MessageSignInit(session,m,priv),CKR_OK);
   KEY_RULE("message",a->C_SignMessage(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,&n),CKR_MECHANISM_PARAM_INVALID);
   KEY_RULE("begin",a->C_SignMessageBegin(session,wrong->pParameter,wrong->ulParameterLen),CKR_MECHANISM_PARAM_INVALID);
+  n=sizeof(sig);
+  KEY_RULE("next-none",a->C_SignMessageNext(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,&n),CKR_OPERATION_NOT_INITIALIZED);
   KEY_RULE("begin-good",a->C_SignMessageBegin(session,NULL,0),CKR_OK);
+  KEY_RULE("begin-open",a->C_SignMessageBegin(session,wrong->pParameter,wrong->ulParameterLen),CKR_OPERATION_ACTIVE);
   n=sizeof(sig);
   KEY_RULE("next",a->C_SignMessageNext(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,&n),CKR_MECHANISM_PARAM_INVALID);
+  n=sizeof(sig);
+  KEY_RULE("next-over",a->C_SignMessageNext(session,NULL,0,in,16,sig,&n),CKR_OPERATION_NOT_INITIALIZED);
+  KEY_RULE("begin-again",a->C_SignMessageBegin(session,NULL,0),CKR_OK);
   n=sizeof(sig);
   KEY_RULE("next-good",a->C_SignMessageNext(session,NULL,0,in,16,sig,&n),CKR_OK);
   KEY_RULE("final",a->C_MessageSignFinal(session),CKR_OK);

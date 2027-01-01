@@ -32,6 +32,7 @@ module Haskoki.Operation.State
   , SlotCommon
   , SlotPhase (..)
   , ActiveOp
+  , KeyLimits (..)
   , MsgInner (..)
   , MsgState (..)
   , StagedOutput (..)
@@ -368,8 +369,8 @@ data MsgInner
 -- | One active outer message context: the family, the shared outer
 -- state (mechanism, key, auth, staged message output), the inner
 -- per-message state, the cipher shape for cipher families, the count
--- of fully delivered messages, and the IVs made so far ('Nothing'
--- before the first).
+-- of fully delivered messages, the IVs made so far ('Nothing'
+-- before the first), and what the key allows in parameters.
 data MsgState = MsgState
   { msFamily :: !MsgFamily
   , msCommon :: !SlotCommon
@@ -377,6 +378,13 @@ data MsgState = MsgState
   , msCipher :: !(Maybe CipherSpec)
   , msMessages :: !Int
   , msIv :: !(Maybe IvState)
+  , msKeyLimits :: !KeyLimits
+  } deriving (Eq, Show)
+
+-- | What a key allows in the parameters of its mechanism.
+data KeyLimits = KeyLimits
+  { klModulusBits :: !(Maybe Int) -- ^ bounds the salt of RSA-PSS
+  , klEcParams :: !(Maybe ByteString) -- ^ the Edwards curve
   } deriving (Eq, Show)
 
 -- | One staged final output: the region name, the full bytes, and the

@@ -50,6 +50,7 @@ module Haskoki.Operation
   , InitOutcome (..)
   , paramsServed
   , paramsFitKey
+  , limitsOfKey
   , keySizeServed
   , initOperation
   , initMessageOperation
@@ -88,7 +89,7 @@ import Haskoki.Bytes (bitsOf)
 import Data.Maybe (catMaybes, isJust, isNothing)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Model (Model, ObjectState (..), SessionState (..))
+import Haskoki.Model (Model, ObjectState (..), SessionState (..), lookupObject)
 import Haskoki.Object (isKeyClass, objectVisible, resolveHandle)
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Operation.Effect
@@ -536,7 +537,7 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (mechAllowed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
             "mechanism is not in the key's allowed list")
-      | not (paramsFitKey (iaMech args) (iaParams args) ost) ->
+      | not (paramsFitKey (iaMech args) (iaParams args) (keyLimits ost)) ->
           Left (mkDeny CKR_MECHANISM_PARAM_INVALID
             "mechanism parameters do not fit the key")
       | not (keySizeServed (iaMech args) ost) ->
@@ -596,26 +597,31 @@ muDigestBinding env st args _ = case decodeMuParams (iaParams args) of
 
 -- | Whether the key takes these parameters. Init asks for its own, and a
 -- message for those that it brings.
-paramsFitKey :: MechanismId -> ByteString -> ObjectState -> Bool
-paramsFitKey mech params ost =
-  pssSaltServed mech params ost && eddsaParamsServed mech params ost
-
--- | Whether the RSA-PSS salt fits the modulus of the key.
-pssSaltServed :: MechanismId -> ByteString -> ObjectState -> Bool
-pssSaltServed mech params ost =
-  case (rsaPssRecipeFor mech, Map.lookup AttrModulus (osAttrs ost)) of
-    (Just _, Just (ValBytes n)) -> rsaPssSaltFits (fromIntegral (bitsOf n)) params
-    _ -> True
-
--- | Whether the key takes these EdDSA parameters.
-eddsaParamsServed :: MechanismId -> ByteString -> ObjectState -> Bool
-eddsaParamsServed mech params ost = case eddsaRecipeFor mech of
-  Nothing -> True
-  Just _ -> eddsaParamsFitKey ecParams params
+paramsFitKey :: MechanismId -> ByteString -> KeyLimits -> Bool
+paramsFitKey mech params limits = saltFits && curveFits
   where
-    ecParams = case Map.lookup AttrEcParams (osAttrs ost) of
+    saltFits = case (rsaPssRecipeFor mech, klModulusBits limits) of
+      (Just _, Just bits) -> rsaPssSaltFits bits params
+      _ -> True
+    curveFits = case eddsaRecipeFor mech of
+      Just _ -> eddsaParamsFitKey (klEcParams limits) params
+      Nothing -> True
+
+-- | The limits that a key sets, read once when its operation starts.
+keyLimits :: ObjectState -> KeyLimits
+keyLimits ost = KeyLimits
+  { klModulusBits = fromIntegral . bitsOf <$> bytesOf AttrModulus
+  , klEcParams = bytesOf AttrEcParams
+  }
+  where
+    bytesOf name = case Map.lookup name (osAttrs ost) of
       Just (ValBytes bs) -> Just bs
       _ -> Nothing
+
+-- | The same for the key of an operation, if it has one.
+limitsOfKey :: Model -> Maybe ObjectId -> KeyLimits
+limitsOfKey model key =
+  maybe (KeyLimits Nothing Nothing) keyLimits (key >>= lookupObject model)
 
 -- | Whether a cipher or a MAC takes a key of this length; refused here
 -- so the backend never meets one it cannot run.
@@ -709,7 +715,7 @@ initMessageOperation fam env ops st args
           spec = case viShape vi of
             ShapeCipher cs -> Just cs
             _ -> Nothing
-          ms = MsgState f common MsgIdle spec 0 Nothing
+          ms = MsgState f common MsgIdle spec 0 Nothing (limitsOfKey (oeModel env) (viKey vi))
       in ( insertOp (mkActiveMessage ms) o
          , InitOutcome CKR_OK ["initialized message " ++ show f] Nothing
          )

@@ -103,7 +103,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (foldBE, takeW64be, u32be, u64be)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
-import Haskoki.Operation (grantAdmitsPending, maxBuffered)
+import Haskoki.Operation (limitsOfKey, grantAdmitsPending, maxBuffered)
 import Haskoki.Operation.State
   ( ActiveOp
   , DigestStream (..)
@@ -531,7 +531,7 @@ buildSingle mac model st mh ds = do
       Nothing -> Left (RestoreMalformed "cipher shape missing")
     5 -> case dsMessageShape ds of
       Just (fam, inner, mspec, count) ->
-        pure (mkActiveMessage (MsgState fam sc inner mspec count Nothing))
+        pure (mkActiveMessage (MsgState fam sc inner mspec count Nothing (limitsOfKey model mkey)))
       Nothing -> Left (RestoreMalformed "message shape missing")
     t -> Left (RestoreMalformed ("operation tag out of range: " ++ show t))
 

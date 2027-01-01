@@ -138,12 +138,8 @@ import Haskoki.Operation.Effect
   )
 import Haskoki.Operation.Message
   ( AbortInput (..)
-  , MsgBegin (..)
-  , MsgNext (..)
-  , MsgOneShot (..)
   , abortMessageFor
   , finalizeMessage
-  , messageKeyRefusal
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -288,18 +284,18 @@ planCall configured model req = case reqFunction req of
   F_MessageDecryptInit -> withSession $ messageInit MsgDecrypt
   F_MessageSignInit -> withSession $ messageInit MsgSign
   F_MessageVerifyInit -> withSession $ messageInit MsgVerify
-  F_EncryptMessage -> withSession $ planMsgOneShot model req MsgEncrypt
-  F_DecryptMessage -> withSession $ planMsgOneShot model req MsgDecrypt
-  F_SignMessage -> withSession $ planMsgOneShot model req MsgSign
-  F_VerifyMessage -> withSession $ planMsgOneShot model req MsgVerify
-  F_EncryptMessageBegin -> withSession $ planMsgBegin model req MsgEncrypt
-  F_DecryptMessageBegin -> withSession $ planMsgBegin model req MsgDecrypt
-  F_SignMessageBegin -> withSession $ planMsgBegin model req MsgSign
-  F_VerifyMessageBegin -> withSession $ planMsgBegin model req MsgVerify
-  F_EncryptMessageNext -> withSession $ planMsgNext model req MsgEncrypt
-  F_DecryptMessageNext -> withSession $ planMsgNext model req MsgDecrypt
-  F_SignMessageNext -> withSession $ planMsgNext model req MsgSign
-  F_VerifyMessageNext -> withSession $ planMsgNext model req MsgVerify
+  F_EncryptMessage -> withSession $ planMsgOneShot req MsgEncrypt
+  F_DecryptMessage -> withSession $ planMsgOneShot req MsgDecrypt
+  F_SignMessage -> withSession $ planMsgOneShot req MsgSign
+  F_VerifyMessage -> withSession $ planMsgOneShot req MsgVerify
+  F_EncryptMessageBegin -> withSession $ planMsgBegin req MsgEncrypt
+  F_DecryptMessageBegin -> withSession $ planMsgBegin req MsgDecrypt
+  F_SignMessageBegin -> withSession $ planMsgBegin req MsgSign
+  F_VerifyMessageBegin -> withSession $ planMsgBegin req MsgVerify
+  F_EncryptMessageNext -> withSession $ planMsgNext req MsgEncrypt
+  F_DecryptMessageNext -> withSession $ planMsgNext req MsgDecrypt
+  F_SignMessageNext -> withSession $ planMsgNext req MsgSign
+  F_VerifyMessageNext -> withSession $ planMsgNext req MsgVerify
   F_MessageEncryptFinal -> withSession $ planMsgFinal req MsgEncrypt
   F_MessageDecryptFinal -> withSession $ planMsgFinal req MsgDecrypt
   F_MessageSignFinal -> withSession $ planMsgFinal req MsgSign
@@ -809,39 +805,29 @@ planMessageInit rules model req fam st = case decodeInitInput (reqInput req) of
           then Immediate (success [DeltaSetSessionOps (ssId st) ops'] (ioReasons outcome))
           else Reject (refusal (ioCode outcome) (ioReasons outcome))
 
--- | A message step, unless its parameters do not fit the key.
-forKey
-  :: Model -> MsgFamily -> BC8.ByteString
-  -> (SessionOps -> SessionState -> (SessionOps, SessionState, StepOutcome))
-  -> SessionOps -> SessionState -> (SessionOps, SessionState, StepOutcome)
-forKey model fam params step ops st =
-  case messageKeyRefusal (lookupObject model) ops fam params of
-    Just d -> (ops, st, denyOutcome d)
-    Nothing -> step ops st
-
 -- | Plan a message-begin: decode the per-message parameters and open
 -- the inner message.
-planMsgBegin :: Model -> Request -> MsgFamily -> SessionState -> PlanResult
-planMsgBegin model req fam st = case decodeMsgBegin (reqInput req) of
+planMsgBegin :: Request -> MsgFamily -> SessionState -> PlanResult
+planMsgBegin req fam st = case decodeMsgBegin (reqInput req) of
   Nothing -> badArgs "malformed message-begin arguments"
   Just b -> planData req (msgFamilyKind fam)
-    (forKey model fam (mbParams b) $ \ops s -> planMessageBegin ops s fam b) st
+    (\ops s -> planMessageBegin ops s fam b) st
 
 -- | Plan a message-next part: decode and step the open message,
 -- executing when the message concludes with output.
-planMsgNext :: Model -> Request -> MsgFamily -> SessionState -> PlanResult
-planMsgNext model req fam st = case decodeMsgNext fam (reqInput req) of
+planMsgNext :: Request -> MsgFamily -> SessionState -> PlanResult
+planMsgNext req fam st = case decodeMsgNext fam (reqInput req) of
   Nothing -> badArgs "malformed message-next arguments"
   Just n -> planRetryable req (msgFamilyKind fam)
-    (forKey model fam (mnParams n) $ \ops s -> planMessageNext ops s fam n) (retryMsgNextFor fam n) st
+    (\ops s -> planMessageNext ops s fam n) (retryMsgNextFor fam n) st
 
 -- | Plan a one-shot message: decode and run the whole message,
 -- executing its single effect.
-planMsgOneShot :: Model -> Request -> MsgFamily -> SessionState -> PlanResult
-planMsgOneShot model req fam st = case decodeMsgOneShot fam (reqInput req) of
+planMsgOneShot :: Request -> MsgFamily -> SessionState -> PlanResult
+planMsgOneShot req fam st = case decodeMsgOneShot fam (reqInput req) of
   Nothing -> badArgs "malformed one-shot message arguments"
   Just o -> planRetryable req (msgFamilyKind fam)
-    (forKey model fam (moParams o) $ \ops s -> planMessageOneShot ops s fam "" o) (retryMsgOneShotFor fam o) st
+    (\ops s -> planMessageOneShot ops s fam "" o) (retryMsgOneShotFor fam o) st
 
 -- | Plan a message final: conclude the outer context and free its slot.
 planMsgFinal :: Request -> MsgFamily -> SessionState -> PlanResult
