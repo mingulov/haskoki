@@ -1,14 +1,6 @@
 {
- "min_passed": 91862,
+ "min_passed": 92270,
  "findings": [
-  "test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc66-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc69-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc72-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc75-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc78-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc81-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc83-valid]",
-  "wycheproof/test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc84-valid]"
+  "test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]"
  ]
 }

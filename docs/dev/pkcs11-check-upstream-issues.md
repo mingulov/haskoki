@@ -30,7 +30,7 @@ checker fix.
 ## Pending upstream reports
 
 Recorded for filing against the checker. The finding stays in the frozen
-shared set until the checker pin changes. #651 and #662 are open and listed in
+shared set until the checker pin changes. #662 is open and listed in
 `spec/pkcs11-check/`. The two others were resolved in checker 0.3.0 (all 19
 cases pass on re-run 2026-11-19, CI run 44530783308).
 
