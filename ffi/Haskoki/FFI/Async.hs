@@ -58,6 +58,7 @@ import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.CShared
   (AsyncData, offObject, offObject2, offValue, offValueLen, offVersion)
 import Haskoki.FFI.Guards (guarded, rvOf)
+import Haskoki.FFI.Memory (readableName)
 import Haskoki.Model (Model (..), tokenProtected)
 import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Outcome (PlanResult (..))
@@ -163,9 +164,11 @@ withLiveJob c jid step = guarded $ do
 -- ---------------------------------------------------------------------------
 
 -- | Read one public byte-job selector: at most 32 bytes, stopping
--- at the first NUL. Structural guards validate the pointer.
+-- at the first NUL.
 readAsyncFunctionName :: Ptr Word8 -> IO (Either ReturnCode ByteString)
-readAsyncFunctionName ptr = go 0 []
+readAsyncFunctionName ptr = do
+  there <- readableName ptr
+  if there then go 0 [] else pure (Left CKR_ARGUMENTS_BAD)
   where
     go :: Int -> [Word8] -> IO (Either ReturnCode ByteString)
     go offset bytes

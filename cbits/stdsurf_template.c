@@ -13,8 +13,8 @@
 
 /* Frame sizing: 8-byte count header, 16 bytes of record headers
  * per attribute, values capped at 16 MiB each and in total. */
-#define STD_VALUE_MAX 16777216UL
-#define STD_FRAME_MAX (16777216UL + 8UL + 16UL * 64UL)
+#define STD_VALUE_MAX HSK_INPUT_MAX
+#define STD_FRAME_MAX (HSK_INPUT_MAX + 8UL + 16UL * 64UL)
 
 static void put_u64le(uint8_t *dst, uint64_t v) {
   int i;
@@ -38,15 +38,12 @@ unsigned long haskoki_std_pack_template(const void *tmpl, unsigned long count,
   if (count > HSK_TEMPLATE_MAX_ATTRS) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (count > 0 && tmpl == NULL) {
+  if (!haskoki_readable(tmpl, count * sizeof(CK_ATTRIBUTE))) {
     return CKR_ARGUMENTS_BAD;
   }
   for (i = 0; i < count; i++) {
     uint64_t vlen = 0;
-    if (attrs[i].pValue == NULL_PTR && attrs[i].ulValueLen != 0) {
-      return CKR_ARGUMENTS_BAD;
-    }
-    if (attrs[i].ulValueLen > STD_VALUE_MAX) {
+    if (attrs[i].ulValueLen > STD_VALUE_MAX || no_input(attrs[i].pValue, attrs[i].ulValueLen)) {
       return CKR_ARGUMENTS_BAD;
     }
     vlen = (uint64_t)attrs[i].ulValueLen;

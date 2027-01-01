@@ -199,7 +199,8 @@ SCEN_LIST=$(
 # processes on one store, while behind the proxy there is one process;
 # consumer_memory reads the peak of its own process, and
 # consumer_call_record what Haskoki writes about the calls of its process.
-RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c' | grep -vx 'tests/c/consumer_memory.c' | grep -vx 'tests/c/consumer_call_record.c')
+# consumer_misuse: the proxy client reads the false addresses itself.
+RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c' | grep -vx 'tests/c/consumer_memory.c' | grep -vx 'tests/c/consumer_call_record.c' | grep -vx 'tests/c/consumer_misuse.c')
 POLICY_SCEN=tests/c/consumer_policy_metadata.c
 [ -f "$POLICY_SCEN" ] || fail "policy consumer missing"
 [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx "$POLICY_SCEN")" -eq 1 ] \

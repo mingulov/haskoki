@@ -23,6 +23,7 @@ module Haskoki.FFI.Struct
   , inline
   , skip
   , slot
+  , place
   , pointed
     -- * Pointed-to bytes
   , blob
@@ -43,6 +44,7 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peekByteOff, sizeOf)
 
 import Haskoki.FFI.Decode (maxInputBytes)
+import Haskoki.FFI.Memory (readable, writable)
 
 data Struct a = Struct
   { structSize :: !Int -- ^ the size in bytes
@@ -57,20 +59,22 @@ instance Applicative Struct where
   Struct n rf <*> Struct m ra = Struct (n + m) $ \p ->
     rf p >>= maybe (pure Nothing) (\f -> fmap f <$> ra (p `plusPtr` n))
 
--- | Read the struct at a pointer. A null pointer or an image of another
--- size is refused.
+-- | Read the struct at a pointer. A null pointer, memory that is not there
+-- and an image of another size are refused.
 readStruct :: Struct a -> Ptr Word8 -> Word64 -> IO (Maybe a)
 readStruct s p len
-  | p == nullPtr || len /= fromIntegral (structSize s) = pure Nothing
-  | otherwise = readAt s p
+  | len /= fromIntegral (structSize s) = pure Nothing
+  | otherwise = whenThere (readable p len) (readAt s p)
+
+whenThere :: IO Bool -> IO (Maybe a) -> IO (Maybe a)
+whenThere there act = there >>= \ok -> if ok then act else pure Nothing
 
 -- | Read an array of structs, in order, up to the first refusal. The
 -- caller bounds the count.
 readArray :: Struct a -> Ptr Word8 -> Word64 -> IO (Maybe [a])
 readArray s p count
   | count == 0 = pure (Just [])
-  | p == nullPtr = pure Nothing
-  | otherwise = go 0
+  | otherwise = whenThere (readable p (count * fromIntegral (structSize s))) (go 0)
   where
     go i
       | i >= count = pure (Just [])
@@ -119,7 +123,13 @@ skip s = Struct (structSize s) (const (pure (Just ())))
 
 -- | Where a field is, for a value that the caller wants back.
 slot :: Struct a -> Struct (Ptr b)
-slot s = Struct (structSize s) (pure . Just . castPtr)
+slot s = Struct (structSize s) $ \p ->
+  whenThere (writable p (fromIntegral (structSize s))) (pure (Just (castPtr p)))
+
+-- | A pointer to a place for that many bytes, which the caller wants
+-- back. It may be null.
+place :: Word64 -> Struct (Ptr a)
+place n = chased (\p -> if p == nullPtr then pure (Just p) else whenThere (writable p n) (pure (Just p))) pointer
 
 -- | A pointer to another struct. A null pointer is refused.
 pointed :: Struct a -> Struct a
@@ -141,13 +151,13 @@ blobOf toBytes = chased (\(p, n) -> maybe (pure Nothing) (chaseBytes p) (toBytes
 
 -- | Copy one bounded byte string from caller memory. A zero length reads
 -- nothing; a null pointer with a length, and a length over
--- 'maxInputBytes', are refused. Any other pointer must be readable for
--- the stated length (the usual PKCS#11 contract).
+-- 'maxInputBytes', are refused, and so is memory that is not there.
 chaseBytes :: Ptr Word8 -> Word64 -> IO (Maybe ByteString)
 chaseBytes ptr len
   | len == 0 = pure (Just BS.empty)
-  | ptr == nullPtr || len > maxInputBytes = pure Nothing
-  | otherwise = Just <$> BS.packCStringLen (castPtr ptr, fromIntegral len)
+  | len > maxInputBytes = pure Nothing
+  | otherwise = whenThere (readable ptr len) $
+      Just <$> BS.packCStringLen (castPtr ptr, fromIntegral len)
 
 orRefuse :: Struct (Maybe a) -> Struct a
 orRefuse = refine id

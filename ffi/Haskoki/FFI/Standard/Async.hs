@@ -40,6 +40,7 @@ import Foreign.Marshal.Utils (copyBytes, fillBytes)
 import Foreign.Storable (alignment, sizeOf, poke, peekByteOff, pokeByteOff)
 
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (ifThere, writable)
 import Haskoki.FFI.CShared (asyncDataSize, offValue, offValueLen, offVersion)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
@@ -198,7 +199,8 @@ haskokiStdAsyncComplete ctx h name result =
     if nameBytes /= canonicalAsyncFunctionName function
       then pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
       else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
-      if result == nullPtr then pure ckrArgsBad else
+      -- The output was there when the job began.
+      ifThere (writable (sabOutput binding) (if sabOutput binding == nullPtr then 0 else sabCapacity binding)) $
       allocaBytesAligned asyncDataSize (alignment (undefined :: CULong)) $ \private -> do
         fillBytes private 0 asyncDataSize
         pokeByteOff private offValue (sabOutput binding)

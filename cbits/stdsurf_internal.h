@@ -13,6 +13,7 @@
 #ifndef HASKOKI_STDSURF_INTERNAL_H
 #define HASKOKI_STDSURF_INTERNAL_H
 
+#include "caller_memory.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -457,7 +458,21 @@ static inline void *stdsurf_resolve(CK_RV *fail_rv) {
     return call_rv;                                                       \
   } while (0)
 
-/* A length without the bytes. */
-static inline int null_input(const void *p, CK_ULONG n) { return n > 0 && p == NULL_PTR; }
+/* A mechanism or a parameter that names memory which is not there. */
+static inline int false_mechanism(CK_MECHANISM_PTR m) {
+  return !haskoki_readable(m, sizeof *m) ||
+         (m->pParameter != NULL_PTR && no_input(m->pParameter, m->ulParameterLen));
+}
+
+/* The same, or no mechanism, or a parameter length without a parameter. */
+static inline int no_mechanism(CK_MECHANISM_PTR m) {
+  return false_mechanism(m) || no_input(m->pParameter, m->ulParameterLen);
+}
+
+/* No room for this many handles. Nobody has as many as fill the most
+ * memory that is looked at. */
+static inline int no_handles(CK_OBJECT_HANDLE_PTR at, CK_ULONG n) {
+  return !haskoki_writable(at, n < HSK_INPUT_MAX / sizeof *at ? n * sizeof *at : HSK_INPUT_MAX);
+}
 
 #endif /* HASKOKI_STDSURF_INTERNAL_H */

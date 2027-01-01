@@ -32,6 +32,7 @@ import Foreign.StablePtr
 import Foreign.Marshal.Utils (copyBytes)
 
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (ifThere, readable)
 import Haskoki.Engine.Backend
   ( CryptoError (..)
   , CryptoBackend (..)
@@ -584,7 +585,7 @@ haskokiStdSeedRandom ctx h pSeed (CULong len) =
           else
             if len > fromIntegral seedRandomMaxBytes
               then pure ckrArgsBad
-              else do
+              else ifThere (readable pSeed (fromIntegral len)) $ do
                 seed <- BS.packCStringLen (castPtr pSeed, fromIntegral len)
                 eRes <- seedRandom (siBackend inst) seed
                 case eRes of

@@ -18,7 +18,7 @@ CK_RV std_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism) {
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_DIGEST);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_digest_init(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -29,7 +29,7 @@ CK_RV std_DigestInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism) {
 CK_RV std_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
                  CK_BYTE_PTR pDigest, CK_ULONG_PTR pulDigestLen) {
   STD_ENTER();
-  if (pulDigestLen == NULL_PTR || null_input(pData, ulDataLen)) {
+  if (no_output(pDigest, pulDigestLen) || no_input(pData, ulDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DIGEST);
   }
   STD_RETURN(haskoki_std_digest(inst, (uint64_t)hSession, (uint8_t *)pData, (uint64_t)ulDataLen,
@@ -38,7 +38,7 @@ CK_RV std_Digest(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataL
 
 CK_RV std_DigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen) {
   STD_ENTER();
-  if (null_input(pPart, ulPartLen)) {
+  if (no_input(pPart, ulPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DIGEST);
   }
   STD_RETURN(
@@ -52,7 +52,7 @@ CK_RV std_DigestKey(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hKey) {
 
 CK_RV std_DigestFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pDigest, CK_ULONG_PTR pulDigestLen) {
   STD_ENTER();
-  if (pulDigestLen == NULL_PTR) {
+  if (no_output(pDigest, pulDigestLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DIGEST);
   }
   STD_RETURN(haskoki_std_digest_final(inst, (uint64_t)hSession, (uint8_t *)pDigest,
@@ -63,7 +63,8 @@ CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                       CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phKey,
                       int64_t entry_mech, int64_t entry_rev) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || phKey == NULL_PTR || null_input(pTemplate, ulCount)) {
+  if (pMechanism == NULL_PTR || false_mechanism(pMechanism) || NO_PLACE(phKey) ||
+      no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_generate_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -83,9 +84,10 @@ CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanis
   uint8_t *privFrame = NULL;
   uint64_t privLen = 0;
   CK_RV rv = 0;
-  if (pMechanism == NULL_PTR || phPublicKey == NULL_PTR || phPrivateKey == NULL_PTR ||
-      null_input(pPublicKeyTemplate, ulPublicKeyAttributeCount) ||
-      null_input(pPrivateKeyTemplate, ulPrivateKeyAttributeCount)) {
+  if (pMechanism == NULL_PTR || false_mechanism(pMechanism) || NO_PLACE(phPublicKey) ||
+      NO_PLACE(phPrivateKey) ||
+      no_input(pPublicKeyTemplate, ulPublicKeyAttributeCount) ||
+      no_input(pPrivateKeyTemplate, ulPrivateKeyAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   rv = haskoki_std_pack_template(pPublicKeyTemplate, (unsigned long)ulPublicKeyAttributeCount,
@@ -113,7 +115,7 @@ CK_RV std_SignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_O
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_SIGN);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_sign_init(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -124,7 +126,7 @@ CK_RV std_SignInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism, CK_O
 CK_RV std_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
                CK_BYTE_PTR pSignature, CK_ULONG_PTR pulSignatureLen) {
   STD_ENTER();
-  if (pulSignatureLen == NULL_PTR || null_input(pData, ulDataLen)) {
+  if (no_output(pSignature, pulSignatureLen) || no_input(pData, ulDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_SIGN);
   }
   STD_RETURN(haskoki_std_sign(inst, (uint64_t)hSession, (uint8_t *)pData, (uint64_t)ulDataLen,
@@ -133,7 +135,7 @@ CK_RV std_Sign(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen
 
 CK_RV std_SignUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen) {
   STD_ENTER();
-  if (null_input(pPart, ulPartLen)) {
+  if (no_input(pPart, ulPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_SIGN);
   }
   STD_RETURN(
@@ -143,7 +145,7 @@ CK_RV std_SignUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulP
 CK_RV std_SignFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature,
                     CK_ULONG_PTR pulSignatureLen) {
   STD_ENTER();
-  if (pulSignatureLen == NULL_PTR) {
+  if (no_output(pSignature, pulSignatureLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_SIGN);
   }
   STD_RETURN(haskoki_std_sign_final(inst, (uint64_t)hSession, (uint8_t *)pSignature,
@@ -156,7 +158,7 @@ CK_RV std_VerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_VERIFY);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_verify_init(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -167,7 +169,7 @@ CK_RV std_VerifyInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
 CK_RV std_Verify(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
                  CK_BYTE_PTR pSignature, CK_ULONG ulSignatureLen) {
   STD_ENTER();
-  if (null_input(pData, ulDataLen) || null_input(pSignature, ulSignatureLen)) {
+  if (no_input(pData, ulDataLen) || no_input(pSignature, ulSignatureLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(haskoki_std_verify(inst, (uint64_t)hSession, (uint8_t *)pData, (uint64_t)ulDataLen,
@@ -176,7 +178,7 @@ CK_RV std_Verify(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataL
 
 CK_RV std_VerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen) {
   STD_ENTER();
-  if (null_input(pPart, ulPartLen)) {
+  if (no_input(pPart, ulPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(
@@ -185,7 +187,7 @@ CK_RV std_VerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG u
 
 CK_RV std_VerifyFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, CK_ULONG ulSignatureLen) {
   STD_ENTER();
-  if (null_input(pSignature, ulSignatureLen)) {
+  if (no_input(pSignature, ulSignatureLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(haskoki_std_verify_final(inst, (uint64_t)hSession, (uint8_t *)pSignature,
@@ -199,8 +201,7 @@ CK_RV std_VerifySignatureInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_VERIFY);
   }
-  if ((pMechanism->ulParameterLen > 0 && pMechanism->pParameter == NULL_PTR) ||
-      (ulSignatureLen > 0 && pSignature == NULL_PTR)) {
+  if (no_mechanism(pMechanism) || no_input(pSignature, ulSignatureLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_verify_signature_init(
@@ -211,7 +212,7 @@ CK_RV std_VerifySignatureInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMech
 
 CK_RV std_VerifySignature(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen) {
   STD_ENTER();
-  if (null_input(pData, ulDataLen)) {
+  if (no_input(pData, ulDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(haskoki_std_verify_signature(inst, (uint64_t)hSession, (uint8_t *)pData,
@@ -220,7 +221,7 @@ CK_RV std_VerifySignature(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULON
 
 CK_RV std_VerifySignatureUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen) {
   STD_ENTER();
-  if (null_input(pPart, ulPartLen)) {
+  if (no_input(pPart, ulPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(haskoki_std_verify_signature_update(inst, (uint64_t)hSession, (uint8_t *)pPart,
@@ -238,7 +239,7 @@ CK_RV std_SignRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanis
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_SIGN_RECOVER);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_sign_recover_init(
@@ -249,7 +250,7 @@ CK_RV std_SignRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanis
 CK_RV std_SignRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
                       CK_BYTE_PTR pSignature, CK_ULONG_PTR pulSignatureLen) {
   STD_ENTER();
-  if (pulSignatureLen == NULL_PTR || null_input(pData, ulDataLen)) {
+  if (no_output(pSignature, pulSignatureLen) || no_input(pData, ulDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_SIGN);
   }
   STD_RETURN(haskoki_std_sign_recover(inst, (uint64_t)hSession, (uint8_t *)pData,
@@ -263,7 +264,7 @@ CK_RV std_VerifyRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_VERIFY_RECOVER);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_verify_recover_init(
@@ -274,7 +275,7 @@ CK_RV std_VerifyRecoverInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechan
 CK_RV std_VerifyRecover(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pSignature, CK_ULONG ulSignatureLen,
                         CK_BYTE_PTR pData, CK_ULONG_PTR pulDataLen) {
   STD_ENTER();
-  if (pulDataLen == NULL_PTR || null_input(pSignature, ulSignatureLen)) {
+  if (no_output(pData, pulDataLen) || no_input(pSignature, ulSignatureLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_VERIFY);
   }
   STD_RETURN(haskoki_std_verify_recover(inst, (uint64_t)hSession, (uint8_t *)pSignature,
@@ -288,7 +289,7 @@ CK_RV std_EncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_ENCRYPT);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_encrypt_init(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -299,7 +300,7 @@ CK_RV std_EncryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
 CK_RV std_Encrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
                   CK_BYTE_PTR pEncryptedData, CK_ULONG_PTR pulEncryptedDataLen) {
   STD_ENTER();
-  if (pulEncryptedDataLen == NULL_PTR || null_input(pData, ulDataLen)) {
+  if (no_output(pEncryptedData, pulEncryptedDataLen) || no_input(pData, ulDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_ENCRYPT);
   }
   STD_RETURN(haskoki_std_encrypt(inst, (uint64_t)hSession, (uint8_t *)pData, (uint64_t)ulDataLen,
@@ -309,7 +310,7 @@ CK_RV std_Encrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pData, CK_ULONG ulData
 CK_RV std_EncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen,
                         CK_BYTE_PTR pEncryptedPart, CK_ULONG_PTR pulEncryptedPartLen) {
   STD_ENTER();
-  if (pulEncryptedPartLen == NULL_PTR || null_input(pPart, ulPartLen)) {
+  if (no_output(pEncryptedPart, pulEncryptedPartLen) || no_input(pPart, ulPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_ENCRYPT);
   }
   STD_RETURN(haskoki_std_encrypt_update(inst, (uint64_t)hSession, (uint8_t *)pPart,
@@ -320,7 +321,7 @@ CK_RV std_EncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG 
 CK_RV std_EncryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pLastEncryptedPart,
                        CK_ULONG_PTR pulLastEncryptedPartLen) {
   STD_ENTER();
-  if (pulLastEncryptedPartLen == NULL_PTR) {
+  if (no_output(pLastEncryptedPart, pulLastEncryptedPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_ENCRYPT);
   }
   STD_RETURN(haskoki_std_encrypt_final(inst, (uint64_t)hSession, (uint8_t *)pLastEncryptedPart,
@@ -333,7 +334,7 @@ CK_RV std_DecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (pMechanism == NULL_PTR) {
     return terminate_operation(hSession, HSK_OP_DECRYPT);
   }
-  if (null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_decrypt_init(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
@@ -344,7 +345,7 @@ CK_RV std_DecryptInit(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
 CK_RV std_Decrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData,
                   CK_ULONG ulEncryptedDataLen, CK_BYTE_PTR pData, CK_ULONG_PTR pulDataLen) {
   STD_ENTER();
-  if (pulDataLen == NULL_PTR || null_input(pEncryptedData, ulEncryptedDataLen)) {
+  if (no_output(pData, pulDataLen) || no_input(pEncryptedData, ulEncryptedDataLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DECRYPT);
   }
   STD_RETURN(haskoki_std_decrypt(inst, (uint64_t)hSession, (uint8_t *)pEncryptedData,
@@ -355,7 +356,7 @@ CK_RV std_Decrypt(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedData,
 CK_RV std_DecryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedPart,
                         CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart, CK_ULONG_PTR pulPartLen) {
   STD_ENTER();
-  if (pulPartLen == NULL_PTR || null_input(pEncryptedPart, ulEncryptedPartLen)) {
+  if (no_output(pPart, pulPartLen) || no_input(pEncryptedPart, ulEncryptedPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DECRYPT);
   }
   STD_RETURN(haskoki_std_decrypt_update(inst, (uint64_t)hSession, (uint8_t *)pEncryptedPart,
@@ -366,7 +367,7 @@ CK_RV std_DecryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncryptedPart,
 CK_RV std_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pLastPart,
                        CK_ULONG_PTR pulLastPartLen) {
   STD_ENTER();
-  if (pulLastPartLen == NULL_PTR) {
+  if (no_output(pLastPart, pulLastPartLen)) {
     return refuse_null_arg(hSession, HSK_SLOT_DECRYPT);
   }
   STD_RETURN(haskoki_std_decrypt_final(inst, (uint64_t)hSession, (uint8_t *)pLastPart,
@@ -378,7 +379,7 @@ CK_RV std_DecryptFinal(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pLastPart,
 CK_RV std_DigestEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen,
                               CK_BYTE_PTR pEncryptedPart, CK_ULONG_PTR pulEncryptedPartLen) {
   STD_ENTER();
-  if (pulEncryptedPartLen == NULL_PTR || null_input(pPart, ulPartLen)) {
+  if (no_output(pEncryptedPart, pulEncryptedPartLen) || no_input(pPart, ulPartLen)) {
     (void)refuse_null_arg(hSession, HSK_SLOT_DIGEST);
     return refuse_null_arg(hSession, HSK_SLOT_ENCRYPT);
   }
@@ -391,7 +392,7 @@ CK_RV std_DecryptDigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
                               CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart,
                               CK_ULONG_PTR pulPartLen) {
   STD_ENTER();
-  if (pulPartLen == NULL_PTR || null_input(pEncryptedPart, ulEncryptedPartLen)) {
+  if (no_output(pPart, pulPartLen) || no_input(pEncryptedPart, ulEncryptedPartLen)) {
     (void)refuse_null_arg(hSession, HSK_SLOT_DIGEST);
     return refuse_null_arg(hSession, HSK_SLOT_DECRYPT);
   }
@@ -403,7 +404,7 @@ CK_RV std_DecryptDigestUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
 CK_RV std_SignEncryptUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pPart, CK_ULONG ulPartLen,
                             CK_BYTE_PTR pEncryptedPart, CK_ULONG_PTR pulEncryptedPartLen) {
   STD_ENTER();
-  if (pulEncryptedPartLen == NULL_PTR || null_input(pPart, ulPartLen)) {
+  if (no_output(pEncryptedPart, pulEncryptedPartLen) || no_input(pPart, ulPartLen)) {
     (void)refuse_null_arg(hSession, HSK_SLOT_SIGN);
     return refuse_null_arg(hSession, HSK_SLOT_ENCRYPT);
   }
@@ -416,7 +417,7 @@ CK_RV std_DecryptVerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
                               CK_ULONG ulEncryptedPartLen, CK_BYTE_PTR pPart,
                               CK_ULONG_PTR pulPartLen) {
   STD_ENTER();
-  if (pulPartLen == NULL_PTR || null_input(pEncryptedPart, ulEncryptedPartLen)) {
+  if (no_output(pPart, pulPartLen) || no_input(pEncryptedPart, ulEncryptedPartLen)) {
     (void)refuse_null_arg(hSession, HSK_SLOT_VERIFY);
     return refuse_null_arg(hSession, HSK_SLOT_DECRYPT);
   }
@@ -428,7 +429,7 @@ CK_RV std_DecryptVerifyUpdate(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pEncrypted
 CK_RV std_GenerateRandom(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pRandomData,
                          CK_ULONG ulRandomLen) {
   STD_ENTER();
-  if (pRandomData == NULL_PTR) {
+  if (pRandomData == NULL_PTR || !haskoki_writable(pRandomData, ulRandomLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_generate_random(inst, (uint64_t)hSession, (uint8_t *)pRandomData,
@@ -448,8 +449,7 @@ CK_RV std_WrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                   CK_OBJECT_HANDLE hWrappingKey, CK_OBJECT_HANDLE hKey, CK_BYTE_PTR pWrappedKey,
                   CK_ULONG_PTR pulWrappedKeyLen) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || pulWrappedKeyLen == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen)) {
+  if (no_mechanism(pMechanism) || no_output(pWrappedKey, pulWrappedKeyLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_wrap_key(
@@ -463,9 +463,8 @@ CK_RV std_UnwrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_ULONG ulWrappedKeyLen, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulAttributeCount,
                     CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pWrappedKey, ulWrappedKeyLen) || null_input(pTemplate, ulAttributeCount)) {
+  if (no_mechanism(pMechanism) || NO_PLACE(phKey) || no_input(pWrappedKey, ulWrappedKeyLen) ||
+      no_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_unwrap_key(
@@ -480,9 +479,8 @@ CK_RV std_WrapKeyAuthenticated(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMec
                                CK_BYTE_PTR pAssociatedData, CK_ULONG ulAssociatedDataLen,
                                CK_BYTE_PTR pWrappedKey, CK_ULONG_PTR pulWrappedKeyLen) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || pulWrappedKeyLen == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pAssociatedData, ulAssociatedDataLen)) {
+  if (no_mechanism(pMechanism) || no_output(pWrappedKey, pulWrappedKeyLen) ||
+      no_input(pAssociatedData, ulAssociatedDataLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_wrap_key_authenticated(
@@ -498,10 +496,8 @@ CK_RV std_UnwrapKeyAuthenticated(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pM
                                  CK_ULONG ulAttributeCount, CK_BYTE_PTR pAssociatedData,
                                  CK_ULONG ulAssociatedDataLen, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pWrappedKey, ulWrappedKeyLen) || null_input(pTemplate, ulAttributeCount) ||
-      null_input(pAssociatedData, ulAssociatedDataLen)) {
+  if (no_mechanism(pMechanism) || NO_PLACE(phKey) || no_input(pWrappedKey, ulWrappedKeyLen) ||
+      no_input(pTemplate, ulAttributeCount) || no_input(pAssociatedData, ulAssociatedDataLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_unwrap_key_authenticated(
@@ -519,9 +515,8 @@ CK_RV std_EncapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
   STD_ENTER();
   /* NULL pCiphertext is the length query (legal); the length
    * out-word and the key handle out-pointer are mandatory. */
-  if (pMechanism == NULL_PTR || pulCiphertextLen == NULL_PTR || phKey == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pTemplate, ulAttributeCount)) {
+  if (no_mechanism(pMechanism) || no_output(pCiphertext, pulCiphertextLen) || NO_PLACE(phKey) ||
+      no_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_encapsulate_key(
@@ -536,9 +531,8 @@ CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
                          CK_ULONG ulAttributeCount, CK_BYTE_PTR pCiphertext,
                          CK_ULONG ulCiphertextLen, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
-      null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pCiphertext, ulCiphertextLen) || null_input(pTemplate, ulAttributeCount)) {
+  if (no_mechanism(pMechanism) || NO_PLACE(phKey) || no_input(pCiphertext, ulCiphertextLen) ||
+      no_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_decapsulate_key(
@@ -554,8 +548,7 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_OBJECT_HANDLE hBaseKey, CK_ATTRIBUTE_PTR pTemplate,
                     CK_ULONG ulAttributeCount, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  if (pMechanism == NULL_PTR || null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
-      null_input(pTemplate, ulAttributeCount)) {
+  if (no_mechanism(pMechanism) || no_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_derive_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,

@@ -2,6 +2,7 @@
 
 Split from 'Haskoki.FFI.Standard'; behaviour unchanged.
 -}
+{-# LANGUAGE MultiWayIf #-}
 {-# LANGUAGE ForeignFunctionInterface #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -25,20 +26,23 @@ module Haskoki.FFI.Standard.Object
 import Control.Monad ( forM, forM_, when)
 import Data.Bits ( shiftR, (.&.))
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Unsafe as BSU
 import Data.ByteString (ByteString)
 import Data.IORef ( atomicModifyIORef', readIORef)
 import qualified Data.Map.Strict as Map
 import Data.Int (Int64)
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
-import Foreign.Ptr ( Ptr, nullPtr, plusPtr)
+import Foreign.Ptr ( Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.StablePtr
   ( StablePtr
   )
 import Foreign.Marshal.Array (pokeArray)
+import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke, peekByteOff, pokeByteOff)
 
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (ifThere, writable)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -397,7 +401,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
           then poke pl (CULong need) >> pure ckrOk
           else if cap < need
             then poke pl (CULong maxBound) >> pure ckrBufferTooSmall
-            else do
+            else ifThere (writable pv need) $ do
               poke pl (CULong need)
               rvs <- forM (zip [0 ..] entries) $ \(i, (t, v)) -> do
                 let el = pv `plusPtr` (i * ckAttrSize)
@@ -407,7 +411,10 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
                 case v of
                   ValBytes b | t `elem` templateAttrs -> writeTemplate inner innerLen b
                   _ -> writeAttrBytes inner innerLen (nativeEncodeAttr t v)
-              pure (if all (== ckrOk) rvs then ckrOk else ckrBufferTooSmall)
+              pure $ if
+                | ckrArgsBad `elem` rvs -> ckrArgsBad
+                | all (== ckrOk) rvs -> ckrOk
+                | otherwise -> ckrBufferTooSmall
     writeAttrBytes :: Ptr Word8 -> Ptr CULong -> ByteString -> IO CULong
     writeAttrBytes pv pl native = do
       let need = fromIntegral (BS.length native) :: Word64
@@ -423,8 +430,8 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
               -- (-1), not the needed length (PKCS#11 size-guard rule).
               poke pl (CULong maxBound)
               pure ckrBufferTooSmall
-            else do
-              pokeArray pv (BS.unpack native)
+            else ifThere (writable pv need) $ do
+              BSU.unsafeUseAsCString native $ \src -> copyBytes (castPtr pv) src (BS.length native)
               poke pl (CULong need)
               pure ckrOk
 

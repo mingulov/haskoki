@@ -27,6 +27,7 @@ manifest_sources() {
     consumer_roundtrip) printf '%s' "tests/c/roundtrip_digest.c tests/c/roundtrip_login.c tests/c/roundtrip_keygen.c tests/c/roundtrip_sign.c tests/c/roundtrip_sign_pqc.c tests/c/roundtrip_cipher.c tests/c/roundtrip_wrap.c tests/c/roundtrip_derive.c tests/c/roundtrip_object.c tests/c/roundtrip_import.c tests/c/roundtrip_keymat.c" ;;
     message_routed) printf '%s' "tests/c/message_aead.c" ;;
     async_routed) printf '%s' "tests/c/async_digest.c tests/c/async_sign.c tests/c/async_cancel.c" ;;
+    consumer_misuse) printf '%s' "-fPIE -pie" ;; # it needs the low addresses
     *) printf '%s' "";;
   esac
 }

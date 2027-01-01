@@ -80,6 +80,7 @@ import Foreign.Storable ( peek, poke)
 
 import Haskoki.FFI.CShared (slotOfCode)
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (writable)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -1140,11 +1141,12 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
                 (, Nothing) . fromMaybe raw <$> readStruct pbkd2Struct pParams paramsLen
               _ | Just r <- pbeRecipeFor mid -> do
                 mPbe <- readStruct pbeStruct pParams paramsLen
+                ivPlace <- maybe (pure False) (`writable` 8) (snd =<< mPbe)
                 pure $ case mPbe of
                   -- RC4 makes no IV: pInitVector is ignored.
                   Just (b, slot)
                     | pbeIvLen (pbeKind r) == 0 -> (b, Nothing)
-                    | isJust slot -> (b, slot)
+                    | ivPlace -> (b, slot)
                   _ -> (raw, Nothing)
               _ -> pure (raw, Nothing)
             m <- snapshotModel (siEnv inst)

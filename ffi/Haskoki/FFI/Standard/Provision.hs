@@ -28,6 +28,7 @@ import Foreign.StablePtr
   )
 
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (ifThere, readable)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
@@ -238,9 +239,8 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
             Left rv -> pure rv
             Right slotId
               -- Bad slots refuse first (the token-info
-              -- discipline); the NULL label refuses next.
-              | pLabel == nullPtr -> pure ckrArgsBad
-              | otherwise -> do
+              -- discipline); a label that is not there refuses next.
+              | otherwise -> ifThere (readable pLabel 32) $ do
               soPin <- BS.packCStringLen (castPtr pPin, fromIntegral pinLen)
               labelRaw <- BS.packCStringLen (castPtr pLabel, 32)
               let policy = effectivePolicy (envRules (siEnv inst))

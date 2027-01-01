@@ -37,6 +37,7 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Haskoki.Bytes (foldBE, w64be)
 import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.NativeParams (chachaPolyNonceBytes, normalizeMechParams)
+import Haskoki.FFI.Memory (readable, writable)
 import Haskoki.FFI.Struct (Struct, pointer, readStruct, structSize, word)
 import Haskoki.Operation (MsgFamily (..))
 import Haskoki.Operation.Codec (encodeInitInput, encodeMsgBegin, encodeMsgOneShot, encodeMsgNext)
@@ -152,7 +153,7 @@ decodeMessageVerifyNextFrame p pn d dn w wn =
 -- | What a call does with the structure of an AEAD message.
 data AeadUse = AeadUse
   { auIv :: !Bool -- ^ the message starts, so the IV is read
-  , auMakeIv :: !Bool -- ^ the generator counts (encryption only)
+  , auEncrypts :: !Bool -- ^ the token makes the tag, and the IV if there is a generator
   , auTag :: !Bool -- ^ the tag is read or written
   }
 
@@ -224,7 +225,7 @@ readAeadParams random reserve use mech p size
       , afTag = tag, afTagLen = mTagLen } =
       case checked of
         Nothing -> pure (Just (refused badAead))
-        Just (ivLen, tagLen, mGen) -> do
+        Just (ivLen, tagLen, mGen) -> ifThere ivLen tagLen mGen $ do
           ivBytes <- if auIv use
             then BS.packCStringLen (castPtr iv, ivLen)
             else pure (BS.replicate ivLen 0)
@@ -254,6 +255,11 @@ readAeadParams random reserve use mech p size
             let msg = AeadMessage ivForEncode tagLen (fromIntegral dataLen) source
             Just (AeadCall (encodeAeadMessage mech msg) iv tag tagLen (isJust mGen))
       where
+        ifThere ivLen tagLen mGen act = do
+          there <- and <$> sequence (
+            [(if isJust mGen then writable else readable) iv (fromIntegral ivLen) | auIv use]
+            <> [(if auEncrypts use then writable else readable) tag (fromIntegral tagLen) | auTag use])
+          if there then act else pure (Just (refused badAead))
         fixedI = fromIntegral fixed :: Int
         fixedW = fromIntegral fixed :: Word
         widthOf n = 8 * n - fixedI
@@ -265,9 +271,7 @@ readAeadParams random reserve use mech p size
           tagLen <- mTagLen
           guard (ivLen > 0 && ivLen <= 256 && tagLen <= 16)
           guard (dataLen <= maxInputBytes)
-          guard (not (auIv use) || iv /= nullPtr)
-          guard (not (auTag use) || tag /= nullPtr)
-          mGen <- if not (auIv use && auMakeIv use) || gen == 0
+          mGen <- if not (auIv use && auEncrypts use) || gen == 0
             then Just Nothing
             else do
               guard (fixed <= 8 * ivLen && gen <= 4)

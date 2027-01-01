@@ -21,6 +21,7 @@
  */
 #define _GNU_SOURCE
 #include "call_record.h"
+#include "caller_memory.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -206,6 +207,7 @@ static void log_call(const call_mark *mark, const char *name, unsigned long rv,
       at += (size_t)snprintf(to, room, "%s%lu", sep, va_arg(args, unsigned long));
     } else {
       const void *p = va_arg(args, const void *);
+      if (*shape == 'm' && word_at(p) == NULL && p != NULL) p = NULL;
       if (p == NULL)
         at += (size_t)snprintf(to, room, "%snull", sep);
       else if (*shape == 'm')
@@ -258,7 +260,7 @@ unsigned long haskoki_call_end(const call_mark *mark, const char *name,
       else
         (void)va_arg(args, const void *);
     }
-    if (*c == 'm') mechanism = va_arg(args, const unsigned long *);
+    if (*c == 'm') mechanism = word_at(va_arg(args, const void *));
     va_end(args);
     add_count(name, rv, mechanism);
   }

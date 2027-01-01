@@ -50,6 +50,7 @@
 #include "abi_generated.h"
 #include "abi_probe.h"
 #include "notify_guard.h"
+#include "caller_memory.h"
 
 /* Standard-surface instance root (stdint-only: no Cryptoki
  * types, so it coexists with the mirror too). */
@@ -529,6 +530,9 @@ CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
   /* Argument validation precedes any state change or RTS start. */
   if (a != NULL) {
     int ncb;
+    if (!haskoki_readable(a, sizeof *a)) {
+      return CKR_ARGUMENTS_BAD;
+    }
     if (a->pReserved != NULL) {
       return CKR_ARGUMENTS_BAD;
     }
@@ -542,6 +546,13 @@ CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
       return CKR_ARGUMENTS_BAD;
     }
     use_callbacks = (ncb == 4);
+    if (use_callbacks &&
+        (!haskoki_readable((void *)a->CreateMutex, 1) ||
+         !haskoki_readable((void *)a->DestroyMutex, 1) ||
+         !haskoki_readable((void *)a->LockMutex, 1) ||
+         !haskoki_readable((void *)a->UnlockMutex, 1))) {
+      return CKR_ARGUMENTS_BAD;
+    }
   }
 
   pthread_mutex_lock(&g_init_lock);
@@ -690,7 +701,7 @@ CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   static const char kManu[] = "haskoki contributors";
   static const char kDesc[] = "haskoki PKCS#11 demo";
   CK_INFO tmp;
-  if (pInfo == NULL) {
+  if (NO_PLACE(pInfo)) {
     return CKR_ARGUMENTS_BAD;
   }
   /* Pure static metadata: callable before C_Initialize and after
@@ -827,7 +838,7 @@ CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
   if (!live_interval()) {
     return CKR_CRYPTOKI_NOT_INITIALIZED;
   }
-  if (p == NULL) {
+  if (NO_PLACE(p)) {
     return CKR_ARGUMENTS_BAD;
   }
   if (r != NULL) {

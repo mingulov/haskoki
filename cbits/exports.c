@@ -51,6 +51,7 @@
 #include "abi_probe.h"
 #include "notify_guard.h"
 #include "call_record.h"
+#include "caller_memory.h"
 
 /* Routed post-2.40 definitions (exact pinned prototypes). */
 extern CK_RV std_SessionCancel(CK_SESSION_HANDLE hSession, CK_FLAGS flags);
@@ -276,13 +277,14 @@ static CK_RV live_enter(const char *name, int where, CK_ULONG handle,
                         const CK_MECHANISM *mechanism, live_effect *e,
                         const char *selector) {
   CK_RV rv = CKR_OK;
-  const CK_MECHANISM_TYPE *type = mechanism != NULL ? &mechanism->mechanism : NULL;
+  const CK_MECHANISM_TYPE *type;
   void *std;
   memset(e, 0, sizeof(*e));
   e->submit_name = name;
   e->submit_handle = (uint64_t)handle;
   if (!atomic_load(&g_live_on)) return CKR_OK;
   if (haskoki_in_notify() || !haskoki_live_interval()) return CKR_OK;
+  type = word_at(mechanism);
   if (haskoki_state_lock() != CKR_OK) return CKR_OK;
   std = haskoki_live_interval() ? haskoki_std_get() : NULL;
   if (std != NULL) {
@@ -417,7 +419,7 @@ static CK_INTERFACE g_ifaces[HASKOKI_ABI_INTERFACE_COUNT] = {
 /* ---------- discovery, needs no C_Initialize ---------- */
 
 static CK_RV find_FunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
-  if (ppFunctionList == NULL_PTR) {
+  if (NO_PLACE(ppFunctionList)) {
     return CKR_ARGUMENTS_BAD;
   }
   *ppFunctionList = &g_list_240;
@@ -426,7 +428,7 @@ static CK_RV find_FunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
 
 static CK_RV find_InterfaceList(CK_INTERFACE_PTR pInterfacesList,
                                 CK_ULONG_PTR pulCount) {
-  if (pulCount == NULL_PTR) {
+  if (NO_PLACE(pulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   if (pInterfacesList == NULL_PTR) {
@@ -437,6 +439,9 @@ static CK_RV find_InterfaceList(CK_INTERFACE_PTR pInterfacesList,
     *pulCount = HASKOKI_ABI_INTERFACE_COUNT;
     return CKR_BUFFER_TOO_SMALL;
   }
+  if (!haskoki_writable(pInterfacesList, sizeof(g_ifaces))) {
+    return CKR_ARGUMENTS_BAD;
+  }
   memcpy(pInterfacesList, g_ifaces, sizeof(g_ifaces));
   *pulCount = HASKOKI_ABI_INTERFACE_COUNT;
   return CKR_OK;
@@ -445,7 +450,9 @@ static CK_RV find_InterfaceList(CK_INTERFACE_PTR pInterfacesList,
 static CK_RV find_Interface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVersion,
                             CK_INTERFACE_PTR_PTR ppInterface, CK_FLAGS flags) {
   int i;
-  if (ppInterface == NULL_PTR) {
+  if (NO_PLACE(ppInterface) ||
+      (pInterfaceName != NULL_PTR && !haskoki_readable_name(pInterfaceName)) ||
+      (pVersion != NULL_PTR && !haskoki_readable(pVersion, sizeof *pVersion))) {
     return CKR_ARGUMENTS_BAD;
   }
   /* A NULL version matches any version (spec 5.4.6 rule 2); select the

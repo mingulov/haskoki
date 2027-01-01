@@ -13,6 +13,10 @@ Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
 
 ### For tests of clients
 
+- **A wrong call does not end your program.** An address that is not there, or that cannot
+  be written when it has to be, answers `CKR_ARGUMENTS_BAD`, also inside templates and
+  mechanism parameters. 0.9 crashed. What the module cannot see is a length that is too
+  long for its buffer while the memory after it belongs to your program too.
 - **Async jobs on your pace.** `async_pending_polls` in the control file says how many
   times `C_AsyncComplete` answers `CKR_PENDING`. `C_Sign` with `CKM_SHA256_HMAC` and
   `CKM_SHA256_RSA_PKCS` runs as a job too. Every token of a SQLite store can save a digest
@@ -73,6 +77,8 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   until the end (AES-GCM, CCM, messages), answers the length code of the function,
   `CKR_DATA_LEN_RANGE` or `CKR_ENCRYPTED_DATA_LEN_RANGE` (it was `CKR_ARGUMENTS_BAD`).
   `C_Digest` and `C_DigestUpdate` have no such code and stay as they were.
+- **The length of an output buffer** must be its real length. All of it has to be there,
+  also when the result is shorter: `CKR_ARGUMENTS_BAD`.
 - **`CKM_IKE_PRF_DERIVE`** refuses a length other than that of the PRF:
   `CKR_KEY_SIZE_RANGE`.
 - **A key of the wrong type** for DSA, EdDSA, ML-DSA or SLH-DSA is refused when the

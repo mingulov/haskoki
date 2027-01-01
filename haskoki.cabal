@@ -307,6 +307,7 @@ library haskoki-internal
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
     Haskoki.FFI.Guards
+    Haskoki.FFI.Memory
     Haskoki.FFI.MessageParams
     Haskoki.FFI.CShared
     Haskoki.FFI.NativeParams
@@ -405,6 +406,7 @@ library haskoki-internal
     cbits/ossl4_pq.c
     cbits/ossl4_testhooks.c
     cbits/notify_guard.c
+    cbits/caller_memory.c
     cbits/ctl_token.c
   include-dirs:
     cbits
@@ -505,6 +507,7 @@ foreign-library haskoki
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
     Haskoki.FFI.Guards
+    Haskoki.FFI.Memory
     Haskoki.FFI.MessageParams
     Haskoki.FFI.OpenSSL4.Raw
     Haskoki.FFI.CShared
@@ -603,6 +606,7 @@ foreign-library haskoki
     cbits/ossl4_pq.c
     cbits/ossl4_testhooks.c
     cbits/notify_guard.c
+    cbits/caller_memory.c
     cbits/standard_surface.c
     cbits/stdsurf_route_general.c
     cbits/stdsurf_route_crypto.c

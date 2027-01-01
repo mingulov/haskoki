@@ -807,7 +807,7 @@ withFinalizeProbe use = withPrivateDir $ \tmp -> do
     "-ffunction-sections", "-fdata-sections", "-Icbits", "-Ispec/vendor",
     src, "cbits/standard_surface.c", "cbits/stdsurf_route_general.c",
     "cbits/stdsurf_route_crypto.c", "cbits/stdsurf_route_message.c",
-    "cbits/stdsurf_template.c", "cbits/notify_guard.c",
+    "cbits/stdsurf_template.c", "cbits/notify_guard.c", "cbits/caller_memory.c",
     "-Wl,--gc-sections", "-lpthread", "-o", bin]
   -- Preserve the actual engine-built executable before Docker removes /tmp.
   cwd <- getCurrentDirectory

@@ -108,6 +108,7 @@ import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong)
 import Foreign.Ptr (Ptr, nullPtr)
 
+import Haskoki.FFI.Memory (writable)
 import Haskoki.FFI.NativeTemplates (chaseAttrRecords)
 import Haskoki.FFI.Struct
 import Haskoki.Operation.Derive (encodeHkdfInfo, hkdfDataMech)
@@ -432,19 +433,19 @@ tlsPrfStruct = flip encodeTlsPrfParams <$> blob <*> blob
 
 ssl3MasterStruct, tlsMaster10Struct, tlsMaster12Struct, tlsExtendedStruct, tlsKdfFreeStruct
   :: Struct ByteString
-ssl3MasterStruct = uncurry encodeSsl3MasterParams <$> randoms <* skip versionPointer
-tlsMaster10Struct = refine (uncurry tlsMaster10ToCanonical) (randoms <* skip versionPointer)
+ssl3MasterStruct = uncurry encodeSsl3MasterParams <$> randoms <* versionPointer
+tlsMaster10Struct = refine (uncurry tlsMaster10ToCanonical) (randoms <* versionPointer)
 tlsMaster12Struct = orRefuse
   ((\(client, server) prf -> tlsMaster12ToCanonical prf client server)
-    <$> randoms <* skip versionPointer <*> word)
+    <$> randoms <* versionPointer <*> word)
 tlsExtendedStruct = orRefuse
-  (tlsExtendedToCanonical <$> word <*> blob <* skip versionPointer)
+  (tlsExtendedToCanonical <$> word <*> blob <* versionPointer)
 tlsKdfFreeStruct = orRefuse
   ((\prf label (client, server) -> tlsKdfFreeToCanonical prf label client server)
     <$> word <*> blob <*> randoms <*> blob)
 
 versionPointer :: Struct (Ptr Word8)
-versionPointer = pointer
+versionPointer = place 2
 
 -- | Where a master-key derive reports the version in the pre-master key.
 -- The result may be null.
@@ -533,15 +534,19 @@ keyMatStruct
   :: Bool
   -> (Word64 -> Word64 -> Word64 -> Bool -> prf -> ByteString -> ByteString -> Maybe ByteString)
   -> Struct prf -> Struct (ByteString, KeyMatSlots)
-keyMatStruct withIvs canonical prfField = orRefuse $
+keyMatStruct withIvs canonical prfField = chased ivPlaces $ orRefuse $
   build <$> word <*> word <*> word <*> ((/= 0) <$> byte) <*> randoms <*> pointed out <*> prfField
   where
     out = (,,) <$> replicateM 4 (slot word) <*> pointer <*> pointer
     build macBits keyBits ivBits export (client, server) (handles, ivC, ivS) prf = do
       image <- canonical macBits keyBits ivBits export prf client server
-      guard (not withIvs || ivBits == 0 || (ivC /= nullPtr && ivS /= nullPtr))
       let ivLen = if withIvs then fromIntegral (ivBits `div` 8) else 0
       pure (image, KeyMatSlots (if macBits > 0 then handles else drop 2 handles) ivC ivLen ivS ivLen)
+    ivPlaces made@(_, slots) = do
+      there <- and <$> sequence
+        [ writable iv (fromIntegral n)
+        | (iv, n) <- [(kmsIvC slots, kmsIvCLen slots), (kmsIvS slots, kmsIvSLen slots)] ]
+      pure (made <$ guard there)
 
 tlsKeyMat10ToCanonical
   :: Word64 -> Word64 -> Word64 -> Bool -> ByteString -> ByteString -> Maybe ByteString
@@ -731,7 +736,8 @@ additionalKeys = chased keys ((,) <$> word <*> pointer)
     keys (count, p)
       | count > 15 = pure Nothing
       | otherwise = readArray derivedKey p count
-    derivedKey = chased template ((,,) <$> pointer <*> word <*> pointer)
+    derivedKey = chased template
+      ((,,) <$> pointer <*> word <*> place (fromIntegral (structSize word)))
     template (p, count, out)
       | out == nullPtr = pure Nothing
       | otherwise = fmap (`DerivedKeySlot` out) <$> chaseAttrRecords p count

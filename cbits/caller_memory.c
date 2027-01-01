@@ -1,0 +1,65 @@
+/* cbits/caller_memory.c - see cbits/caller_memory.h.
+ *
+ * The kernel reads and writes the memory of a process without a signal:
+ * it answers EFAULT. Two calls do so and have no other effect:
+ *
+ *   rt_sigprocmask  with a mode that does not exist reads the new mask,
+ *                   8 bytes, and then refuses the mode
+ *   futex           FUTEX_WAKE_OP with "OR 0" writes 4 bytes that stay
+ *                   as they are, atomically, and wakes nobody
+ *
+ * Both are everyday calls, which a sandbox does not forbid. An answer
+ * other than EFAULT counts as "there".
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <linux/futex.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include "caller_memory.h"
+
+#define STEP 4096UL /* no page is smaller */
+
+static int can_read(uintptr_t at) {
+  return syscall(SYS_rt_sigprocmask, -1, at & ~(uintptr_t)7, NULL, 8) == 0 || errno != EFAULT;
+}
+
+static int can_write(uintptr_t at) {
+  static int nobody;
+  return syscall(SYS_futex, &nobody, FUTEX_WAKE_OP_PRIVATE, 0, 0, at & ~(uintptr_t)3,
+                 FUTEX_OP(FUTEX_OP_OR, 0, FUTEX_OP_CMP_EQ, 0)) >= 0 ||
+         errno != EFAULT;
+}
+
+/* Every page can be read; the first and the last can also be written, if
+ * that is asked. To write to more would take memory for a large buffer with
+ * a short result. */
+static int there(const void *p, uint64_t size, int (*at_the_ends)(uintptr_t)) {
+  uintptr_t at = (uintptr_t)p, last = at + size - 1;
+  int kept = errno, good;
+  if (size == 0) return 1;
+  good = p != NULL && last >= at && at_the_ends(at) &&
+         (at / STEP == last / STEP || at_the_ends(last));
+  /* A longer claim is good when its start and its end are. */
+  if (size > HSK_INPUT_MAX) last = at + HSK_INPUT_MAX;
+  for (at = (at | (STEP - 1)) + 1; good && at / STEP < last / STEP; at += STEP)
+    good = can_read(at);
+  errno = kept;
+  return good;
+}
+
+int haskoki_readable(const void *p, uint64_t size) { return there(p, size, can_read); }
+
+int haskoki_writable(void *p, uint64_t size) { return there(p, size, can_write); }
+
+int haskoki_readable_name(const void *p) {
+  const char *name = p;
+  int i;
+  for (i = 0; i < 32; i++) {
+    if ((i == 0 || (uintptr_t)(name + i) % STEP == 0) && !haskoki_readable(name + i, 1)) return 0;
+    if (name[i] == 0) break;
+  }
+  return 1;
+}

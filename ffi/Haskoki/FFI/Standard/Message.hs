@@ -472,7 +472,7 @@ messageNext inst sid fam func p pn d dn out len flags
           -- Parts keep the IV the message started with: no
           -- reservation, so no second read either.
           Right part -> do
-            mCall0 <- withAeadParams inst (\_ _ -> pure Nothing) (AeadUse False False end) mech p pn pure
+            mCall0 <- withAeadParams inst (\_ _ -> pure Nothing) (AeadUse False (fam == MsgEncrypt) end) mech p pn pure
             case mCall0 of
               Nothing -> pure ckrGeneralError
               Just call0 -> do

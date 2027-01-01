@@ -60,6 +60,7 @@ import Foreign.Storable ( peek, poke)
 
 import Haskoki.FFI.CShared (operationOfCode)
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.Memory (ifThere, writable)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   , MacSpec (..)
@@ -208,9 +209,7 @@ haskokiStdGetSlotList
   :: StablePtr StdInstance -> Word8 -> Ptr CULong -> Ptr CULong -> IO CULong
 haskokiStdGetSlotList ctx tokenPresent pSlotList pCount =
   withLiveStdCtx ctx $ \inst ->
-    if pCount == nullPtr
-      then pure ckrArgsBad
-      else do
+    ifThere (writable pCount 8) $ do
         slots <- snapshotSlots (siSlots inst)
         let outIds = [fromIntegral (unSlotId (ssSlotId entry))
                      | entry <- slots, tokenPresent == 0 || ssPresent entry]
@@ -221,7 +220,7 @@ haskokiStdGetSlotList ctx tokenPresent pSlotList pCount =
             cap <- peek pCount
             if cap < want
               then poke pCount want >> pure ckrBufferTooSmall
-              else do
+              else ifThere (writable pSlotList (8 * fromIntegral want)) $ do
                 pokeArray pSlotList outIds
                 poke pCount want
                 pure ckrOk

@@ -77,7 +77,7 @@ CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo) {
     (void)haskoki_state_unlock();
     return rv;
   }
-  if (pInfo == NULL_PTR) {
+  if (NO_PLACE(pInfo)) {
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
@@ -153,7 +153,7 @@ CK_RV std_GetTokenInfo(CK_SLOT_ID slotID, CK_TOKEN_INFO_PTR pInfo) {
     (void)haskoki_state_unlock();
     return rv;
   }
-  if (pInfo == NULL_PTR) {
+  if (NO_PLACE(pInfo)) {
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
@@ -258,7 +258,7 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID, CK_MECHANISM_TYPE_PTR pMechanismLi
     (void)haskoki_state_unlock();
     return rv;
   }
-  if (pulCount == NULL_PTR) {
+  if (NO_PLACE(pulCount)) {
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
@@ -276,6 +276,10 @@ CK_RV std_GetMechanismList(CK_SLOT_ID slotID, CK_MECHANISM_TYPE_PTR pMechanismLi
     }
     if (pMechanismList != NULL_PTR && *pulCount < n) {
       rv = CKR_BUFFER_TOO_SMALL;
+    } else if (pMechanismList != NULL_PTR &&
+               !haskoki_writable(pMechanismList, n * sizeof *pMechanismList)) {
+      (void)haskoki_state_unlock();
+      return CKR_ARGUMENTS_BAD;
     } else if (pMechanismList != NULL_PTR) {
       for (i = 0; i < (size_t)HASKOKI_MECH_COUNT; i++) {
         if (!mech_hidden(inst, slotID, i, NULL, entry_hide, entry_mech, entry_rev)) {
@@ -313,7 +317,7 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_MECHANI
       return present;
     }
   }
-  if (pInfo == NULL_PTR) {
+  if (NO_PLACE(pInfo)) {
     (void)haskoki_state_unlock();
     return CKR_ARGUMENTS_BAD;
   }
@@ -356,7 +360,7 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_MECHANI
 CK_RV std_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY Notify,
                       CK_SESSION_HANDLE_PTR phSession) {
   STD_ENTER();
-  if (phSession == NULL_PTR) {
+  if (NO_PLACE(phSession) || (Notify != NULL_PTR && !haskoki_readable((void *)Notify, 1))) {
     return CKR_ARGUMENTS_BAD;
   }
   /* Both native values may independently be null. Standard retains the pair
@@ -397,7 +401,7 @@ CK_RV std_SessionCancel(CK_SESSION_HANDLE hSession, CK_FLAGS flags) {
 CK_RV std_GetOperationState(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pOperationState,
                             CK_ULONG_PTR pulOperationStateLen) {
   STD_ENTER();
-  if (pulOperationStateLen == NULL_PTR) {
+  if (no_output(pOperationState, pulOperationStateLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_get_operation_state(inst, (uint64_t)hSession, (uint8_t *)pOperationState,
@@ -408,7 +412,7 @@ CK_RV std_SetOperationState(CK_SESSION_HANDLE hSession, CK_BYTE_PTR pOperationSt
                             CK_ULONG ulOperationStateLen, CK_OBJECT_HANDLE hEncryptionKey,
                             CK_OBJECT_HANDLE hAuthenticationKey) {
   STD_ENTER();
-  if (pOperationState == NULL_PTR) {
+  if (pOperationState == NULL_PTR || no_input(pOperationState, ulOperationStateLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_set_operation_state(
@@ -421,7 +425,7 @@ CK_RV std_GetSessionInfo(CK_SESSION_HANDLE hSession, CK_SESSION_INFO_PTR pInfo) 
   CK_RV rv = 0;
   uint64_t slot = 0, ro = 0, login = 0, devErr = 0, async = 0;
   CK_STATE state = 0;
-  if (pInfo == NULL_PTR) {
+  if (NO_PLACE(pInfo)) {
     return CKR_ARGUMENTS_BAD;
   }
   void *inst = stdsurf_resolve(&rv);
@@ -473,7 +477,7 @@ CK_RV std_AsyncComplete(CK_SESSION_HANDLE hSession, CK_UTF8CHAR *pFunctionName,
   if (pFunctionName == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (pResult == NULL_PTR) {
+  if (NO_PLACE(pResult)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_async_complete(inst, hSession, pFunctionName, pResult));
@@ -484,7 +488,7 @@ CK_RV std_AsyncGetID(CK_SESSION_HANDLE hSession, CK_UTF8CHAR *pFunctionName, CK_
   if (pFunctionName == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (pulID == NULL_PTR) {
+  if (NO_PLACE(pulID)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_async_get_id(inst, hSession, pFunctionName, pulID));
@@ -496,7 +500,7 @@ CK_RV std_AsyncJoin(CK_SESSION_HANDLE hSession, CK_UTF8CHAR *pFunctionName, CK_U
   if (pFunctionName == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (pData == NULL_PTR && ulData > 0) {
+  if (ulData > 0 && !haskoki_writable(pData, ulData)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_async_join(inst, hSession, pFunctionName, ulID, pData, ulData));
@@ -507,7 +511,7 @@ CK_RV std_AsyncJoin(CK_SESSION_HANDLE hSession, CK_UTF8CHAR *pFunctionName, CK_U
 CK_RV std_CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
                        CK_OBJECT_HANDLE_PTR phObject) {
   STD_ENTER();
-  if (phObject == NULL_PTR || null_input(pTemplate, ulCount)) {
+  if (NO_PLACE(phObject) || no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_create_object(inst, (uint64_t)hSession, frame, frameLen,
@@ -518,7 +522,7 @@ CK_RV std_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                      CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
                      CK_OBJECT_HANDLE_PTR phNewObject) {
   STD_ENTER();
-  if (phNewObject == NULL_PTR || null_input(pTemplate, ulCount)) {
+  if (NO_PLACE(phNewObject) || no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_copy_object(inst, (uint64_t)hSession, (uint64_t)hObject, frame, frameLen,
@@ -528,7 +532,7 @@ CK_RV std_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
 CK_RV std_SetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                             CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount) {
   STD_ENTER();
-  if (null_input(pTemplate, ulCount)) {
+  if (no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_set_attribute_value(inst, (uint64_t)hSession, (uint64_t)hObject, frame,
@@ -543,7 +547,7 @@ CK_RV std_DestroyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject) {
 CK_RV std_GetObjectSize(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                         CK_ULONG_PTR pulSize) {
   STD_ENTER();
-  if (pulSize == NULL_PTR) {
+  if (NO_PLACE(pulSize)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_get_object_size(inst, (uint64_t)hSession, (uint64_t)hObject,
@@ -561,14 +565,15 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
   CK_RV overall = CKR_OK;
   CK_ULONG i = 0;
   int sawSens = 0, sawType = 0, sawShort = 0, aborted = 0;
-  if (null_input(pTemplate, ulCount)) {
+  if (no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   /* Same template-entry bound as the pack path (haskoki_std_pack_template):
    * the per-attribute loop below dereferences pTemplate[i], so an
    * unbounded count reads out of bounds (oracle: template_count
    * overflow probes segfaulted). Refuse loudly, never truncate. */
-  if (ulCount > HSK_TEMPLATE_MAX_ATTRS) {
+  if (ulCount > HSK_TEMPLATE_MAX_ATTRS ||
+      !haskoki_writable(pTemplate, ulCount * sizeof *pTemplate)) {
     return CKR_ARGUMENTS_BAD;
   }
   CK_RV rv = 0;
@@ -633,7 +638,7 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
 CK_RV std_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate,
                           CK_ULONG ulCount) {
   STD_ENTER();
-  if (null_input(pTemplate, ulCount)) {
+  if (no_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_find_init(inst, (uint64_t)hSession, frame, frameLen));
@@ -642,7 +647,7 @@ CK_RV std_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate
 CK_RV std_FindObjects(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE_PTR phObject,
                       CK_ULONG ulMaxObjectCount, CK_ULONG_PTR pulObjectCount) {
   STD_ENTER();
-  if (pulObjectCount == NULL_PTR || null_input(phObject, ulMaxObjectCount)) {
+  if (NO_PLACE(pulObjectCount) || no_handles(phObject, ulMaxObjectCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_find(inst, (uint64_t)hSession, (uint64_t)ulMaxObjectCount,
@@ -665,7 +670,7 @@ CK_RV std_GetSessionValidationFlags(CK_SESSION_HANDLE hSession,
     return rv;
   }
   (void)type;
-  if (pFlags == NULL_PTR) {
+  if (NO_PLACE(pFlags)) {
     return CKR_FUNCTION_FAILED;
   }
   *pFlags = 0;
@@ -677,7 +682,7 @@ CK_RV std_GetSessionValidationFlags(CK_SESSION_HANDLE hSession,
 CK_RV std_LoginUser(CK_SESSION_HANDLE hSession, CK_USER_TYPE userType, CK_UTF8CHAR_PTR pPin,
                     CK_ULONG ulPinLen, CK_UTF8CHAR_PTR pUsername, CK_ULONG ulUsernameLen) {
   STD_ENTER();
-  if ((ulPinLen > 0 && pPin == NULL_PTR) || (ulUsernameLen > 0 && pUsername == NULL_PTR)) {
+  if (no_input(pPin, ulPinLen) || no_input(pUsername, ulUsernameLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_login_user(inst, (uint64_t)hSession, (uint64_t)userType, (uint8_t *)pPin,
@@ -700,7 +705,7 @@ CK_RV std_Logout(CK_SESSION_HANDLE hSession) {
 CK_RV std_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen,
                     CK_UTF8CHAR_PTR pLabel) {
   STD_ENTER();
-  if (pPin == NULL_PTR) {
+  if (pPin == NULL_PTR || no_input(pPin, ulPinLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   /* No NULL-label check here: bad slots refuse first (the
@@ -712,7 +717,7 @@ CK_RV std_InitToken(CK_SLOT_ID slotID, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen,
 
 CK_RV std_InitPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pPin, CK_ULONG ulPinLen) {
   STD_ENTER();
-  if (pPin == NULL_PTR) {
+  if (pPin == NULL_PTR || no_input(pPin, ulPinLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_init_pin(inst, (uint64_t)hSession, (uint8_t *)pPin, (uint64_t)ulPinLen));
@@ -721,7 +726,8 @@ CK_RV std_InitPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pPin, CK_ULONG ulP
 CK_RV std_SetPIN(CK_SESSION_HANDLE hSession, CK_UTF8CHAR_PTR pOldPin, CK_ULONG ulOldLen,
                  CK_UTF8CHAR_PTR pNewPin, CK_ULONG ulNewLen) {
   STD_ENTER();
-  if (pOldPin == NULL_PTR || pNewPin == NULL_PTR) {
+  if (pOldPin == NULL_PTR || no_input(pOldPin, ulOldLen) || pNewPin == NULL_PTR ||
+      no_input(pNewPin, ulNewLen)) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN(haskoki_std_set_pin(inst, (uint64_t)hSession, (uint8_t *)pOldPin, (uint64_t)ulOldLen,
