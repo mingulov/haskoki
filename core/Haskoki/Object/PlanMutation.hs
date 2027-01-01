@@ -131,6 +131,10 @@ setAttributePolicy cur t v
       ratchet (flagOr False AttrWrapWithTrusted cur) True
         "CKA_WRAP_WITH_TRUSTED can only change false->true"
   | t `elem` certModifiable cur = Nothing
+  -- A data object is modifiable as a whole (its attribute table has no
+  -- footnote against it).
+  | t `elem` [AttrValue, AttrObjectId]
+  , Map.lookup AttrClass cur == Just (ValULong (mustClassId "CKO_DATA")) = Nothing
   -- The standard leaves it to the token: here the counter of a key that
   -- nobody can read only goes forward, by signing.
   | t == AttrOtpCounter, Map.lookup AttrClass cur == Just (ValULong (mustClassId "CKO_OTP_KEY"))
@@ -288,8 +292,6 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                   == Just (ValBool True)
               isCertSource =
                 Map.lookup AttrClass (osAttrs src) == Just (ValULong ckoCertificate)
-              isDataSource =
-                Map.lookup AttrClass (osAttrs src) == Just (ValULong ckoData)
               -- First copy-template refusal in priority order, if any.
               -- TRUSTED on a certificate source stays refused even
               -- same-value (no SO exception); history attributes
@@ -324,8 +326,6 @@ planCopyObject model st h tmpl = case resolveHandle model h of
                         Just (CKR_ATTRIBUTE_READ_ONLY,
                           "copy cannot name a sealed component: " ++ show t)
                     | copyIsNoop srcAttrs srcViewLocal t v = go rest
-                    | t `elem` [AttrValue, AttrObjectId], isDataSource
-                    , flagOr modifiableDefault AttrModifiable srcAttrs = go rest
                     | copyExempt t = case exemptRefusal t v of
                         Just refusal -> Just refusal
                         Nothing -> go rest

@@ -1143,12 +1143,12 @@ caseSetAttrRatchets = do
   (codeS, _) <- runReject m4
     (setReq sid h [(AttrSensitive, ValBool False)])
   assertEqual "sensitive downgrade" CKR_ATTRIBUTE_READ_ONLY codeS
-  -- Class and value never mutable.
+  -- The class is never mutable; the value of a data object is
+  -- (PKCS#11 v3.2 table 20 has no limit there).
   (codeC, _) <- runReject m4 (setReq sid h [classData])
   assertEqual "class immutable" CKR_ATTRIBUTE_READ_ONLY codeC
-  (codeV, _) <- runReject m4
-    (setReq sid h [(AttrValue, ValBytes "x")])
-  assertEqual "value immutable" CKR_ATTRIBUTE_READ_ONLY codeV
+  (pcV, _) <- runCommit m4 (setReq sid h [(AttrValue, ValBytes "x")])
+  assertEqual "data value" CKR_OK (pcCode pcV)
   -- Mixed valid+invalid is atomic: nothing changes.
   (codeM, m5) <- runReject m4
     (setReq sid h [label "changed", classData])
