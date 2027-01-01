@@ -81,6 +81,7 @@ cryptoTag err = case err of
   CryptoSigLenRange _ -> "CryptoSigLenRange"
   CryptoInvalidState _ _ -> "CryptoInvalidState"
   CryptoNative {} -> "CryptoNative"
+  CryptoNoMemory _ -> "CryptoNoMemory"
   CryptoResourceGone _ _ -> "CryptoResourceGone"
 
 -- Representative function id (F_GetInfo, arbitrary): the interpreter ignores it, so these collapsing pins evaluate under one id; they expand per function when the per-function error cells land.

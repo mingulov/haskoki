@@ -73,6 +73,7 @@ import Haskoki.Outcome
   , Rejection (..)
   , refusal
   )
+import Haskoki.Operation.Effect (engineErrorCode)
 import Haskoki.Request
   ( DecodedRequest (..)
   , FunctionId (..)
@@ -177,7 +178,7 @@ checkImportedKey be entries = case importCheck entries of
     pure $ case r of
       EngineOk enc -> icResume ic (Just enc)
       EngineFail (CryptoBadKey _ _) -> icResume ic Nothing
-      EngineFail err -> Left (refusal CKR_GENERAL_ERROR ["key check failed: " ++ show err])
+      EngineFail err -> Left (refusal (engineErrorCode err) ["key check failed: " ++ show err])
 
 -- | The model with the computed attributes among the named ones filled
 -- into the object of the handle, or into every object.

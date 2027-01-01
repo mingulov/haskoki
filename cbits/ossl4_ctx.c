@@ -260,6 +260,12 @@ void hsk_ossl4_free(void *ptr, size_t len)
         OPENSSL_clear_free(ptr, len);
 }
 
+/* The first error is the cause of those after it. */
+int hsk_ossl4_out_of_memory(void)
+{
+    return ERR_GET_REASON(ERR_peek_error()) == ERR_R_MALLOC_FAILURE;
+}
+
 size_t hsk_ossl4_last_error(char *buf, size_t buflen)
 {
     unsigned long code;

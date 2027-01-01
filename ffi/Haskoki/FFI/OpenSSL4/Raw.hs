@@ -31,6 +31,7 @@ module Haskoki.FFI.OpenSSL4.Raw
   , envFreeFinalizer
   , libVersion
   , lastError
+  , outOfMemory
   , probe
     -- * Fetch+run helpers (owned outputs)
   , digest
@@ -183,6 +184,9 @@ foreign import ccall unsafe "ossl4_ctx.h hsk_ossl4_free"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_last_error"
   c_last_error :: Ptr CChar -> CSize -> IO CSize
+
+foreign import ccall unsafe "ossl4_ctx.h hsk_ossl4_out_of_memory"
+  c_out_of_memory :: IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_probe"
   c_probe :: Ptr OsslLibCtx -> CString -> CString -> CString -> IO CInt
@@ -661,6 +665,11 @@ lastError :: IO String
 lastError = allocaBytes 256 $ \buf -> do
   _ <- c_last_error buf 256
   peekCString (castPtr buf)
+
+-- | Whether the error that 'lastError' is about to take is a failed
+-- allocation inside OpenSSL.
+outOfMemory :: IO Bool
+outOfMemory = (/= 0) <$> c_out_of_memory
 
 -- | Static libcrypto version string.
 libVersion :: IO String

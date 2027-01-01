@@ -50,6 +50,7 @@ import Haskoki.Model
   )
 import Haskoki.Operation
   ( commonMech
+  , engineErrorCode
   , SessionOps
   , SlotKind (..)
   , activeCipher
@@ -555,7 +556,7 @@ haskokiStdGenerateRandom ctx h pOut (CULong len) =
               else do
                 eBs <- randomBytes (siBackend inst) (fromIntegral len)
                 case eBs of
-                  EngineFail _ -> pure ckrGeneralError
+                  EngineFail err -> pure (rvOf (engineErrorCode err))
                   EngineOk bs
                     | BS.length bs /= fromIntegral len -> pure ckrGeneralError
                     | otherwise -> do
@@ -590,5 +591,5 @@ haskokiStdSeedRandom ctx h pSeed (CULong len) =
                 eRes <- seedRandom (siBackend inst) seed
                 case eRes of
                   EngineFail (CryptoBadParam _ _) -> pure ckrArgsBad
-                  EngineFail _ -> pure ckrGeneralError
+                  EngineFail err -> pure (rvOf (engineErrorCode err))
                   EngineOk () -> pure ckrOk

@@ -80,6 +80,9 @@ const char *hsk_ossl4_version(void);
 /* Release a buffer returned by a fetch+run helper (clears it first). */
 void hsk_ossl4_free(void *ptr, size_t len);
 
+/* Whether the oldest queued error is a failed allocation of OpenSSL. */
+int hsk_ossl4_out_of_memory(void);
+
 /* Copy the oldest queued error into buf (NUL-terminated, up to buflen
  * bytes incl. NUL); clears the queue. Returns bytes written excl. NUL. */
 size_t hsk_ossl4_last_error(char *buf, size_t buflen);

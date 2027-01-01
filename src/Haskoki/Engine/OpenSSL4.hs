@@ -679,8 +679,11 @@ nativeFail op code
   | code == Raw.errBadKey = pure (EngineFail (CryptoBadKey op "native key rejected"))
   | code == Raw.errAuthFail = pure (EngineFail (CryptoAuthFailed op))
   | code == Raw.errSigLen = pure (EngineFail (CryptoSigLenRange op))
-  | code == Raw.errNoMem = pure (EngineFail (CryptoNative op code "native out of memory"))
-  | otherwise = EngineFail . CryptoNative op code <$> Raw.lastError
+  | code == Raw.errNoMem = pure (EngineFail (CryptoNoMemory op))
+  | otherwise = do
+      outOfMemory <- Raw.outOfMemory
+      why <- Raw.lastError
+      pure (EngineFail (if outOfMemory then CryptoNoMemory op else CryptoNative op code why))
 
 badParam :: String -> String -> IO (EngineResult a)
 badParam op = pure . EngineFail . CryptoBadParam op

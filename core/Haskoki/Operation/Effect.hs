@@ -28,6 +28,7 @@ module Haskoki.Operation.Effect
   , prettyDeny
   , sdReason
   , TypedError (..)
+  , engineErrorCode
   , interpretError
   ) where
 
@@ -64,6 +65,8 @@ data CryptoError
   | CryptoInvalidState !String !String
   | CryptoNative !String !Int !String
     -- ^ The native call failed with this code.
+  | CryptoNoMemory !String
+    -- ^ An allocation of the native code failed.
   | CryptoResourceGone !String !EngineResourceId
   deriving (Eq, Show)
 
@@ -235,6 +238,11 @@ functionCName fid = case show fid of
   'F' : '_' : rest -> "C_" ++ rest
   other -> other
 
+-- | The code of an engine error in a call that has no codes of its own,
+-- such as random data or the check of a new key.
+engineErrorCode :: CryptoError -> ReturnCode
+engineErrorCode = interpretError F_GetInfo . TyCrypto
+
 interpretError :: FunctionId -> TypedError -> ReturnCode
 interpretError fid terr = case terr of
   TyDeny d -> sdCode d
@@ -248,6 +256,7 @@ interpretError fid terr = case terr of
     CryptoSigLenRange _ -> CKR_SIGNATURE_LEN_RANGE
     CryptoInvalidState _ _ -> CKR_GENERAL_ERROR
     CryptoNative {} -> CKR_GENERAL_ERROR
+    CryptoNoMemory _ -> CKR_HOST_MEMORY
     CryptoResourceGone _ _ -> resourceGoneCode (failureCodes fid)
 
 -- | Failed-authentication cell: unwrap legs name the wrapped key,

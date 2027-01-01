@@ -14,9 +14,11 @@ Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
 ### For tests of clients
 
 - **A wrong call does not end your program.** An address that is not there, or that cannot
-  be written when it has to be, answers `CKR_ARGUMENTS_BAD`, also inside templates and
-  mechanism parameters. 0.9 crashed. What the module cannot see is a length that is too
-  long for its buffer while the memory after it belongs to your program too.
+  be written when it has to be, answers `CKR_ARGUMENTS_BAD`, also inside templates.
+  Inside the parameters of a mechanism it is `CKR_MECHANISM_PARAM_INVALID`, or
+  `CKR_ARGUMENTS_BAD` in `C_DeriveKey`. A callback has to point to code. 0.9 crashed.
+  What the module cannot see is a length that is too long for its buffer while the memory
+  after it belongs to your program too, and a callback that points to other code.
 - **Async jobs on your pace.** `async_pending_polls` in the control file says how many
   times `C_AsyncComplete` answers `CKR_PENDING`. `C_Sign` with `CKM_SHA256_HMAC` and
   `CKM_SHA256_RSA_PKCS` runs as a job too. Every token of a SQLite store can save a digest
@@ -84,7 +86,7 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **A key of the wrong type** for DSA, EdDSA, ML-DSA or SLH-DSA is refused when the
   operation starts: `CKR_KEY_TYPE_INCONSISTENT`. 0.9 took it, and the signature then
   failed with `CKR_FUNCTION_FAILED`. The XCBC MACs take AES keys of 128 bits only:
-  `CKR_KEY_SIZE_RANGE`.
+  `CKR_KEY_SIZE_RANGE`, and `C_GetMechanismInfo` says so.
 - **Async calls** take the exact name of the function that started the job. A refused
   `C_AsyncJoin` answers `CKR_ARGUMENTS_BAD`, `CKR_SAVED_STATE_INVALID` or
   `CKR_BUFFER_TOO_SMALL`, `C_AsyncGetID` without a store `CKR_STATE_UNSAVEABLE`. A closed
@@ -108,15 +110,15 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 
 - Ctrl-C works in a program that loads the module. 0.9 took the handler of the program
   away, and its next call did not come back.
-- More than 256 saved async jobs: a new one takes the place of the oldest finished one. In
-  0.9 every further `C_AsyncGetID` failed.
+- More than 256 saved async jobs: the older half of the finished ones makes room for new
+  ones. In 0.9 every further `C_AsyncGetID` failed.
 - A canceled async job cannot be delivered any more.
 - A saved operation never gives the answer of another input, and an output that waits for a
   larger buffer belongs to the call that made it.
 - `C_EncryptMessage` and the calls like it without a parameter use the one of the init call.
   XTS and DES messages take the lengths that the classic calls take.
 - A parameter that comes with a message follows the rule of the init call: the same
-  structures, and `CKR_MECHANISM_PARAM_INVALID` for a wrong one. 0.9 answered
+  structures, the same limits of the key, and `CKR_MECHANISM_PARAM_INVALID` for a wrong one. 0.9 answered
   `CKR_GENERAL_ERROR` or `CKR_ARGUMENTS_BAD`, and refused the structures of CTR, GMAC, PSS
   and OAEP.
 - `C_Initialize` on a new empty store and `C_AsyncGetID` wait up to a minute for another

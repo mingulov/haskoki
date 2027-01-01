@@ -58,6 +58,7 @@ sampleCryptos =
   , (CryptoSigLenRange "o", CKR_SIGNATURE_LEN_RANGE)
   , (CryptoInvalidState "o" "w", CKR_GENERAL_ERROR)
   , (CryptoNative "o" 7 "w", CKR_GENERAL_ERROR)
+  , (CryptoNoMemory "o", CKR_HOST_MEMORY)
   , (CryptoResourceGone "o" (EngineResourceId 9), CKR_GENERAL_ERROR)
   ]
 

@@ -858,6 +858,7 @@ causeReason err = case err of
   CryptoSigLenRange o -> "CryptoSigLenRange(" ++ o ++ ")"
   CryptoInvalidState o w -> "CryptoInvalidState(" ++ o ++ "," ++ w ++ ")"
   CryptoNative o c w -> "CryptoNative(" ++ o ++ "," ++ show c ++ "," ++ w ++ ")"
+  CryptoNoMemory o -> "CryptoNoMemory(" ++ o ++ ")"
   CryptoResourceGone o rid -> "CryptoResourceGone(" ++ o ++ "," ++ show rid ++ ")"
 
 -- | Emit the rejection's cause, if it carries one. Call after

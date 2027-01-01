@@ -261,8 +261,8 @@ mech|0x00001088|CKM_AES_CCM||aead|ccm-params/1|bytes:16-32|authenticated-unwrap:
 mech|0x00001089|CKM_AES_CTS||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39
 mech|0x0000108A|CKM_AES_CMAC||mac|no-params/1|bytes:16-32|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x0000108B|CKM_AES_CMAC_GENERAL||mac|mac-general/1|bytes:16-32|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x0000108C|CKM_AES_XCBC_MAC||mac|no-params/1|bytes:16-32|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
-mech|0x0000108D|CKM_AES_XCBC_MAC_96||mac|no-params/1|bytes:16-32|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
+mech|0x0000108C|CKM_AES_XCBC_MAC||mac|no-params/1|bytes:16-16|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
+mech|0x0000108D|CKM_AES_XCBC_MAC_96||mac|no-params/1|bytes:16-16|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x0000108E|CKM_AES_GMAC||mac|gcm-params/1|bytes:16-32|message-sign:A37,A39;message-verify:A37,A39;sign:A37,A39;verify:A37,A39
 mech|0x00001090|CKM_BLOWFISH_KEY_GEN||keygen|no-params/1|bytes:4-56|generate-key:A37
 mech|0x00001091|CKM_BLOWFISH_CBC||cipher|iv-bytes/1|bytes:4-56|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39

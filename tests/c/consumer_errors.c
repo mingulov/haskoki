@@ -80,15 +80,18 @@
 
 static int g_failures = 0;
 
-/* Out-of-memory leg: the next allocation of exactly this size fails.
- * The module's malloc calls resolve to this definition. */
+/* Out-of-memory legs: the next allocation of exactly this size fails, or
+ * the nth one of this thread. The module's malloc calls resolve to this
+ * definition. */
 static size_t g_fail_size = 0;
+static __thread int g_fail_nth = 0;
 extern void *__libc_malloc(size_t n);
 void *malloc(size_t n) {
   if (g_fail_size != 0 && n == g_fail_size) {
     g_fail_size = 0;
     return NULL;
   }
+  if (g_fail_nth != 0 && --g_fail_nth == 0) return NULL;
   return __libc_malloc(n);
 }
 
@@ -699,6 +702,35 @@ int main(int argc, char **argv) {
       CHECKM(g_fail_size == 0 && rv == CKR_HOST_MEMORY,
              "a template that finds no memory reports it (legacy)");
       g_fail_size = 0;
+    }
+    {
+      /* The 5,001 bytes of random data, and each allocation of a digest,
+       * ours and those inside OpenSSL. */
+      static CK_BYTE much[5001];
+      CK_MECHANISM sha = { CKM_SHA256, NULL_PTR, 0 };
+      CK_SESSION_HANDLE s = 0;
+      CK_BYTE md[32];
+      CK_ULONG n = sizeof(md);
+      int nth, refused = 0, other = 0;
+      (void)open_session_on_legacy(legacy, &s);
+      g_fail_size = sizeof(much);
+      rv = legacy->C_GenerateRandom(s, much, sizeof(much));
+      CHECKM(g_fail_size == 0 && rv == CKR_HOST_MEMORY,
+             "random data that finds no memory reports it (legacy)");
+      g_fail_size = 0;
+      for (nth = 1; nth < 50; nth++) {
+        n = sizeof(md);
+        (void)legacy->C_DigestInit(s, &sha);
+        g_fail_nth = nth;
+        rv = legacy->C_Digest(s, much, 3, md, &n);
+        if (g_fail_nth != 0) break;
+        if (rv == CKR_HOST_MEMORY) refused++;
+        else other++;
+      }
+      g_fail_nth = 0;
+      CHECKM(refused > 1 && other == 0 && rv == CKR_OK,
+             "a digest that finds no memory reports it (legacy)");
+      (void)legacy->C_CloseSession(s);
     }
     rv = legacy->C_GetObjectSize(0xFFFFFFFFUL, 0xFFFFFFFFUL, &outlen);
     CHECKM(rv == CKR_SESSION_HANDLE_INVALID,
