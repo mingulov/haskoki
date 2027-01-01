@@ -156,9 +156,17 @@ echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
 _CABAL_PROJ_ARGS=""
 [ -n "$PROJECT_FILE" ] && _CABAL_PROJ_ARGS=" --project-file=$PROJECT_FILE"
 [ -n "$BUILDDIR_REQ" ] && _CABAL_PROJ_ARGS="$_CABAL_PROJ_ARGS --builddir=$BUNDLE_BUILD_DIR"
+# Cabal does not know which .h and .inc files a .c file includes. With a new
+# time every .c file is compiled again when something in the package changed.
+touch cbits/*.c
 # Word-split project args are the interface (values carry no whitespace).
 # shellcheck disable=SC2086
 cabal build all --flags=+usdt $_CABAL_PROJ_ARGS || fail "cabal build all --flags=+usdt failed"
+# An earlier build may have kept an old object: no bundle from it.
+NEWEST_INCLUDE=$(ls -t cbits/*.h cbits/*.inc | head -1)
+OLD_OBJECT=$(find "$BUNDLE_BUILD_DIR" -path '*/cbits/*.o' ! -newer "$NEWEST_INCLUDE" | head -1)
+[ -z "$OLD_OBJECT" ] \
+  || fail "$OLD_OBJECT is older than $NEWEST_INCLUDE: build in an empty directory"
 
 SO_LIST=$(sh scripts/find-module.sh "$BUNDLE_BUILD_DIR")
 SO_COUNT=$(echo "$SO_LIST" | grep -c . || true)
