@@ -29,8 +29,9 @@ Answers every open report about 0.9. Detail in
 
 - A wrong call does not end the program: a false address answers `CKR_ARGUMENTS_BAD`.
 - Ctrl-C in programs that load the module.
-- HKDF with a salt over 64 KiB, `C_AsyncGetID` after 256 saved jobs, canceled async jobs,
-  message calls without a parameter, and more.
+- HKDF with a salt over 64 KiB is not refused any more.
+- `C_AsyncGetID` after 256 saved jobs, canceled async jobs, message calls without a
+  parameter, and more.
 
 ### Removed
 

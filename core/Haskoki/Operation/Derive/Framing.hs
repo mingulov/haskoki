@@ -6,7 +6,6 @@ module Haskoki.Operation.Derive.Framing
   , hkdfDataMech
   , maxXofTotal
   , maxDeriveKeys
-  , maxDeriveInfo
   , encodeDeriveParams
   , decodeDeriveParams
   , encodeHkdfInfo
@@ -58,10 +57,6 @@ maxXofTotal = 65536
 maxDeriveKeys :: Int
 maxDeriveKeys = 16
 
--- | Context-string ceiling: 64 KiB.
-maxDeriveInfo :: Int
-maxDeriveInfo = 65536
-
 -- | Frame derive arguments: @infoLen:u32be info count:u16be
 -- (tmplLen:u32be tmpl)*@, each template in 'encodeTemplate' form.
 encodeDeriveParams :: ByteString -> [[(AttributeType, AttributeValue)]] -> ByteString
@@ -70,23 +65,20 @@ encodeDeriveParams info tmpls =
     [ u32be (BS.length t) <> t | t <- map encodeTemplate tmpls ]
 
 -- | Parse framed derive arguments. Truncation, overrun lengths,
--- context past 'maxDeriveInfo', more than 'maxDeriveKeys'
+-- more than 'maxDeriveKeys'
 -- templates, oversized templates and trailing bytes all fail.
 decodeDeriveParams :: ByteString -> Maybe (ByteString, [[(AttributeType, AttributeValue)]])
 decodeDeriveParams bs = do
   (infoLen, r0) <- takeU32be bs
   let infoN = fromIntegral infoLen
-  if infoN > maxDeriveInfo
+  (info, r1) <- takeN infoN r0
+  (count, r2) <- takeU16be r1
+  let n = fromIntegral count
+  if n > maxDeriveKeys
     then Nothing
     else do
-      (info, r1) <- takeN infoN r0
-      (count, r2) <- takeU16be r1
-      let n = fromIntegral count
-      if n > maxDeriveKeys
-        then Nothing
-        else do
-          (tmpls, rest) <- takeTmpls n r2
-          if BS.null rest then Just (info, tmpls) else Nothing
+      (tmpls, rest) <- takeTmpls n r2
+      if BS.null rest then Just (info, tmpls) else Nothing
   where
     takeN :: Int -> ByteString -> Maybe (ByteString, ByteString)
     takeN n b

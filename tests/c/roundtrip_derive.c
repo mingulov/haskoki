@@ -241,6 +241,39 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
       CHECKC(rv == CKR_ARGUMENTS_BAD, "DeriveKey NULL mech refused");
       rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &derived);
       CHECKC(rv == CKR_OK && derived != 0, "HKDF derive ok");
+      /* HMAC hashes a key that is longer than its block, so a long salt
+       * gives the key that its hash gives. */
+      {
+        static CK_BYTE longSalt[70000];
+        CK_BYTE saltHash[32], got[2][32];
+        CK_ULONG hashLen = sizeof(saltHash);
+        CK_MECHANISM sha = { CKM_SHA256, NULL_PTR, 0 };
+        int i;
+        memset(longSalt, 0x5A, sizeof(longSalt));
+        longSalt[sizeof(longSalt) - 1] = 7;
+        rv = f->C_DigestInit(wsess, &sha);
+        if (rv == CKR_OK) rv = f->C_Digest(wsess, longSalt, sizeof(longSalt), saltHash, &hashLen);
+        CHECKC(rv == CKR_OK, "HKDF long salt hashed");
+        hkdf.bExtract = CK_TRUE;
+        hkdf.ulSaltType = CKF_HKDF_SALT_DATA;
+        for (i = 0; i < 2; i++) {
+          CK_ATTRIBUTE want = { CKA_VALUE, got[i], sizeof(got[i]) };
+          CK_OBJECT_HANDLE fromSalt = 0;
+          memset(got[i], i, sizeof(got[i]));
+          hkdf.pSalt = i == 0 ? longSalt : saltHash;
+          hkdf.ulSaltLen = i == 0 ? sizeof(longSalt) : sizeof(saltHash);
+          rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &fromSalt);
+          CHECKC(rv == CKR_OK, "HKDF derive with a long salt and with its hash");
+          rv = f->C_GetAttributeValue(wsess, fromSalt, &want, 1);
+          CHECKC(rv == CKR_OK, "HKDF key from a long salt read");
+          f->C_DestroyObject(wsess, fromSalt);
+        }
+        CHECKC(memcmp(got[0], got[1], 32) == 0, "HKDF long salt equals its hash");
+        hkdf.bExtract = CK_FALSE;
+        hkdf.ulSaltType = CKF_HKDF_SALT_NULL;
+        hkdf.pSalt = NULL_PTR;
+        hkdf.ulSaltLen = 0;
+      }
       /* Only generic-secret and HKDF keys feed HKDF (spec
        * 6.62.3): an HMAC base refuses, whatever its length. */
       {

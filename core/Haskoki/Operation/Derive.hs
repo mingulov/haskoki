@@ -36,7 +36,6 @@ module Haskoki.Operation.Derive
   , pubPrivMech
   , maxXofTotal
   , maxDeriveKeys
-  , maxDeriveInfo
   , encodeDeriveParams
   , decodeDeriveParams
   , encodeHkdfInfo

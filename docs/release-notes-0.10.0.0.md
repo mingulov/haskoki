@@ -66,7 +66,7 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   hash, as the standard says. Other lengths answer `CKR_KEY_SIZE_RANGE`, HMAC keys
   `CKR_KEY_TYPE_INCONSISTENT`. Hash a secret of another length first; the
   [hybrid example](../examples/hybrid-kex/hybrid-kex.c) shows how.
-- **HKDF with a salt over 64 KiB** gave a wrong key in 0.9. Keys made that way differ now.
+- **HKDF** takes a salt and an info string over 64 KiB. They were refused.
 - **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
 - **`CKA_VALUE` in a template** of `C_GenerateKey` or `C_UnwrapKey` is refused with
   `CKR_TEMPLATE_INCONSISTENT`. 0.9 ignored it.
