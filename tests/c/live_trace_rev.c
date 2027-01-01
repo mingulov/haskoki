@@ -37,19 +37,6 @@ static int g_failures = 0;
 
 #include "live_common.h"
 
-typedef struct query_arg {
-  CK_C_GetMechanismList fn;
-  CK_SLOT_ID slot;
-  CK_RV rv;
-} query_arg;
-
-static void *query_thread(void *arg) {
-  query_arg *qa = (query_arg *)arg;
-  CK_ULONG count = 0;
-  qa->rv = qa->fn(qa->slot, NULL_PTR, &count);
-  return 0;
-}
-
 /* The entry-time delay row proves the query entered before the edit. */
 static int await_delay_row(const char *trace) {
   for (int i = 0; i < 600; i++) {

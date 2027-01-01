@@ -101,6 +101,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 #define MAX_WORKERS 8
 #define DIGEST_LEN 32UL
 
@@ -999,7 +1001,6 @@ static void reinit_phase(CK_FUNCTION_LIST_PTR f) {
 
 int main(int argc, char **argv) {
   void *handle;
-  CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR f;
   CK_SLOT_ID slots[16];
   CK_ULONG nslots = 16;
@@ -1026,19 +1027,7 @@ int main(int argc, char **argv) {
   nworkers = env_long("HASKOKI_MT_N", 4, 1, MAX_WORKERS);
   g_iters = (int)env_long("HASKOKI_MT_ITERS", 50, 1, 10000);
 
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  if (pGetList == NULL) {
-    fprintf(stderr, "dlsym C_GetFunctionList failed\n");
-    return 2;
-  }
-  rv = pGetList(&f);
-  if (rv != CKR_OK || f == NULL_PTR) {
-    fprintf(stderr, "C_GetFunctionList failed: 0x%lx\n", (unsigned long)rv);
+  if (hsk_load_plain(argv[1], &handle, &f) != 0) {
     return 2;
   }
   g_f = f;

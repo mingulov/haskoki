@@ -39,6 +39,7 @@ static int g_failures = 0;
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
 
+#define COPY_TAG "copy-immutable"
 #include "copy_common.h"
 
 int main(int argc, char **argv) {
@@ -53,14 +54,6 @@ int main(int argc, char **argv) {
   CK_OBJECT_HANDLE legacyAes = 0;
   int i;
 
-  static CK_BYTE mod[] = "copy-immutable-modulus";
-  static CK_BYTE pub[] = "copy-immutable-pubexp";
-  static CK_BYTE prv[] = "copy-immutable-privexp";
-  static CK_BYTE p1[] = "copy-immutable-p1";
-  static CK_BYTE p2[] = "copy-immutable-p2";
-  static CK_BYTE e1[] = "copy-immutable-e1";
-  static CK_BYTE e2[] = "copy-immutable-e2";
-  static CK_BYTE cc[] = "copy-immutable-cc";
   static CK_BYTE kval[16] = { 0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c,
                               0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c, 0x5c };
 
@@ -74,48 +67,14 @@ int main(int argc, char **argv) {
   }
 
   /* Sealed RSA private, stored sensitive. */
-  {
-    CK_ATTRIBUTE t[] = {
-      { CKA_CLASS, &privcls, sizeof(privcls) },
-      { CKA_KEY_TYPE, &rsakt, sizeof(rsakt) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-      { CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
-      { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
-      { CKA_MODULUS, mod, sizeof(mod) - 1 },
-      { CKA_PUBLIC_EXPONENT, pub, sizeof(pub) - 1 },
-      { CKA_PRIVATE_EXPONENT, prv, sizeof(prv) - 1 },
-      { CKA_PRIME_1, p1, sizeof(p1) - 1 },
-      { CKA_PRIME_2, p2, sizeof(p2) - 1 },
-      { CKA_EXPONENT_1, e1, sizeof(e1) - 1 },
-      { CKA_EXPONENT_2, e2, sizeof(e2) - 1 },
-      { CKA_COEFFICIENT, cc, sizeof(cc) - 1 }
-    };
-    rv = f->C_CreateObject(sess, t, 13, &sensRsa);
-    CHECK(rv == CKR_OK && sensRsa != 0, "sensitive RSA imports (rv=0x%lx)",
-          (unsigned long)rv);
-  }
+  rv = import_rsa_private(sess, CK_TRUE, CK_TRUE, &sensRsa);
+  CHECK(rv == CKR_OK && sensRsa != 0, "sensitive RSA imports (rv=0x%lx)",
+        (unsigned long)rv);
 
   /* Sealed RSA private, stored unextractable. */
-  {
-    CK_ATTRIBUTE t[] = {
-      { CKA_CLASS, &privcls, sizeof(privcls) },
-      { CKA_KEY_TYPE, &rsakt, sizeof(rsakt) },
-      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-      { CKA_SENSITIVE, &bFalse, sizeof(bFalse) },
-      { CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) },
-      { CKA_MODULUS, mod, sizeof(mod) - 1 },
-      { CKA_PUBLIC_EXPONENT, pub, sizeof(pub) - 1 },
-      { CKA_PRIVATE_EXPONENT, prv, sizeof(prv) - 1 },
-      { CKA_PRIME_1, p1, sizeof(p1) - 1 },
-      { CKA_PRIME_2, p2, sizeof(p2) - 1 },
-      { CKA_EXPONENT_1, e1, sizeof(e1) - 1 },
-      { CKA_EXPONENT_2, e2, sizeof(e2) - 1 },
-      { CKA_COEFFICIENT, cc, sizeof(cc) - 1 }
-    };
-    rv = f->C_CreateObject(sess, t, 13, &unextRsa);
-    CHECK(rv == CKR_OK && unextRsa != 0, "unextractable RSA imports (rv=0x%lx)",
-          (unsigned long)rv);
-  }
+  rv = import_rsa_private(sess, CK_FALSE, CK_FALSE, &unextRsa);
+  CHECK(rv == CKR_OK && unextRsa != 0, "unextractable RSA imports (rv=0x%lx)",
+        (unsigned long)rv);
 
   /* Sealed AES, stored sensitive. */
   {

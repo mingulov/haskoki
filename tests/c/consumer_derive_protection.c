@@ -87,6 +87,23 @@ static void expect_sealed(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
   CHECK(intact, "%s sealed buffer untouched", what);
 }
 
+/* A derive that succeeds with a sealed child: its flags and value are
+ * checked, then it is destroyed. */
+static void sealed_child(CK_SESSION_HANDLE s, CK_MECHANISM *m,
+                         CK_OBJECT_HANDLE base, CK_ATTRIBUTE *dt, CK_ULONG ndt,
+                         CK_BBOOL sens, CK_BBOOL extr, CK_ULONG len,
+                         const char *what) {
+  CK_OBJECT_HANDLE h = 0;
+  CK_RV rv = f->C_DeriveKey(s, m, base, dt, ndt, &h);
+  CHECK(rv == CKR_OK && h != 0, "%s derives", what);
+  if (rv == CKR_OK && h != 0) {
+    expect_flags(s, h, sens, extr, what);
+    expect_sealed(s, h, len, what);
+    rv = f->C_DestroyObject(s, h);
+    CHECK(rv == CKR_OK, "%s destroyed", what);
+  }
+}
+
 /* Downgrade leg: primary expectation is the pinned refusal with no
  * handle (the extract row refuses the sealed base before the
  * template merge, so it pins the permission code); a successful
@@ -313,14 +330,8 @@ int main(int argc, char **argv) {
         { CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
         { CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) }
       };
-      rv = f->C_DeriveKey(sess, &m, pbase, dt, 6, &h);
-      CHECK(rv == CKR_OK && h != 0, "matching concat derives");
-      if (rv == CKR_OK && h != 0) {
-        expect_flags(sess, h, CK_TRUE, CK_FALSE, "matching concat");
-        expect_sealed(sess, h, len48, "matching concat");
-        rv = f->C_DestroyObject(sess, h);
-        CHECK(rv == CKR_OK, "matching concat destroyed");
-      }
+      sealed_child(sess, &m, pbase, dt, 6, CK_TRUE, CK_FALSE, len48,
+                   "matching concat");
     }
     h = 0;
     {
@@ -381,7 +392,6 @@ int main(int argc, char **argv) {
     CK_ULONG len64 = 64;
     CK_OBJECT_HANDLE second = paux;
     CK_MECHANISM m;
-    CK_OBJECT_HANDLE h = 0;
     m.mechanism = CKM_CONCATENATE_BASE_AND_KEY;
     m.pParameter = &second;
     m.ulParameterLen = sizeof(second);
@@ -405,14 +415,8 @@ int main(int argc, char **argv) {
         { CKA_VALUE_LEN, &len64, sizeof(len64) },
         { CKA_TOKEN, &bFalse, sizeof(bFalse) }
       };
-      rv = f->C_DeriveKey(sess, &m, qbase, dt, 4, &h);
-      CHECK(rv == CKR_OK && h != 0, "aux-only omitted derives");
-      if (rv == CKR_OK && h != 0) {
-        expect_flags(sess, h, CK_TRUE, CK_FALSE, "aux-only omitted");
-        expect_sealed(sess, h, len64, "aux-only omitted");
-        rv = f->C_DestroyObject(sess, h);
-        CHECK(rv == CKR_OK, "aux-only omitted destroyed");
-      }
+      sealed_child(sess, &m, qbase, dt, 4, CK_TRUE, CK_FALSE, len64,
+                   "aux-only omitted");
     }
   }
 
@@ -422,7 +426,6 @@ int main(int argc, char **argv) {
     CK_ULONG len64 = 64;
     CK_OBJECT_HANDLE second = uobase;
     CK_MECHANISM m;
-    CK_OBJECT_HANDLE h = 0;
     CK_ATTRIBUTE down[] = {
       { CKA_CLASS, &seccls, sizeof(seccls) },
       { CKA_KEY_TYPE, &genkt, sizeof(genkt) },
@@ -443,24 +446,11 @@ int main(int argc, char **argv) {
     downgrade_leg(sess, &m, sobase, down, 6, len64,
                     CKR_TEMPLATE_INCONSISTENT,
                     "mixed", "concat-key downgrade");
-    rv = f->C_DeriveKey(sess, &m, sobase, omit, 4, &h);
-    CHECK(rv == CKR_OK && h != 0, "mixed omitted derives");
-    if (rv == CKR_OK && h != 0) {
-      expect_flags(sess, h, CK_TRUE, CK_FALSE, "mixed omitted");
-      expect_sealed(sess, h, len64, "mixed omitted");
-      rv = f->C_DestroyObject(sess, h);
-      CHECK(rv == CKR_OK, "mixed omitted destroyed");
-    }
+    sealed_child(sess, &m, sobase, omit, 4, CK_TRUE, CK_FALSE, len64,
+                 "mixed omitted");
     second = sobase;
-    h = 0;
-    rv = f->C_DeriveKey(sess, &m, uobase, omit, 4, &h);
-    CHECK(rv == CKR_OK && h != 0, "mixed reversed omitted derives");
-    if (rv == CKR_OK && h != 0) {
-      expect_flags(sess, h, CK_TRUE, CK_FALSE, "mixed reversed omitted");
-      expect_sealed(sess, h, len64, "mixed reversed omitted");
-      rv = f->C_DestroyObject(sess, h);
-      CHECK(rv == CKR_OK, "mixed reversed omitted destroyed");
-    }
+    sealed_child(sess, &m, uobase, omit, 4, CK_TRUE, CK_FALSE, len64,
+                 "mixed reversed omitted");
   }
 
   /* Split omitted templates stamp only the required flag: a
@@ -471,7 +461,6 @@ int main(int argc, char **argv) {
     CK_ULONG len48 = 48;
     CK_KEY_DERIVATION_STRING_DATA sd;
     CK_MECHANISM m;
-    CK_OBJECT_HANDLE h = 0;
     sd.pData = dat;
     sd.ulLen = 16;
     m.mechanism = CKM_CONCATENATE_BASE_AND_DATA;
@@ -485,16 +474,9 @@ int main(int argc, char **argv) {
         { CKA_TOKEN, &bFalse, sizeof(bFalse) },
         { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
       };
-      rv = f->C_DeriveKey(sess, &m, sobase, dt, 5, &h);
-      CHECK(rv == CKR_OK && h != 0, "sens-only half-template derives");
-      if (rv == CKR_OK && h != 0) {
-        expect_flags(sess, h, CK_TRUE, CK_TRUE, "sens-only half-template");
-        expect_sealed(sess, h, len48, "sens-only half-template");
-        rv = f->C_DestroyObject(sess, h);
-        CHECK(rv == CKR_OK, "sens-only half-template destroyed");
-      }
+      sealed_child(sess, &m, sobase, dt, 5, CK_TRUE, CK_TRUE, len48,
+                   "sens-only half-template");
     }
-    h = 0;
     {
       CK_ATTRIBUTE dt[] = {
         { CKA_CLASS, &seccls, sizeof(seccls) },
@@ -503,14 +485,8 @@ int main(int argc, char **argv) {
         { CKA_TOKEN, &bFalse, sizeof(bFalse) },
         { CKA_SENSITIVE, &bFalse, sizeof(bFalse) }
       };
-      rv = f->C_DeriveKey(sess, &m, uobase, dt, 5, &h);
-      CHECK(rv == CKR_OK && h != 0, "unextr-only half-template derives");
-      if (rv == CKR_OK && h != 0) {
-        expect_flags(sess, h, CK_FALSE, CK_FALSE, "unextr-only half-template");
-        expect_sealed(sess, h, len48, "unextr-only half-template");
-        rv = f->C_DestroyObject(sess, h);
-        CHECK(rv == CKR_OK, "unextr-only half-template destroyed");
-      }
+      sealed_child(sess, &m, uobase, dt, 5, CK_FALSE, CK_FALSE, len48,
+                   "unextr-only half-template");
     }
   }
 

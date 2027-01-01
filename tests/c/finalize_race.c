@@ -147,7 +147,6 @@ static char g_cfg_path[256];
 
 int main(int argc, char **argv) {
   void *handle;
-  CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR f = NULL_PTR;
   CK_RV rv;
   long nworkers;
@@ -179,19 +178,7 @@ int main(int argc, char **argv) {
   }
   printf("race: N=%ld M=%ld iters=%ld\n", nworkers, cycles, iters);
   hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "finalize-race");
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  if (pGetList == NULL) {
-    fprintf(stderr, "dlsym C_GetFunctionList failed\n");
-    return 2;
-  }
-  rv = pGetList(&f);
-  if (rv != CKR_OK || f == NULL_PTR) {
-    fprintf(stderr, "C_GetFunctionList failed: 0x%lx\n", (unsigned long)rv);
+  if (hsk_load_plain(argv[1], &handle, &f) != 0) {
     return 2;
   }
   g_f = f;

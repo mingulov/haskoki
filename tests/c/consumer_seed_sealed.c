@@ -298,46 +298,26 @@ int main(int argc, char **argv) {
     CK_KEY_TYPE mkt = CKK_ML_DSA;
     CK_ULONG mset44 = CKP_ML_DSA_44;
     CK_MECHANISM mkgm;
-    CK_ATTRIBUTE mpubT[5];
-    CK_ATTRIBUTE mprivT[6];
+    CK_ATTRIBUTE mpubT[] = {
+      { CKA_CLASS, &pcls, sizeof(pcls) },
+      { CKA_KEY_TYPE, &mkt, sizeof(mkt) },
+      { CKA_PARAMETER_SET, &mset44, sizeof(mset44) },
+      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+      { CKA_VERIFY, &bTrue, sizeof(bTrue) }
+    };
+    CK_ATTRIBUTE mprivT[] = {
+      { CKA_CLASS, &scls, sizeof(scls) },
+      { CKA_KEY_TYPE, &mkt, sizeof(mkt) },
+      { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+      { CKA_SENSITIVE, &bTrue, sizeof(bTrue) },
+      { CKA_EXTRACTABLE, &bFalse, sizeof(bFalse) },
+      { CKA_SIGN, &bTrue, sizeof(bTrue) }
+    };
     CK_BYTE buf[128];
     CK_ATTRIBUTE q[] = { { CKA_SEED, buf, sizeof(buf) } };
     mkgm.mechanism = CKM_ML_DSA_KEY_PAIR_GEN;
     mkgm.pParameter = NULL_PTR;
     mkgm.ulParameterLen = 0;
-    mpubT[0].type = CKA_CLASS;
-    mpubT[0].pValue = &pcls;
-    mpubT[0].ulValueLen = sizeof(pcls);
-    mpubT[1].type = CKA_KEY_TYPE;
-    mpubT[1].pValue = &mkt;
-    mpubT[1].ulValueLen = sizeof(mkt);
-    mpubT[2].type = CKA_PARAMETER_SET;
-    mpubT[2].pValue = &mset44;
-    mpubT[2].ulValueLen = sizeof(mset44);
-    mpubT[3].type = CKA_TOKEN;
-    mpubT[3].pValue = &bFalse;
-    mpubT[3].ulValueLen = sizeof(bFalse);
-    mpubT[4].type = CKA_VERIFY;
-    mpubT[4].pValue = &bTrue;
-    mpubT[4].ulValueLen = sizeof(bTrue);
-    mprivT[0].type = CKA_CLASS;
-    mprivT[0].pValue = &scls;
-    mprivT[0].ulValueLen = sizeof(scls);
-    mprivT[1].type = CKA_KEY_TYPE;
-    mprivT[1].pValue = &mkt;
-    mprivT[1].ulValueLen = sizeof(mkt);
-    mprivT[2].type = CKA_TOKEN;
-    mprivT[2].pValue = &bFalse;
-    mprivT[2].ulValueLen = sizeof(bFalse);
-    mprivT[3].type = CKA_SENSITIVE;
-    mprivT[3].pValue = &bTrue;
-    mprivT[3].ulValueLen = sizeof(bTrue);
-    mprivT[4].type = CKA_EXTRACTABLE;
-    mprivT[4].pValue = &bFalse;
-    mprivT[4].ulValueLen = sizeof(bFalse);
-    mprivT[5].type = CKA_SIGN;
-    mprivT[5].pValue = &bTrue;
-    mprivT[5].ulValueLen = sizeof(bTrue);
     rv = f->C_GenerateKeyPair(sess, &mkgm, mpubT, 5, mprivT, 6, &mpub,
                               &mpriv);
     CHECK(rv == CKR_OK && mpub != 0 && mpriv != 0,

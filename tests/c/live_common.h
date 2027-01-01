@@ -23,6 +23,20 @@ static inline void write_file(const char *path, const char *text) {
   }
 }
 
+/* One size query of the mechanism list, for a thread of its own. */
+typedef struct query_arg {
+  CK_C_GetMechanismList fn;
+  CK_SLOT_ID slot;
+  CK_RV rv;
+} query_arg;
+
+static inline void *query_thread(void *arg) {
+  query_arg *qa = (query_arg *)arg;
+  CK_ULONG count = 0;
+  qa->rv = qa->fn(qa->slot, NULL_PTR, &count);
+  return 0;
+}
+
 /* Write both files, load the module, initialize and pick a slot.
  * Returns 0, else the driver's exit code. */
 static inline int live_begin(struct live *l, const char *so, const char *tag,

@@ -12,6 +12,7 @@
 #include "message_routed.h"
 
 #include "prelude.h"
+#include "routed_common.h"
 
 static int failures, proxy;
 static int directProbe;
@@ -58,17 +59,8 @@ static void output_bytes(const char *entry, const char *leg, const Output *o, co
   check(entry,leg,good);
 }
 CK_OBJECT_HANDLE make_key(MessageApi *a, CK_SESSION_HANDLE session, CK_KEY_TYPE type, CK_BYTE *value, CK_ULONG n, CK_BBOOL enc, CK_BBOOL dec, CK_BBOOL sign, CK_BBOOL verify) {
-  CK_OBJECT_CLASS cls=CKO_SECRET_KEY;
-  CK_BBOOL no=CK_FALSE;
   CK_OBJECT_HANDLE key=0;
-  CK_ATTRIBUTE attrs[] = {
-    {CKA_CLASS,&cls,sizeof(cls)}, {CKA_KEY_TYPE,&type,sizeof(type)},
-    {CKA_TOKEN,&no,sizeof(no)}, {CKA_PRIVATE,&no,sizeof(no)},
-    {CKA_VALUE,value,n}, {CKA_ENCRYPT,&enc,sizeof(enc)},
-    {CKA_DECRYPT,&dec,sizeof(dec)}, {CKA_SIGN,&sign,sizeof(sign)},
-    {CKA_VERIFY,&verify,sizeof(verify)}
-  };
-  CK_RV result=a->C_CreateObject(session,attrs,sizeof(attrs)/sizeof(attrs[0]),&key);
+  CK_RV result=routed_secret_key(a->C_CreateObject,session,type,value,n,enc,dec,sign,verify,&key);
   rv("fixture","create-key",result,CKR_OK);
   if (result != CKR_OK) exit(1);
   return key;
@@ -86,22 +78,6 @@ static Fixture fixture(MessageApi *a) {
 }
 static void close_fixture(MessageApi *a, Fixture f) { rv("fixture","close",a->C_CloseSession(f.session),CKR_OK); }
 
-/* A C_Sign answer for CKM_HOTP: CK_OTP_SIGNATURE_INFO with one
- * CK_OTP_VALUE entry, pointers inside the buffer (#94). */
-static int otp_info_ok(const CK_BYTE *sig, CK_ULONG sigLen,
-                       const char *want, CK_ULONG wantLen) {
-  const CK_OTP_SIGNATURE_INFO *info = (const CK_OTP_SIGNATURE_INFO *)sig;
-  const CK_OTP_PARAM *param;
-  if (sigLen != 16 + 24 + wantLen)
-    return 0;
-  if (info->ulCount != 1 ||
-      info->pParams != (const CK_OTP_PARAM *)(sig + 16))
-    return 0;
-  param = info->pParams;
-  return param->type == CK_OTP_VALUE && param->ulValueLen == wantLen &&
-         param->pValue == (const void *)(sig + 40) &&
-         memcmp(param->pValue, want, wantLen) == 0;
-}
 /* A macro, so that the 3.0 and the 3.2 list are each read through their
  * own type. */
 #define READ_TABLE(a,table) do { \

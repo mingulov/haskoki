@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 #include "prelude.h"
+#define ROUTED_NAME "dual"
+#include "routed_common.h"
 
 /* Dual-function wiring proof: the four combined-update entrypoints
  * route C -> FFI -> planner -> engine on every versioned table, and
@@ -40,10 +42,6 @@
  * Exit 0 iff every selected leg passes; 1 on any leg failure; 2 on
  * setup failure (usage, config, load, discovery).
  */
-static int failures;
-static char ver[8];
-static CK_SLOT_ID tokenSlot;
-static char configPath[256];
 static CK_BYTE aesBytes[32] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0x1d,0x1e,0x1f};
 static CK_BYTE macBytes[20] = {0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b,0x0b};
 static CK_BYTE ivBytes[16] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
@@ -91,14 +89,6 @@ typedef struct {
 typedef struct { CK_SESSION_HANDLE session; CK_OBJECT_HANDLE aes, hmac; } Fixture;
 typedef struct { CK_BYTE bytes[80]; CK_ULONG length; } Output;
 
-static void check(const char *entry, const char *leg, int good) {
-  printf("dual:%s/%s/%s check=%s\n",entry,leg,ver,good ? "ok" : "FAIL");
-  if (!good) ++failures;
-}
-static void rv(const char *entry, const char *leg, CK_RV got, CK_RV want) {
-  printf("dual:%s/%s/%s rv=0x%lx expected=0x%lx\n",entry,leg,ver,(unsigned long)got,(unsigned long)want);
-  if (got != want) ++failures;
-}
 static void rv_note(const char *entry, const char *leg, CK_RV got) {
   printf("dual:%s/%s/%s rv=0x%lx noted\n",entry,leg,ver,(unsigned long)got);
 }
@@ -114,17 +104,8 @@ static void hex_of(const char *entry, const char *leg, const char *tag, const CK
   printf("\n");
 }
 static CK_OBJECT_HANDLE make_key(DualApi *a, CK_SESSION_HANDLE session, CK_KEY_TYPE type, CK_BYTE *value, CK_ULONG n, CK_BBOOL enc, CK_BBOOL dec, CK_BBOOL sign, CK_BBOOL verify) {
-  CK_OBJECT_CLASS cls=CKO_SECRET_KEY;
-  CK_BBOOL no=CK_FALSE;
   CK_OBJECT_HANDLE key=0;
-  CK_ATTRIBUTE attrs[] = {
-    {CKA_CLASS,&cls,sizeof(cls)}, {CKA_KEY_TYPE,&type,sizeof(type)},
-    {CKA_TOKEN,&no,sizeof(no)}, {CKA_PRIVATE,&no,sizeof(no)},
-    {CKA_VALUE,value,n}, {CKA_ENCRYPT,&enc,sizeof(enc)},
-    {CKA_DECRYPT,&dec,sizeof(dec)}, {CKA_SIGN,&sign,sizeof(sign)},
-    {CKA_VERIFY,&verify,sizeof(verify)}
-  };
-  CK_RV result=a->C_CreateObject(session,attrs,sizeof(attrs)/sizeof(attrs[0]),&key);
+  CK_RV result=routed_secret_key(a->C_CreateObject,session,type,value,n,enc,dec,sign,verify,&key);
   rv("fixture","create-key",result,CKR_OK);
   if (result != CKR_OK) exit(1);
   return key;
@@ -272,15 +253,13 @@ static void route_digest_encrypt(DualApi *a) {
   check("C_DigestEncryptUpdate","route",good);
   close_fixture(a,f);
 }
-static void route_decrypt_digest(DualApi *a) {
-  Fixture f=fixture(a);
-  CK_MECHANISM sha={CKM_SHA256,NULL,0};
-  CK_MECHANISM pad={CKM_AES_CBC_PAD,ivBytes,sizeof(ivBytes)};
-  Output c1, c2, u, e, d;
-  CK_BYTE ct[48];
+/* The separate-sequence CBC_PAD encryption of the 32 plain bytes, in
+ * two updates and a final. 1 with ct filled when every step held. */
+static int encrypt_ref(DualApi *a, Fixture f, CK_MECHANISM *pad, CK_BYTE ct[48]) {
+  Output c1, c2, e;
   int good=1;
   CK_RV result;
-  result=a->C_EncryptInit(f.session,&pad,f.aes);
+  result=a->C_EncryptInit(f.session,pad,f.aes);
   rv("init","encrypt-ref",result,CKR_OK); good &= result==CKR_OK;
   reset_output(&c1,64);
   result=a->C_EncryptUpdate(f.session,(CK_BYTE_PTR)ptText,20,c1.bytes,&c1.length);
@@ -292,8 +271,19 @@ static void route_decrypt_digest(DualApi *a) {
   result=a->C_EncryptFinal(f.session,e.bytes,&e.length);
   rv("final","encrypt-ref",result,CKR_OK); good &= result==CKR_OK;
   good &= c1.length+c2.length+e.length==48;
+  if (good) { memcpy(ct,c1.bytes,c1.length); memcpy(ct+c1.length,c2.bytes,c2.length); memcpy(ct+c1.length+c2.length,e.bytes,e.length); }
+  return good;
+}
+static void route_decrypt_digest(DualApi *a) {
+  Fixture f=fixture(a);
+  CK_MECHANISM sha={CKM_SHA256,NULL,0};
+  CK_MECHANISM pad={CKM_AES_CBC_PAD,ivBytes,sizeof(ivBytes)};
+  Output u, e, d;
+  CK_BYTE ct[48];
+  int good=1;
+  CK_RV result;
+  good &= encrypt_ref(a,f,&pad,ct);
   if (!good) { check("C_DecryptDigestUpdate","route",0); close_fixture(a,f); return; }
-  memcpy(ct,c1.bytes,c1.length); memcpy(ct+c1.length,c2.bytes,c2.length); memcpy(ct+c1.length+c2.length,e.bytes,e.length);
   result=a->C_DigestInit(f.session,&sha);
   rv("init","digest",result,CKR_OK); good &= result==CKR_OK;
   result=a->C_DecryptInit(f.session,&pad,f.aes);
@@ -342,21 +332,11 @@ static void route_decrypt_verify(DualApi *a) {
   Fixture f=fixture(a);
   CK_MECHANISM hmac={CKM_SHA256_HMAC,NULL,0};
   CK_MECHANISM pad={CKM_AES_CBC_PAD,ivBytes,sizeof(ivBytes)};
-  Output c1, c2, e, s, u, p;
+  Output s, u, p;
   CK_BYTE ct[48], sig[32];
   int good=1;
   CK_RV result;
-  result=a->C_EncryptInit(f.session,&pad,f.aes);
-  rv("init","encrypt-ref",result,CKR_OK); good &= result==CKR_OK;
-  reset_output(&c1,64);
-  result=a->C_EncryptUpdate(f.session,(CK_BYTE_PTR)ptText,20,c1.bytes,&c1.length);
-  rv("update","encrypt-ref-1",result,CKR_OK); good &= result==CKR_OK;
-  reset_output(&c2,64);
-  result=a->C_EncryptUpdate(f.session,(CK_BYTE_PTR)ptText+20,12,c2.bytes,&c2.length);
-  rv("update","encrypt-ref-2",result,CKR_OK); good &= result==CKR_OK;
-  reset_output(&e,64);
-  result=a->C_EncryptFinal(f.session,e.bytes,&e.length);
-  rv("final","encrypt-ref",result,CKR_OK); good &= result==CKR_OK;
+  good &= encrypt_ref(a,f,&pad,ct);
   result=a->C_SignInit(f.session,&hmac,f.hmac);
   rv("init","sign-ref",result,CKR_OK); good &= result==CKR_OK;
   result=a->C_SignUpdate(f.session,(CK_BYTE_PTR)ptText,32);
@@ -364,9 +344,8 @@ static void route_decrypt_verify(DualApi *a) {
   reset_output(&s,32);
   result=a->C_SignFinal(f.session,s.bytes,&s.length);
   rv("final","sign-ref",result,CKR_OK); good &= result==CKR_OK;
-  good &= c1.length+c2.length+e.length==48 && s.length==32;
+  good &= s.length==32;
   if (!good) { check("C_DecryptVerifyUpdate","route",0); close_fixture(a,f); return; }
-  memcpy(ct,c1.bytes,c1.length); memcpy(ct+c1.length,c2.bytes,c2.length); memcpy(ct+c1.length+c2.length,e.bytes,e.length);
   memcpy(sig,s.bytes,32);
   result=a->C_DecryptInit(f.session,&pad,f.aes);
   rv("init","decrypt",result,CKR_OK); good &= result==CKR_OK;
@@ -1627,21 +1606,15 @@ static void neg_verify_msgcipher(DualApi *a) {
     close_fixture(a,f);
   }
 }
-static int want_legs(const char *which, const char *name) {
-  return strcmp(which,"all")==0 || strcmp(which,name)==0;
-}
-static int want_ver(const char *only, const char *v) {
-  return only==NULL || strcmp(only,v)==0;
-}
 static void run_legs(DualApi *a, const char *which) {
   printf("dual:version/%s legs=%s\n",ver,which);
-  if (want_legs(which,"route")) {
+  if (want_leg(which,"route")) {
     route_digest_encrypt(a);
     route_decrypt_digest(a);
     route_sign_encrypt(a);
     route_decrypt_verify(a);
   }
-  if (want_legs(which,"equiv")) {
+  if (want_leg(which,"equiv")) {
     equiv_digest_encrypt(a);
     equiv_decrypt_digest(a);
     equiv_sign_encrypt(a);
@@ -1657,7 +1630,7 @@ static void run_legs(DualApi *a, const char *which) {
     lifecycle_zero_activity(a);
     lifecycle_staged_peer(a);
   }
-  if (want_legs(which,"neg") || want_legs(which,"route")) {
+  if (want_leg(which,"neg") || want_leg(which,"route")) {
     if (strcmp(ver,"3.2")==0) {
       neg_digest_encrypt(a);
       neg_decrypt_digest(a);
@@ -1672,91 +1645,15 @@ static void run_legs(DualApi *a, const char *which) {
     }
   }
 }
-int main(int argc, char **argv) {
-  const char *onlyVer=NULL, *which="all";
-  void *module;
-  CK_C_GetFunctionList getList;
-  CK_C_GetInterface getInterface;
-  const char *topology;
-  int argi, ran=0;
-  if (argc<2) return 2;
-  for (argi=2;argi<argc;++argi) {
-    if (strcmp(argv[argi],"--version")==0 && argi+1<argc) { onlyVer=argv[++argi]; }
-    else if (strcmp(argv[argi],"--legs")==0 && argi+1<argc) { which=argv[++argi]; }
-    else return 2;
-  }
-  if (!(strcmp(which,"all")==0 || strcmp(which,"route")==0 || strcmp(which,"equiv")==0 || strcmp(which,"neg")==0)) return 2;
-  if (onlyVer!=NULL && !(strcmp(onlyVer,"2.40")==0 || strcmp(onlyVer,"3.0")==0 || strcmp(onlyVer,"3.1")==0 || strcmp(onlyVer,"3.2")==0)) return 2;
-  if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
-  topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
-  hsk_write_default_config(configPath, sizeof(configPath), "dual-config");
-  module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
-  if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
-  getList=(CK_C_GetFunctionList)dlsym(module,"C_GetFunctionList");
-  getInterface=(CK_C_GetInterface)dlsym(module,"C_GetInterface");
-  if (!getList || !getInterface) return 2;
-  if (want_ver(onlyVer,"2.40")) {
-    CK_FUNCTION_LIST_PTR list=NULL;
-    DualApi a;
-    CK_SLOT_ID slots[16]; CK_ULONG count=16;
-    CK_RV result;
-    snprintf(ver,sizeof(ver),"%s","2.40");
-    result=getList(&list);
-    rv("C_GetFunctionList","discover-before-init",result,CKR_OK);
-    if (result != CKR_OK || !list) return 1;
-    check("C_GetFunctionList","version",list->version.major==2 && list->version.minor==40);
-    a=read_legacy(list);
-    if (!a.C_DigestEncryptUpdate || !a.C_DecryptDigestUpdate || !a.C_SignEncryptUpdate || !a.C_DecryptVerifyUpdate) return 1;
-    result=a.C_Initialize(NULL);
-    rv("C_Initialize","live",result,CKR_OK);
-    if (result != CKR_OK) return 1;
-    result=a.C_GetSlotList(CK_TRUE,slots,&count);
-    rv("C_GetSlotList","token-present",result,CKR_OK);
-    if (result != CKR_OK || count==0 || count>16) return 1;
-    tokenSlot=slots[0];
-    run_legs(&a,which);
-    rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
-    ran=1;
-  }
-  for (argi=0;argi<3;++argi) {
-    static const char *labels[3]={"3.0","3.1","3.2"};
-    CK_VERSION version={3,(CK_BYTE)argi};
-    CK_INTERFACE_PTR interface=NULL;
-    DualApi a;
-    CK_SLOT_ID slots[16]; CK_ULONG count=16;
-    CK_RV result;
-    if (!want_ver(onlyVer,labels[argi])) continue;
-    snprintf(ver,sizeof(ver),"%s",labels[argi]);
-    result=getInterface(NULL,&version,&interface,0);
-    rv("C_GetInterface","discover-before-init",result,CKR_OK);
-    if (result != CKR_OK || !interface || !interface->pFunctionList) return 1;
-    if (argi<2) {
-      CK_FUNCTION_LIST_3_0 *table=(CK_FUNCTION_LIST_3_0 *)interface->pFunctionList;
-      check("C_GetInterface","version",table->version.major==3 && table->version.minor==(CK_BYTE)argi);
-      a=read_common(table);
-    } else {
-      CK_FUNCTION_LIST_3_2 *table=(CK_FUNCTION_LIST_3_2 *)interface->pFunctionList;
-      check("C_GetInterface","version",table->version.major==3 && table->version.minor==(CK_BYTE)argi);
-      a=read_newest(table);
-    }
-    if (!a.C_DigestEncryptUpdate || !a.C_DecryptDigestUpdate || !a.C_SignEncryptUpdate || !a.C_DecryptVerifyUpdate) return 1;
-    result=a.C_Initialize(NULL);
-    rv("C_Initialize","live",result,CKR_OK);
-    if (result != CKR_OK) return 1;
-    result=a.C_GetSlotList(CK_TRUE,slots,&count);
-    rv("C_GetSlotList","token-present",result,CKR_OK);
-    if (result != CKR_OK || count==0 || count>16) return 1;
-    tokenSlot=slots[0];
-    run_legs(&a,which);
-    rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
-    ran=1;
-  }
-  dlclose(module);
-  unlink(configPath);
-  if (!ran) return 2;
-  printf("dual:summary legs=%s failed=%d\n",which,failures);
-  if (failures) return 1;
-  printf("PASS: dual_routed (%s)\n",which);
+static int run_version(unsigned v, void *table, const char *which) {
+  DualApi a=v==0 ? read_legacy(table) : v<3 ? read_common(table) : read_newest(table);
+  if (!a.C_DigestEncryptUpdate || !a.C_DecryptDigestUpdate || !a.C_SignEncryptUpdate || !a.C_DecryptVerifyUpdate) return 1;
+  if (routed_begin(a.C_Initialize,a.C_GetSlotList) != 0) return 1;
+  run_legs(&a,which);
+  rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
   return 0;
+}
+int main(int argc, char **argv) {
+  static const char *const legs[]={"all","route","equiv","neg",NULL};
+  return routed_main(argc,argv,"dual-config","dual_routed",legs,run_version);
 }

@@ -96,21 +96,11 @@ int main(int argc, char **argv) {
   CK_MECHANISM_INFO mi;
   CK_SLOT_INFO si;
   CK_TOKEN_INFO ti;
-  const char *topo;
   int isProxy;
 
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
-    return 2;
-  }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  isProxy = topo && strcmp(topo, "proxy") == 0;
-  printf("topology: %s\n", isProxy ? "proxy" : "direct");
-  hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "consumer",
-                   HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+  if (hsk_open_module(argc, argv, &isProxy, "consumer", HSK_DEFAULT_CONFIG,
+                      sizeof(HSK_DEFAULT_CONFIG) - 1, g_cfg_path,
+                      sizeof(g_cfg_path), &handle) != 0) {
     return 2;
   }
   pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");

@@ -70,22 +70,23 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
         for (ki = 0; ki < 32; ki++) ksr[ki] = (CK_BYTE)(ki + 32);
         rv = f->C_CreateObject(sess, kbaseT, 7, &kbase);
         CHECKC(rv == CKR_OK && kbase != 0, "keymat base imports");
+        /* The TLS 1.0 key block both topologies ask for. */
+        CK_SSL3_RANDOM_DATA ri10 = { kcr, 32, ksr, 32 };
+        CK_SSL3_KEY_MAT_OUT out10;
+        CK_SSL3_KEY_MAT_PARAMS p10;
+        memset(&out10, 0, sizeof(out10));
+        out10.pIVClient = kivc;
+        out10.pIVServer = kivs;
+        p10.ulMacSizeInBits = 0;
+        p10.ulKeySizeInBits = 128;
+        p10.ulIVSizeInBits = 128;
+        p10.bIsExport = CK_FALSE;
+        p10.RandomInfo = ri10;
+        p10.pReturnedKeyMaterial = &out10;
+        km.mechanism = CKM_TLS_KEY_AND_MAC_DERIVE;
+        km.pParameter = &p10;
+        km.ulParameterLen = sizeof(p10);
         if (!isProxy) {
-          CK_SSL3_RANDOM_DATA ri10 = { kcr, 32, ksr, 32 };
-          CK_SSL3_KEY_MAT_OUT out10;
-          CK_SSL3_KEY_MAT_PARAMS p10;
-          memset(&out10, 0, sizeof(out10));
-          out10.pIVClient = kivc;
-          out10.pIVServer = kivs;
-          p10.ulMacSizeInBits = 0;
-          p10.ulKeySizeInBits = 128;
-          p10.ulIVSizeInBits = 128;
-          p10.bIsExport = CK_FALSE;
-          p10.RandomInfo = ri10;
-          p10.pReturnedKeyMaterial = &out10;
-          km.mechanism = CKM_TLS_KEY_AND_MAC_DERIVE;
-          km.pParameter = &p10;
-          km.ulParameterLen = sizeof(p10);
           rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
           CHECKC(rv == CKR_OK, "tls10 keymat derives with NULL phKey");
           CHECKC(out10.hClientKey != 0 && out10.hServerKey != 0, "tls10 keys returned");
@@ -218,21 +219,6 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
            * phKey with ARGUMENTS_BAD before modeling
            * params, so only a non-NULL slot observes the
            * 0x71 refusal. */
-          CK_SSL3_RANDOM_DATA ri10 = { kcr, 32, ksr, 32 };
-          CK_SSL3_KEY_MAT_OUT out10;
-          CK_SSL3_KEY_MAT_PARAMS p10;
-          memset(&out10, 0, sizeof(out10));
-          out10.pIVClient = kivc;
-          out10.pIVServer = kivs;
-          p10.ulMacSizeInBits = 0;
-          p10.ulKeySizeInBits = 128;
-          p10.ulIVSizeInBits = 128;
-          p10.bIsExport = CK_FALSE;
-          p10.RandomInfo = ri10;
-          p10.pReturnedKeyMaterial = &out10;
-          km.mechanism = CKM_TLS_KEY_AND_MAC_DERIVE;
-          km.pParameter = &p10;
-          km.ulParameterLen = sizeof(p10);
           kph = 0;
           rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, &kph);
           CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "proxied tls10 keymat refused at shim");

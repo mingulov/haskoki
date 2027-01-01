@@ -28,10 +28,11 @@
 #include <unistd.h>
 
 #include "cert_helpers.h"
+#define MATRIX_NAME "certificates"
+#define MATRIX_RESULT "CERT-RESULT"
+#include "matrix_common.h"
 
 _Static_assert(sizeof(CK_ULONG) == 8, "LP64 consumer");
-#define SENTINEL 0xa5a5a5a5a5a5a5a5UL
-#define N(a) (sizeof(a) / sizeof((a)[0]))
 #define COMMON(F) F(Initialize) F(Finalize) F(GetInfo) F(GetSlotList) \
   F(GetSlotInfo) F(GetTokenInfo) F(GetMechanismList) F(GetMechanismInfo) \
   F(OpenSession) F(CloseSession) F(CloseAllSessions) F(GetSessionInfo) \
@@ -42,19 +43,11 @@ _Static_assert(sizeof(CK_ULONG) == 8, "LP64 consumer");
 typedef struct { COMMON(FIELD) } Api;
 #undef FIELD
 static Api a;
-static CK_C_GetFunctionList get_list;
-static CK_C_GetInterface get_interface;
-static CK_C_GetInterfaceList get_interfaces;
-static const char *version, *storage, *leg, *directory;
-static const char *versions[] = {"2.40", "3.0", "3.1", "3.2"};
-static const char *stores[] = {"memory", "sqlite"};
 static const char *legs[] = {"create", "find", "lifecycle", "visibility",
   "atomicity", "restart"};
 static CK_SLOT_ID slots[2];
 static unsigned slot_count;
-static int live, failed, is_proxy;
-static unsigned assertions;
-static void *module;
+static int live, is_proxy;
 static char fixture_config[PATH_MAX];
 /* Fixture bytes: DER plus DER-derived search values (slices into der). */
 static CK_BYTE der[4096];
@@ -66,11 +59,7 @@ static CK_BYTE hsubj[32], hiss[32];
 
 /* All six assertion functions precede fixture implementations. Ownership
  * links name the recorded T-C01..T-C03 assertion cycles, not new reds. */
-static int check(int, const char *);
-static int expect(CK_RV, CK_RV, const char *);
-static int filled(const void *, size_t);
 static int topology_check(int, const char *, const char *);
-static void setup_error(const char *);
 static void load_fixture(void);
 static void configure(int);
 static void load_table(const char *, unsigned);
@@ -102,9 +91,6 @@ static void find_count(CK_SESSION_HANDLE, CK_ATTRIBUTE *, CK_ULONG,
 static void destroy(CK_SESSION_HANDLE, CK_OBJECT_HANDLE, const char *);
 static void storage_defaults(CK_SESSION_HANDLE, CK_ATTRIBUTE *);
 static void cleanup(void);
-#define REQUIRE(c, s) do { if (!check((c), (s))) return; } while (0)
-#define RV(c, w, s) do { if (!expect((c), (w), (s))) return; } while (0)
-#define STEP(c) do { c; if (failed) return; } while (0)
 
 /* Common storage-object attributes the template omits read as the
  * values the provider enforces (PRIVATE and TOKEN false; MODIFIABLE,
@@ -637,20 +623,6 @@ static void leg_restart(void) {
 }
 
 /* Fixture implementations are added only after the six assertion bodies. */
-static int check(int good, const char *name) {
-  if (failed) return 0;
-  ++assertions;
-  printf("certificates:%s/%s/%s/%s check=%s\n", leg, name, version, storage,
-    good ? "pass" : "FAIL");
-  if (!good) failed = 1;
-  return good;
-}
-static int expect(CK_RV got, CK_RV want, const char *name) {
-  if (failed) return 0;
-  printf("certificates:%s/%s/%s/%s rv=0x%lx expected=0x%lx\n", leg, name,
-    version, storage, (unsigned long)got, (unsigned long)want);
-  return check(got == want, name);
-}
 /* A topology-specific assertion: printed on a topology: line, which the
  * parity driver drops from the diff, and not counted in the compared
  * assertions. A mismatch still fails the leg in either topology. */
@@ -661,17 +633,6 @@ static int topology_check(int good, const char *name, const char *detail) {
     good ? "pass" : "FAIL");
   if (!good) failed = 1;
   return good;
-}
-static int filled(const void *memory, size_t n) {
-  const CK_BYTE *p = memory;
-  for (size_t i = 0; i < n; ++i) if (p[i] != 0xa5) return 0;
-  return 1;
-}
-static void setup_error(const char *what) {
-  printf("certificates:%s/setup-error/%s/%s reason=%s\n", leg, version, storage, what);
-  printf("CERT-RESULT: SETUP-FAIL version=%s storage=%s leg=%s\n", version, storage, leg);
-  /* Process exit, never a semantic-red relabel. Parent reaps this child. */
-  _Exit(2);
 }
 /* Minimal DER walker (mirrors the T-C02 derSubject shape, extended to
  * serial/issuer/SPKI): one TLV header plus constructed children. */
@@ -780,31 +741,18 @@ static void configure(int two_tokens) {
   if (setenv("HASKOKI_CONFIG", fixture_config, 1)) setup_error("config-environment");
 }
 static void load_table(const char *path, unsigned index) {
-  module = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!module) setup_error("module-load");
-  get_list = (CK_C_GetFunctionList)dlsym(module, "C_GetFunctionList");
-  get_interface = (CK_C_GetInterface)dlsym(module, "C_GetInterface");
-  get_interfaces = (CK_C_GetInterfaceList)dlsym(module, "C_GetInterfaceList");
-  if (!get_list || !get_interface || !get_interfaces) setup_error("discovery-symbols");
+  void *found = matrix_table(path, index);
+  if (!found) return;
 #define COPY(n) a.n = table->C_##n;
   if (index == 0) {
-    CK_FUNCTION_LIST *table = NULL;
-    RV(get_list(&table), CKR_OK, "legacy-discovery"); REQUIRE(table != NULL, "legacy-table");
-    REQUIRE(table->version.major == 2 && table->version.minor == 40, "legacy-version");
+    CK_FUNCTION_LIST *table = found;
+    COMMON(COPY)
+  } else if (index < 3) {
+    CK_FUNCTION_LIST_3_0 *table = found;
     COMMON(COPY)
   } else {
-    CK_VERSION want = {3, (CK_BYTE)(index - 1)}, actual;
-    CK_INTERFACE *interface = NULL;
-    RV(get_interface(NULL, &want, &interface, 0), CKR_OK, "requested-discovery");
-    REQUIRE(interface && interface->pFunctionList, "requested-table");
-    memcpy(&actual, interface->pFunctionList, sizeof(actual));
-    REQUIRE(actual.major == want.major && actual.minor == want.minor, "requested-version");
-    if (index < 3) {
-      CK_FUNCTION_LIST_3_0 *table = interface->pFunctionList;
-      COMMON(COPY)
-    } else {
-      CK_FUNCTION_LIST_3_2 *table = interface->pFunctionList;
-      COMMON(COPY)
-    }
+    CK_FUNCTION_LIST_3_2 *table = found;
+    COMMON(COPY)
   }
 #undef COPY
 #define NONNULL(n) REQUIRE(a.n != NULL, "member-" #n);
@@ -1009,57 +957,9 @@ static int child(const char *path, unsigned v, unsigned s, unsigned l) {
     failed ? "ASSERT-FAIL" : "PASS", version, storage, leg);
   return failed ? 1 : 0;
 }
-static void remove_owned(const char *dir) {
+int main(int argc, char **argv) {
   static const char *files[] = {"cert.toml", "tokens.db", "tokens.db-wal",
     "tokens.db-shm", "tokens.db.lock", "tokens.db-journal"};
-  char path[PATH_MAX];
-  for (unsigned i = 0; i < N(files); ++i) {
-    int n = snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
-    if (n < 0 || (size_t)n >= sizeof(path)) setup_error("cleanup-path");
-    if (unlink(path) && errno != ENOENT) setup_error("cleanup-owned-file");
-  }
-  if (rmdir(dir)) setup_error("cleanup-owned-directory");
-}
-int main(int argc, char **argv) {
-  setvbuf(stdout, NULL, _IONBF, 0);
-  version = "setup"; storage = "setup"; leg = "fixture";
-  if (argc == 10 && !strcmp(argv[2], "--version") && !strcmp(argv[4], "--storage") &&
-      !strcmp(argv[6], "--leg") && !strcmp(argv[8], "--directory")) {
-    unsigned v, s, l;
-    for (v = 0; v < N(versions) && strcmp(versions[v], argv[3]); ++v) {}
-    for (s = 0; s < N(stores) && strcmp(stores[s], argv[5]); ++s) {}
-    for (l = 0; l < N(legs) && strcmp(legs[l], argv[7]); ++l) {}
-    if (v == N(versions) || s == N(stores) || l == N(legs)) return 2;
-    version = versions[v]; storage = stores[s]; leg = legs[l]; directory = argv[9];
-    return child(argv[1], v, s, l);
-  }
-  if (argc != 2) { puts("certificates:setup-error usage"); return 2; }
-  if (mkdir("/tmp/haskoki-certificates", 0700) && errno != EEXIST) return 2;
-  if (mkdir("/tmp/haskoki-certificates/native", 0700) && errno != EEXIST) return 2;
-  char base[] = "/tmp/haskoki-certificates/native/full-XXXXXX";
-  if (!mkdtemp(base)) return 2;
-  int result = 0;
-  for (unsigned v = 0; v < N(versions); ++v) for (unsigned s = 0; s < N(stores); ++s)
-    for (unsigned l = 0; l < N(legs); ++l) {
-      char dir[PATH_MAX]; int n = snprintf(dir, sizeof(dir), "%s/%u-%u-%u", base, v, s, l);
-      if (n < 0 || (size_t)n >= sizeof(dir) || mkdir(dir, 0700)) setup_error("child-directory");
-      pid_t pid = fork(); if (pid < 0) setup_error("fork");
-      if (!pid) {
-        alarm(180);
-        execl(argv[0], argv[0], argv[1], "--version", versions[v], "--storage", stores[s],
-              "--leg", legs[l], "--directory", dir, (char *)NULL); _exit(2);
-      }
-      int status;
-      while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) setup_error("waitpid");
-      int rc = WIFEXITED(status) ? WEXITSTATUS(status) : 2;
-      if (rc > 2) rc = 2;
-      if (rc > result) result = rc;
-      printf("CERT-RESULT: %s version=%s storage=%s leg=%s\n",
-        rc == 0 ? "PASS" : rc == 1 ? "ASSERT-FAIL" : "SETUP-FAIL",
-        versions[v], stores[s], legs[l]);
-      remove_owned(dir);
-    }
-  if (rmdir(base)) setup_error("parent-directory");
-  printf("certificates:matrix legs=48 exit=%d child_leaks=0\n", result);
-  return result;
+  const struct matrix m = {legs, N(legs), files, N(files), child};
+  return matrix_main(argc, argv, &m);
 }

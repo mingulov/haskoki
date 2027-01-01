@@ -85,6 +85,24 @@ static const CK_BYTE kTagEmptyBare[16] = {
 
 static char g_cfg_path[256];
 
+/* GCM over the pinned nonce, copied into iv. aad receives the eight
+ * bytes "aad-data", or is NULL for none. */
+static void gcm_setup(CK_MECHANISM *gm, CK_AES_GCM_PARAMS *gp, CK_BYTE *iv,
+                      CK_BYTE *aad, CK_ULONG tagBits) {
+  memcpy(iv, kNonce, sizeof(kNonce));
+  if (aad != NULL_PTR)
+    memcpy(aad, "aad-data", 8);
+  gp->pIv = iv;
+  gp->ulIvLen = sizeof(kNonce);
+  gp->ulIvBits = sizeof(kNonce) * 8;
+  gp->pAAD = aad;
+  gp->ulAADLen = aad != NULL_PTR ? 8 : 0;
+  gp->ulTagBits = tagBits;
+  gm->mechanism = CKM_AES_GCM;
+  gm->pParameter = gp;
+  gm->ulParameterLen = sizeof(*gp);
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -163,17 +181,7 @@ int main(int argc, char **argv) {
     CK_BYTE iv[12], aad[8];
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
-    memcpy(iv, kNonce, sizeof(iv));
-    memcpy(aad, "aad-data", sizeof(aad));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = aad;
-    gp.ulAADLen = sizeof(aad);
-    gp.ulTagBits = 128;
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, aad, 128);
     rv = f->C_EncryptInit(sess, &gm, key);
     CHECKC(rv == CKR_OK, "vector one EncryptInit ok");
     ctLen = sizeof(ct);
@@ -196,17 +204,7 @@ int main(int argc, char **argv) {
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
     lone[0] = 0;
-    memcpy(iv, kNonce, sizeof(iv));
-    memcpy(aad, "aad-data", sizeof(aad));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = aad;
-    gp.ulAADLen = sizeof(aad);
-    gp.ulTagBits = 128;
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, aad, 128);
     rv = f->C_EncryptInit(sess, &gm, key);
     CHECKC(rv == CKR_OK, "vector two EncryptInit ok");
     ctLen = sizeof(ct);
@@ -226,16 +224,7 @@ int main(int argc, char **argv) {
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
     lone[0] = 0;
-    memcpy(iv, kNonce, sizeof(iv));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = NULL_PTR;
-    gp.ulAADLen = 0;
-    gp.ulTagBits = 128;
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, NULL_PTR, 128);
     rv = f->C_EncryptInit(sess, &gm, key);
     CHECKC(rv == CKR_OK, "vector three EncryptInit ok");
     ctLen = sizeof(ct);
@@ -254,18 +243,8 @@ int main(int argc, char **argv) {
     CK_BYTE iv[12], aad[8], adaad[8];
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
-    memcpy(iv, kNonce, sizeof(iv));
-    memcpy(aad, "aad-data", sizeof(aad));
     memcpy(adaad, "aad-datX", sizeof(adaad));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = aad;
-    gp.ulAADLen = sizeof(aad);
-    gp.ulTagBits = 128;
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, aad, 128);
     rv = f->C_EncryptInit(sess, &gm, key);
     CHECKC(rv == CKR_OK, "matrix seal EncryptInit ok");
     ctLen = sizeof(ct);
@@ -329,17 +308,7 @@ int main(int argc, char **argv) {
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
     CK_ULONG want = 16 + kWidths[i] / 8;
-    memcpy(iv, kNonce, sizeof(iv));
-    memcpy(aad, "aad-data", sizeof(aad));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = aad;
-    gp.ulAADLen = sizeof(aad);
-    gp.ulTagBits = kWidths[i];
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, aad, kWidths[i]);
     rv = f->C_EncryptInit(sess, &gm, key);
     CHECKC(rv == CKR_OK, "width sweep EncryptInit ok");
     ctLen = sizeof(ct);
@@ -359,17 +328,7 @@ int main(int argc, char **argv) {
     CK_BYTE iv[12], aad[8];
     CK_AES_GCM_PARAMS gp;
     CK_MECHANISM gm;
-    memcpy(iv, kNonce, sizeof(iv));
-    memcpy(aad, "aad-data", sizeof(aad));
-    gp.pIv = iv;
-    gp.ulIvLen = sizeof(iv);
-    gp.ulIvBits = sizeof(iv) * 8;
-    gp.pAAD = aad;
-    gp.ulAADLen = sizeof(aad);
-    gp.ulTagBits = 128;
-    gm.mechanism = CKM_AES_GCM;
-    gm.pParameter = &gp;
-    gm.ulParameterLen = sizeof(gp);
+    gcm_setup(&gm, &gp, iv, aad, 128);
     gp.ulIvLen = 0;
     gp.ulIvBits = 96;
     rv = f->C_EncryptInit(sess, &gm, key);

@@ -271,6 +271,23 @@ static inline void hsk_hex_of(const CK_BYTE *b, CK_ULONG n, char *out) {
   out[2 * n] = '\0';
 }
 
+/* A C_Sign answer for CKM_HOTP: CK_OTP_SIGNATURE_INFO with one
+ * CK_OTP_VALUE entry, pointers inside the buffer (#94). */
+static inline int otp_info_ok(const CK_BYTE *sig, CK_ULONG sigLen,
+                       const char *want, CK_ULONG wantLen) {
+  const CK_OTP_SIGNATURE_INFO *info = (const CK_OTP_SIGNATURE_INFO *)sig;
+  const CK_OTP_PARAM *param;
+  if (sigLen != 16 + 24 + wantLen)
+    return 0;
+  if (info->ulCount != 1 ||
+      info->pParams != (const CK_OTP_PARAM *)(sig + 16))
+    return 0;
+  param = info->pParams;
+  return param->type == CK_OTP_VALUE && param->ulValueLen == wantLen &&
+         param->pValue == (const void *)(sig + 40) &&
+         memcmp(param->pValue, want, wantLen) == 0;
+}
+
 /* A config over a new SQLite store in a new directory. The names are
  * filled in; HASKOKI_CONFIG stays as it is. */
 static inline void hsk_new_sql_config(const char *tag, char *dir,
@@ -365,6 +382,29 @@ static inline int hsk_load_plain(const char *path, void **handle,
   return 0;
 }
 
+/* The start of a driver: usage check, topology detect+print, config
+ * write, dlopen. Returns 0 with *handle filled, else 2. */
+static inline int hsk_open_module(int argc, char **argv, int *isProxy,
+                                  const char *cfg_tag, const char *cfg_body,
+                                  size_t cfg_len, char *cfg_path,
+                                  size_t cfg_pathlen, void **handle) {
+  const char *topo;
+  if (argc != 2) {
+    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+    return 2;
+  }
+  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
+  *isProxy = topo && strcmp(topo, "proxy") == 0;
+  printf("topology: %s\n", *isProxy ? "proxy" : "direct");
+  hsk_write_config(cfg_path, cfg_pathlen, cfg_tag, cfg_body, cfg_len);
+  *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!*handle) {
+    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    return 2;
+  }
+  return 0;
+}
+
 /* Shared argv-to-3.2-table prefix: usage check, topology detect+print,
  * config write, dlopen, discovery/legacy/3.2 fetch with the historical
  * CHECK lines. Returns 0 with *m filled, or 2 (the caller returns 2)
@@ -378,20 +418,9 @@ static inline int hsk_open_tables(const char *file, int line, int *failures,
   CK_INTERFACE_PTR pIf = NULL_PTR;
   CK_VERSION v;
   CK_RV rv;
-  const char *topo;
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+  if (hsk_open_module(argc, argv, isProxy, cfg_tag, cfg_body, cfg_len,
+                      cfg_path, cfg_pathlen, &m->handle) != 0)
     return 2;
-  }
-  topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  *isProxy = topo && strcmp(topo, "proxy") == 0;
-  printf("topology: %s\n", *isProxy ? "proxy" : "direct");
-  hsk_write_config(cfg_path, cfg_pathlen, cfg_tag, cfg_body, cfg_len);
-  m->handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!m->handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
   pGetList = (CK_C_GetFunctionList)dlsym(m->handle, "C_GetFunctionList");
   m->pGetInterface =
       (CK_C_GetInterface)dlsym(m->handle, "C_GetInterface");

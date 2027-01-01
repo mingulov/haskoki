@@ -11,6 +11,8 @@
 #include <unistd.h>
 
 #include "prelude.h"
+#define ROUTED_NAME "recover"
+#include "routed_common.h"
 
 /* Recover composition proof: the four sign/verify-recover entrypoints
  * route C -> FFI -> planner -> engine on every versioned table for
@@ -32,10 +34,6 @@
  * Exit 0 iff every selected leg passes; 1 on any leg failure; 2 on
  * setup failure (usage, config, load, discovery).
  */
-static int failures;
-static char ver[8];
-static CK_SLOT_ID tokenSlot;
-static char configPath[256];
 static const char msgText[] = "recover-me-round-trip";
 static const char pkcsText[] = "pkcs-recover-me";
 static CK_BYTE aesBytes[32] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0x1d,0x1e,0x1f};
@@ -59,14 +57,6 @@ typedef struct {
 typedef struct { CK_SESSION_HANDLE session; CK_OBJECT_HANDLE pub, priv; } Fixture;
 typedef struct { CK_BYTE bytes[512]; CK_ULONG length; } Output;
 
-static void check(const char *entry, const char *leg, int good) {
-  printf("recover:%s/%s/%s check=%s\n",entry,leg,ver,good ? "ok" : "FAIL");
-  if (!good) ++failures;
-}
-static void rv(const char *entry, const char *leg, CK_RV got, CK_RV want) {
-  printf("recover:%s/%s/%s rv=0x%lx expected=0x%lx\n",entry,leg,ver,(unsigned long)got,(unsigned long)want);
-  if (got != want) ++failures;
-}
 static void reset_output(Output *o, CK_ULONG n) { memset(o->bytes,0xa5,sizeof(o->bytes)); o->length=n; }
 static void rv_note(const char *entry, const char *leg, CK_RV got) {
   printf("recover:%s/%s/%s rv=0x%lx noted\n",entry,leg,ver,(unsigned long)got);
@@ -608,12 +598,6 @@ static void neg_null(RecoverApi *a) {
   close_fixture(a,f);
 }
 
-static int want_leg(const char *which, const char *name) {
-  return strcmp(which,"all")==0 || strcmp(which,name)==0;
-}
-static int want_ver(const char *only, const char *v) {
-  return only==NULL || strcmp(only,v)==0;
-}
 static void run_legs(RecoverApi *a, const char *which) {
   if (want_leg(which,"route")) {
     route_sign_recover_init(a);
@@ -643,91 +627,15 @@ static void run_legs(RecoverApi *a, const char *which) {
   }
 }
 
-int main(int argc, char **argv) {
-  const char *onlyVer=NULL, *which="all";
-  void *module;
-  CK_C_GetFunctionList getList;
-  CK_C_GetInterface getInterface;
-  const char *topology;
-  int argi, ran=0;
-  if (argc<2) return 2;
-  for (argi=2;argi<argc;++argi) {
-    if (strcmp(argv[argi],"--version")==0 && argi+1<argc) { onlyVer=argv[++argi]; }
-    else if (strcmp(argv[argi],"--legs")==0 && argi+1<argc) { which=argv[++argi]; }
-    else return 2;
-  }
-  if (!(strcmp(which,"all")==0 || strcmp(which,"route")==0 || strcmp(which,"pkcs")==0 || strcmp(which,"flags")==0 || strcmp(which,"neg")==0)) return 2;
-  if (onlyVer!=NULL && !(strcmp(onlyVer,"2.40")==0 || strcmp(onlyVer,"3.0")==0 || strcmp(onlyVer,"3.1")==0 || strcmp(onlyVer,"3.2")==0)) return 2;
-  if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
-  topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
-  printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
-  hsk_write_default_config(configPath, sizeof(configPath), "recover-config");
-  module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
-  if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
-  getList=(CK_C_GetFunctionList)dlsym(module,"C_GetFunctionList");
-  getInterface=(CK_C_GetInterface)dlsym(module,"C_GetInterface");
-  if (!getList || !getInterface) return 2;
-  if (want_ver(onlyVer,"2.40")) {
-    CK_FUNCTION_LIST_PTR list=NULL;
-    RecoverApi a;
-    CK_SLOT_ID slots[16]; CK_ULONG count=16;
-    CK_RV result;
-    snprintf(ver,sizeof(ver),"%s","2.40");
-    result=getList(&list);
-    rv("C_GetFunctionList","discover-before-init",result,CKR_OK);
-    if (result != CKR_OK || !list) return 1;
-    check("C_GetFunctionList","version",list->version.major==2 && list->version.minor==40);
-    a=read_legacy(list);
-    if (!a.C_SignRecoverInit || !a.C_SignRecover || !a.C_VerifyRecoverInit || !a.C_VerifyRecover) return 1;
-    result=a.C_Initialize(NULL);
-    rv("C_Initialize","live",result,CKR_OK);
-    if (result != CKR_OK) return 1;
-    result=a.C_GetSlotList(CK_TRUE,slots,&count);
-    rv("C_GetSlotList","token-present",result,CKR_OK);
-    if (result != CKR_OK || count==0 || count>16) return 1;
-    tokenSlot=slots[0];
-    run_legs(&a,which);
-    rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
-    ran=1;
-  }
-  for (argi=0;argi<3;++argi) {
-    static const char *labels[3]={"3.0","3.1","3.2"};
-    CK_VERSION version={3,(CK_BYTE)argi};
-    CK_INTERFACE_PTR interface=NULL;
-    RecoverApi a;
-    CK_SLOT_ID slots[16]; CK_ULONG count=16;
-    CK_RV result;
-    if (!want_ver(onlyVer,labels[argi])) continue;
-    snprintf(ver,sizeof(ver),"%s",labels[argi]);
-    result=getInterface(NULL,&version,&interface,0);
-    rv("C_GetInterface","discover-before-init",result,CKR_OK);
-    if (result != CKR_OK || !interface || !interface->pFunctionList) return 1;
-    if (argi<2) {
-      CK_FUNCTION_LIST_3_0 *table=(CK_FUNCTION_LIST_3_0 *)interface->pFunctionList;
-      check("C_GetInterface","version",table->version.major==3 && table->version.minor==(CK_BYTE)argi);
-      a=read_common(table);
-    } else {
-      CK_FUNCTION_LIST_3_2 *table=(CK_FUNCTION_LIST_3_2 *)interface->pFunctionList;
-      check("C_GetInterface","version",table->version.major==3 && table->version.minor==(CK_BYTE)argi);
-      a=read_newest(table);
-    }
-    if (!a.C_SignRecoverInit || !a.C_SignRecover || !a.C_VerifyRecoverInit || !a.C_VerifyRecover) return 1;
-    result=a.C_Initialize(NULL);
-    rv("C_Initialize","live",result,CKR_OK);
-    if (result != CKR_OK) return 1;
-    result=a.C_GetSlotList(CK_TRUE,slots,&count);
-    rv("C_GetSlotList","token-present",result,CKR_OK);
-    if (result != CKR_OK || count==0 || count>16) return 1;
-    tokenSlot=slots[0];
-    run_legs(&a,which);
-    rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
-    ran=1;
-  }
-  dlclose(module);
-  unlink(configPath);
-  if (!ran) return 2;
-  printf("recover:summary legs=%s failed=%d\n",which,failures);
-  if (failures) return 1;
-  printf("PASS: recover_routed (%s)\n",which);
+static int run_version(unsigned v, void *table, const char *which) {
+  RecoverApi a=v==0 ? read_legacy(table) : v<3 ? read_common(table) : read_newest(table);
+  if (!a.C_SignRecoverInit || !a.C_SignRecover || !a.C_VerifyRecoverInit || !a.C_VerifyRecover) return 1;
+  if (routed_begin(a.C_Initialize,a.C_GetSlotList) != 0) return 1;
+  run_legs(&a,which);
+  rv("C_Finalize","end",a.C_Finalize(NULL),CKR_OK);
   return 0;
+}
+int main(int argc, char **argv) {
+  static const char *const legs[]={"all","route","pkcs","flags","neg",NULL};
+  return routed_main(argc,argv,"recover-config","recover_routed",legs,run_version);
 }
