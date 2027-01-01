@@ -310,7 +310,7 @@ static int hsk_ossl4_rs_raw_input(const hsk_dsa_kind_t *kind, EVP_PKEY *pkey,
     int trc;
 
     if (!kind->order_bits(pkey, &orderbits))
-        return HSK_OSSL4_ERR_BADPARAM;
+        return HSK_OSSL4_ERR_BADKEY;
     trc = hsk_ossl4_truncate(*msg, *msglen, orderbits, trunc, trunclen);
     if (trc < 0)
         return HSK_OSSL4_ERR_NOMEM;
@@ -480,8 +480,7 @@ static int hsk_ossl4_rs_verify(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
         chk = d2i_ECDSA_SIG(NULL, &q, (long)siglen);
         if (chk == NULL || (size_t)(q - sig) != siglen) {
             ECDSA_SIG_free(chk);
-            ERR_clear_error();
-            rc = 0;
+            rc = hsk_ossl4_verdict(0);
             goto end;
         }
         ECDSA_SIG_free(chk);
@@ -558,10 +557,8 @@ static int hsk_ossl4_rs_verify(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
         rc = EVP_DigestVerify(mctx, der, derlen, msg, msglen);
     }
     rc = kind->verify_post(rc);
-    if (rc < 0)
-        goto end;
-    /* rc is 1 (valid) or 0 (bad signature) here. */
-    ERR_clear_error();
+    if (rc >= 0)
+        rc = hsk_ossl4_verdict(rc);
 
 end:
     if (conv != NULL)

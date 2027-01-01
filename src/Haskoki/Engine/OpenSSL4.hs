@@ -628,7 +628,7 @@ register :: OSSL4Env -> String -> (OSSL4Env -> Registry v) -> (Ptr h -> v) -> (P
 register env op registry entry free start = mask_ $ do
   h <- start
   if h == nullPtr
-    then nativeFail op Raw.errNative
+    then answer op [] (Left Raw.errNative)
     else EngineOk <$> (insert (entry h) `onException` free h)
   where
     insert v = do
@@ -668,11 +668,17 @@ takeRegistry mv (EngineResourceId n) = modifyMVar mv $ \m ->
 -- Answers
 -- ---------------------------------------------------------------------------
 
--- | The engine's answer to a native one. The listed codes say what
--- they mean in this operation; 'nativeFail' knows the others.
+-- | The engine's answer to a native one. Without memory OpenSSL can call
+-- a good key or a good signature bad, so that is asked before the code.
+-- The listed codes say what they mean in this operation; 'nativeFail'
+-- knows the others.
 answer :: String -> [(Int, CryptoError)] -> Either Int a -> IO (EngineResult a)
 answer _ _ (Right a) = pure (EngineOk a)
-answer op own (Left code) = maybe (nativeFail op code) (pure . EngineFail) (lookup code own)
+answer op own (Left code) = do
+  outOfMemory <- Raw.outOfMemory
+  if outOfMemory
+    then EngineFail (CryptoNoMemory op) <$ Raw.lastError
+    else maybe (nativeFail op code) (pure . EngineFail) (lookup code own)
 
 nativeFail :: String -> Int -> IO (EngineResult a)
 nativeFail op code
@@ -681,10 +687,7 @@ nativeFail op code
   | code == Raw.errAuthFail = pure (EngineFail (CryptoAuthFailed op))
   | code == Raw.errSigLen = pure (EngineFail (CryptoSigLenRange op))
   | code == Raw.errNoMem = pure (EngineFail (CryptoNoMemory op))
-  | otherwise = do
-      outOfMemory <- Raw.outOfMemory
-      why <- Raw.lastError
-      pure (EngineFail (if outOfMemory then CryptoNoMemory op else CryptoNative op code why))
+  | otherwise = EngineFail . CryptoNative op code <$> Raw.lastError
 
 badParam :: String -> String -> IO (EngineResult a)
 badParam op = pure . EngineFail . CryptoBadParam op
@@ -711,9 +714,9 @@ unsupported op spec = pure (EngineFail (CryptoUnsupported op ("no provider name:
 verdict :: String -> String -> Int -> IO (EngineResult ())
 verdict op malformed rc = case rc of
   1 -> pure (EngineOk ())
-  0 -> pure (EngineFail (CryptoAuthFailed op))
   code -> answer op
-    [ (Raw.errBadKey, CryptoBadKey op "public key DER rejected")
+    [ (0, CryptoAuthFailed op)
+    , (Raw.errBadKey, CryptoBadKey op "public key DER rejected")
     , (Raw.errBadParam, CryptoBadParam op malformed) ] (Left code)
 
 derPair :: (ByteString, ByteString) -> (KeyMaterial, Maybe KeyMaterial)

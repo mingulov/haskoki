@@ -1284,17 +1284,10 @@ static int phase_msg_query_staged(void) {
 }
 
 static int phase_msg_recall_nonfinal(void) {
-  /* N1: a non-final recall on a staged slot still delivers the
-   * staged final output: the staged state, not the caller's end
-   * flag, decides terminality. Final short, a NULL query (silent,
-   * length only - queries never publish, so the recall below
-   * still sees the staged slot), then a non-final recall with
-   * room (one delivered end - unfixed, zero ends), then a
-   * one-shot on the same still-open context pinning
-   * F_EncryptMessage: the recall's terminal delivery dropped the
-   * retention in the same path that emitted its end, so stranded
-   * F_EncryptMessageNext identity would show here. Final closes
-   * the context. Own session. */
+  /* A last part that did not fit is kept. A part without the end flag
+   * then goes on with the message and reports no end. A one-shot on the
+   * same context follows: its probes name C_EncryptMessage, so nothing
+   * of the part before is left. Final closes the context. Own session. */
   CK_RV rv;
   CK_SESSION_HANDLE msess = 0;
   CK_MECHANISM cm;

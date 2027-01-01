@@ -125,7 +125,7 @@ long hsk_ossl4_ecdh_derive(OSSL_LIB_CTX *ctx, const char *propq,
         return HSK_OSSL4_ERR_BADKEY;
     }
     peer = hsk_ossl4_load_pub(ctx, propq, peer_der, peer_len);
-    if (peer == NULL) {
+    if (peer == NULL && !hsk_ossl4_out_of_memory()) {
         /* Not SPKI: try the PKCS#11 raw-point form on the
          * private key's group. */
         ERR_clear_error();

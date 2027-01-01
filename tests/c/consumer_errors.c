@@ -61,7 +61,7 @@
  * scripts/test-consumers.sh and scripts/test-proxy-parity.sh.
  * Usage: consumer_errors <path-to-libhaskoki.so>
  */
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE /* dladdr */
 
 #define CK_PTR *
 #define CK_DECLARE_FUNCTION(returnType, name) returnType name
@@ -81,17 +81,26 @@
 static int g_failures = 0;
 
 /* Out-of-memory legs: the next allocation of exactly this size fails, or
- * the nth one of this thread. The module's malloc calls resolve to this
- * definition. */
+ * the nth one that the module (with its OpenSSL) makes in this thread. The
+ * GHC runtime is another library: it ends the process when it gets no
+ * memory. The module's malloc calls resolve to this definition. */
 static size_t g_fail_size = 0;
 static __thread int g_fail_nth = 0;
+static void *g_module; /* where the module is loaded */
+
+static int from_module(void *caller) {
+  Dl_info where;
+  return dladdr(caller, &where) != 0 && where.dli_fbase == g_module;
+}
 extern void *__libc_malloc(size_t n);
 void *malloc(size_t n) {
   if (g_fail_size != 0 && n == g_fail_size) {
     g_fail_size = 0;
     return NULL;
   }
-  if (g_fail_nth != 0 && --g_fail_nth == 0) return NULL;
+  if (g_fail_nth != 0 && from_module(__builtin_return_address(0)) &&
+      --g_fail_nth == 0)
+    return NULL;
   return __libc_malloc(n);
 }
 
@@ -620,6 +629,135 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(prv == CKR_OK, "refusal: session closes");
 }
 
+/* Good keys and good data, and each allocation of the call refused once,
+ * also those inside OpenSSL. The answer never blames the data: it is
+ * CKR_HOST_MEMORY, or a code for "it failed" where OpenSSL drops the
+ * reason. */
+typedef struct {
+  CK_FUNCTION_LIST_3_0_PTR T;
+  CK_SESSION_HANDLE s;
+  CK_OBJECT_HANDLE key;
+  CK_MECHANISM m;
+  CK_BYTE data[256], sig[256];
+  CK_ULONG dataLen, sigLen;
+} ShortCall;
+
+static CK_RV short_verify(ShortCall *c) {
+  CK_RV rv = c->T->C_VerifyInit(c->s, &c->m, c->key);
+  return rv != CKR_OK ? rv : c->T->C_Verify(c->s, c->data, c->dataLen, c->sig, c->sigLen);
+}
+
+static CK_RV short_sign(ShortCall *c) {
+  CK_BYTE out[256];
+  CK_ULONG n = sizeof(out);
+  CK_RV rv = c->T->C_SignInit(c->s, &c->m, c->key);
+  return rv != CKR_OK ? rv : c->T->C_Sign(c->s, c->data, c->dataLen, out, &n);
+}
+
+static CK_RV short_decrypt(ShortCall *c) {
+  CK_BYTE out[256];
+  CK_ULONG n = sizeof(out);
+  CK_RV rv = c->T->C_DecryptInit(c->s, &c->m, c->key);
+  return rv != CKR_OK ? rv : c->T->C_Decrypt(c->s, c->data, c->dataLen, out, &n);
+}
+
+static CK_RV short_derive(ShortCall *c) {
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
+  CK_ULONG n = 32;
+  CK_ATTRIBUTE t[] = { { CKA_CLASS, &cls, sizeof(cls) },
+                       { CKA_KEY_TYPE, &kt, sizeof(kt) },
+                       { CKA_VALUE_LEN, &n, sizeof(n) } };
+  CK_OBJECT_HANDLE h = 0;
+  return c->T->C_DeriveKey(c->s, &c->m, c->key, t, 3, &h);
+}
+
+static void short_memory(ShortCall *c, CK_RV (*call)(ShortCall *), const char *tag) {
+  int nth, refused = 0, blamed = 0;
+  CK_RV rv = CKR_OK, first = CKR_OK;
+  for (nth = 1; nth < 5000; nth++) {
+    g_fail_nth = nth;
+    rv = call(c);
+    if (g_fail_nth != 0) break;
+    if (rv == CKR_HOST_MEMORY) refused++;
+    else if (rv != CKR_OK && rv != CKR_FUNCTION_FAILED && rv != CKR_GENERAL_ERROR &&
+             blamed++ == 0) first = rv;
+  }
+  g_fail_nth = 0;
+  CHECKM(refused > 1 && blamed == 0 && rv == CKR_OK,
+         "%s without memory: %d times no memory, %d times another reason (0x%lx)",
+         tag, refused, blamed, first);
+}
+
+static void short_memory_legs(CK_FUNCTION_LIST_3_0_PTR T) {
+  static CK_BYTE p256[] = { 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07 };
+  CK_BYTE e[3] = { 1, 0, 1 }, point[80];
+  CK_BBOOL t = CK_TRUE;
+  CK_ULONG bits = 1024;
+  CK_ATTRIBUTE ecPub[] = { { CKA_EC_PARAMS, p256, sizeof(p256) }, { CKA_VERIFY, &t, 1 } };
+  CK_ATTRIBUTE ecPrv[] = { { CKA_SIGN, &t, 1 }, { CKA_DERIVE, &t, 1 } };
+  CK_ATTRIBUTE rsaPub[] = { { CKA_MODULUS_BITS, &bits, sizeof(bits) },
+                            { CKA_PUBLIC_EXPONENT, e, sizeof(e) },
+                            { CKA_VERIFY, &t, 1 }, { CKA_ENCRYPT, &t, 1 } };
+  CK_ATTRIBUTE rsaPrv[] = { { CKA_SIGN, &t, 1 }, { CKA_DECRYPT, &t, 1 } };
+  CK_ATTRIBUTE pt = { CKA_EC_POINT, point, sizeof(point) };
+  CK_MECHANISM ecGen = { CKM_EC_KEY_PAIR_GEN, NULL_PTR, 0 };
+  CK_MECHANISM rsaGen = { CKM_RSA_PKCS_KEY_PAIR_GEN, NULL_PTR, 0 };
+  CK_MECHANISM ecdsa = { CKM_ECDSA, NULL_PTR, 0 }, pkcs = { CKM_RSA_PKCS, NULL_PTR, 0 };
+  CK_MECHANISM sha256 = { CKM_SHA256_RSA_PKCS, NULL_PTR, 0 };
+  CK_ECDH1_DERIVE_PARAMS dh = { CKD_NULL, 0, NULL_PTR, 0, NULL_PTR };
+  CK_MECHANISM ecdh = { CKM_ECDH1_DERIVE, &dh, sizeof(dh) };
+  CK_OBJECT_HANDLE ecP = 0, ecS = 0, rsaP = 0, rsaS = 0;
+  ShortCall c;
+  CK_RV rv;
+  memset(&c, 7, sizeof(c));
+  c.T = T;
+  rv = open_session_on(T, &c.s);
+  if (rv == CKR_OK) rv = T->C_GenerateKeyPair(c.s, &ecGen, ecPub, 2, ecPrv, 2, &ecP, &ecS);
+  if (rv == CKR_OK) rv = T->C_GenerateKeyPair(c.s, &rsaGen, rsaPub, 4, rsaPrv, 2, &rsaP, &rsaS);
+  if (rv == CKR_OK) rv = T->C_GetAttributeValue(c.s, ecP, &pt, 1);
+  CHECKM(rv == CKR_OK, "keys for the calls without memory (0x%lx)", rv);
+  if (rv != CKR_OK) return;
+
+  c.dataLen = 32;
+  c.sigLen = sizeof(c.sig);
+  (void)T->C_SignInit(c.s, &ecdsa, ecS);
+  (void)T->C_Sign(c.s, c.data, c.dataLen, c.sig, &c.sigLen);
+  c.m = ecdsa;
+  c.key = ecS;
+  short_memory(&c, short_sign, "ECDSA sign");
+  c.key = ecP;
+  short_memory(&c, short_verify, "ECDSA verify");
+
+  c.sigLen = sizeof(c.sig);
+  (void)T->C_SignInit(c.s, &sha256, rsaS);
+  (void)T->C_Sign(c.s, c.data, c.dataLen, c.sig, &c.sigLen);
+  c.m = sha256;
+  c.key = rsaP;
+  short_memory(&c, short_verify, "RSA verify");
+  c.sigLen = sizeof(c.sig);
+  (void)T->C_SignInit(c.s, &pkcs, rsaS);
+  (void)T->C_Sign(c.s, c.data, c.dataLen, c.sig, &c.sigLen);
+  c.m = pkcs;
+  short_memory(&c, short_verify, "RSA verify of a block");
+
+  c.sigLen = sizeof(c.sig);
+  (void)T->C_EncryptInit(c.s, &pkcs, rsaP);
+  (void)T->C_Encrypt(c.s, c.data, 32, c.sig, &c.sigLen);
+  memcpy(c.data, c.sig, c.sigLen);
+  c.dataLen = c.sigLen;
+  c.m = pkcs;
+  c.key = rsaS;
+  short_memory(&c, short_decrypt, "RSA decrypt");
+
+  dh.pPublicData = point;
+  dh.ulPublicDataLen = pt.ulValueLen;
+  c.m = ecdh;
+  c.key = ecS;
+  short_memory(&c, short_derive, "ECDH");
+  (void)T->C_CloseSession(c.s);
+}
+
 /* A length that the mechanism cannot take has a code of its own, never
  * CKR_GENERAL_ERROR: the data for the call, the key at Init. */
 typedef CK_RV (*OneCall)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
@@ -789,6 +927,11 @@ int main(int argc, char **argv) {
     return rc;
   }
   handle = cat.handle;
+  {
+    Dl_info where;
+    void *entry = dlsym(handle, "C_GetFunctionList");
+    if (entry != NULL && dladdr(entry, &where) != 0) g_module = where.dli_fbase;
+  }
   legacy = cat.legacy;
   g_t32 = cat.tab32;
   g_t31 = cat.tab31;
@@ -806,6 +949,7 @@ int main(int argc, char **argv) {
   ERRORS_SCENARIO("3.2", g_t32);
   refusal_code_legs(g_t30);
   length_code_legs(g_t30);
+  if (!g_isProxy) short_memory_legs(g_t30);
 
   /* Login probes once: token auth state is shared across tables. */
   rv = open_session_on_legacy(legacy, &lsess);

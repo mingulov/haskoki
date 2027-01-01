@@ -1158,6 +1158,8 @@ int hsk_ossl4_verdict(int answer)
 {
     if (answer < 0)
         return HSK_OSSL4_ERR_NATIVE;
+    if (answer == 0 && hsk_ossl4_out_of_memory())
+        return HSK_OSSL4_ERR_NOMEM;
     ERR_clear_error();
     return answer;
 }

@@ -56,7 +56,7 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **A store shared by several processes.** A write costs the same in a full store as in an
   empty one, and another process reads only what changed.
 - HMAC in parts has no limit of 16 MiB any more.
-- Every rule of the module now lives in one place: 19,000 lines of it are gone.
+- Every rule of the module now lives in one place. It has about 11,000 lines less than 0.9.
 
 ## What to change when you come from 0.9
 
@@ -140,4 +140,6 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   higher `max_objects` opens again.
 - `config init` writes every setting.
 - The cause of a `CKR_GENERAL_ERROR` is in the trace at once, also when the program ends
-  after it. When memory runs out the answer is `CKR_HOST_MEMORY` in most calls.
+  after it. When memory runs out the answer is `CKR_HOST_MEMORY` in most calls,
+  and never a bad signature or bad encrypted data. The Haskell runtime itself ends the process when
+  it gets no memory.

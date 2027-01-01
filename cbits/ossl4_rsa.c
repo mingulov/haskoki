@@ -457,6 +457,8 @@ static long rsa_decrypt_out(EVP_PKEY_CTX *pctx, const unsigned char *in,
     return (long)buflen;
 
 bad:
+    if (hsk_ossl4_out_of_memory())
+        return HSK_OSSL4_ERR_NOMEM;
     ERR_clear_error();
     return HSK_OSSL4_ERR_AUTHFAIL;
 }
