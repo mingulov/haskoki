@@ -978,6 +978,54 @@ long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
     return hsk_ossl4_mac_whole(h, msg, msglen, out);
 }
 
+long hsk_ossl4_pbkdf2(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
+                      const unsigned char *pass, size_t passlen,
+                      const unsigned char *salt, size_t saltlen,
+                      uint64_t iters, size_t outlen, unsigned char **out)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_KDF *kdf = NULL;
+    EVP_KDF_CTX *kctx = NULL;
+    unsigned char *buf = NULL;
+    int no_limits = 1;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (ctx == NULL || mdname == NULL || propq == NULL || pass == NULL ||
+        salt == NULL || out == NULL || iters < 1 || outlen < 1 ||
+        outlen > LONG_MAX)
+        return HSK_OSSL4_ERR_BADPARAM;
+
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_utf8_string(OSSL_KDF_PARAM_DIGEST, (char *)mdname, 0),
+        OSSL_PARAM_utf8_string(OSSL_KDF_PARAM_PROPERTIES, (char *)propq, 0),
+        OSSL_PARAM_octet_string(OSSL_KDF_PARAM_PASSWORD, (void *)pass, passlen),
+        OSSL_PARAM_octet_string(OSSL_KDF_PARAM_SALT, (void *)salt, saltlen),
+        OSSL_PARAM_uint64(OSSL_KDF_PARAM_ITER, &iters),
+        OSSL_PARAM_int(OSSL_KDF_PARAM_PKCS5, &no_limits),
+        OSSL_PARAM_END
+    };
+    params[0].data_size = strlen(mdname);
+    params[1].data_size = strlen(propq);
+
+    kdf = EVP_KDF_fetch(ctx, "PBKDF2", propq);
+    if (kdf == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    kctx = EVP_KDF_CTX_new(kdf);
+    buf = OPENSSL_malloc(outlen);
+    if (buf == NULL)
+        rc = HSK_OSSL4_ERR_NOMEM;
+    else if (kctx != NULL && EVP_KDF_derive(kctx, buf, outlen, params) > 0) {
+        *out = buf;
+        buf = NULL;
+        rc = (long)outlen;
+    }
+    if (buf != NULL)
+        OPENSSL_clear_free(buf, outlen);
+    EVP_KDF_CTX_free(kctx);
+    EVP_KDF_free(kdf);
+    return rc;
+}
+
 /* --- keypair generation: shared tails ---------------------------------- */
 
 /* Encode a fresh keypair and hand both DERs to the caller. pkcs8 asks

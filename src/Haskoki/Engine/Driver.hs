@@ -121,8 +121,8 @@ over the key; 'FxDerive' runs HKDF extract, expand ('hkdfExpand') or
 extract-then-expand ('hkdfExtractExpand') with the PRF HMAC
 for the HKDF mechanism, backend ECDH agreement ('ecdhDerive',
 truncated to the planned length) for the ECDH mechanisms, digest
-('runShaKd') for the SHA key-derivations, and the RFC 8018
-iteration over the HMAC PRF ('runPbkd2') for PBKD2.
+('runShaKd') for the SHA key-derivations, and 'runPbkd2' (RFC 8018)
+for PBKD2.
 A bytes-shaped backend authentication failure (rejected KEM
 ciphertext or wrap tag) is 'CryptoAuthFailed', while verify-shaped
 ones stay verdicts.
@@ -291,7 +291,6 @@ import Haskoki.Engine.Driver.Kdf
   , kdfShaFor
   , kdfXofFor
   , pbkd2ParamsFor
-  , pbkdf2
   , runEncryptData
   , runPbkd2
   , runShaKd

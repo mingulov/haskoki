@@ -6,7 +6,6 @@ module Haskoki.Engine.Driver.Kdf
   , kdfShaFor
   , kdfXofFor
   , pbkd2ParamsFor
-  , pbkdf2
   , encryptDataPartsFor
   , isEncryptDataMech
   , isKdfShaMech
@@ -39,9 +38,8 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
-import Haskoki.Engine.Driver.Common (deriveUpTo, digestOfStem, withSecret, xorB)
+import Haskoki.Engine.Driver.Common (deriveUpTo, digestOfStem, withSecret)
 import Haskoki.Operation.Derive (maxXofTotal)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
@@ -182,36 +180,6 @@ runEncryptData env mech key params outLen = withSecret key $ \kb ->
 runPbkd2 :: CryptoBackend b => BackendEnv b -> Pbkd2Params -> KeyMaterial -> Int -> IO CryptoResult
 runPbkd2 env (Pbkd2Params prf iters salt) key outLen =
   deriveUpTo maxDerivedTotal key outLen $ \_ -> pbkdf2 env prf iters salt key outLen
-
--- | PBKDF2 proper: T_i = F(password, salt, iters, i) with the
--- HMAC PRF, concatenated across ceil(outLen\/hLen) blocks.
-pbkdf2 :: CryptoBackend b => BackendEnv b -> DigestAlg -> Int -> ByteString -> KeyMaterial -> Int -> IO (EngineResult ByteString)
-pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
-  Nothing -> pure (EngineFail (CryptoBadParam "pbkdf2"
-    "PBKDF2 needs a fixed-width PRF"))
-  Just h -> do
-    let n = (outLen + h - 1) `div` h
-    go n 1 []
-  where
-    go 0 _ acc = pure (EngineOk (BS.concat (reverse acc)))
-    go k i acc = do
-      b <- fBlock i
-      case b of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk t -> go (k - 1) (i + 1) (t : acc)
-    fBlock i = do
-      u1 <- prfOf (salt <> u32be i)
-      case u1 of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk u -> mix (iters - 1) u u
-    -- A lazy sum would keep every iteration in memory.
-    mix 0 !acc _ = pure (EngineOk acc)
-    mix k !acc prev = do
-      u <- prfOf prev
-      case u of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk u' -> mix (k - 1) (acc `xorB` u') u'
-    prfOf msg = macSign env (MacHMAC prf Nothing) pwd msg
 
 -- | HKDF effect params (@prf:u8 mode:u8 salt@) onto the
 -- backend digest, its hash length, the stage mode, and the salt.

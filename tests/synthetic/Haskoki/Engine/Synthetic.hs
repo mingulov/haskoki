@@ -53,8 +53,10 @@ module Haskoki.Engine.Synthetic
 import Control.Applicative ((<|>))
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
 import qualified Data.ByteString as BS
+import Data.Bits (xor)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
+import Data.List (foldl1')
 import Data.Map.Strict (Map)
 import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
@@ -104,6 +106,7 @@ import Haskoki.Engine.Backend
   , SigCaps (..)
   , SigSpec (..)
   )
+import Haskoki.Bytes (u32be)
 import Haskoki.Der
   ( coveredCurveNames
   , edwardsCurveNames
@@ -212,6 +215,18 @@ instance CryptoBackend Synthetic where
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb -> pure (B.EngineOk (classMac spec kb msg))
+
+  pbkdf2 be alg iters salt key len = runGuarded be "pbkdf2" (macSupported be spec) $ \_ ->
+    pure $ case resolveKeyBytes key of
+      B.EngineFail err -> B.EngineFail err
+      B.EngineOk kb -> B.EngineOk (BS.take len (BS.concat (blocks kb 0 1)))
+    where
+      spec = MacHMAC alg Nothing
+      blocks kb have i
+        | have >= len = []
+        | otherwise = let b = block kb i in b : blocks kb (have + BS.length b) (i + 1)
+      block kb i = foldl1' (\a b -> BS.pack (BS.zipWith xor a b))
+        (take iters (drop 1 (iterate (classMac spec kb) (salt <> u32be i))))
 
   macVerify be spec key msg tag = runGuarded be "macVerify" (macSupported be spec) $ \_ -> do
     case resolveKeyBytes key of

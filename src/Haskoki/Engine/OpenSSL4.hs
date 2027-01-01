@@ -70,7 +70,7 @@ import Data.ByteString (ByteString)
 import Data.List (isSuffixOf)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word32)
 import Foreign.ForeignPtr (ForeignPtr, finalizeForeignPtr, newForeignPtr, withForeignPtr)
 import Foreign.Ptr (Ptr, nullPtr)
@@ -254,6 +254,12 @@ instance CryptoBackend OpenSSL4 where
   macVerify be spec key msg tag = runNative be "macVerify" (macSupported spec) $ \ctx propq -> do
     good <- macTag ctx propq "macVerify" spec (keyMaterialBytes key) msg
     pure (checkTag "macVerify" tag good)
+
+  pbkdf2 be alg iters salt pwd outLen =
+    runNative be "pbkdf2" (macSupported (MacHMAC alg Nothing)) $ \ctx propq ->
+      -- A digest of a given size has no name that the KDF can fetch.
+      named "pbkdf2" alg (if isJust (digestSizedOut alg) then Nothing else digestFetchName alg) $ \mdname ->
+        answer "pbkdf2" [] =<< Raw.pbkdf2 ctx mdname propq (keyMaterialBytes pwd) salt iters outLen
 
   hmacInit be spec key = runGuarded be "hmacInit" (macSupported spec) $ \env ->
     let op = "hmacInit"

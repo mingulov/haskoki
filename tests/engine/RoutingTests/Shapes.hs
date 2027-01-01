@@ -262,6 +262,7 @@ instance CryptoBackend Counting where
   digestXof (CountingEnv be _) alg msg n = digestXof be alg msg n
   macSign (CountingEnv be _) sp key msg = macSign be sp key msg
   macVerify (CountingEnv be _) sp key msg tag = macVerify be sp key msg tag
+  pbkdf2 (CountingEnv be _) alg n salt key len = pbkdf2 be alg n salt key len
   hmacInit (CountingEnv be _) sp key = hmacInit be sp key
   hmacUpdate (CountingEnv be _) rid msg = hmacUpdate be rid msg
   hmacFinal (CountingEnv be _) rid = hmacFinal be rid

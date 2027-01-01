@@ -43,6 +43,7 @@ module Haskoki.FFI.OpenSSL4.Raw
   , digestExport
   , digestImport
   , hmac
+  , pbkdf2
   , hmacInit
   , hmacUpdate
   , hmacFinal
@@ -129,6 +130,7 @@ import Control.Exception (throwIO)
 import Control.Monad (when)
 #endif
 import Data.ByteString (ByteString)
+import Data.Word (Word64)
 import Foreign.C.String (CString, peekCString, withCString)
 import Foreign.C.Types (CChar (..), CInt (..), CLong (..), CSize (..), CUChar (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
@@ -217,6 +219,9 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_free"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac"
   c_hmac :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+
+foreign import ccall safe "ossl4_ctx.h hsk_ossl4_pbkdf2"
+  c_pbkdf2 :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Word64 -> CSize -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_init"
   c_hmac_init :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> IO (Ptr HmacHandle)
@@ -796,6 +801,15 @@ hmac ctx mdname propq size key msg =
       withBytes key $ \(pkey, nkey) ->
         withBytes msg $ \(pmsg, nmsg) ->
           withOut (c_hmac ctx cmd cpq pkey nkey pmsg nmsg (outSize size))
+
+-- | PBKDF2 over the HMAC of a digest: password, salt, iterations, length.
+pbkdf2 :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Int -> Int -> IO (Either Int ByteString)
+pbkdf2 ctx mdname propq pass salt iters outLen =
+  withCString mdname $ \cmd ->
+    withCString propq $ \cpq ->
+      withBytes pass $ \(ppass, npass) ->
+        withBytes salt $ \(psalt, nsalt) ->
+          withOut (c_pbkdf2 ctx cmd cpq ppass npass psalt nsalt (fromIntegral iters) (fromIntegral outLen))
 
 -- | Incremental HMAC init: binds the key, returns the live handle
 -- (NULL on any failure).

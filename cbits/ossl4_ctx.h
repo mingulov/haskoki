@@ -17,6 +17,8 @@
 
 #include <stddef.h>
 
+#include <stdint.h>
+
 #include <openssl/types.h>
 
 #ifdef __cplusplus
@@ -135,6 +137,13 @@ long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
                     const unsigned char *key, size_t keylen,
                     const unsigned char *msg, size_t msglen, int outsize,
                     unsigned char **out);
+
+/* PBKDF2 (RFC 8018) with the HMAC of mdname. Any password, salt and
+ * iteration count: the limits of SP 800-132 are not applied. */
+long hsk_ossl4_pbkdf2(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
+                      const unsigned char *pass, size_t passlen,
+                      const unsigned char *salt, size_t saltlen,
+                      uint64_t iters, size_t outlen, unsigned char **out);
 
 /* --- multipart HMAC -------------------------------------------------- */
 

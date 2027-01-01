@@ -804,6 +804,10 @@ class CryptoBackend b where
   -- tag surfaces as 'EngineFail (CryptoAuthFailed ...)' so callers
   -- cannot confuse "no" with "broken".
 
+  -- PBKDF2 over the HMAC of a digest: iterations, salt, password and
+  -- output length. In the engine, because every iteration is a MAC.
+  pbkdf2 :: BackendEnv b -> DigestAlg -> Int -> ByteString -> KeyMaterial -> Int -> IO (EngineResult ByteString)
+
   -- HMAC multipart via resource id: the init binds the key (oversized
   -- keys hash down per RFC 2104 section 2) and answers the context,
   -- each update feeds one part, and the final consumes the context

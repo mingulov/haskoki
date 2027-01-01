@@ -1,5 +1,6 @@
 {- | Driver PBE/PBKDF1 keygen execution.
 -}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.Pbe
   ( runPbe
@@ -59,7 +60,7 @@ runPbe env iters pw salt keyLen parity ivLen = do
           | remaining <= 0 =
               pure (EngineOk (BS.take n (BS.concat (reverse acc))))
           | otherwise = do
-              r <- hashTimes (fromIntegral iters) (d <> i)
+              r <- hashTimes env D_SHA1 iters (d <> i)
               case r of
                 EngineFail err -> pure (EngineFail err)
                 EngineOk a -> loop (remaining - 20) (feedback a i) (a : acc)
@@ -72,13 +73,6 @@ runPbe env iters pw salt keyLen parity ivLen = do
               | otherwise = let (h, t) = BS.splitAt 64 x in h : chunks t
             addBlock bi blk =
               beBytes 64 ((beInt blk + bi + 1) `mod` (2 ^ (512 :: Int)))
-        hashTimes :: Int -> ByteString -> IO (EngineResult ByteString)
-        hashTimes 0 msg = pure (EngineOk msg)
-        hashTimes k msg = do
-          r <- digestOneShot env D_SHA1 msg
-          case r of
-            EngineFail err -> pure (EngineFail err)
-            EngineOk dig -> hashTimes (k - 1) dig
         beInt :: ByteString -> Integer
         beInt = BS.foldl' (\a w -> a * 256 + fromIntegral w) 0
         beBytes :: Int -> Integer -> ByteString
@@ -105,14 +99,14 @@ runPbkdf1 env iters pw salt keyLen parity = do
     chain remaining prev acc
       | remaining <= 0 = pure (EngineOk (BS.concat (reverse acc)))
       | otherwise = do
-          r <- hashTimes (fromIntegral iters) (prev <> pw <> salt)
+          r <- hashTimes env D_MD5 iters (prev <> pw <> salt)
           case r of
             EngineFail err -> pure (EngineFail err)
             EngineOk d -> chain (remaining - 16) d (d : acc)
-    hashTimes :: Int -> ByteString -> IO (EngineResult ByteString)
-    hashTimes 0 msg = pure (EngineOk msg)
-    hashTimes k msg = do
-      r <- digestOneShot env D_MD5 msg
-      case r of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk d -> hashTimes (k - 1) d
+
+-- | The digest of the digest, and so on, @n@ times.
+hashTimes :: CryptoBackend b => BackendEnv b -> DigestAlg -> Word64 -> ByteString -> IO (EngineResult ByteString)
+hashTimes _ _ 0 msg = pure (EngineOk msg)
+hashTimes env alg n msg = digestOneShot env alg msg >>= \case
+  EngineFail err -> pure (EngineFail err)
+  EngineOk d -> hashTimes env alg (n - 1) d
