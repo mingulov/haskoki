@@ -8,15 +8,12 @@ module Haskoki.Runtime.Storage.Base64
 import Data.Bits (shiftL, shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Char (chr, ord)
 import Data.Word (Word8)
 
 -- ---------------------------------------------------------------------------
 -- Base64 (RFC 4648, strict)
 -- ---------------------------------------------------------------------------
-
--- | Base64 alphabet.
-b64Alphabet :: String
-b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
 -- | Encode bytes as base64 text.
 encodeBase64 :: ByteString -> String
@@ -40,7 +37,12 @@ encodeBase64 bs = go (BS.unpack bs)
          , at (n .&. 0x3F)
          ] ++ go rest
     at :: Int -> Char
-    at i = b64Alphabet !! i
+    at i
+      | i < 26 = chr (i + ord 'A')
+      | i < 52 = chr (i - 26 + ord 'a')
+      | i < 62 = chr (i - 52 + ord '0')
+      | i == 62 = '+'
+      | otherwise = '/'
 
 -- | Strict base64 decode: canonical padding only, no whitespace,
 -- no trailing characters.
@@ -81,4 +83,10 @@ decodeBase64 s
         )
     go _ = Nothing
     val :: Char -> Maybe Int
-    val c = lookup c (zip b64Alphabet [0 ..])
+    val c
+      | c >= 'A' && c <= 'Z' = Just (ord c - ord 'A')
+      | c >= 'a' && c <= 'z' = Just (ord c - ord 'a' + 26)
+      | c >= '0' && c <= '9' = Just (ord c - ord '0' + 52)
+      | c == '+' = Just 62
+      | c == '/' = Just 63
+      | otherwise = Nothing

@@ -87,7 +87,6 @@ import Control.Concurrent.STM ( readTVarIO)
 import System.Timeout (timeout)
 import System.IO (hFlush, hPutStrLn, stderr)
 import Control.Monad ( forM, forM_, unless, when)
-import Data.Bifunctor (bimap)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
@@ -109,7 +108,6 @@ import Foreign.StablePtr
   , newStablePtr
   )
 import Text.Read (readMaybe)
-import Numeric (showHex)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
@@ -202,6 +200,7 @@ import Haskoki.Runtime.Storage
   , StoreMark (..)
   , StoreNews (..)
   , applyNews
+  , tokenRevisions
   , raiseCounters
   , TokenRecord (..)
   , defaultLimits
@@ -211,6 +210,7 @@ import Haskoki.Runtime.Storage
   , renderIdentityRefusal
   , tokensWithoutCredentials
   )
+import Haskoki.Runtime.Storage.FixedHex (hexBytes)
 import Haskoki.Runtime.Storage.Preflight (aboutStore, renderDemoPinRefusal, renderStoreRefusal, tooManyObjects)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith, resolveStorePath)
 import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
@@ -465,22 +465,29 @@ hearNews :: StdInstance -> IO Bool
 hearNews inst = case stdStore <$> siStore inst of
   Nothing -> pure True
   Just store -> do
-    eNews <- storeNews store
-    case eNews of
-      Left _ -> pure False
-      Right Nothing -> pure True
-      Right (Just news) -> do
-        applied <- withHeldModel (siEnv inst)
-          (pure . bimap (FaultInternal . show) Just . applyNews (siTokenIds inst) news) (pure ())
-        let entries = Map.fromList
-              [ (slot, ServingCredential (trLabel t) (crSoPin c) (crUserPin c))
-              | (slot, tid) <- Map.toList (siTokenIds inst)
-              , (t, _) <- snTokens news, trId t == tid
-              , c <- snCredentials news, crToken c == tid
-              ]
-        atomicModifyIORef' (siServing inst) (\m -> (Map.union entries m, ()))
-        atomicModifyIORef' (siDirty inst) (\s -> (filter (`Map.notMember` entries) s, ()))
-        pure (isRight applied)
+    due <- storeHasNews store
+    if not due then pure True else
+      isRight <$> withHeldModel (siEnv inst) (takeOver store) (pure ())
+  where
+    -- Under the gate: a commit of another thread is either in the answer
+    -- of the store and in the model, or in neither.
+    takeOver store m = do
+      eNews <- storeNews store (tokenRevisions m)
+      case eNews of
+        Left err -> pure (Left (FaultInternal (show err)))
+        Right Nothing -> pure (Right Nothing)
+        Right (Just news) -> case applyNews (siTokenIds inst) news m of
+          Left err -> pure (Left (FaultInternal (show err)))
+          Right m' -> Right (Just m') <$ serve news
+    serve news = do
+      let entries = Map.fromList
+            [ (slot, ServingCredential (trLabel t) (crSoPin c) (crUserPin c))
+            | (slot, tid) <- Map.toList (siTokenIds inst)
+            , t <- snTokens news, trId t == tid
+            , c <- snCredentials news, crToken c == tid
+            ]
+      atomicModifyIORef' (siServing inst) (\served -> (Map.union entries served, ()))
+      atomicModifyIORef' (siDirty inst) (\s -> (filter (`Map.notMember` entries) s, ()))
 
 -- | Show other processes on which tokens this one has sessions:
 -- C_InitToken must refuse for the sessions of any application. The first
@@ -1422,12 +1429,6 @@ reserveIvCounter inst fp protected use mFixed
                       Committed -> pure (Just out)
                       _ -> pure Nothing
     mkey = "ivctr." ++ hexBytes fp
-
--- | Lowercase hex of a strict byte string, for meta keys.
-hexBytes :: ByteString -> String
-hexBytes = concatMap w8 . BS.unpack
-  where
-    w8 b = let s = showHex b "" in if length s == 1 then '0' : s else s
 
 -- | Detaching and joining a job keep its record in the token's store,
 -- so a write-protected stored token refuses both.

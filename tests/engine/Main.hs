@@ -5,13 +5,13 @@ import Control.Concurrent.MVar (newMVar)
 import Test.Tasty (defaultMain, testGroup)
 
 import qualified AsyncEngineSpec
+import qualified AsyncSurfaceSpec
 import qualified CertificateEngineSpec
-import qualified CryptoExportSpec
 import qualified CtrOverflowSpec
 import qualified StreamPartsSpec
 import qualified DetachedEngineSpec
 import qualified DriverGoldenSpec
-import qualified FfiAcquireSpec
+import qualified StdAcquireSpec
 import qualified InitDiagnosticSpec
 import qualified LeaseWedgeDenseSpec
 import qualified LeaseWedgeSpec
@@ -51,11 +51,11 @@ main = do
     , OpenSSLSpec.spec
     , OperationSmokeSpec.spec
     , RoutingE2ESpec.spec
-    , CryptoExportSpec.spec envLock
     , SnapshotEngineSpec.spec
-    , AsyncEngineSpec.spec envLock
+    , AsyncEngineSpec.spec
+    , AsyncSurfaceSpec.spec envLock
     , DetachedEngineSpec.spec envLock
-    , FfiAcquireSpec.spec envLock
+    , StdAcquireSpec.spec envLock
     , InitDiagnosticSpec.spec
     , LeaseWedgeSpec.spec
     , LeaseWedgeDenseSpec.spec

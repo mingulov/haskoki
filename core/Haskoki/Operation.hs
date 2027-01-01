@@ -73,14 +73,15 @@ module Haskoki.Operation
   , isRc4Mech
     -- * Buffer bound for the per-kind lifecycles
   , maxBuffered
-  , validateOperationIn
-  , validateOperationInWith
+  , growBuffer
+  , appendBufferedWith
   , appendBuffered
   ) where
 
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
+import Haskoki.ByteBuffer (ByteBuffer, appendBytes, bufferLength)
 import Haskoki.Bytes (bitsOf)
 import Data.Maybe (isJust, isNothing)
 
@@ -937,39 +938,20 @@ retryStaged ops kind intent = case lookupSingle ops kind of
 maxBuffered :: Int
 maxBuffered = 16 * 1024 * 1024
 
--- | Length preflight for buffered operation input: admit the
--- @(current, incoming)@ pair exactly when the joined bytes fit the
--- buffer bound, deciding from the two lengths alone. An over-limit
--- pair rejects WITHOUT building the concatenation (strict append
--- copies the whole prefix, so concatenating first would allocate
--- the oversized buffer only to discard it); the joined bytes are
--- built only on the admitted path. The refusal code rides as a
--- parameter: the limit policy is shared, the error-code policy is
--- the caller's (the HMAC streaming work names data and signature
--- inputs with their own codes). The per-family lifecycles route
--- their accumulating entry points through this one monomorphic
--- check ('Haskoki.Operation.Cipher.validateCipherIn',
--- 'Haskoki.Operation.Signature.validateSignatureIn',
--- 'Haskoki.Operation.Message.validateMessageIn'); digest
--- accumulation inherits it through 'appendBuffered'.
-validateOperationInWith :: ReturnCode -> ByteString -> ByteString -> Either StepDeny ByteString
-validateOperationInWith rv current incoming
-  | curLen > maxBuffered = Left boundDeny
-  | incLen > maxBuffered - curLen = Left boundDeny
-  | otherwise = Right (current <> incoming)
-  where
-    curLen = BS.length current
-    incLen = BS.length incoming
-    boundDeny = mkDeny rv "multipart input exceeds the buffer bound"
+-- | Grow a multipart buffer by a part, unless the bytes together pass
+-- the buffer bound: then nothing is copied. The bound is one for all
+-- operations; the refusal code is the caller's, as HMAC names data and
+-- signature inputs with their own codes.
+growBuffer :: ReturnCode -> ByteBuffer -> ByteString -> Either StepDeny ByteBuffer
+growBuffer rv buffer part
+  | BS.length part > maxBuffered - bufferLength buffer =
+      Left (mkDeny rv "multipart input exceeds the buffer bound")
+  | otherwise = Right (appendBytes buffer part)
 
--- | The historic accumulation refusal: 'validateOperationInWith'
--- with the generic argument code. Unaffected families keep this
--- wrapper, so their disposition never changes.
-validateOperationIn :: ByteString -> ByteString -> Either StepDeny ByteString
-validateOperationIn = validateOperationInWith CKR_ARGUMENTS_BAD
+-- | 'growBuffer' on a slot. Callers terminate the slot on denial.
+appendBufferedWith :: ReturnCode -> SlotCommon -> ByteString -> Either StepDeny SlotCommon
+appendBufferedWith rv sc part = flip setBuffer sc <$> growBuffer rv (bufferOf sc) part
 
--- | Append bytes to a slot's multipart accumulation, rejecting input
--- past the buffer bound. Callers terminate the slot on denial.
+-- | 'appendBufferedWith' the generic argument code.
 appendBuffered :: SlotCommon -> ByteString -> Either StepDeny SlotCommon
-appendBuffered sc part =
-  flip setBuffered sc <$> validateOperationIn (bufferedOf sc) part
+appendBuffered = appendBufferedWith CKR_ARGUMENTS_BAD

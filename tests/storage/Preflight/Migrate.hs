@@ -69,13 +69,12 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Runtime.Storage
   (CredentialRecord (..), IdentityRefusal (..), StoreError (..), Store (..))
 import Haskoki.Types (SlotId (..), TokenId (..))
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
 
 import Haskoki.Runtime.Storage.Preflight
-  ( MigrateError (..), MigrateHooks (..), MigrateOutcome (..), MigrationOp (..), MigrationReceipt (..)
-  , PlanVerdict (..), PreflightRefusal (..), StoreOpenPlan (..)
-  , backupCandidates, checkStoreOpen, configSelectsStore, migrateStore, migrateStoreWith
-  , noMigrateHooks, planVerdict, renderMigrateError, renderMigrateErrorAfterClear, renderPlan, renderReceipt, renderStoreRefusal
+  ( MigrateError (..), MigrateHooks (..), MigrateOutcome (..), MigrationReceipt (..)
+  , PlanVerdict (..), PreflightRefusal (..)
+  , backupCandidates, checkStoreOpen, migrateStore, migrateStoreWith
+  , noMigrateHooks, planVerdict, renderMigrateError, renderMigrateErrorAfterClear, renderReceipt, renderStoreRefusal
   , sha256Hex )
 import Haskoki.Runtime.Storage.SQLite
   (MigrationHooks (..), OwnerState (..), noMigrationHooks, openSQLiteStore, probeOwner)

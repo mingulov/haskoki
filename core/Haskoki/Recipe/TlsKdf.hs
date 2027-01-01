@@ -70,7 +70,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word8)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (takeSized, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -102,25 +102,13 @@ maxTlsKdfOutput = 255 * 32
 maxTlsKdfMaterial :: Int
 maxTlsKdfMaterial = 65536
 
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
-decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 = takeU64be
-
-decodeSized :: ByteString -> Maybe (ByteString, ByteString)
-decodeSized bs = do
-  (n, r1) <- decodeWord64 bs
-  let (v, r2) = BS.splitAt n r1
-  if BS.length v /= n then Nothing else Just (v, r2)
-
 -- | Encode the canonical frame.
 encodeTlsKdfParams :: Word8 -> ByteString -> ByteString -> ByteString -> ByteString
 encodeTlsKdfParams prf lab seed ctx =
   BS.singleton prf
-    <> encodeWord64 (BS.length lab) <> lab
-    <> encodeWord64 (BS.length seed) <> seed
-    <> encodeWord64 (BS.length ctx) <> ctx
+    <> u64be (BS.length lab) <> lab
+    <> u64be (BS.length seed) <> seed
+    <> u64be (BS.length ctx) <> ctx
 
 -- | Decode the canonical frame ('Nothing' on truncation,
 -- trailing bytes, or over-ceiling material).
@@ -128,9 +116,9 @@ decodeTlsKdfParams :: ByteString -> Maybe (Word8, ByteString, ByteString, ByteSt
 decodeTlsKdfParams bs = case BS.uncons bs of
   Nothing -> Nothing
   Just (prf, r0) -> do
-    (lab, r1) <- decodeSized r0
-    (seed, r2) <- decodeSized r1
-    (ctx, rest) <- decodeSized r2
+    (lab, r1) <- takeSized r0
+    (seed, r2) <- takeSized r1
+    (ctx, rest) <- takeSized r2
     if not (BS.null rest) then Nothing
       else if BS.length lab + BS.length seed + BS.length ctx > maxTlsKdfMaterial
         then Nothing

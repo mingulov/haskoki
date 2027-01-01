@@ -18,6 +18,9 @@ import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar, tryPutMVa
 import Control.Exception (AsyncException (ThreadKilled), SomeException, bracket, fromException, try)
 import Data.IORef (modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
+import Data.Maybe (listToMaybe)
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import System.Directory (removeDirectoryRecursive)
 import System.FilePath ( (</>))
@@ -41,6 +44,7 @@ import Haskoki.Runtime.Storage
   , StoreDelta (..)
   , StoreError (..)
   , StoreMark (..)
+  , ObjectRecord (..)
   , StoreNews (..)
   , TokenRecord (..)
   , defaultLimits
@@ -123,15 +127,26 @@ testNews =
   bracket (makeTempDir "haskoki-storage-news") removeDirectoryRecursive $ \dir -> do
     let path = dir </> "store.db"
     s <- openOrFail "open" path
-    (tok, _) <- seedStore s
-    let quiet what = storeNews s >>= either (assertFailure . show)
+    (tok, objs) <- seedStore s
+    let have = Map.fromList [(orId o, orRevision o) | o <- objs]
+        quiet what = storeNews s have >>= either (assertFailure . show)
           (assertBool what . null . fmap snMeta)
     quiet "own commit is no news"
     rawExec path "INSERT INTO store_meta (key, value) VALUES ('news', '1')"
-    news <- storeNews s >>= either (assertFailure . show) pure >>= expectJust "a foreign commit is news"
+    let hear what known = storeNews s known >>= either (assertFailure . show) pure >>= expectJust what
+    news <- hear "a foreign commit is news" have
     assertEqual "it carries the meta rows" (Just "1") (lookup "news" (snMeta news))
-    assertEqual "and the tokens" [trId tok] [trId t | (t, _) <- snTokens news]
+    assertEqual "and the tokens" [trId tok] (map trId (snTokens news))
+    assertEqual "and which objects there are" (Map.keysSet have) (snPresent news)
+    assertEqual "but no object that the caller has" [] (map orId (snObjects news))
     quiet "it is news once"
+    changed <- expectJust "a seeded object" (orId <$> listToMaybe objs)
+    rawExec path "UPDATE objects SET revision = revision + 7 WHERE object_id = (SELECT min(object_id) FROM objects)"
+    later <- hear "a changed object is news" have
+    assertEqual "that object only" [changed] (map orId (snObjects later))
+    rawExec path "DELETE FROM objects WHERE object_id = (SELECT min(object_id) FROM objects)"
+    gone <- hear "a dropped object is news" have
+    assertEqual "it is not there" (Set.delete changed (Map.keysSet have)) (snPresent gone)
     storeClose s
 
 -- | The write lock of a call ends with its commit or without one, and a

@@ -1,23 +1,18 @@
 {- | The engine suite's process-wide @HASKOKI_CONFIG@ lock.
 
-Root cause of the config-env flake: tasty runs the engine suite's
-cases in parallel threads of ONE process, and @HASKOKI_CONFIG@ is
-process-wide state. @FfiAcquireSpec.withConfigEnv@ publishes a
-garbage path while @DetachedEngineSpec.caseFfiDetachRejoin@ (and
-every other env-sensitive open below) resolves the same variable
-through production @resolveOnce@ - a garbage read resolves @Left _@,
-the open reports NULL, and "ctx2 opens" fails.
+Tasty runs the cases of a suite in parallel threads of ONE process,
+and @HASKOKI_CONFIG@ belongs to the whole process: while
+@StdAcquireSpec.withConfigEnv@ publishes a garbage path, any other
+case that resolves a configuration would read it and fail.
 
-The rule: every test that mutates @HASKOKI_CONFIG@ (@withConfigEnv@)
-and every test that opens through an env-reading production entry
-(@haskokiAsyncOpen@, @haskokiAsyncOpenOn@, @haskokiCryptoOpen@;
-@haskokiStdOpen@/@haskokiInstanceOpen@ have no call sites in this suite)
-runs the sensitive section under @withEnvLock@. @Main@ creates one
-lock per suite binary and threads it through the four specs that
-need it - there is deliberately no top-level lock value (the
-hygiene gate forbids that shape tree-wide). Sections are short (one
-open or one dirty window), never nest, and @bracket@ releases on
-async exceptions, so a killed holder cannot wedge the suite.
+The rule: every test that changes @HASKOKI_CONFIG@ (@withConfigEnv@)
+and every test that resolves a configuration from the environment
+runs that section under @withEnvLock@. @Main@ creates one lock per
+suite binary and threads it through the specs that need it - there is
+deliberately no top-level lock value (the hygiene gate forbids that
+shape tree-wide). Sections are short (one open or one dirty window),
+never nest, and @bracket@ releases on async exceptions, so a killed
+holder cannot wedge the suite.
 -}
 module EnvLock (withEnvLock) where
 

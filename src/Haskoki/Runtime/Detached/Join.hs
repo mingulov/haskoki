@@ -69,6 +69,7 @@ import Haskoki.Runtime.Async
   , startJob
   , startSeededJob
   , usdtSeededReady
+  , denyCode
   )
 import Haskoki.Runtime.Attach
   ( Attachment (..)
@@ -168,13 +169,6 @@ terminalJoinCode JobCanceled = CKR_FUNCTION_CANCELED
 terminalJoinCode JobFailed = CKR_GENERAL_ERROR
 terminalJoinCode JobQueued = CKR_GENERAL_ERROR
 terminalJoinCode JobReady = CKR_GENERAL_ERROR
-
--- | Submit-denial codes (mirrors the async export mapping).
-denyCode :: StartDeny -> ReturnCode
-denyCode StartSessionNotAsync = CKR_SESSION_ASYNC_NOT_SUPPORTED
-denyCode StartOverCapacity = CKR_HOST_MEMORY
-denyCode StartBadCapacity = CKR_ARGUMENTS_BAD
-denyCode StartIncompatibleWork = CKR_ARGUMENTS_BAD
 
 -- | Rejoin a detached job: validate (id, attachment gate,
 -- function, token identity\/generation, version, session, auth,

@@ -36,6 +36,8 @@ module Haskoki.Registry.Experimental.Generated
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
+
 -- | Enabled experimental mechanisms @(numeric id, canonical name,
 -- aliases)@ in ID order.
 experimentalInventory :: [(Word64, Text, [Text])]
@@ -50,20 +52,17 @@ experimentalInventory =
 
 -- | Resolve an enabled experimental mechanism name to its id.
 experimentalIdByName :: Text -> Maybe Word64
-experimentalIdByName name =
-  case lookup name [(n, w) | (w, n, _) <- experimentalInventory] of
-    Just w -> Just w
-    Nothing ->
-      lookup name [(a, w) | (w, _, als) <- experimentalInventory, a <- als]
+experimentalIdByName = idOfName inventoryNames
 
 -- | Resolve an enabled experimental id by name. PARTIAL: calls 'error' on
 -- unknown text; static call sites use the generated 'xckm_*' constants
 -- instead, dynamic lookup stays explicitly fallible via
 -- 'experimentalIdByName'.
 mustExperimentalId :: Text -> Word64
-mustExperimentalId name = case experimentalIdByName name of
-  Just w -> w
-  Nothing -> error ("mustExperimentalId: unknown " ++ show name)
+mustExperimentalId = mustIdOfName inventoryNames
+
+inventoryNames :: NameTable
+inventoryNames = nameTable experimentalInventory
 
 -- | Enabled experimental key types @(numeric id, canonical name)@
 -- in ID order.
@@ -74,17 +73,16 @@ experimentalKeyTypes =
 
 -- | Name an enabled experimental key type by id.
 experimentalKeyTypeNameById :: Word64 -> Maybe Text
-experimentalKeyTypeNameById w =
-  lookup w [(v, n) | (v, n) <- experimentalKeyTypes]
+experimentalKeyTypeNameById = nameOfId keyTypeNames
 
 -- | Resolve an enabled experimental key-type id by name. PARTIAL: calls
 -- 'error' on unknown text; static call sites use the generated 'xckk_*'
 -- constants instead.
 mustExperimentalKeyTypeId :: Text -> Word64
-mustExperimentalKeyTypeId name =
-  case lookup name [(n, v) | (v, n) <- experimentalKeyTypes] of
-    Just w -> w
-    Nothing -> error ("mustExperimentalKeyTypeId: unknown " ++ show name)
+mustExperimentalKeyTypeId = mustIdOfName keyTypeNames
+
+keyTypeNames :: NameTable
+keyTypeNames = nameTable [(w, n, []) | (w, n) <- experimentalKeyTypes]
 
 -- | Named experimental ids, one per enabled inventory row.
 -- Total bindings: no lookup, no failure mode.

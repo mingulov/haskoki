@@ -96,7 +96,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Der (mldsaTable)
 import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
@@ -149,16 +149,6 @@ mldsaCodecFor r = case rmlMode r of
   MlDsaGeneric -> mldsaPrehashCodec
   _ -> mldsaCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | The hedge variant for a canonical word (0/1/2); anything
 -- else is unmapped ('Nothing').
 hedgeOfWord :: Int -> Maybe MldsaHedge
@@ -177,8 +167,8 @@ wordOfHedge HedgeDeterministic = 2
 -- hedge word (0/1/2) plus the length-prefixed context string.
 encodeMldsaParams :: MldsaHedge -> ByteString -> ByteString
 encodeMldsaParams hedge ctx =
-  encodeWord64 (wordOfHedge hedge)
-    <> encodeWord64 (BS.length ctx) <> ctx
+  u64be (wordOfHedge hedge)
+    <> u64be (BS.length ctx) <> ctx
 
 -- | Decode ML-DSA parameters: empty decodes to the default
 -- (preferred, empty context - the struct is optional, so
@@ -191,8 +181,8 @@ decodeMldsaParams bs
   | otherwise = do
       let (w0, r0) = BS.splitAt 8 bs
           (w1, r1) = BS.splitAt 8 r0
-      hw <- decodeWord64 w0
-      cLen <- decodeWord64 w1
+      hw <- exactU64be w0
+      cLen <- exactU64be w1
       hedge <- hedgeOfWord hw
       let (ctx, rest) = BS.splitAt cLen r1
       if BS.length ctx /= cLen || not (BS.null rest)
@@ -206,7 +196,7 @@ decodeMldsaParams bs
 -- lossless.
 encodeMldsaPrehashParams :: MldsaHedge -> ByteString -> Word64 -> ByteString
 encodeMldsaPrehashParams hedge ctx hashId =
-  encodeMldsaParams hedge ctx <> encodeWord64 (fromIntegral hashId)
+  encodeMldsaParams hedge ctx <> u64be (fromIntegral hashId)
 
 -- | Decode generic pre-hash parameters: the struct is REQUIRED
 -- (no parameter means no hash function, so empty never
@@ -221,14 +211,14 @@ decodeMldsaPrehashParams bs
   | otherwise = do
       let (w0, r0) = BS.splitAt 8 bs
           (w1, r1) = BS.splitAt 8 r0
-      hw <- decodeWord64 w0
-      cLen <- decodeWord64 w1
+      hw <- exactU64be w0
+      cLen <- exactU64be w1
       hedge <- hedgeOfWord hw
       let (ctx, r2) = BS.splitAt cLen r1
       if BS.length ctx /= cLen || BS.length r2 /= 8
         then Nothing
         else do
-          hashId <- decodeWord64 r2
+          hashId <- exactU64be r2
           pure (hedge, ctx, fromIntegral hashId)
 
 -- | ML-DSA parameter validation: any hedge variant with a

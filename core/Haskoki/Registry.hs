@@ -102,6 +102,8 @@ data Registry = Registry
   { regInventory :: !(Map MechanismId InventoryEntry)
   , regBehavior :: !(Map MechanismId Descriptor)
   , regCatalog :: !(Set MechanismId)
+  , regNames :: !(Map MechanismName MechanismId)
+    -- ^ Every canonical name and alias of the inventory.
   } deriving (Eq, Show)
 
 -- | Executability status of one mechanism id.
@@ -113,22 +115,18 @@ data MechanismStatus
 
 -- | Empty registry: no inventory, no behavior, no catalog.
 emptyRegistry :: Registry
-emptyRegistry = Registry Map.empty Map.empty Set.empty
+emptyRegistry = Registry Map.empty Map.empty Set.empty Map.empty
 
--- | Canonical-plus-alias name index over the inventory.
-nameIndex :: Registry -> Map MechanismName MechanismId
-nameIndex reg = Map.fromList $
-  [(invCanonical e, i) | (i, e) <- Map.toList (regInventory reg)]
-  ++ [(a, i) | (i, e) <- Map.toList (regInventory reg), a <- invAliases e]
-
--- | Check name claims against the current index.
-checkNames :: Registry -> MechanismId -> MechanismName -> [MechanismName]
-           -> Either RegistryError ()
-checkNames reg mid canon aliases =
+-- | Claim the names of a row: the names with the new claims, or the
+-- first name that another row holds.
+claimNames :: Registry -> MechanismId -> MechanismName -> [MechanismName]
+           -> Either RegistryError (Map MechanismName MechanismId)
+claimNames reg mid canon aliases =
   case [ (n, owner) | n <- canon : aliases
-                   , Just owner <- [Map.lookup n (nameIndex reg)]
+                   , Just owner <- [Map.lookup n (regNames reg)]
                    , owner /= mid ] of
-    [] -> Right ()
+    [] -> Right (Map.union (regNames reg)
+      (Map.fromList [(n, mid) | n <- canon : aliases]))
     ((n, owner) : _) -> Left (AliasConflict n owner mid)
 
 -- | Add an inventory-only row (catalog-only / historical). No codec or
@@ -138,9 +136,12 @@ addInventory :: Registry -> MechanismId -> MechanismName -> [MechanismName]
 addInventory reg mid canon aliases
   | Map.member mid (regInventory reg) = Left (DuplicateMechanism mid)
   | otherwise = do
-      checkNames reg mid canon aliases
+      names <- claimNames reg mid canon aliases
       let entry = InventoryEntry canon aliases
-      Right reg { regInventory = Map.insert mid entry (regInventory reg) }
+      Right reg
+        { regInventory = Map.insert mid entry (regInventory reg)
+        , regNames = names
+        }
 
 -- | Register a behavior descriptor. Rejects rows with no codec, with
 -- no routes, or with any route lacking source refs, plus duplicate
@@ -159,11 +160,12 @@ registerDescriptor reg d = do
   if Map.member (descId d) (regInventory reg)
     then Left (DuplicateMechanism (descId d))
     else Right ()
-  checkNames reg (descId d) (descCanonical d) (descAliases d)
+  names <- claimNames reg (descId d) (descCanonical d) (descAliases d)
   let entry = InventoryEntry (descCanonical d) (descAliases d)
   Right reg
     { regInventory = Map.insert (descId d) entry (regInventory reg)
     , regBehavior = Map.insert (descId d) d (regBehavior reg)
+    , regNames = names
     }
 
 -- | Promote a catalog-only inventory row to a behavior descriptor.
@@ -192,11 +194,12 @@ promoteInventory reg d = do
       | invCanonical inv /= descCanonical d ->
           Left (PromoteMismatch (descId d) (invCanonical inv) (descCanonical d))
       | otherwise -> do
-          checkNames reg (descId d) (descCanonical d) (descAliases d)
+          names <- claimNames reg (descId d) (descCanonical d) (descAliases d)
           let entry = InventoryEntry (descCanonical d) (descAliases d)
           Right reg
             { regInventory = Map.insert (descId d) entry (regInventory reg)
             , regBehavior = Map.insert (descId d) d (regBehavior reg)
+            , regNames = names
             }
 
 -- | Replace the catalog projection. Every member must already be in
@@ -214,7 +217,7 @@ lookupBehavior reg mid = Map.lookup mid (regBehavior reg)
 -- | Resolve a canonical or alias name to its behavior descriptor.
 lookupByName :: Registry -> MechanismName -> Maybe Descriptor
 lookupByName reg name =
-  Map.lookup name (nameIndex reg) >>= Map.lookup `flip` regBehavior reg
+  Map.lookup name (regNames reg) >>= Map.lookup `flip` regBehavior reg
 
 -- | Every behavior-backed @(mechanism, operation)@ pair, ascending by
 -- id. Backends derive their capabilities from this so that only
@@ -279,12 +282,12 @@ curatedRegistry =
           ++ rsaPssDescs ++ rsaOaepDescs ++ rsaX509Descs ++ ecdsaDescs ++ dsaDescs ++ eddsaDescs ++ mldsaDescs ++ slhdsaDescs ++ ecdhDescs ++ dhDescs ++ wrapCompDescs
           ++ cmacDescs ++ des3macDescs ++ cbcmacDescs ++ xcbcDescs ++ gmacDescs ++ kdfDescs ++ tlsPrfDescs ++ sp800Descs ++ tlsKdfDescs ++ ikeDescs ++ byteOpsDescs ++ tlsKeyMatDescs ++ pbeDescs ++ ssl3Descs ++ otpDescs ++ encryptDataDescs ++ rsaX931Descs ++ poly1305Descs ++ pubPrivDescs
       )
-    behaviorIds0 :: [Word64]
-    behaviorIds0 = map (unMechanismId . descId) behaviorDescs
+    behaviorIds0 :: Set Word64
+    behaviorIds0 = Set.fromList (map (unMechanismId . descId) behaviorDescs)
     addGenerated :: Registry -> (Word64, Text, [Text])
                  -> Either RegistryError Registry
     addGenerated reg (w, name, aliases)
-      | w `elem` behaviorIds0 = Right reg
+      | w `Set.member` behaviorIds0 = Right reg
       | otherwise = addInventory reg (MechanismId w) name aliases
     build :: Either RegistryError Registry
     build = do

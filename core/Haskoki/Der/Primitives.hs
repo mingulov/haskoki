@@ -114,8 +114,8 @@ oidDhPublicNumber = BS.pack
 -- Parsing (total; 'Nothing' on any malformation)
 
 -- | One TLV element: tag, content, remainder. Lengths accept short
--- form and long form up to two octets (16 MiB ceiling, far above
--- any key DER here).
+-- form and long form up to two octets (65535 bytes, far above any
+-- key DER here).
 tlv :: ByteString -> Maybe (Word8, ByteString, ByteString)
 tlv bs = do
   (t, rest) <- BS.uncons bs

@@ -67,7 +67,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Der (curveTable, montgomeryTable, whole)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -89,22 +89,12 @@ ecdhCodec = ParameterCodec "ecdh-params" 1
 ecdhCodecFor :: EcdhRecipe -> ParameterCodec
 ecdhCodecFor _ = ecdhCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode ECDH parameters (total; validation is strict).
 encodeEcdhParams :: Int -> ByteString -> ByteString -> ByteString
 encodeEcdhParams kdf shared peer =
-  encodeWord64 kdf
-    <> encodeWord64 (BS.length shared) <> shared
-    <> encodeWord64 (BS.length peer) <> peer
+  u64be kdf
+    <> u64be (BS.length shared) <> shared
+    <> u64be (BS.length peer) <> peer
 
 -- | Decode ECDH parameters: truncation, overrun lengths, and
 -- trailing bytes all fail (never a crash, never a partial read).
@@ -112,14 +102,14 @@ decodeEcdhParams :: ByteString -> Maybe (Int, ByteString, ByteString)
 decodeEcdhParams bs = do
   let (w0, r0) = BS.splitAt 8 bs
       (w1, r1) = BS.splitAt 8 r0
-  kdf <- decodeWord64 w0
-  sLen <- decodeWord64 w1
+  kdf <- exactU64be w0
+  sLen <- exactU64be w1
   let (shared, r2) = BS.splitAt sLen r1
   if BS.length shared /= sLen
     then Nothing
     else do
       let (w3, r3) = BS.splitAt 8 r2
-      pLen <- decodeWord64 w3
+      pLen <- exactU64be w3
       let (peer, rest) = BS.splitAt pLen r3
       if BS.length peer /= pLen || not (BS.null rest)
         then Nothing

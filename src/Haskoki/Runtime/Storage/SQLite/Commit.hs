@@ -37,6 +37,7 @@ import Haskoki.Runtime.Storage
   , coverDeletedJobIds
   , decodeHex16
   , decodeTokenRecord
+  , emptyDelta
   , encodeCredentialRecord
   , encodeHex16
   , encodeHexWord64
@@ -85,6 +86,7 @@ mkStore conn = Store
   , storeClaims = sqClaims conn
   , storeBeginWrite = beginWriteConn conn
   , storeEndWrite = endWriteConn conn
+  , storeHasNews = hasNewsConn conn
   , storeNews = newsConn conn
   , storeMark = markConn conn
   , storeUnmark = unmarkConn conn
@@ -402,18 +404,20 @@ tokensForDelta db delta = do
           Nothing -> pure (Left (StoreCorrupt "corrupt token_id on dropped job"))
         Right _ -> pure (Left (StoreCorrupt "corrupt job drop-owner row shape"))
 
--- | Pre-commit validation: limits against the stored sizes (no
--- object is decoded, so a write costs the same in a full store), then
+-- | Pre-commit validation: limits against the stored sizes, then
 -- token references, slot uniqueness, then expected revisions
 -- against the stored revision map. Runs under the connection
 -- guard, so the validated state is the committed-against state.
 validateDelta :: S.Database -> StoreLimits -> StoreDelta -> IO (Either StoreError ())
+validateDelta _ _ delta
+  -- Meta rows have no limit and name nothing.
+  | delta { sdPutMeta = [] } == emptyDelta = pure (Right ())
 validateDelta db limits delta = do
   eTokens <- loadTokenRecords db
-  eSizes <- loadObjectSizes db
-  eJobs <- loadJobs db
+  eObjects <- keptObjects db delta
+  eJobs <- keptJobs db delta
   eCreds <- loadCredentials db
-  case LoadedState <$> eTokens <*> eSizes <*> eJobs <*> eCreds of
+  case LoadedState <$> eTokens <*> eObjects <*> eJobs <*> eCreds of
     Left err -> pure (Left err)
     Right state ->
       let toks = [(trId t, t) | t <- lsTokens state]

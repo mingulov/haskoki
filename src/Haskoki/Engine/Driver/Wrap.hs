@@ -29,6 +29,7 @@ import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, rsaDigest, x963Kdf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
+import Haskoki.Der (rsaDerModulusBytes)
 import Haskoki.Operation.KeyManagement
   ( aesKwMech
   , aesKwPadMech
@@ -53,7 +54,6 @@ import Haskoki.Recipe.WrapCompRsa
   ( WrapCompRsaRecipe
   , wrapCompRsaAesBytes
   , wrapCompRsaFrameHead
-  , wrapCompRsaModulusBytes
   , wrapCompRsaOaep
   , wrapCompRsaSplitBlob
   , wrapCompRsaUnframeHead
@@ -195,7 +195,7 @@ runRsaCompWrap env _ wrapKey params target = case keyBytesOf wrapKey of
   Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
     "composition wrapping key has no bytes"))
   Just wrapB ->
-    case (wrapCompRsaModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
+    case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
       (Just k, Just aesBytes, Just (d, m, label)) -> case (rsaDigest d, rsaDigest m) of
         (Just dh, Just mh) -> do
           g <- generateKey env (GenSym "AES" aesBytes)
@@ -232,7 +232,7 @@ runRsaCompUnwrap env _ unwrapKey params blob = case keyBytesOf unwrapKey of
   Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
     "composition unwrapping key has no bytes"))
   Just wrapB ->
-    case (wrapCompRsaModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
+    case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
       (Just k, Just aesBytes, Just (d, m, label)) ->
         case wrapCompRsaSplitBlob k blob of
           Nothing -> pure (GotCryptoError (CryptoFailed

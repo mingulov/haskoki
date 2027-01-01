@@ -121,30 +121,6 @@ spec = testGroup "Ownership"
     , testCase "cancel after detach is unknown"
         (guarded "cancel-after-detach" caseCancelAfterDetach)
     ]
-  , testGroup "handle registry"
-    [ testCase "key codec roundtrips; salts distinguish"
-        (counted "m3-handle-registry" "handle-key-codec" (guarded "handle-key-codec" caseHandleKeyCodec))
-    , testCase "deterministic retire-then-use stays typed"
-        (counted "m3-handle-registry" "handle-retire-then-use" (guarded "handle-retire-then-use" caseHandleRetireThenUse))
-    , testCase "deterministic resolve-then-close stays typed"
-        (counted "m3-handle-registry" "handle-resolve-then-close" (guarded "handle-resolve-then-close" caseHandleResolveThenClose))
-    , testCase "resolve-vs-retire race stays typed"
-        (counted "m3-handle-registry" "handle-resolve-retire" (guarded "handle-resolve-retire" caseHandleResolveRetire))
-    , testCase "admission storm stays consistent"
-        (counted "m3-handle-registry" "handle-admission-storm" (guarded "handle-admission-storm" caseHandleAdmissionStorm))
-    , testCase "kill storm over admission retires clean"
-        (counted "m3-handle-registry" "handle-kill-storm" (guarded "handle-kill-storm" caseHandleKillStorm))
-    , testCase "close-drain vs in-flight stays typed"
-        (counted "m3-handle-registry" "handle-close-race" (guarded "handle-close-race" caseHandleCloseRace))
-    , testCase "foreign and bogus handles stay stale"
-        (counted "m3-handle-registry" "handle-foreign-stale" (guarded "handle-foreign-stale" caseHandleForeignStale))
-    , testCase "table salts are stable and distinguish contexts"
-        (counted "m3-handle-registry" "handle-salt-stable" (guarded "handle-salt-stable" caseHandleSaltStable))
-    , testCase "table salts are exact, nonzero, and stable"
-        (counted "m3-handle-registry" "table-salt-exact" (guarded "table-salt-exact" caseTableSaltExact))
-    , testCase "table salt mint refuses past the 32-bit bound"
-        (counted "m3-handle-registry" "table-salt-bound" (guarded "table-salt-bound" caseTableSaltBound))
-    ]
   , testGroup "attachment claims"
     [ testCase "table identities are unique and stable"
         (counted "m5-attachment-claims" "claim-table-id-unique" (guarded "claim-table-id-unique" caseTableIdUnique))

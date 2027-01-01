@@ -103,6 +103,9 @@ module Haskoki.Operation.State
   , setSignature
   , bufferedOf
   , setBuffered
+  , bufferedLen
+  , bufferOf
+  , setBuffer
   , openBytesOf
   , setOpenBytes
   , chainIvOf
@@ -122,6 +125,13 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Word (Word32)
 
+import Haskoki.ByteBuffer
+  ( ByteBuffer
+  , bufferBytes
+  , bufferFrom
+  , bufferLength
+  , emptyBuffer
+  )
 import Haskoki.Recipe.MessageAead (IvState)
 import Haskoki.Registry
   ( MechanismId
@@ -296,7 +306,7 @@ data SlotCommon = SlotCommon
   , scKey :: !(Maybe ObjectId)
   , scParams :: !ByteString
   , scAuth :: !OpAuth
-  , scBuffered :: !ByteString
+  , scBuffered :: !ByteBuffer
   -- | How many of the buffered bytes a running stream-cipher update
   -- runs again although an earlier update gave them out already. Set
   -- when the update is planned and read when it finishes. Never
@@ -353,7 +363,7 @@ data MsgInner
   | MsgOpen
       { miParams :: !ByteString
       , miAad :: !ByteString
-      , miBuffered :: !ByteString
+      , miBuffered :: !ByteBuffer
       } deriving (Eq, Show)
 
 -- | One active outer message context: the family, the shared outer
@@ -476,7 +486,7 @@ slotAuth ops kind = scAuth . commonOf <$> lookupSingle ops kind
 -- | Buffered multipart bytes of one slot, if active.
 bufferedLength :: SessionOps -> SlotKind -> Maybe Int
 bufferedLength ops kind =
-  BS.length . scBuffered . commonOf <$> lookupSingle ops kind
+  bufferedLen . commonOf <$> lookupSingle ops kind
 
 -- | Retained-byte size of a session-ops snapshot, for retention
 -- accounting (see 'Haskoki.Runtime.Async.retainedBytes' for the
@@ -505,7 +515,7 @@ sessionOpsBytes ops =
       slotBytes (msCommon ms) + msgInnerBytes (msInner ms)
     slotBytes :: SlotCommon -> Int
     slotBytes sc = BS.length (scParams sc)
-      + BS.length (scBuffered sc)
+      + bufferedLen sc
       + maybe 0 BS.length (scChainIv sc)
       + maybe 0 BS.length (scSignature sc)
       + phaseBytes (scPhase sc)
@@ -520,7 +530,7 @@ sessionOpsBytes ops =
           (stCall so)
     msgInnerBytes :: MsgInner -> Int
     msgInnerBytes MsgIdle = 0
-    msgInnerBytes (MsgOpen p a b) = BS.length p + BS.length a + BS.length b
+    msgInnerBytes (MsgOpen p a b) = BS.length p + BS.length a + bufferLength b
 
 -- | Look up the active operation in one slot.
 lookupSingle :: SessionOps -> SlotKind -> Maybe ActiveOp
@@ -758,7 +768,7 @@ mkSlotCommon mech op key params auth = SlotCommon
   , scKey = key
   , scParams = params
   , scAuth = auth
-  , scBuffered = BS.empty
+  , scBuffered = emptyBuffer
   , scOpenBytes = 0
   , scPhase = PhaseBuffered
   , scChainIv = Nothing
@@ -868,7 +878,7 @@ setDualLink link sc = sc { scDualLink = link }
 -- over bytes the peer missed.
 slotLinkFresh :: SlotCommon -> Bool
 slotLinkFresh sc =
-  BS.null (scBuffered sc)
+  bufferedLen sc == 0
     && isNothing (scChainIv sc)
     && isNothing (stagedOf sc)
     && isNothing (hmacLiveOf sc)
@@ -905,11 +915,22 @@ setSignature sig sc = sc { scSignature = Just sig }
 
 -- | The buffered multipart bytes of shared slot state.
 bufferedOf :: SlotCommon -> ByteString
-bufferedOf = scBuffered
+bufferedOf = bufferBytes . scBuffered
+
+-- | How many bytes are buffered.
+bufferedLen :: SlotCommon -> Int
+bufferedLen = bufferLength . scBuffered
 
 -- | Replace the buffered multipart bytes of shared slot state.
 setBuffered :: ByteString -> SlotCommon -> SlotCommon
-setBuffered buf sc = sc { scBuffered = buf }
+setBuffered = setBuffer . bufferFrom
+
+-- | The buffer itself, to take it over as it is.
+bufferOf :: SlotCommon -> ByteBuffer
+bufferOf = scBuffered
+
+setBuffer :: ByteBuffer -> SlotCommon -> SlotCommon
+setBuffer buf sc = sc { scBuffered = buf }
 
 -- | The buffered bytes a running stream-cipher update does not give
 -- out again.

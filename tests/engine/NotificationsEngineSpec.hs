@@ -34,7 +34,8 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Engine.Backend (BackendError (..), EngineResult (..), CryptoBackend (..), ResourceSaveability (..), UnsaveableReason (..))
 import Haskoki.Engine.Driver (drainReleases)
-import Haskoki.FFI.Async (AsyncCtx (..), asyncLiveHandles)
+import AsyncContexts (liveCount)
+import Haskoki.FFI.Async (AsyncCtx (..))
 import Haskoki.FFI.Instance
 import Haskoki.FFI.Standard
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -361,7 +362,7 @@ withRemovalFixture tag hooks epoch removable action = withPrivateDir $ \tmp -> d
       Bytes.useAsCStringLen (Bytes.replicate 8 0) $ \(frame, n) ->
         forM_ [streamA, other] $ \h -> haskokiStdFindInit ctx h (castPtr frame) (fromIntegral n) >>= assertEqual "actual find cursor" 0
       views <- readIORef (siAsyncViews inst)
-      contexts <- mapM (\h -> maybe (assertFailure "missing view") deRefStablePtr (Map.lookup (sidOf h) views)) sessions
+      contexts <- mapM (\h -> maybe (assertFailure "missing view") pure (Map.lookup (sidOf h) views)) sessions
       jobs <- mapM (\h -> do
         ids <- sessionJobs (siAsyncTable inst) (sidOf h)
         -- Detached originals may remain as tombstones; the highest job ID is
@@ -392,7 +393,7 @@ assertRetired f = do
   assertEqual "target views freed" [sidOf other] . Map.keys =<< readIORef (siAsyncViews inst)
   assertEqual "target bindings gone" [(sidOf other,JobDigest)] . Map.keys =<< readIORef (siAsyncBindings inst)
   assertEqual "target cursors gone, other cursor retained" [sidOf other] . Map.keys =<< readIORef (siFind inst)
-  mapM asyncLiveHandles (rfViews f) >>= assertEqual "only unrelated attachment remains" [0,0,0,0,0,1]
+  mapM liveCount (rfViews f) >>= assertEqual "only unrelated attachment remains" [0,0,0,0,0,1]
   assertEqual "session object destroyed" Nothing (lookupObject m (ObjectId 901))
   assertBool "token object parked" (lookupObject m (ObjectId 902) /= Nothing)
   assertEqual "target handles permanently deleted" [ExternalHandle 903] (Map.keys (mHandles m))
@@ -465,7 +466,7 @@ casePresenceCleanupFault = do
     snapshotPresence (siEnv inst) (siSlots inst) >>= assertEqual "precommit keeps model and presence" before
     readIORef (siNotify inst) >>= assertEqual "precommit retains all associations" pairs
     waitSlot (siSlots inst) DontBlock >>= assertEqual "no false event" SlotNoEvent
-    mapM asyncLiveHandles (rfViews f) >>= assertEqual "already canceled jobs stay canceled" [0,0,0,0,0,1]
+    mapM liveCount (rfViews f) >>= assertEqual "already canceled jobs stay canceled" [0,0,0,0,0,1]
     writeIORef failBefore False
     setStdTokenPresence inst (SlotId 0) False >>= assertEqual "retry finishes retirement without recancel count" (Right (PresenceChanged 1,0))
     assertRetired f
@@ -507,12 +508,12 @@ casePresenceCleanupFault = do
               _ -> PresenceModelFault (FaultUnknownSlot (SlotId 0))
         snap <- snapshotPresence env (siSlots inst)
         stats <- tableStats (siAsyncTable inst)
-        views <- mapM asyncLiveHandles (rfViews f)
+        views <- mapM liveCount (rfViews f)
         ledger <- readIORef (rfLedger f)
         setStdTokenPresence owner slot False >>= assertEqual (kind ++ " typed preflight") (Left want)
         snapshotPresence env (siSlots inst) >>= assertEqual "checked failure publishes neither half" snap
         tableStats (siAsyncTable inst) >>= assertEqual "checked failure before cancellation" stats
-        mapM asyncLiveHandles (rfViews f) >>= assertEqual "checked failure retains attachments" views
+        mapM liveCount (rfViews f) >>= assertEqual "checked failure retains attachments" views
         readIORef (rfLedger f) >>= assertEqual "checked failure calls no store operation" ledger
   putStrLn "T-N03 casePresenceCleanupFault: precommit_events=0 recanceled=0 postcommit_events=1 releases_attempted=5 checked_cancellations=0"
 

@@ -1,7 +1,6 @@
 -- | The effective serving catalog, shared by both interval owners.
 module Haskoki.Runtime.Catalog
-  ( asyncHomeEntry
-  , catalogCredential
+  ( catalogCredential
   , demoCredentialIds
   , desiredTokens
   , effectiveCatalog
@@ -26,13 +25,6 @@ import Haskoki.Types (SlotId (..), TokenId (..))
 -- | Label, SO PIN, user PIN. The absent-section provisioning is unchanged.
 homeCatalogEntry :: (String, String, String)
 homeCatalogEntry = ("haskoki-demo", "5678", "1234")
-
--- | The home token the async surface creates: label, SO PIN, user PIN.
--- The label is the durable name of async-created stores and never
--- changes; the PINs are the home catalog entry's.
-asyncHomeEntry :: (String, String, String)
-asyncHomeEntry = ("haskoki-async", so, user)
-  where (_, so, user) = homeCatalogEntry
 
 -- | One-shot read of the control file's global limit overrides for
 -- open and check paths, which run before any watch exists (#118).

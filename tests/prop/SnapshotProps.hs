@@ -14,6 +14,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Gen (lcgBytes)
+import Haskoki.ByteBuffer (bufferBytes, bufferFrom)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u32be)
 import Haskoki.Model
@@ -59,7 +60,7 @@ import Haskoki.Operation
   , msgOperation
   , setBuffered
   , setLive
-  , validateOperationIn
+  , growBuffer
   )
 import Haskoki.Operation.Cipher (planCipherFinal, planCipherUpdate)
 import Haskoki.Operation.Digest (finishDigest, planDigestOneShot)
@@ -573,7 +574,7 @@ caseMessage count =
           inner =
             if open
               then MsgOpen
-                (lcgBytes (seed + 1) 8) (lcgBytes (seed + 2) 12) part
+                (lcgBytes (seed + 1) 8) (lcgBytes (seed + 2) 12) (bufferFrom part)
               else MsgIdle
           (mech, mspec) = case fam of
             MsgEncrypt -> (aesCbcMech, Just (CipherSpec 16 False))
@@ -727,7 +728,7 @@ casePreflight count = mapM_ check (edgePairs ++ genPairs)
       let cur = BS.replicate n 0x41
           inc = BS.replicate m 0x42
           label = "preflight " ++ show (n, m)
-      in case validateOperationIn cur inc of
+      in case bufferBytes <$> growBuffer CKR_ARGUMENTS_BAD (bufferFrom cur) inc of
         Left d
           | n + m > maxBuffered ->
               assertEqual (label ++ " code") CKR_ARGUMENTS_BAD (sdCode d)

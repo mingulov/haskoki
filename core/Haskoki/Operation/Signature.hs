@@ -18,8 +18,7 @@ a plain slot.
 -}
 module Haskoki.Operation.Signature
   ( planSignUpdate
-  , validateSignatureIn
-  , validateRecoverSigIn
+  , appendSignatureIn
   , planSignOneShot
   , planSignFinal
   , finishSign
@@ -79,6 +78,7 @@ import Haskoki.Operation
   , activeRecover
   , activeSign
   , activeVerify
+  , bufferedLen
   , bufferedOf
   , commonKey
   , commonMech
@@ -86,9 +86,8 @@ import Haskoki.Operation
   , mkActiveRecover
   , mkActiveSign
   , mkActiveVerify
-  , setBuffered
   , signatureOf
-  , validateOperationInWith
+  , appendBufferedWith
   )
 import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Output (verdictPlan)
@@ -298,22 +297,10 @@ withRecoverSlot ops kind role = case lookupSingle ops kind of
     Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "not a recovery operation")
 
--- | Length preflight for signature accumulation: the monomorphic
--- signature entry over the slot's buffered bytes plus the incoming
--- part, decided from the two lengths alone. Admitted bytes are the
--- joined buffer the planners store; an over-limit pair rejects
--- without building it. Data inputs refuse with the data length
--- code, which names what is wrong (#96).
-validateSignatureIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
-validateSignatureIn sc part =
-  validateOperationInWith CKR_DATA_LEN_RANGE (bufferedOf sc) part
-
--- | Length preflight for verify-recover blocks: the block is
--- signature-shaped (section 5.15.6), so an over-limit pair refuses
--- with the signature length code.
-validateRecoverSigIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
-validateRecoverSigIn sc part =
-  validateOperationInWith CKR_SIGNATURE_LEN_RANGE (bufferedOf sc) part
+-- | Buffer data to sign or verify. Too much of it refuses with the data
+-- length code, which names what is wrong (#96).
+appendSignatureIn :: SlotCommon -> ByteString -> Either StepDeny SlotCommon
+appendSignatureIn = appendBufferedWith CKR_DATA_LEN_RANGE
 
 -- | Whether the slot streams a MAC on this update: an HMAC or KMAC
 -- mechanism over an empty buffer. A restored buffered prefix keeps
@@ -323,7 +310,7 @@ streamsMac :: SlotCommon -> Bool
 streamsMac sc =
   (isJust (hmacRecipeFor (commonMech sc))
     || isJust (kmacRecipeFor (commonMech sc)))
-  && BS.null (bufferedOf sc)
+  && bufferedLen sc == 0
 
 -- | The release for a slot's live HMAC context, if any.
 hmacRelease :: SlotCommon -> [ResourceRelease]
@@ -369,15 +356,14 @@ runBuffer ops st kind wrap sc part
           (removeSingle kind ops, st, denyOutcomeR d (hmacRelease sc))
         GateOk st' sc'
           | streamsMac sc' -> runMacUpdate ops st' wrap sc' part
-          | otherwise -> case validateSignatureIn sc' part of
+          | otherwise -> case appendSignatureIn sc' part of
               Left d -> (removeSingle kind ops, st', denyOutcomeR d (hmacRelease sc'))
-              Right joined ->
-                let sc'' = setBuffered joined sc'
-                in ( insertOp (wrap sc'') ops
+              Right sc'' ->
+                ( insertOp (wrap sc'') ops
                 , st'
                 , StepOutcome CKR_OK [] Nothing
                     ["buffered " ++ show (BS.length part)
-                      ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
+                      ++ " bytes (" ++ show (bufferedLen sc'')
                       ++ " total)"] [] Nothing
                 )
 
@@ -428,7 +414,7 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
     Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "operation is finalized; retry the staged output instead"))
     Nothing
-      | not (BS.null (bufferedOf sc)) ->
+      | bufferedLen sc > 0 ->
           (removeSingle SlotSign ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
             "multipart input already buffered; re-init to continue"))
       | isJust (hmacLiveOf sc) ->
@@ -441,11 +427,10 @@ planSignOneShot ops st _name input = case withPlainSlot ops SlotSign of
       | otherwise -> case gateDataCall st sc of
           GateDeny d ->
             (removeSingle SlotSign ops, st, denyOutcomeR d (hmacRelease sc))
-          GateOk st' sc' -> case validateSignatureIn sc' input of
+          GateOk st' sc' -> case appendSignatureIn sc' input of
             Left d -> (removeSingle SlotSign ops, st', denyOutcomeR d (hmacRelease sc'))
-            Right joined ->
-              let sc'' = setBuffered joined sc'
-              in case signLenDeny sc'' (bufferedOf sc'') of
+            Right sc'' ->
+              case signLenDeny sc'' (bufferedOf sc'') of
                 Just d -> (removeSingle SlotSign ops, st', denyOutcomeR d (hmacRelease sc''))
                 Nothing ->
                   ( insertOp (mkActiveSign sc'') ops
@@ -499,7 +484,7 @@ planSignFinal ops st _name = case withPlainSlot ops SlotSign of
                     [FxSign (commonMech sc') (commonKey sc') (commonParams sc') (bufferedOf sc')]
                     Nothing
                     ["sign final planned over "
-                      ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                      ++ show (bufferedLen sc') ++ " bytes"] [] Nothing
                 )
 
 -- | A sign-final-pinned staged retry ('planRetryable'):
@@ -691,7 +676,7 @@ verifyOneShot ops st sc input sig afterUpdate = case stagedOf sc of
   Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
     "operation is finalized"))
   Nothing
-    | not (BS.null (bufferedOf sc)) ->
+    | bufferedLen sc > 0 ->
         (removeSingle SlotVerify ops, st, denyOutcome (mkDeny afterUpdate
           "multipart input already buffered; re-init to continue"))
     | isJust (hmacLiveOf sc) ->
@@ -708,11 +693,10 @@ verifyOneShot ops st sc input sig afterUpdate = case stagedOf sc of
     | otherwise -> case gateDataCall st sc of
         GateDeny d ->
           (removeSingle SlotVerify ops, st, denyOutcomeR d (hmacRelease sc))
-        GateOk st' sc' -> case validateSignatureIn sc' input of
+        GateOk st' sc' -> case appendSignatureIn sc' input of
           Left d -> (removeSingle SlotVerify ops, st', denyOutcomeR d (hmacRelease sc'))
-          Right joined ->
-            let sc'' = setBuffered joined sc'
-            in case rawFloorDeny sc'' (bufferedOf sc'') of
+          Right sc'' ->
+            case rawFloorDeny sc'' (bufferedOf sc'') of
               Just d -> (removeSingle SlotVerify ops, st', denyOutcomeR d (hmacRelease sc''))
               Nothing ->
                 ( insertOp (mkActiveVerify sc'') ops
@@ -781,7 +765,7 @@ verifyFinal ops st sc sig
                         (bufferedOf sc') sig]
                       Nothing
                       ["verify final planned over "
-                        ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                        ++ show (bufferedLen sc') ++ " bytes"] [] Nothing
                   )
 
 -- | Finish a planned verify final or one-shot. A valid witness
@@ -853,7 +837,7 @@ planSignRecoverOneShot ops st _name input =
       Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "operation is finalized; retry the staged output instead"))
       Nothing
-        | not (BS.null (bufferedOf sc)) ->
+        | bufferedLen sc > 0 ->
             (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
               "recovery input already buffered"))
         | BS.length input + signRecoverAllowance sc spec > rsCapacity spec ->
@@ -864,11 +848,10 @@ planSignRecoverOneShot ops st _name input =
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotSign ops, st, denyOutcome d)
-            GateOk st' sc' -> case validateSignatureIn sc' input of
+            GateOk st' sc' -> case appendSignatureIn sc' input of
               Left d -> (removeSingle SlotSign ops, st', denyOutcome d)
-              Right joined ->
-                let sc'' = setBuffered joined sc'
-                in ( insertOp
+              Right sc'' ->
+                ( insertOp
                        (mkActiveRecover RoleSignRecover sc'' spec) ops
                 , st'
                 , StepOutcome CKR_OK
@@ -958,7 +941,7 @@ planVerifyRecoverOneShot ops st _name sig =
       Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "operation is finalized; retry the staged output instead"))
       Nothing
-        | not (BS.null (bufferedOf sc)) ->
+        | bufferedLen sc > 0 ->
             (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
               "recovery input already buffered"))
         | BS.length sig <= rsTagLen spec
@@ -981,11 +964,10 @@ planVerifyRecoverOneShot ops st _name sig =
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotVerify ops, st, denyOutcome d)
-            GateOk st' sc' -> case validateRecoverSigIn sc' sig of
+            GateOk st' sc' -> case appendBufferedWith CKR_SIGNATURE_LEN_RANGE sc' sig of
               Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
-              Right joined ->
-                let sc'' = setBuffered joined sc'
-                in ( insertOp
+              Right sc'' ->
+                ( insertOp
                        (mkActiveRecover RoleVerifyRecover sc'' spec) ops
                 , st'
                 , StepOutcome CKR_OK

@@ -73,6 +73,10 @@ module Haskoki.Runtime.Storage
   , coverDeletedJobIds
     -- * Pre-commit validation
   , LoadedState (..)
+  , Tally (..)
+  , tallyOf
+  , touchesObject
+  , touchesJob
   , checkLimits
   , utf8Bytes
   , checkExpectedRevisions
@@ -107,6 +111,7 @@ module Haskoki.Runtime.Storage
   , counterRows
   , raiseCounters
   , applyNews
+  , tokenRevisions
     -- * Canonical encoding
   , recordFormatVersion
   , encodeTokenRecord
@@ -116,9 +121,10 @@ module Haskoki.Runtime.Storage
   , encodeObjectRecord
   , decodeObjectRecord
   , encodeAttrsDoc
-  , objectRecordBytes
+  , emptyObjectRecordBytes
   , decodeAttrsDoc
-  , unknownAttrName
+  , AttrsDoc (..)
+  , readAttrsDoc
   , encodeJobRecord
   , decodeJobRecord
   , execStateName
@@ -149,5 +155,4 @@ import Haskoki.Runtime.Storage.FixedHex
 import Haskoki.Runtime.Storage.TokenDocs
 import Haskoki.Runtime.Storage.CredDocs
 import Haskoki.Runtime.Storage.ObjectDocs
-import Haskoki.Runtime.Storage.Word64Hex
 import Haskoki.Runtime.Storage.JobDocs

@@ -74,6 +74,7 @@ spec = testGroup "operation lifecycles"
   , testCase "recover over-capacity block reports len-range" caseRecoverOverCapacity
   , testCase "recover tampered block fails" caseRecoverTampered
   , testCase "recovery slots reject multipart" caseRecoverNoMultipart
+  , testCase "a growing buffer keeps its parts in order" caseBufferParts
   , testCase "preflight admits and rejects from lengths alone" casePreflightLengths
   , testCase "appendBuffered stores admitted bytes, denies past bound" caseAppendBufferedSlot
   , testCase "preflight rejects oversized cipher updates first" casePreflightCipherUpdate

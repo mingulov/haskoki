@@ -12,8 +12,6 @@ module Haskoki.Runtime.Detached.Recipes
   , encodeRecipe
   , decodeRecipe
   , guardEmpty
-  , u32prefixed
-  , takePrefixed
   , recipeFromWork
   ) where
 
@@ -24,7 +22,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Haskoki.Attribute (AttributeType, AttributeValue, historyAttrs)
-import Haskoki.Bytes (foldBE, u32be, u64be)
+import Haskoki.Bytes (prefixed, takePrefixed, takeU32be, takeW64be, u32be, u64be)
 import Haskoki.CallWork (callWorkEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
@@ -134,7 +132,7 @@ encodeRecipe r = case r of
       <> u64be (fromIntegral cap)
       <> encodeEffect fx
       <> BS.pack [if owned then 1 else 0]
-      <> u32prefixed (BC8.pack (encodeAttrsDoc tmpl))
+      <> prefixed (BC8.pack (encodeAttrsDoc tmpl))
     )
   RecipeGenKeyPair ticks cap fx pub priv pubOwned privOwned ->
     ( recipeNameGenKeyPair
@@ -142,8 +140,8 @@ encodeRecipe r = case r of
       <> u64be (fromIntegral cap)
       <> encodeEffect fx
       <> BS.pack [if pubOwned then 1 else 0, if privOwned then 1 else 0]
-      <> u32prefixed (BC8.pack (encodeAttrsDoc pub))
-      <> u32prefixed (BC8.pack (encodeAttrsDoc priv))
+      <> prefixed (BC8.pack (encodeAttrsDoc pub))
+      <> prefixed (BC8.pack (encodeAttrsDoc priv))
     )
   where
     codeByte :: JobFunction -> Word8
@@ -157,8 +155,8 @@ decodeRecipe name bs
   | name == recipeNameCall = case BS.uncons bs of
       Just (fb, rest0) -> do
         func <- codeFunction (fromIntegral fb)
-        (ticks, rest1) <- takeU32 rest0
-        (cap, rest2) <- takeU64 rest1
+        (ticks, rest1) <- takeU32be rest0
+        (cap, rest2) <- takeW64be rest1
         (fx, rest3) <- takeEffect rest2
         guardEmpty rest3
         pure RecipeCall
@@ -169,8 +167,8 @@ decodeRecipe name bs
           }
       Nothing -> Nothing
   | name == recipeNameGenKey = do
-      (ticks, rest0) <- takeU32 bs
-      (cap, rest1) <- takeU64 rest0
+      (ticks, rest0) <- takeU32be bs
+      (cap, rest1) <- takeW64be rest0
       (fx, rest2) <- takeEffect rest1
       (owned, rest3) <- takeFlag rest2
       (doc, rest4) <- takePrefixed rest3
@@ -184,8 +182,8 @@ decodeRecipe name bs
         , rkSessionOwned = owned
         }
   | name == recipeNameGenKeyPair = do
-      (ticks, rest0) <- takeU32 bs
-      (cap, rest1) <- takeU64 rest0
+      (ticks, rest0) <- takeU32be bs
+      (cap, rest1) <- takeW64be rest0
       (fx, rest2) <- takeEffect rest1
       (pubOwned, rest3) <- takeFlag rest2
       (privOwned, rest4) <- takeFlag rest3
@@ -213,29 +211,29 @@ decodeRecipe name bs
 encodeEffect :: CryptoEffect -> ByteString
 encodeEffect fx = case fx of
   FxDigest (MechanismId m) input ->
-    BS.pack [0xD1] <> u64be (fromIntegral m) <> u32prefixed input
+    BS.pack [0xD1] <> u64be (fromIntegral m) <> prefixed input
   FxSign (MechanismId m) key params input ->
     BS.pack [0x51] <> u64be (fromIntegral m) <> encodeKey key
-      <> u32prefixed params <> u32prefixed input
+      <> prefixed params <> prefixed input
   FxGenerateKey (MechanismId m) params input ->
-    BS.pack [0x6B] <> u64be (fromIntegral m) <> u32prefixed params <> u32prefixed input
+    BS.pack [0x6B] <> u64be (fromIntegral m) <> prefixed params <> prefixed input
   _ -> BS.pack [0x00]
 
 -- | Strict effect decode; tag @0x00@ and unknown tags reject.
 takeEffect :: ByteString -> Maybe (CryptoEffect, ByteString)
 takeEffect bs = case BS.uncons bs of
   Just (0xD1, rest0) -> do
-    (m, rest1) <- takeU64 rest0
+    (m, rest1) <- takeW64be rest0
     (input, rest2) <- takePrefixed rest1
     pure (FxDigest (MechanismId m) input, rest2)
   Just (0x51, rest0) -> do
-    (m, rest1) <- takeU64 rest0
+    (m, rest1) <- takeW64be rest0
     (key, rest2) <- takeKey rest1
     (params, rest3) <- takePrefixed rest2
     (input, rest4) <- takePrefixed rest3
     pure (FxSign (MechanismId m) key params input, rest4)
   Just (0x6B, rest0) -> do
-    (m, rest1) <- takeU64 rest0
+    (m, rest1) <- takeW64be rest0
     (params, rest2) <- takePrefixed rest1
     (input, rest3) <- takePrefixed rest2
     pure (FxGenerateKey (MechanismId m) params input, rest3)
@@ -251,7 +249,7 @@ takeKey :: ByteString -> Maybe (Maybe ObjectId, ByteString)
 takeKey bs = case BS.uncons bs of
   Just (0x00, rest) -> Just (Nothing, rest)
   Just (0x01, rest) -> do
-    (n, rest') <- takeU64 rest
+    (n, rest') <- takeW64be rest
     if n > fromIntegral (maxBound :: Int)
       then Nothing
       else Just (Just (ObjectId (fromIntegral n)), rest')
@@ -272,34 +270,6 @@ guardEmpty rest
 
 -- Integer framing lives in Haskoki.Bytes (u32be/u64be/foldBE);
 -- Word-typed call sites convert at the boundary with fromIntegral.
-
--- | Length-prefixed blob (@u32BE@ length + bytes).
-u32prefixed :: ByteString -> ByteString
-u32prefixed bs = u32be (BS.length bs) <> bs
-
--- | Take a big-endian 32-bit frame.
-takeU32 :: ByteString -> Maybe (Word64, ByteString)
-takeU32 bs
-  | BS.length bs < 4 = Nothing
-  | otherwise =
-      let (b, rest) = BS.splitAt 4 bs
-      in Just (fromInteger (foldBE b), rest)
-
--- | Take a big-endian 64-bit frame.
-takeU64 :: ByteString -> Maybe (Word64, ByteString)
-takeU64 bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (b, rest) = BS.splitAt 8 bs
-      in Just (fromInteger (foldBE b), rest)
-
--- | Take a length-prefixed blob (exact bytes, no overrun).
-takePrefixed :: ByteString -> Maybe (ByteString, ByteString)
-takePrefixed bs = do
-  (n, rest) <- takeU32 bs
-  if fromIntegral n > BS.length rest
-    then Nothing
-    else Just (BS.splitAt (fromIntegral n) rest)
 
 -- | Build a recipe from live planned work, or 'Nothing' when the
 -- work shape has no async recipe (not every 'CryptoEffect' is an

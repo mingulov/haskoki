@@ -54,6 +54,7 @@ import Haskoki.Operation
   , streamOf
   , activeCipher
   , activeDigest
+  , bufferedLen
   , bufferedOf
   , commonKey
   , commonMech
@@ -93,7 +94,7 @@ streamFed (Just ds) = dsFed ds
 -- Unlinked slots with empty buffers stream exactly as before.
 dualBufferedMode :: SessionOps -> SlotCommon -> Bool
 dualBufferedMode ops sc =
-  not (BS.null (bufferedOf sc)) || linked
+  bufferedLen sc > 0 || linked
   where
     linked = case lookupSingle ops SlotDecrypt of
       Just active -> case activeCipher active of
@@ -165,7 +166,7 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
           , StepOutcome CKR_OK [] Nothing
               ["buffered " ++ show (BS.length p)
                 ++ " bytes for the " ++ what ++ " ("
-                ++ show (BS.length (bufferedOf sc''))
+                ++ show (bufferedLen sc'')
                 ++ " total)"] [] Nothing
           )
 
@@ -187,7 +188,7 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
       Just _ -> (o, s, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "digest is finalized; retry the staged output instead"))
       Nothing
-        | streamFed (streamOf sc) || not (BS.null (bufferedOf sc)) || multipartActiveOf sc ->
+        | streamFed (streamOf sc) || bufferedLen sc > 0 || multipartActiveOf sc ->
             (removeSingle SlotDigest o, s, denyOutcomeR (mkDeny CKR_OPERATION_ACTIVE
               "multipart input already fed; re-init to continue") (streamRelease sc))
         | otherwise -> case gateDataCall s sc of
@@ -256,14 +257,14 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
                     (bufferedOf sc')]
                   Nothing
                   ["mu final planned over "
-                    ++ show (BS.length (bufferedOf sc')) ++ " buffered bytes"]
+                    ++ show (bufferedLen sc') ++ " buffered bytes"]
                   [] Nothing
               )
           | otherwise -> case streamOf sc' of
           Nothing -> (removeSingle SlotDigest o, s', denyOutcome
             (mkDeny CKR_GENERAL_ERROR "digest stream is not allocated"))
           Just ds
-            | dsFed ds && not (BS.null (bufferedOf sc')) ->
+            | dsFed ds && bufferedLen sc' > 0 ->
                 -- Diverged accumulation (a fed stream plus combined
                 -- buffer): neither side holds the whole input, so
                 -- terminate loudly instead of digesting a prefix.
@@ -276,7 +277,7 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
                 , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
                     "digest stream and combined buffer diverged; terminating")
                     (streamRelease sc'))
-            | not (dsFed ds) && not (BS.null (bufferedOf sc')) ->
+            | not (dsFed ds) && bufferedLen sc' > 0 ->
                 -- Combined flow: the updates buffered while the
                 -- allocated stream stayed unfed, so one-shot over
                 -- the buffer. The finisher stages the bytes and
@@ -288,7 +289,7 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
                     [FxDigest (commonMech sc') (bufferedOf sc')]
                     Nothing
                     ["digest combined final planned over "
-                      ++ show (BS.length (bufferedOf sc')) ++ " buffered bytes"]
+                      ++ show (bufferedLen sc') ++ " buffered bytes"]
                     [] Nothing
                 )
             | otherwise ->

@@ -1,6 +1,6 @@
 {- | What the settings do: the trace, the limits, names that never were
 settings, a refused file at startup, and the encoding of the file.
-Startup-NULL pins live in the engine suite ('FfiAcquireSpec', next to
+Startup-NULL pins live in the engine suite ('StdAcquireSpec', next to
 'caseCryptoEnvGarbage') because this suite mutates @HASKOKI_CONFIG@
 process-wide.
 -}

@@ -10,10 +10,10 @@ wrap matches the shift form bit for bit (pinned by the
 equivalence properties in @CodecProps@, full-range
 'QuickCheck' over every form, negatives included).
 
-Deliberately NOT consolidated here: little-endian pairs (the
-'Word64' @CK_ULONG@ shape), masked folds, variable-length DER
-length folds, zero-padding decodes, and the 'Word'-typed takes in
-'Haskoki.Operation.Codec', which form their own single-owner family.
+The little-endian pair is the 'Word64' of a caller's @CK_ULONG@.
+
+Deliberately NOT consolidated here: masked folds, variable-length DER
+length folds and zero-padding decodes.
 
 Pure leaf: @base@ and @bytestring@ only.
 -}
@@ -22,6 +22,8 @@ module Haskoki.Bytes
   , u32be
   , u64be
   , w64be
+  , w64le
+  , prefixed
   , foldBE
   , pkcs7Pad
   , pkcs7Unpad
@@ -29,10 +31,16 @@ module Haskoki.Bytes
   , takeU16be
   , takeU32be
   , takeU64be
+  , takeW64be
+  , takeW64le
+  , exactU64be
+  , exactW64le
+  , takeSized
+  , takePrefixed
   ) where
 
 import Control.Monad (guard)
-import Data.Bits (countLeadingZeros, shiftR)
+import Data.Bits (countLeadingZeros, shiftL, shiftR, (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word (Word64)
@@ -72,6 +80,14 @@ w64be :: Word64 -> ByteString
 w64be w = BS.pack (map byte [56, 48 .. 0])
   where
     byte s = fromIntegral (w `shiftR` s)
+
+-- | The 8 bytes of a @CK_ULONG@ in the memory of the caller.
+w64le :: Word64 -> ByteString
+w64le w = BS.pack [fromIntegral (w `shiftR` s) | s <- [0, 8 .. 56]]
+
+-- | A blob behind its 4-byte length.
+prefixed :: ByteString -> ByteString
+prefixed bs = u32be (BS.length bs) <> bs
 
 -- | Big-endian fold computed in 'Integer' so large values never wrap.
 foldBE :: ByteString -> Integer
@@ -132,3 +148,45 @@ takeU64be bs
   | otherwise =
       let (w, rest) = BS.splitAt 8 bs
       in Just (fromInteger (foldBE w), rest)
+
+-- | Take an 8-byte big-endian 'Word64', 'Nothing' on truncation.
+takeW64be :: ByteString -> Maybe (Word64, ByteString)
+takeW64be bs
+  | BS.length bs < 8 = Nothing
+  | otherwise =
+      let (w, rest) = BS.splitAt 8 bs
+      in Just (fromInteger (foldBE w), rest)
+
+-- | Take one caller-native @CK_ULONG@, 'Nothing' on truncation.
+takeW64le :: ByteString -> Maybe (Word64, ByteString)
+takeW64le bs
+  | BS.length bs < 8 = Nothing
+  | otherwise =
+      let (w, rest) = BS.splitAt 8 bs
+      in Just (BS.foldr (\b acc -> acc `shiftL` 8 .|. fromIntegral b) 0 w, rest)
+
+-- | The whole input as one 8-byte big-endian number.
+exactU64be :: ByteString -> Maybe Int
+exactU64be = exactly . takeU64be
+
+-- | The whole input as one caller-native @CK_ULONG@.
+exactW64le :: ByteString -> Maybe Word64
+exactW64le = exactly . takeW64le
+
+exactly :: Maybe (a, ByteString) -> Maybe a
+exactly taken = case taken of
+  Just (a, rest) | BS.null rest -> Just a
+  _ -> Nothing
+
+-- | Take a blob behind its 8-byte length.
+takeSized :: ByteString -> Maybe (ByteString, ByteString)
+takeSized bs = takeU64be bs >>= takeCounted
+
+-- | Take a blob behind its 4-byte length ('prefixed').
+takePrefixed :: ByteString -> Maybe (ByteString, ByteString)
+takePrefixed bs = takeU32be bs >>= takeCounted
+
+takeCounted :: (Int, ByteString) -> Maybe (ByteString, ByteString)
+takeCounted (n, rest)
+  | n < 0 || n > BS.length rest = Nothing
+  | otherwise = Just (BS.splitAt n rest)

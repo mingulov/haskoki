@@ -39,14 +39,14 @@ module Haskoki.Operation.KeyManagement.Template
   , lenDesc
   ) where
 
-import Data.Bits ((.|.), shiftL)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
-import Data.Word (Word64, Word8)
+import Data.Word (Word64)
+import Haskoki.Bytes (takeW64le)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -633,13 +633,9 @@ mechAllowed (MechanismId m) ost = case Map.lookup AttrAllowedMechanisms (osAttrs
   Just _ -> False
   where
     decodeIds :: ByteString -> [Word64]
-    decodeIds rest
-      | BS.null rest = []
-      | otherwise =
-          let (h, t) = BS.splitAt 8 rest
-          in foldr step 0 (BS.unpack h) : decodeIds t
-    step :: Word8 -> Word64 -> Word64
-    step b acc = acc `shiftL` 8 .|. fromIntegral b
+    decodeIds rest = case takeW64le rest of
+      Nothing -> []
+      Just (w, t) -> w : decodeIds t
 
 -- | A key-management denial as a plan outcome: no outputs, no delta.
 rejectOf :: KeyDeny -> PlanResult

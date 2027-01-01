@@ -7,11 +7,12 @@ module Haskoki.Runtime.Storage.Projection
   , counterRows
   , raiseCounters
   , applyNews
+  , tokenRevisions
   ) where
 
-import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Data.Maybe (isJust, isNothing)
@@ -36,8 +37,8 @@ import Haskoki.Runtime.Storage.Records
 -- | Project a live token object onto its storable record. The class
 -- and key-type keys derive from the stored attributes (absent or
 -- wrongly shaped = 0\/absent, matching the model's lenient reads);
--- the material columns carry the @AttrValue@ payload bytes when
--- present, else the explicit @none@ encoding with no blob.
+-- the material columns stay empty, as the attributes hold the value
+-- (releases before 0.10 stored it there a second time).
 objectToRecord :: TokenId -> ObjectState -> ObjectRecord
 objectToRecord tok ost =
   let attrs = osAttrs ost
@@ -47,8 +48,8 @@ objectToRecord tok ost =
     , orClass = classOf attrs
     , orKeyType = keyTypeOf attrs
     , orAttrs = attrs
-    , orMaterialEncoding = materialEncodingOf attrs
-    , orMaterial = materialOf attrs
+    , orMaterialEncoding = "none"
+    , orMaterial = Nothing
     , orRevision = osRevision ost
     }
   where
@@ -59,14 +60,6 @@ objectToRecord tok ost =
     keyTypeOf :: Map AttributeType AttributeValue -> Maybe Word64
     keyTypeOf attrs = case Map.lookup AttrKeyType attrs of
       Just (ValULong n) -> Just n
-      _ -> Nothing
-    materialEncodingOf :: Map AttributeType AttributeValue -> String
-    materialEncodingOf attrs = case Map.lookup AttrValue attrs of
-      Just (ValBytes _) -> "attr-value/v1"
-      _ -> "none"
-    materialOf :: Map AttributeType AttributeValue -> Maybe ByteString
-    materialOf attrs = case Map.lookup AttrValue attrs of
-      Just (ValBytes bs) -> Just bs
       _ -> Nothing
 
 -- | Reserve the restored id space in a fresh model: after re-seating
@@ -133,18 +126,24 @@ applyNews layout news m = raiseCounters (snMeta news) m
     objects = Map.union (Map.fromList stored) (Map.filter keep (mObjects m))
     slots = Map.fromList [(tid, slot) | (slot, tid) <- Map.toList layout]
     known = Map.fromList
-      [(slot, (t, os)) | (t, os) <- snTokens news, Just slot <- [Map.lookup (trId t) slots]]
+      [(slot, t) | t <- snTokens news, Just slot <- [Map.lookup (trId t) slots]]
     keep o = isJust (osOwner o) || osSlot o `Map.notMember` known
+      || osId o `Set.member` snPresent news
     stored =
-      [(orId o, restoredObject slot o) | (slot, (_, os)) <- Map.toList known, o <- os]
+      [ (orId o, restoredObject slot o)
+      | o <- snObjects news, Just slot <- [Map.lookup (orToken o) slots] ]
     auth slot live = case Map.lookup slot known of
       Nothing -> live
-      Just (t, _) -> live
+      Just t -> live
         { taUserAttempts = taUserAttempts (trAuth t)
         , taSoAttempts = taSoAttempts (trAuth t)
         , taUserLocked = taUserLocked (trAuth t)
         , taSoLocked = taSoLocked (trAuth t)
         }
+
+-- | The revisions of the token objects of a model, for 'storeNews'.
+tokenRevisions :: Model -> Map ObjectId Revision
+tokenRevisions m = osRevision <$> Map.filter (isNothing . osOwner) (mObjects m)
 
 -- | A stored object in a model.
 restoredObject :: SlotId -> ObjectRecord -> ObjectState

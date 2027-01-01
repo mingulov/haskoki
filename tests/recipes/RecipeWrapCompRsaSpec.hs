@@ -22,7 +22,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Der (rsaPrivateDer, rsaPublicDer)
+import Haskoki.Der (rsaDerModulusBytes, rsaPrivateDer, rsaPublicDer)
 import Haskoki.Recipe.WrapCompRsa
   ( WrapCompRsaRecipe (..)
   , decodeWrapCompRsaParams
@@ -32,7 +32,6 @@ import Haskoki.Recipe.WrapCompRsa
   , wrapCompRsaFrameHead
   , wrapCompRsaKekFits
   , wrapCompRsaKeyOk
-  , wrapCompRsaModulusBytes
   , wrapCompRsaOaep
   , wrapCompRsaParamsValid
   , wrapCompRsaRecipeFor
@@ -173,10 +172,10 @@ caseModulusScan = do
   let n = BS.pack (0x80 : replicate 255 0x4d)
       spki = rsaPublicDer n "AQAB"
       pkcs8 = rsaPrivateDer n "AQAB" n n n n n n
-  assertEqual "spki width" (Just 256) (wrapCompRsaModulusBytes spki)
-  assertEqual "pkcs8 width" (Just 256) (wrapCompRsaModulusBytes pkcs8)
-  assertEqual "garbage" Nothing (wrapCompRsaModulusBytes "not-a-key")
-  assertEqual "short" Nothing (wrapCompRsaModulusBytes (BS.take 10 spki))
+  assertEqual "spki width" (Just 256) (rsaDerModulusBytes spki)
+  assertEqual "pkcs8 width" (Just 256) (rsaDerModulusBytes pkcs8)
+  assertEqual "garbage" Nothing (rsaDerModulusBytes "not-a-key")
+  assertEqual "short" Nothing (rsaDerModulusBytes (BS.take 10 spki))
 
 caseFraming :: IO ()
 caseFraming = do

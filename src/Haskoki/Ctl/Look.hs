@@ -34,6 +34,7 @@ import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Args
 import Haskoki.Ctl.Json (Json (..), renderJson)
 import Haskoki.Der (curveNameOf)
+import Haskoki.Runtime.Storage.FixedHex (hexBytes)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
 import Haskoki.Session (TokenAuth (..))
@@ -281,7 +282,7 @@ seen o = Seen
   , sKeyType = if isCert then certType else keyType <$> orKeyType o
   , sSize = if isCert then Nothing else orKeyType o >>= size . keyType
   , sLabel = maybe "" (T.unpack . TE.decodeUtf8With lenientDecode) (bytes AttrLabel)
-  , sId = maybe "" hex (bytes AttrId)
+  , sId = maybe "" hexBytes (bytes AttrId)
   , sPrivate = flag AttrPrivate
   , sUsage = [name | (attr, name) <- usages, flag attr]
   }
@@ -329,13 +330,10 @@ seen o = Seen
       , (AttrDerive, "derive"), (AttrEncapsulate, "encapsulate"), (AttrDecapsulate, "decapsulate")
       ]
 
-hex :: ByteString -> String
-hex = concatMap (printf "%02x") . BS.unpack
-
 printable :: ByteString -> String
 printable b
   | BS.all (\c -> c >= 32 && c < 127) b = map (toEnum . fromIntegral) (BS.unpack b)
-  | otherwise = hex b
+  | otherwise = hexBytes b
 
 -- | A client chooses labels: quoted, with control characters escaped.
 quoted :: String -> String

@@ -30,9 +30,10 @@ import Foreign.Storable (peek, poke)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertBool, assertFailure, testCase)
 
+import AsyncContexts (homeStore)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.FFI.Async (decodeAsyncFunctionName, jobFunctionCode)
+import Haskoki.FFI.Async (matchAsyncFunctionFamily, readAsyncFunctionName)
 import Haskoki.FFI.Decode (maxInputBytes)
 import Haskoki.FFI.Standard
   ( FrameError (..)
@@ -107,11 +108,11 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Message (lookupMessage, messageBuffered)
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
-import FfiAsync.Fixtures (mkFfiDetached, mkFfiStoreWith)
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async (JobFunction (..))
 import Haskoki.Runtime.Config (defaultConfig)
+import Haskoki.Runtime.Detached (openDetached)
 import Haskoki.Runtime.Lifecycle (snapshotModel)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -121,7 +122,6 @@ import Haskoki.Runtime.Storage
   , Store (..)
   , StoreDelta (..)
   , emptyDelta
-  , noFaults
   )
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
@@ -163,18 +163,17 @@ spec = testGroup "Standard surface"
 caseAsyncFunctionNames :: IO ()
 caseAsyncFunctionNames = do
   forM_
-    [ ("C_Sign", JobSign, 1), ("C_SignInit", JobSign, 1)
-    , ("C_SignUpdate", JobSign, 1), ("C_SignFinal", JobSign, 1)
-    , ("C_SignRecover", JobSign, 1), ("C_SignRecoverInit", JobSign, 1)
-    , ("C_Digest", JobDigest, 2), ("C_DigestInit", JobDigest, 2)
-    , ("C_DigestUpdate", JobDigest, 2), ("C_DigestFinal", JobDigest, 2)
-    , ("C_DigestKey", JobDigest, 2)
-    , ("C_GenerateKey", JobGenKey, 3), ("C_GenerateKeyPair", JobGenKeyPair, 4)
+    [ ("C_Sign", JobSign), ("C_SignInit", JobSign)
+    , ("C_SignUpdate", JobSign), ("C_SignFinal", JobSign)
+    , ("C_SignRecover", JobSign), ("C_SignRecoverInit", JobSign)
+    , ("C_Digest", JobDigest), ("C_DigestInit", JobDigest)
+    , ("C_DigestUpdate", JobDigest), ("C_DigestFinal", JobDigest)
+    , ("C_DigestKey", JobDigest)
+    , ("C_GenerateKey", JobGenKey), ("C_GenerateKeyPair", JobGenKeyPair)
     ] $
-    \(name, function, code) -> do
+    \(name, function) -> do
       result <- decodeBytes (BS.snoc name 0)
       assertEqual (show name <> " identity") (Right function) result
-      assertEqual (show name <> " code") (Right code) (jobFunctionCode <$> result)
   forM_
     [ "", "c_Digest", "C_DIGEST", "C_Digestx", "1", "2"
     , "sign", "digest", "C_Wrong"
@@ -196,7 +195,7 @@ caseAsyncFunctionNames = do
     decodeBytes :: ByteString -> IO (Either ReturnCode JobFunction)
     decodeBytes bytes = allocaBytes (BS.length bytes) $ \ptr -> do
       pokeArray ptr (BS.unpack bytes)
-      decodeAsyncFunctionName ptr
+      either Left matchAsyncFunctionFamily <$> readAsyncFunctionName ptr
 
 -- These are the Haskell stages of the boundary; C structural/liveness
 -- precedence is deliberately left to the separate C routing task.
@@ -268,7 +267,7 @@ caseCancelTakesWriteLock =
   alloca $ \pSession -> do
     haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (rvOf CKR_OK)
     inst <- deRefStablePtr ctx
-    (_world, store0) <- mkFfiStoreWith noFaults
+    (_world, store0) <- homeStore
     began <- newIORef (0 :: Int)
     ended <- newIORef (0 :: Int)
     let bump ref = atomicModifyIORef' ref (\n -> (n + 1, ()))
@@ -291,7 +290,7 @@ caseCancelTakesWriteLock =
     case res of
       Committed -> pure ()
       other -> assertFailure ("seed commit failed: " ++ show other)
-    dc <- mkFfiDetached store
+    dc <- openDetached store (TokenId 1) >>= either (assertFailure . show) pure
     let inst' = inst
           { siStore = Just (StdStore store (TokenId 1) Map.empty)
           , siDetach = Map.singleton (TokenId 1) dc

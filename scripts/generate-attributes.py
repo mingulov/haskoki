@@ -107,6 +107,8 @@ module Haskoki.Attribute.Generated
 
 import Data.Text (Text)
 import Data.Word (Word64)
+
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
 '''
 
 
@@ -225,33 +227,23 @@ def render_hs(attrs, classes, key_types):
         lines.append("  , " + r)
     lines.append("  ]")
     lines.append("")
-    lines.append("attributeIdByName :: Text -> Maybe Word64")
-    lines.append("attributeIdByName name = lookup name [(n, w) | (w, n, _) <- generatedAttributes]")
-    lines.append("")
-    lines.append("attributeNameById :: Word64 -> Maybe Text")
-    lines.append("attributeNameById w = lookup w [(w', n) | (w', n, _) <- generatedAttributes]")
-    lines.append("")
-    lines.append("classIdByName :: Text -> Maybe Word64")
-    lines.append("classIdByName name = lookup name [(n, w) | (w, n, _) <- generatedClasses]")
-    lines.append("")
-    lines.append("keyTypeIdByName :: Text -> Maybe Word64")
-    lines.append("keyTypeIdByName name = lookup name [(n, w) | (w, n, _) <- generatedKeyTypes]")
-    lines.append("")
-    lines.append("classNameById :: Word64 -> Maybe Text")
-    lines.append("classNameById w = lookup w [(w', n) | (w', n, _) <- generatedClasses]")
-    lines.append("")
-    lines.append("keyTypeNameById :: Word64 -> Maybe Text")
-    lines.append("keyTypeNameById w = lookup w [(w', n) | (w', n, _) <- generatedKeyTypes]")
-    lines.append("")
+    for what, rows in (("attribute", "generatedAttributes"),
+                       ("class", "generatedClasses"),
+                       ("keyType", "generatedKeyTypes")):
+        lines.append(f"{what}IdByName :: Text -> Maybe Word64")
+        lines.append(f"{what}IdByName = idOfName {what}Names")
+        lines.append("")
+        lines.append(f"{what}NameById :: Word64 -> Maybe Text")
+        lines.append(f"{what}NameById = nameOfId {what}Names")
+        lines.append("")
+        lines.append(f"{what}Names :: NameTable")
+        lines.append(f"{what}Names = nameTable {rows}")
+        lines.append("")
     lines.append("mustClassId :: Text -> Word64")
-    lines.append('mustClassId name = case classIdByName name of')
-    lines.append('  Just w -> w')
-    lines.append('  Nothing -> error ("mustClassId: unknown " ++ show name)')
+    lines.append("mustClassId = mustIdOfName classNames")
     lines.append("")
     lines.append("mustKeyTypeId :: Text -> Word64")
-    lines.append('mustKeyTypeId name = case keyTypeIdByName name of')
-    lines.append('  Just w -> w')
-    lines.append('  Nothing -> error ("mustKeyTypeId: unknown " ++ show name)')
+    lines.append("mustKeyTypeId = mustIdOfName keyTypeNames")
     return "\n".join(lines) + "\n"
 
 

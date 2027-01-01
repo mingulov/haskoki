@@ -23,7 +23,7 @@ module Haskoki.Recipe.Ccm
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -61,22 +61,12 @@ ccmNonceMin = 7
 ccmNonceMax :: Int
 ccmNonceMax = 13
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode CCM parameters: tag length, nonce length, data
 -- length, nonce, AAD.
 encodeCcmParams :: ByteString -> ByteString -> Int -> Int -> ByteString
 encodeCcmParams nonce aad tagLen dataLen =
-  encodeWord64 tagLen <> encodeWord64 (BS.length nonce)
-    <> encodeWord64 dataLen <> nonce <> aad
+  u64be tagLen <> u64be (BS.length nonce)
+    <> u64be dataLen <> nonce <> aad
 
 -- | Decode CCM parameters: @(nonce, aad, tagLen, dataLen)@.
 -- 'Nothing' on truncation or negative lengths (which cannot
@@ -86,9 +76,9 @@ decodeCcmParams bs = do
   let (wTag, r1) = BS.splitAt 8 bs
   let (wNonce, r2) = BS.splitAt 8 r1
   let (wData, r3) = BS.splitAt 8 r2
-  tagLen <- decodeWord64 wTag
-  nonceLen <- decodeWord64 wNonce
-  dataLen <- decodeWord64 wData
+  tagLen <- exactU64be wTag
+  nonceLen <- exactU64be wNonce
+  dataLen <- exactU64be wData
   if nonceLen < 0 || dataLen < 0 || BS.length r3 < nonceLen
     then Nothing
     else let (nonce, aad) = BS.splitAt nonceLen r3

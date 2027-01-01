@@ -131,18 +131,12 @@ maxSp800Fixed = 65536
 sp800Widths :: [Int]
 sp800Widths = [8, 16, 24, 32]
 
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
-decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 = takeU64be
-
 -- | Encode the canonical parameter frame.
 encodeSp800Params :: Sp800Params -> ByteString
 encodeSp800Params (Sp800Params prf iv input) =
   BS.singleton prf <> sized iv <> foldMap segment input
   where
-    sized b = encodeWord64 (BS.length b) <> b
+    sized b = u64be (BS.length b) <> b
     int (Sp800Int le bits) = BS.pack [if le then 1 else 0, fromIntegral bits]
     segment (Sp800Iteration Nothing) = BS.singleton 0
     segment (Sp800Iteration (Just f)) = BS.singleton 1 <> int f
@@ -167,7 +161,7 @@ decodeSp800Params bs = do
     else Just (Sp800Params prf iv input)
   where
     sized b = do
-      (n, rest) <- decodeWord64 b
+      (n, rest) <- takeU64be b
       if BS.length rest < n then Nothing else Just (BS.splitAt n rest)
     int b = do
       (le, r1) <- BS.uncons b
@@ -230,7 +224,7 @@ sp800LengthFits p hashLen lens = all fits (spInput p)
 encodeSp800Lens :: [Int] -> ByteString
 encodeSp800Lens lens
   | length lens < 2 = BS.empty
-  | otherwise = foldMap encodeWord64 lens
+  | otherwise = foldMap u64be lens
 
 -- | The key lengths of an effect with this total.
 decodeSp800Lens :: Int -> ByteString -> Maybe [Int]
@@ -244,7 +238,7 @@ decodeSp800Lens total info
     go b
       | BS.null b = Just []
       | otherwise = do
-          (n, rest) <- decodeWord64 b
+          (n, rest) <- takeU64be b
           (n :) <$> go rest
 
 -- | The codec rides every recipe row.

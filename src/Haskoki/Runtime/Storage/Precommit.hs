@@ -2,6 +2,10 @@
 -}
 module Haskoki.Runtime.Storage.Precommit
   ( LoadedState (..)
+  , Tally (..)
+  , tallyOf
+  , touchesObject
+  , touchesJob
   , utf8Bytes
   , checkLimits
   , checkExpectedRevisions
@@ -15,6 +19,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (listToMaybe)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
+import Data.Word (Word64)
 import Haskoki.Types
   ( ObjectId (..)
   , Revision (..)
@@ -32,15 +37,41 @@ import Haskoki.Runtime.Storage.TokenDocs
 -- Pre-commit validation (pure)
 -- ---------------------------------------------------------------------------
 
--- | Loaded state for validation: the tokens, each object's id, home
--- token and document size, the detached jobs, plus the provisioned
--- credentials.
+-- | How many documents, and their bytes together.
+data Tally = Tally
+  { tlCount :: !Int
+  , tlBytes :: !Int
+  } deriving (Eq, Show)
+
+-- | The tally of documents of these sizes.
+tallyOf :: [Int] -> Tally
+tallyOf sizes = Tally (length sizes) (sum sizes)
+
+addTally :: Tally -> Tally -> Tally
+addTally (Tally n a) (Tally m b) = Tally (n + m) (a + b)
+
+-- | Loaded state for validation: the tokens and credentials as stored,
+-- and of the objects and jobs the tally of those that the delta leaves
+-- alone ('touchesObject', 'touchesJob'), so that a write costs the same
+-- in a full store.
 data LoadedState = LoadedState
   { lsTokens :: ![TokenRecord]
-  , lsObjects :: ![(ObjectId, TokenId, Int)]
-  , lsJobs :: ![JobRecord]
+  , lsObjects :: !Tally
+  , lsJobs :: !Tally
   , lsCredentials :: ![CredentialRecord]
   } deriving (Eq, Show)
+
+-- | Whether a delta replaces or drops a stored object, itself or with
+-- its token.
+touchesObject :: StoreDelta -> ObjectId -> TokenId -> Bool
+touchesObject delta oid tid = tid `elem` sdDropTokens delta
+  || oid `elem` sdDropObjects delta || oid `elem` map (orId . opRecord) (sdPutObjects delta)
+
+-- | Whether a delta replaces or drops a stored job, itself or with its
+-- token.
+touchesJob :: StoreDelta -> Word64 -> TokenId -> Bool
+touchesJob delta pid tid = tid `elem` sdDropTokens delta
+  || pid `elem` sdDropJobs delta || pid `elem` map jrPersistentId (sdPutJobs delta)
 
 -- | Project a delta against current state and enforce the
 -- pre-commit bounds: per-record bytes on every put, then the
@@ -54,9 +85,9 @@ checkLimits :: StoreLimits -> StoreDelta -> LoadedState -> Maybe StoreError
 checkLimits lim delta current
   | Just over <- firstOverRecord =
       Just (StoreLimit ("record exceeds per-record limit (" ++ show (limMaxRecordBytes lim) ++ " bytes): " ++ over))
-  | Map.size objMap' > limMaxObjects lim =
+  | tlCount objects > limMaxObjects lim =
       Just (StoreLimit ("object count exceeds limit (" ++ show (limMaxObjects lim) ++ ")"))
-  | Map.size jobMap' > limMaxJobs lim =
+  | tlCount jobs > limMaxJobs lim =
       Just (StoreLimit ("job count exceeds limit (" ++ show (limMaxJobs lim) ++ ")"))
   | totalBytes > limMaxTotalBytes lim =
       Just (StoreLimit ("total stored bytes exceed limit (" ++ show (limMaxTotalBytes lim) ++ ")"))
@@ -75,23 +106,17 @@ checkLimits lim delta current
     tokMap = foldr Map.delete
       (Map.fromList [(trId t, t) | t <- lsTokens current]) (sdDropTokens delta)
     tokMap' = foldr (\t m -> Map.insert (trId t) t m) tokMap putToks
-    objMap = foldr Map.delete
-      (Map.fromList [(o, (t, n)) | (o, t, n) <- lsObjects current]) (sdDropObjects delta)
-    objKept = Map.filter ((`notElem` sdDropTokens delta) . fst) objMap
-    objMap' = foldr
-      (\o m -> Map.insert (orId o) (orToken o, utf8Bytes (encodeObjectRecord o)) m) objKept putObjs
-    jobMap = foldr Map.delete
-      (Map.fromList [(jrPersistentId j, j) | j <- lsJobs current]) (sdDropJobs delta)
-    jobKept = Map.filter (\j -> jrToken j `notElem` sdDropTokens delta) jobMap
-    jobMap' = foldr (\j m -> Map.insert (jrPersistentId j) j m) jobKept putJobs
+    objects = addTally (lsObjects current) (tallyOf (Map.elems (Map.fromList
+      [(orId o, utf8Bytes (encodeObjectRecord o)) | o <- putObjs])))
+    jobs = addTally (lsJobs current) (tallyOf (Map.elems (Map.fromList
+      [(jrPersistentId j, utf8Bytes (encodeJobRecord j)) | j <- putJobs])))
     credMap = foldr Map.delete
       (Map.fromList [(crToken c, c) | c <- lsCredentials current]) (sdDropCredentials delta)
     credKept = Map.filter (\c -> crToken c `notElem` sdDropTokens delta) credMap
     credMap' = foldr (\c m -> Map.insert (crToken c) c m) credKept putCreds
     totalBytes =
       sum [utf8Bytes (encodeTokenRecord t) | t <- Map.elems tokMap']
-        + sum (map snd (Map.elems objMap'))
-        + sum [utf8Bytes (encodeJobRecord j) | j <- Map.elems jobMap']
+        + tlBytes objects + tlBytes jobs
         + sum [utf8Bytes (encodeCredentialRecord c) | c <- Map.elems credMap']
 
 -- | Exact UTF-8 byte size of canonical document text.

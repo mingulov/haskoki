@@ -27,8 +27,6 @@ module Detached.Claims
   , caseSettledCancelReusesVerdict
   , caseFailedRetireAdoptable
   , caseSettledCancelDetection
-  , caseRetiredUnservedRefuses
-  , caseRetireRacesPreClaimJoin
   , caseCancelledClaimFreesId
   , caseNonOwnerRetireSparesOwner
   , caseCrossTokenIsolated
@@ -46,10 +44,9 @@ import Control.Concurrent
   , takeMVar
   )
 import Control.Exception (AsyncException (..), SomeException, fromException, try)
-import Control.Monad (forM_, replicateM_, when)
+import Control.Monad (forM_, replicateM_)
 import Data.IORef
-  ( atomicModifyIORef'
-  , newIORef
+  ( newIORef
   , modifyIORef'
   , readIORef
   , writeIORef
@@ -104,7 +101,6 @@ import Haskoki.Runtime.Detached
   , markJobOpaque
   , pollJoined
   , retireLiveTable
-  , retireLiveTableFor
   , setJoinTestHook
   )
 import Haskoki.Runtime.Lifecycle (Env)
@@ -196,24 +192,25 @@ caseOpaqueRetireKeepsOther = do
   (_world, store) <- mkWorld
   genA <- openLiveGen
   genB <- openLiveGen
-  dc <- mkDetached store
+  dcA <- mkDetached store
+  dcB <- mkDetached store
   jA <- startDigestJob genA "abc" 32 2
   jB <- startDigestJob genB "abc" 32 2
-  -- Make the context serve table A (a join claims through it).
+  -- Make context A serve table A (a join claims through it).
   jX <- startDigestJob genA "abc" 32 2
-  DetachOk pidX <- detachJob dc (lgTable genA) jX JobDigest noDetachEffect
-  JoinOk _ <- joinJob dc (lgEnv genA) (lgTable genA) JoinRequest
+  DetachOk pidX <- detachJob dcA (lgTable genA) jX JobDigest noDetachEffect
+  JoinOk _ <- joinJob dcA (lgEnv genA) (lgTable genA) JoinRequest
     { jqPid = pidX
     , jqFunction = JobDigest
     , jqSession = ssId (lgSession genA)
     , jqCapacity = 32
     }
-  markJobOpaque dc (lgTable genA) jA "A mark"
-  markJobOpaque dc (lgTable genB) jB "B mark"
-  _ <- retireLiveTableFor dc (asyncTableId (lgTable genA))
-  outB <- detachJob dc (lgTable genB) jB JobDigest noDetachEffect
+  markJobOpaque dcA (lgTable genA) jA "A mark"
+  markJobOpaque dcB (lgTable genB) jB "B mark"
+  _ <- retireLiveTable dcA
+  outB <- detachJob dcB (lgTable genB) jB JobDigest noDetachEffect
   assertEqual "B mark survives A retirement" (DetachUnsaveable "B mark") outB
-  outA <- detachJob dc (lgTable genA) jA JobDigest noDetachEffect
+  outA <- detachJob dcA (lgTable genA) jA JobDigest noDetachEffect
   case outA of
     DetachUnsaveable _ -> assertFailure "A mark must drop with A"
     _ -> pure ()
@@ -273,8 +270,9 @@ caseRetireCancels = do
     other -> assertFailure ("expected one record, got " ++ show other)
   storeClose store
 
--- Scoped retirement: retiring table A cancels only A's
--- attachments; table B's active join keeps working and delivers.
+-- Two contexts on one store, each with its own table: retiring A
+-- cancels only A's attachments; B's active join keeps working and
+-- delivers.
 caseRetireScopedKeepsOther :: IO ()
 caseRetireScopedKeepsOther = do
   (_world, store) <- mkWorld
@@ -287,41 +285,42 @@ caseRetireScopedKeepsOther = do
   let tidA = asyncTableId tableA
       tidB = asyncTableId tableB
   assertBool "table identities distinct" (tidA /= tidB)
-  dc <- mkDetached store
+  dcA <- mkDetached store
+  dcB <- mkDetached store
   -- Source jobs live on the generation's own table.
   j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
+  DetachOk pid1 <- detachJob dcA (lgTable gen) j0 JobDigest noDetachEffect
   j1 <- startDigestJob gen "abc" 32 1
-  DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
-  let joinOn table pid = joinJob dc (lgEnv gen) table JoinRequest
+  DetachOk pid2 <- detachJob dcA (lgTable gen) j1 JobDigest noDetachEffect
+  let joinOn dc table pid = joinJob dc (lgEnv gen) table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
         , jqSession = sid
         , jqCapacity = 32
         }
-  JoinOk jA <- joinOn tableA pid1
-  JoinOk jB <- joinOn tableB pid2
+  JoinOk jA <- joinOn dcA tableA pid1
+  JoinOk jB <- joinOn dcB tableB pid2
   assertEqual "A takes job zero" (JobId 0) jA
   assertEqual "B takes job zero" (JobId 0) jB
-  av1 <- inspectAttachment dc pid1
+  av1 <- inspectAttachment dcA pid1
   assertEqual "pid1 active" (Just (AvActive jA)) av1
-  av2 <- inspectAttachment dc pid2
+  av2 <- inspectAttachment dcA pid2
   assertEqual "pid2 active" (Just (AvActive jB)) av2
   -- Retire A: only pid1 resolves canceled.
-  retiredA <- retireLiveTableFor dc tidA
+  retiredA <- retireLiveTable dcA
   assertEqual "only A retired" [(pid1, Nothing)] retiredA
-  av1r <- inspectAttachment dc pid1
+  av1r <- inspectAttachment dcA pid1
   assertEqual "pid1 terminal" (Just (AvTerminal JobCanceled)) av1r
-  av2r <- inspectAttachment dc pid2
+  av2r <- inspectAttachment dcA pid2
   assertEqual "pid2 still active" (Just (AvActive jB)) av2r
-  againA <- joinOn tableA pid1
+  againA <- joinOn dcA tableA pid1
   assertEqual "retired never rejoins" (JoinTerminal JobCanceled) againA
   -- B is unaffected: it drives and delivers exactly once.
   runs <- newIORef 0
   p <- pollJob (countingRunner runs) (lgEnv gen) tableB JobDigest jB
   assertEqual "B ready" PollReady p
   (del, writes) <- newCapture
-  jc <- completeJoined dc (lgEnv gen) tableB JobDigest jB del (\_ -> pure ())
+  jc <- completeJoined dcB (lgEnv gen) tableB JobDigest jB del (\_ -> pure ())
   assertEqual "B mark clean" Nothing (jcMarkError jc)
   case jcOutcome jc of
     CompleteDelivered (CompBytes bs) ->
@@ -336,9 +335,9 @@ caseRetireScopedKeepsOther = do
   let stateOf q = [jrState r | r <- jobs, jrPersistentId r == q]
   assertEqual "pid1 canceled" [JobCanceled] (stateOf pid1)
   assertEqual "pid2 delivered" [JobDelivered] (stateOf pid2)
-  -- Whole-context retirement now finds nothing left to retire.
-  retiredNone <- retireLiveTable dc
-  assertEqual "nothing left" [] retiredNone
+  -- Retiring either context now finds nothing left.
+  retireLiveTable dcA >>= assertEqual "nothing left in A" []
+  retireLiveTable dcB >>= assertEqual "nothing left in B" []
   storeClose store
 
 -- Retirement racing a claimed join rolls the claim back: the
@@ -380,7 +379,7 @@ caseRetireRollsBackClaim = do
   let freshJid = JobId (nextMid - 1)
   -- Retire while the joiner parks: no actives, one claim rolled
   -- back, and the table records its retirement.
-  retired <- retireLiveTableFor dc tid
+  retired <- retireLiveTable dc
   assertEqual "no actives to retire" [] retired
   avMid <- inspectAttachment dc pid
   assertEqual "claim rolled back to idle" (Just AvIdle) avMid
@@ -452,9 +451,7 @@ caseRetiredTableRefusesLateClaim = do
   tableB <- newAsyncTable 8
   enableAsyncSession tableA sid
   enableAsyncSession tableB sid
-  let tidA = asyncTableId tableA
-      tidB = asyncTableId tableB
-  assertBool "table identities distinct" (tidA /= tidB)
+  let tidB = asyncTableId tableB
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 1
   DetachOk pid1 <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
@@ -467,7 +464,7 @@ caseRetiredTableRefusesLateClaim = do
         , jqCapacity = 32
         }
   JoinOk _ <- joinOn tableA pid1
-  retiredA <- retireLiveTableFor dc tidA
+  retiredA <- retireLiveTable dc
   assertEqual "A retires its active" [(pid1, Nothing)] retiredA
   lateA <- joinOn tableA pid2
   assertEqual "retired table cannot claim"
@@ -486,8 +483,7 @@ caseRetiredTableRefusesLateClaim = do
 -- ---------------------------------------------------------------------------
 
 -- The refused context can neither retire nor cancel the
--- winner: whole-context and scoped retirement through it find
--- nothing it served, a cancel of the winner's local job id on
+-- winner: retirement through it finds nothing it served, a cancel of the winner's local job id on
 -- its own table is unknown with no durable mark, the winner's
 -- binding and reverse entry stand, and the durable row stays
 -- queued until the winner delivers.
@@ -513,9 +509,7 @@ caseLoserCannotRetireOrCancel = do
     (JoinAlreadyAttached joinPolicyName) outB
   commits0 <- ssCommits <$> storeStats (tcStore tc)
   whole <- retireLiveTable dcB
-  assertEqual "loser whole-context retire finds nothing" [] whole
-  scoped <- retireLiveTableFor dcB tidA
-  assertEqual "loser cannot retire the winner's table" [] scoped
+  assertEqual "loser cannot retire the winner's table" [] whole
   -- Make the loser's table hold its OWN unrelated job at the
   -- winner's local job id, so the cancel really lands on a live
   -- job: it must resolve through table B's identity, never the
@@ -1426,7 +1420,7 @@ caseFailedRetireAdoptable = do
     JoinOk j -> pure j
     other -> assertFailure ("owner join failed: " ++ show other)
   readIORef marks >>= assertEqual "join takes the claim" [WorkingOn pid]
-  retired <- retireLiveTableFor dcA (asyncTableId table)
+  retired <- retireLiveTable dcA
   case retired of
     [(p, Just _)] | p == pid -> pure ()
     other -> assertFailure ("retire must report its mark failure, got: " ++ show other)
@@ -1500,84 +1494,6 @@ caseSettledCancelDetection = do
   claimSettledCancel dcA table jC >>= assertEqual "active does not" False
   claimSettledCancel dcA table j0 >>= assertEqual "unjoined does not" False
   storeClose faulty
-
--- A context that retires a table it never claimed through
--- leaves the shared authority untouched but refuses its own late
--- claims through that table (the per-context late-join refusal):
--- no start, the record stays idle. A sibling context over the
--- same store is not bound by that refusal.
-caseRetiredUnservedRefuses :: IO ()
-caseRetiredUnservedRefuses = do
-  (_world, store) <- mkWorld
-  gen <- openLiveGen
-  dc <- mkDetached store
-  let sid = ssId (lgSession gen)
-  tableX <- newAsyncTable 8
-  enableAsyncSession tableX sid
-  let tidX = asyncTableId tableX
-  j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-  retired <- retireLiveTableFor dc tidX
-  assertEqual "nothing to retire" [] retired
-  statsX0 <- tableStats tableX
-  late <- joinJob dc (lgEnv gen) tableX (digestJoin pid sid)
-  assertEqual "retired table refuses the late claim"
-    (JoinAlreadyAttached joinPolicyName) late
-  statsX1 <- tableStats tableX
-  assertEqual "no start in the retired table" statsX0 statsX1
-  av <- inspectAttachment dc pid
-  assertEqual "record stays idle" (Just AvIdle) av
-  dcOther <- mkDetached store
-  out <- joinJob dcOther (lgEnv gen) tableX (digestJoin pid sid)
-  case out of
-    JoinOk _ -> pure ()
-    other -> assertFailure ("sibling context must not be refused: " ++ show other)
-  storeClose store
-
--- Retirement racing a join that is still before its claim: the
--- joiner parks in its token check (pre-claim) on a context that
--- has never claimed through the table; the table retires; on
--- release the join is refused with no start and the record idle.
-caseRetireRacesPreClaimJoin :: IO ()
-caseRetireRacesPreClaimJoin = do
-  (_world, store) <- mkWorld
-  gen <- openLiveGen
-  armed <- newIORef False
-  entered <- newEmptyMVar
-  proceed <- newEmptyMVar
-  let parkOnce = do
-        fire <- atomicModifyIORef' armed (\a -> (False, a))
-        when fire $ putMVar entered () >> takeMVar proceed
-      parked = store { storeLoadTokens = parkOnce >> storeLoadTokens store }
-  dc <- mkDetached parked
-  let sid = ssId (lgSession gen)
-  tableX <- newAsyncTable 8
-  enableAsyncSession tableX sid
-  let tidX = asyncTableId tableX
-  j0 <- startDigestJob gen "abc" 32 1
-  DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-  writeIORef armed True
-  done <- newEmptyMVar
-  _ <- forkIO $ do
-    r <- try (joinJob dc (lgEnv gen) tableX (digestJoin pid sid))
-    putMVar done (r :: Either SomeException JoinOutcome)
-  mEntered <- timeout 10000000 (takeMVar entered)
-  case mEntered of
-    Nothing -> assertFailure "joiner never parked before its claim"
-    Just () -> pure ()
-  retired <- retireLiveTableFor dc tidX
-  putMVar proceed ()
-  assertEqual "nothing to retire" [] retired
-  r <- joinBounded "pre-claim joiner" done
-  case r of
-    Right out -> assertEqual "late join refused"
-      (JoinAlreadyAttached joinPolicyName) out
-    Left e -> assertFailure ("joiner threw: " ++ show e)
-  stats <- tableStats tableX
-  assertEqual "no start in the retired table" (0, 0, 0) stats
-  av <- inspectAttachment dc pid
-  assertEqual "record stays idle" (Just AvIdle) av
-  storeClose store
 
 -- ---------------------------------------------------------------------------
 -- Boundary cases of the shared claim authority
@@ -1677,42 +1593,31 @@ caseCancelledClaimFreesId = do
   assertEqual "a delivered id never rejoins" (JoinTerminal JobDelivered) late
   storeClose (tcStore tc)
 
--- A context that does not own table B retires it (scoped and
--- whole-context) while B's claim is parked and again once B is
--- active: nothing of B's changes, B's join commits, and the
--- non-owner is itself refused on B's table afterwards, for an
--- idle id the attachment gate would admit (its own refused set
--- refuses it).
+-- A context that does not serve table B retires while B's claim is
+-- parked and again once B is active: nothing of B's changes and B's
+-- join commits.
 caseNonOwnerRetireSparesOwner :: IO ()
 caseNonOwnerRetireSparesOwner = do
   tc <- mkTwoCtx
   let gen = tcGen tc
       tableA = lgTable gen
       tableB = tcTableB tc
-      tidA = asyncTableId tableA
       tidB = asyncTableId tableB
       sid = ssId (lgSession gen)
       dcA = tcDcA tc
       dcB = tcDcB tc
   runs <- newIORef 0
   j0 <- startDigestJob gen "abc" 32 1
-  jFresh <- startDigestJob gen "def" 32 1
   DetachOk pid <- detachJob dcA tableA j0 JobDigest noDetachEffect
-  -- An idle id nobody joins: only dcA's refused set can refuse it.
-  DetachOk pidFresh <- detachJob dcA tableA jFresh JobDigest noDetachEffect
   before <- snapTwo tc
   (done, proceed, _) <-
     parkJoin dcB (lgEnv gen) tableB (digestJoin pid sid)
   parked <- snapTwo tc
-  rScoped <- retireLiveTableFor dcA tidB
-  rWhole <- retireLiveTable dcA
-  rOwnTable <- retireLiveTableFor dcA tidA
+  rParked <- retireLiveTable dcA
   afterRetire <- snapTwo tc
   avParked <- inspectAttachment dcA pid
   putMVar proceed ()
-  assertEqual "non-owner scoped retire finds nothing" [] rScoped
-  assertEqual "non-owner whole retire finds nothing" [] rWhole
-  assertEqual "a table nobody claimed through retires nothing" [] rOwnTable
+  assertEqual "non-owner retire of a claim finds nothing" [] rParked
   assertEqual "the parked claim and its tables are untouched" parked afterRetire
   assertEqual "claim projects to idle while parked" (Just AvIdle) avParked
   rB <- joinBounded "parked owner" done
@@ -1723,7 +1628,7 @@ caseNonOwnerRetireSparesOwner = do
   snapActive <- snapTwo tc
   assertEqual "owner's start stands" (1, 0, 1) (snB snapActive)
   assertEqual "table A started nothing" (snA before) (snA snapActive)
-  rActive <- retireLiveTableFor dcA tidB
+  rActive <- retireLiveTable dcA
   assertEqual "non-owner retire of an active finds nothing" [] rActive
   snapEnd <- snapTwo tc
   assertEqual "active retire changed nothing" snapActive snapEnd
@@ -1731,18 +1636,6 @@ caseNonOwnerRetireSparesOwner = do
   assertEqual "binding stands" (Just (AvActive jB)) avB
   revB <- inspectReverse dcA tidB jB
   assertEqual "reverse entry stands" (Just pid) revB
-  -- The fresh id is idle (the gate admits it), so the refusal
-  -- comes from dcA's refused set, recorded by its unserved
-  -- retire of table B.
-  avFresh <- inspectAttachment dcA pidFresh
-  assertEqual "fresh id idle" (Just AvIdle) avFresh
-  lateA <- joinJob dcA (lgEnv gen) tableB (digestJoin pidFresh sid)
-  assertEqual "the non-owner is refused on that table"
-    (JoinAlreadyAttached joinPolicyName) lateA
-  snapLate <- snapTwo tc
-  assertEqual "refusal started and wrote nothing" snapEnd snapLate
-  avFresh2 <- inspectAttachment dcA pidFresh
-  assertEqual "fresh id still idle" (Just AvIdle) avFresh2
   p <- pollJob (countingRunner runs) (lgEnv gen) tableB JobDigest jB
   assertEqual "owner ready" PollReady p
   deliverOnce dcB gen tableB jB
@@ -1752,7 +1645,7 @@ caseNonOwnerRetireSparesOwner = do
 
 -- A context homed to another token sees none of this token's
 -- claims: its join of this token's active id is unknown, its
--- retirements find nothing, and the first token's binding,
+-- retirement finds nothing, and the first token's binding,
 -- reverse entry and durable row are unchanged until it delivers.
 caseCrossTokenIsolated :: IO ()
 caseCrossTokenIsolated = do
@@ -1772,10 +1665,7 @@ caseCrossTokenIsolated = do
   before <- snapTwo tc
   out <- joinJob dcT2 (lgEnv gen) tableB (digestJoin pid sid)
   assertEqual "other token's join is unknown" JoinUnknown out
-  rWhole <- retireLiveTable dcT2
-  rScoped <- retireLiveTableFor dcT2 tidA
-  assertEqual "other token retires nothing (whole)" [] rWhole
-  assertEqual "other token retires nothing (scoped)" [] rScoped
+  retireLiveTable dcT2 >>= assertEqual "other token retires nothing" []
   after <- snapTwo tc
   assertEqual "nothing changed in either table or the store" before after
   avT2 <- inspectAttachment dcT2 pid
@@ -1860,9 +1750,8 @@ caseOpaqueClearedAfterDetach = do
 -- Retiring every owner of a table leaves no opaque marks, even
 -- when no context ever joined through it (the common adapter
 -- sequence: mark, refused detach, close). A context that marked a
--- job on a table drops that table's marks when it retires it,
--- scoped or whole-context; a context that neither marked nor
--- served the table drops nothing. Dropping marks never writes the
+-- job on a table drops that table's marks when it retires; a
+-- context that neither marked nor served the table drops nothing. Dropping marks never writes the
 -- shared retired set: a sibling context still joins through the
 -- table afterwards.
 caseRetireAllOwnersLeavesNoMarks :: IO ()
@@ -1874,7 +1763,6 @@ caseRetireAllOwnersLeavesNoMarks = do
   dcOther <- mkDetached store
   tableX <- newAsyncTable 8
   let tableA = lgTable gen
-      tidA = asyncTableId tableA
       sid = ssId (lgSession gen)
       genX = gen { lgTable = tableX }
       marks = markCensus (storeClaims store) tokHome
@@ -1893,15 +1781,13 @@ caseRetireAllOwnersLeavesNoMarks = do
   assertEqual "X refuses" (DetachUnsaveable "native X") outX
   marks >>= assertEqual "both marks held" 2
   -- Neither marked nor served: a retire through it drops nothing.
-  rOther <- retireLiveTableFor dcOther tidA
-  rOtherAll <- retireLiveTable dcOther
-  assertEqual "the non-owner retires nothing" ([], []) (rOther, rOtherAll)
+  retireLiveTable dcOther >>= assertEqual "the non-owner retires nothing" []
   marks >>= assertEqual "a non-owner retire keeps every mark" 2
-  -- Scoped retire through the marking context (never joined via A).
-  rA <- retireLiveTableFor dcA tidA
+  -- Retire through the marking context (never joined via A).
+  rA <- retireLiveTable dcA
   assertEqual "nothing active on A" [] rA
   marks >>= assertEqual "A's mark drops with its table" 1
-  -- Whole-context retire through the context that marked X.
+  -- Retire through the context that marked X.
   rB <- retireLiveTable dcB
   assertEqual "nothing active through B" [] rB
   marks >>= assertEqual "retiring every owner leaves no marks" 0

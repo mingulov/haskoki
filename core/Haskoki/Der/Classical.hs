@@ -59,6 +59,7 @@ module Haskoki.Der.Classical
   , RsaCrt (..)
   , parseRsaPrivate
   , parseRsaPublic
+  , rsaDerModulusBytes
   , spkiPoint
   , ecSpkiFields
   , ecPkcs8HasPub
@@ -673,6 +674,14 @@ parseRsaPublic der = do
             _ -> Nothing
         _ -> Nothing
     _ -> Nothing
+
+-- | The modulus width in bytes of an RSA key, public or private. The
+-- integers parse minimal and a modulus sets its top bit, so the parsed
+-- length is the width. 'Nothing' for material that is no RSA DER.
+rsaDerModulusBytes :: ByteString -> Maybe Int
+rsaDerModulusBytes der = case parseRsaPublic der of
+  Just (n, _) -> Just (BS.length n)
+  Nothing -> BS.length . crtN <$> parseRsaPrivate der
 
 -- | The raw X9.62 point from an EC SPKI: outer SEQ of [algId, BIT
 -- STRING]; the bit string's leading unused-bits octet must be 0.

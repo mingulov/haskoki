@@ -27,7 +27,6 @@ module Haskoki.Operation.Cipher
   , finishCipherUpdate
   , cipherUpdateSplit
   , cipherUpdateLength
-  , validateCipherIn
   , pkcs7Pad
   , pkcs7Unpad
   ) where
@@ -77,16 +76,19 @@ import Haskoki.Operation
   , chainIvOf
   , hasStreamed
   , activeCipher
+  , bufferedLen
   , bufferedOf
   , commonKey
   , commonMech
   , commonParams
   , mkActiveCipher
   , setBuffered
+  , bufferOf
+  , setBuffer
   , openBytesOf
   , setOpenBytes
   , retryStaged
-  , validateOperationIn
+  , appendBuffered
   )
 import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Output (OutputPlan (..), planOneShot)
@@ -127,14 +129,6 @@ withCipherSlot ops kind = do
           "cipher slot holds the wrong direction")
     Nothing -> Left (mkDeny CKR_GENERAL_ERROR
       "cipher slot holds a foreign operation")
-
--- | Length preflight for cipher accumulation: the monomorphic cipher
--- entry over the slot's buffered bytes plus the incoming part,
--- decided from the two lengths alone through 'validateOperationIn'.
--- Admitted bytes are the joined buffer the planners split and
--- retain; an over-limit pair rejects without building it.
-validateCipherIn :: SlotCommon -> ByteString -> Either StepDeny ByteString
-validateCipherIn sc part = validateOperationIn (bufferedOf sc) part
 
 -- | The effect input for an encrypt step: padded bytes, or the raw
 -- buffer when unpadded (which must already be block-aligned; the
@@ -266,7 +260,7 @@ cipherUpdateLength :: SlotCommon -> CipherSpec -> CipherDir -> Int -> Int
 cipherUpdateLength sc spec dir partLen
   | isJust (streamModeOf (commonMech sc)) = partLen
   | otherwise = fst (cipherUpdateSplit (commonMech sc) spec dir
-      (BS.length (bufferedOf sc) + partLen))
+      (bufferedLen sc + partLen))
 
 -- | The parameters for a cipher effect: the init image until the
 -- slot has streamed, then the running chain value in its place. RC2
@@ -363,8 +357,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
     -- the single-part arm above; empty updates still buffer.
     -- Length preflight first (unchanged check order: the bound
     -- refusal terminates before the short-buffer and gate checks):
-    -- an over-limit pair rejects without building the joined
-    -- buffer. The admitted bytes below are exactly the old 'full'.
+    -- an over-limit part rejects without a copy.
     (Nothing, False)
       | ctrSlotExhausted sc, not (BS.null part) ->
           ( removeSingle kind ops
@@ -372,11 +365,14 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
           , denyOutcome (mkDeny (ctrLengthCode dir)
               "ctr counter exhausted: no counter value left for further input")
           )
-      | otherwise -> case validateCipherIn sc part of
+      | otherwise -> case appendBuffered sc part of
       Left d -> (removeSingle kind ops, st, denyOutcome d)
-      Right full ->
+      Right grown ->
         let (streamable, _) =
-              cipherUpdateSplit (commonMech sc) spec dir (BS.length full)
+              cipherUpdateSplit (commonMech sc) spec dir (bufferedLen grown)
+            -- All bytes in one string: only where something streams,
+            -- which leaves a short buffer.
+            full = bufferedOf grown
             outLen = cipherUpdateLength sc spec dir (BS.length part)
             cap = case mIntent of
               Just (IntentBuffer n)
@@ -401,20 +397,19 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
               (removeSingle kind ops, st, denyOutcome d)
             GateOk st' sc'
               -- The gate spends auth only; the buffer is unchanged,
-              -- so the preflighted bytes store directly (the old
-              -- re-append could not fail here).
+              -- so the grown one goes in as it is.
               | outLen == 0 ->
-                  let sc'' = setBuffered full sc'
+                  let sc'' = setBuffer (bufferOf grown) sc'
                   in ( insertOp (mkActiveCipher dir (setDualLink Nothing sc'') spec) ops
                      , st'
                      , StepOutcome CKR_OK [] Nothing
                          ["buffered " ++ show (BS.length part)
-                           ++ " bytes (" ++ show (BS.length (bufferedOf sc''))
+                           ++ " bytes (" ++ show (bufferedLen sc'')
                            ++ " total)"] [] Nothing
                      )
               | isJust (streamModeOf (commonMech sc)) ->
-                  let sc'' = setOpenBytes (BS.length (bufferedOf sc))
-                        (setBuffered full sc')
+                  let sc'' = setOpenBytes (bufferedLen sc)
+                        (setBuffer (bufferOf grown) sc')
                   in ( insertOp (mkActiveCipher dir (setDualLink Nothing sc'') spec) ops
                      , st'
                      , StepOutcome CKR_OK
@@ -461,7 +456,7 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
     Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "cipher operation is finalized; retry the staged output instead"))
     Nothing
-      | not (BS.null (bufferedOf sc)) || hasStreamed sc ->
+      | bufferedLen sc > 0 || hasStreamed sc ->
           (removeSingle kind ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
             "multipart input already buffered or streamed; re-init to continue"))
       | otherwise -> case gateDataCall st sc of
@@ -474,11 +469,10 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
             DirDecrypt -> runOneShot ops st' kind dir sc' spec input input
   where
     runOneShot o s k d sc' spec raw effectInput =
-      case validateCipherIn sc' raw of
+      case appendBuffered sc' raw of
         Left deny -> (removeSingle k o, s, denyOutcome deny)
-        Right joined ->
-          let sc'' = setBuffered joined sc'
-          in ( insertOp (mkActiveCipher d (setDualLink Nothing sc'') spec) o
+        Right sc'' ->
+          ( insertOp (mkActiveCipher d (setDualLink Nothing sc'') spec) o
           , s
           , StepOutcome CKR_OK
               [FxCipher d (commonMech sc'') (commonKey sc'') (commonParams sc'') effectInput]
@@ -523,7 +517,7 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
                 [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') padded]
                 Nothing
                 ["cipher final planned over "
-                  ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                  ++ show (bufferedLen sc') ++ " bytes"] [] Nothing
             )
         DirDecrypt ->
           ( insertOp (mkActiveCipher dir sc' spec) ops
@@ -532,7 +526,7 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
               [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') (bufferedOf sc')]
               Nothing
               ["cipher final planned over "
-                ++ show (BS.length (bufferedOf sc')) ++ " bytes"] [] Nothing
+                ++ show (bufferedLen sc') ++ " bytes"] [] Nothing
           )
 
 -- | A cipher-final-pinned staged retry ('planRetryable'):

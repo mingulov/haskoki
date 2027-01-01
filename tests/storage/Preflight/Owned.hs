@@ -28,7 +28,6 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Runtime.Storage
   (CredentialRecord (..), StoreError (..), TokenRecord (..), Store (..))
 import Haskoki.Types (TokenId (..))
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
 
 import Haskoki.Runtime.Storage.SQLite
   (MigrateTxnError (..), MigrationHooks (..), SQLiteMigration (..), migrateOwned, noMigrationHooks, openSQLiteStore, withOwnedStoreFile)

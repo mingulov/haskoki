@@ -4,7 +4,8 @@ views of a store file (never a migrating or recovering open), the
 committed released-binary stores, and redaction assertions.
 -}
 module StoreFixtures
-  ( makeTempDir, storePackageRoot, rawExec, rawTexts, roTexts, withScratch
+  ( asyncHomeEntry
+  , makeTempDir, storePackageRoot, rawExec, rawTexts, roTexts, withScratch
   , EnvScope, newEnvScope
   , openReconciled, closeAcquired
   , copyReleasedFixture, readManifest, loadConfigOrFail
@@ -44,7 +45,7 @@ import System.Process (ProcessHandle, createProcess, getPid, getProcessExitCode,
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import Haskoki.FFI.Standard (StdStore (..), StdStoreError (..), openStdStore)
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
+import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Runtime.Config
 import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
 import Haskoki.Runtime.Storage
@@ -72,6 +73,13 @@ roTexts :: FilePath -> T.Text -> IO [String]
 roTexts path sql =
   bracket (S.open2 (T.pack path) [S.SQLOpenReadOnly] S.SQLVFSDefault) S.close
     (`rawTexts` sql)
+
+-- | The home token of a store that an async-only release created:
+-- label, SO PIN, user PIN. Such stores still exist, so migration and
+-- preflight keep them working.
+asyncHomeEntry :: (String, String, String)
+asyncHomeEntry = ("haskoki-async", so, user)
+  where (_, so, user) = homeCatalogEntry
 
 fixtureLabels, fixtureSo, fixtureUser, fixturePins :: [String]
 fixtureLabels = ["haskoki-demo", "haskoki-ops"]

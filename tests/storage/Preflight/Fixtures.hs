@@ -15,7 +15,7 @@ import Test.Tasty.HUnit (assertFailure)
 import Haskoki.Runtime.Storage
   (CredentialRecord (..))
 import Haskoki.Types (TokenId (..))
-import Haskoki.Runtime.Catalog (asyncHomeEntry)
+import StoreFixtures (asyncHomeEntry)
 import Haskoki.Runtime.Config (Config (..), TokensCfg (..))
 
 

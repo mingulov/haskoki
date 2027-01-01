@@ -90,7 +90,7 @@ import Data.Bits (shiftR)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -241,39 +241,29 @@ xtsName = "CKM_AES_XTS"
 rc4Name :: MechanismName
 rc4Name = "CKM_RC4"
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode CTR parameters: the counter width plus the 16-byte
 -- counter block.
 encodeCtrParams :: Int -> ByteString -> ByteString
-encodeCtrParams bits cb = encodeWord64 bits <> cb
+encodeCtrParams bits cb = u64be bits <> cb
 
 -- | Decode CTR parameters: @(counterBits, cb)@. 'Nothing' on any
 -- truncation, overrun, short block, or negative width.
 decodeCtrParams :: ByteString -> Maybe (Int, ByteString)
 decodeCtrParams bs = do
   let (w, cb) = BS.splitAt 8 bs
-  bits <- decodeWord64 w
+  bits <- exactU64be w
   if bits < 0 || BS.length cb /= 16
     then Nothing
     else Just (bits, cb)
 
 -- | Encode RC2 ECB parameters: the effective-bits word only.
 encodeRc2EcbParams :: Int -> ByteString
-encodeRc2EcbParams bits = encodeWord64 bits
+encodeRc2EcbParams bits = u64be bits
 
 -- | Encode RC2 CBC parameters: the effective-bits word plus the
 -- 8-byte IV.
 encodeRc2CbcParams :: Int -> ByteString -> ByteString
-encodeRc2CbcParams bits iv = encodeWord64 bits <> iv
+encodeRc2CbcParams bits iv = u64be bits <> iv
 
 -- | Decode RC2 parameters: @(effectiveBits, iv)@, length-dispatched
 -- (8 bytes word-only, 16 bytes word+IV). Structural only: the
@@ -282,11 +272,11 @@ encodeRc2CbcParams bits iv = encodeWord64 bits <> iv
 decodeRc2Params :: ByteString -> Maybe (Int, ByteString)
 decodeRc2Params bs = case BS.length bs of
   8 -> do
-    bits <- decodeWord64 bs
+    bits <- exactU64be bs
     if bits < 0 then Nothing else Just (bits, BS.empty)
   16 -> do
     let (w, iv) = BS.splitAt 8 bs
-    bits <- decodeWord64 w
+    bits <- exactU64be w
     if bits < 0 then Nothing else Just (bits, iv)
   _ -> Nothing
 

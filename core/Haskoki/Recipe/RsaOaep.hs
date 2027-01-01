@@ -45,7 +45,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -95,21 +95,11 @@ oaepCodeDigest code
   | code == 11 = Just "RIPEMD160"
   | otherwise = Nothing
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode OAEP parameters (unknown stems encode as code 0, which
 -- never validates: encoding is total, validation is strict).
 encodeOaepParams :: Text -> Text -> ByteString -> ByteString
 encodeOaepParams digest mgf label =
-  encodeWord64 (code digest) <> encodeWord64 (code mgf) <> label
+  u64be (code digest) <> u64be (code mgf) <> label
   where
     code stem = case oaepDigestCode stem of
       Just c -> c
@@ -121,8 +111,8 @@ decodeOaepParams :: ByteString -> Maybe (Text, Text, ByteString)
 decodeOaepParams bs = do
   let (w1, r1) = BS.splitAt 8 bs
       (w2, label) = BS.splitAt 8 r1
-  c1 <- decodeWord64 w1
-  c2 <- decodeWord64 w2
+  c1 <- exactU64be w1
+  c2 <- exactU64be w2
   d <- oaepCodeDigest c1
   m <- oaepCodeDigest c2
   pure (d, m, label)

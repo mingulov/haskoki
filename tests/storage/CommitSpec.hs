@@ -65,7 +65,7 @@ spec = testGroup "commit protocol"
   [ testGroup "decisions"
       [ testCase "publication advice follows classification" testAdvice
       , testCase "reload reconciliation compares full records" testReconcile
-      , testCase "object size from part lengths is the document size" testObjectRecordBytes
+      , testCase "the stored sizes are the document sizes" testKeptObjects
       , testCase "reservation step reconciles without lowering" testNextJobReservation
       , testCase "durable delta classification names every list" testDeltaClasses
       , testCase "auth codec persists counters, never the session" testAuthCodec

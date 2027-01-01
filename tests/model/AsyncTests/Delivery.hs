@@ -34,7 +34,6 @@ module AsyncTests.Delivery
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Control.Concurrent.STM (atomically, writeTVar)
 import Control.Exception (ErrorCall (..), try)
 import Control.Concurrent (ThreadId, forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay, tryTakeMVar)
 import GHC.Conc (BlockReason (..), ThreadStatus (..), threadStatus)
@@ -158,8 +157,6 @@ import Haskoki.Runtime.Async
   , startJob
   , tableStats
   )
-import Haskoki.Runtime.Async.Close (enterTableUse, exitTableUse)
-import Haskoki.Runtime.Async.Table (TableClose (..), atGate)
 import Haskoki.Runtime.Lifecycle
   ( Env
   , defaultInitArgs
@@ -1709,9 +1706,6 @@ caseUpdatesEvaluated = do
       unread = error "evaluated"
   evaluated "enable" (enableAsyncSession table unread)
   evaluated "disable" (disableAsyncSession table unread)
-  atomically (writeTVar (atGate table) (unread, TableOpen))
-  evaluated "enter" (() <$ enterTableUse table)
-  evaluated "exit" (exitTableUse table)
 
 -- | Disable is idempotent and the census tracks the enabled set:
 -- withdrawing a never-enabled session is a quiet no-op, a

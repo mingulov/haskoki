@@ -131,12 +131,14 @@ library haskoki-core
     Haskoki.Outcome
     Haskoki.CallWork
     Haskoki.Model
+    Haskoki.NameTable
     Haskoki.Rules
     Haskoki.Session
     Haskoki.Snapshot
     Haskoki.Attribute
     Haskoki.Attribute.Generated
     Haskoki.Attribute.Experimental.Generated
+    Haskoki.ByteBuffer
     Haskoki.Bytes
     Haskoki.Der
     Haskoki.Der.Primitives
@@ -361,7 +363,6 @@ library haskoki-internal
     Haskoki.Runtime.Storage.TokenDocs
     Haskoki.Runtime.Storage.CredDocs
     Haskoki.Runtime.Storage.ObjectDocs
-    Haskoki.Runtime.Storage.Word64Hex
     Haskoki.Runtime.Storage.JobDocs
     Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
@@ -512,7 +513,6 @@ foreign-library haskoki
     Haskoki.FFI.Standard.Wrap
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
-    Haskoki.FFI.Types
     Haskoki.Runtime.Async
     Haskoki.Runtime.Async.Completion
     Haskoki.Runtime.Async.Jobs
@@ -554,7 +554,6 @@ foreign-library haskoki
     Haskoki.Runtime.Storage.TokenDocs
     Haskoki.Runtime.Storage.CredDocs
     Haskoki.Runtime.Storage.ObjectDocs
-    Haskoki.Runtime.Storage.Word64Hex
     Haskoki.Runtime.Storage.JobDocs
     Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
@@ -588,7 +587,7 @@ foreign-library haskoki
     cbits/stdsurf_route_message.c
     cbits/stdsurf_template.c
   -- Pinned PD 3.2 headers (declare all layouts + CK_C_* typedefs)
-  -- for cbits/exports.c and ffi/Haskoki/FFI/Types.hsc. The mirror TU
+  -- for cbits/exports.c. The mirror TU
   -- (function_tables.c) does not include them.
   -- Plus the pinned OpenSSL 4 headers; the module links the pinned
   -- static libcrypto ($OPENSSL4_PREFIX=/opt/openssl in the image).
@@ -713,11 +712,11 @@ test-suite haskoki-model-tests
     Haskoki.Engine.Synthetic.Capabilities
     Haskoki.Engine.Synthetic.PureOps
     Haskoki.Engine.Synthetic.Codecs
+    AsyncContexts
     OwnershipCounters
     StormBudget
     Sp800Frame
     TestSession
-    AcquisitionCounters
     CertImportBattery
     HexBytes
     AdmissionSpec
@@ -746,12 +745,6 @@ test-suite haskoki-model-tests
     ExperimentalRegistrySpec
     MechanismObjectsSpec
     FfiAsyncSpec
-    FfiAsync.Fixtures
-    FfiAsync.Open
-    FfiAsync.Admission
-    FfiAsync.Handoff
-    FfiAsync.Standalone
-    FfiAsync.Retirement
     FfiHygieneSpec
     IvCounterSpec
     JobStepSpec
@@ -898,23 +891,24 @@ test-suite haskoki-engine-tests
     Haskoki.Engine.Synthetic.Capabilities
     Haskoki.Engine.Synthetic.PureOps
     Haskoki.Engine.Synthetic.Codecs
+    AsyncContexts
     OwnershipCounters
-    AcquisitionCounters
     CapsBattery
     CertImportBattery
     EngineVectors
     HexBytes
     SweepBounds
     AsyncEngineSpec
+    AsyncFixtures
+    AsyncSurfaceSpec
     CertificateEngineSpec
-    CryptoExportSpec
     CtrOverflowSpec
     StreamPartsSpec
     DetachedEngineSpec
     DriverGoldenSpec
     EnvLock
     Sp800Frame
-    FfiAcquireSpec
+    StdAcquireSpec
     InitDiagnosticSpec
     InitDiagnostic.Fixtures
     InitDiagnostic.Paths

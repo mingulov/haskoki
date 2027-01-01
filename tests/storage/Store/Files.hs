@@ -2,8 +2,7 @@
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Store.Files
-  ( testAsyncOpenSeedsHomeCredential
-  , testCorruptDiagnosed
+  ( testCorruptDiagnosed
   , testDestroyedBytesGone
   , testFutureVersionRejected
   , testGarbageRejected
@@ -11,24 +10,17 @@ module Store.Files
   , testOpenFdSourceGate
   , testRawColumnsClean
   , testSchemaShape
-  , testV1AsyncRefusalWritesNothing
   , testV1RefusesWithoutWriting
   , testV2RefusesWithoutWriting
   ) where
 
 import Control.Exception (bracket, bracket_, evaluate)
-import Control.Monad (when)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.Char (isAlphaNum, isSpace)
 import Data.List (isInfixOf, isPrefixOf, sort)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
-import Foreign.C.String (withCString)
-import Foreign.Marshal.Alloc (alloca)
-import Foreign.Ptr (nullPtr)
-import Foreign.StablePtr (castStablePtrToPtr)
-import Foreign.Storable (poke)
 import System.Directory (canonicalizePath, doesDirectoryExist, doesFileExist, listDirectory, removeDirectoryRecursive)
 import System.FilePath (takeExtension, (</>))
 import System.IO.Error (catchIOError)
@@ -37,31 +29,17 @@ import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
-  , CredentialRecord (..)
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
   , TokenRecord (..)
   , emptyDelta
   )
-import Haskoki.FFI.Async (haskokiAsyncStoreClose, haskokiAsyncStoreOpen)
 import StoreFixtures
-  ( StoreState (..), assertUnchanged, captureState, closeAcquired
-  , loadConfigOrFail, makeTempDir, openReconciled, rawExec, rawTexts
-  , storePackageRoot
-  , writeStoreConfig )
-import Haskoki.FFI.Standard
-  ( StdStoreError (..)
-  )
+  ( assertUnchanged, captureState, makeTempDir, rawExec, rawTexts
+  , storePackageRoot )
 import Haskoki.Runtime.Storage.Records (ObjectRecord (..))
-import Haskoki.Runtime.Catalog (homeCatalogEntry)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
-import Haskoki.Session (tokenAuthNew)
-import Haskoki.Types
-  ( Generation (..)
-  , SlotId (..)
-  , TokenId (..)
-  )
 import Store.Fixtures
 
 -- | Every fd the open store holds on its database
@@ -278,67 +256,6 @@ v2SchemaDdl =
   , "INSERT INTO store_meta(key, value) VALUES ('schema_version', '2')"
   , "INSERT INTO store_meta(key, value) VALUES ('next_persistent_job_id', '0000000000000001')"
   ]
-
--- | The async process-level store open refuses a version-1 store:
--- the SQLite open rejects the old schema before the home-token
--- check is reached, and the refusal writes nothing.
-testV1AsyncRefusalWritesNothing :: IO ()
-testV1AsyncRefusalWritesNothing =
-  bracket (makeTempDir "haskoki-storage-v1-async") removeDirectoryRecursive $ \dir -> do
-    let path = dir </> "store.db"
-        tok = TokenRecord (TokenId 2) (SlotId 1) (Generation 0) "haskoki-ops" tokenAuthNew
-    seedSchema1 path [tok]
-    before <- captureState path
-    box <- withCString path haskokiAsyncStoreOpen
-    when (castStablePtrToPtr box /= nullPtr) $ do
-      alloca $ \slot -> poke slot box >> haskokiAsyncStoreClose slot
-      assertFailure "async open accepted a version-1 store"
-    assertUnchanged "refused async open" before path
-    state <- rawSchemaState path
-    assertEqual "still schema 1 without a credentials table" ("1", False) state
-
--- | The async open creates a complete schema-3 store: the home
--- token's credential row (the home catalog entry's PINs) is
--- committed in the same transaction as the token, the store
--- reopens through the async surface unchanged, and the standard
--- open never classifies it as migration-required (a label verdict
--- against the standard catalog is an identity refusal, not a
--- legacy one).
-testAsyncOpenSeedsHomeCredential :: IO ()
-testAsyncOpenSeedsHomeCredential =
-  bracket (makeTempDir "haskoki-storage-async-home") removeDirectoryRecursive $ \dir -> do
-    let path = dir </> "store.db"
-        (_, soPin, userPin) = homeCatalogEntry
-        closeBox box = alloca $ \slot -> poke slot box >> haskokiAsyncStoreClose slot
-    box <- withCString path haskokiAsyncStoreOpen
-    when (castStablePtrToPtr box == nullPtr) $ assertFailure "async open of a fresh path refused"
-    closeBox box
-    created <- captureState path
-    assertEqual "schema 3" ["3"] (ssSchema created)
-    assertEqual "exactly one credential row" 1 (length (ssCredentials created))
-    s <- openSQLiteStore path >>= either (\e -> assertFailure ("reopen: " ++ show e)) pure
-    creds <- storeLoadCredentials s >>= either (\e -> assertFailure ("load credentials: " ++ show e)) pure
-    storeClose s
-    assertEqual "the credential is the home catalog entry's PINs"
-      [CredentialRecord (TokenId 1) (BC8.pack soPin) (Just (BC8.pack userPin))] creds
-    -- Reopen through the async surface: serves, writes nothing.
-    box2 <- withCString path haskokiAsyncStoreOpen
-    when (castStablePtrToPtr box2 == nullPtr) $ assertFailure "async reopen refused"
-    closeBox box2
-    assertUnchanged "async reopen" created path
-    -- The standard open's verdict is never a legacy one.
-    cfgPath <- writeStoreConfig (dir </> "c.toml") path [homeLabel] [soPin] [userPin]
-    cfg <- loadConfigOrFail cfgPath
-    r <- openReconciled path cfg
-    case r of
-      Left (StdStoreSQLite (StoreNeedsMigration _ _)) -> assertFailure "async-created store needs migration"
-      Left (StdStoreMigrationRequired ids) -> assertFailure ("async-created store is rowless: " ++ show ids)
-      Left (StdStoreIdentityRefusal _) -> pure ()
-      Left other -> assertFailure ("unexpected refusal: " ++ show other)
-      Right acq -> closeAcquired acq
-    assertUnchanged "standard open of an async-created store" created path
-  where
-    (homeLabel, _, _) = homeCatalogEntry
 
 -- | Acceptance 4 (corrupt records): garbage in each decodable
 -- surface diagnoses 'StoreCorrupt' at load (open itself stays

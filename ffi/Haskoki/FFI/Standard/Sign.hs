@@ -27,7 +27,6 @@ module Haskoki.FFI.Standard.Sign
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import qualified Data.Map.Strict as Map
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, nullPtr)
@@ -37,20 +36,10 @@ import Foreign.StablePtr
 import Foreign.Storable ( peek)
 
 import Haskoki.FFI.Guards (rvOf)
-import Haskoki.Attribute
-  ( AttributeType (..)
-  , AttributeValue (..)
-  )
-import Haskoki.Der
-  ( RsaCrt (..)
-  , parseRsaPrivate
-  , parseRsaPublic
-  )
 import Haskoki.FFI.Decode ( decodeInputBytes)
 import Haskoki.FFI.NativeParams ( normalizeMechParams)
 import Haskoki.Model
-  ( ObjectState (..)
-  , lookupSession
+  ( lookupSession
   )
 import Haskoki.Object ( objectVisible, resolveHandle)
 import Haskoki.Operation
@@ -59,7 +48,7 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Codec ( encodeVerifyInput)
 import Haskoki.Operation.KeyManagement
-  ( keyBytesOf
+  ( rsaModulusBytes
   )
 import Haskoki.Registry
   ( Descriptor (..)
@@ -339,25 +328,6 @@ foreign export ccall "haskoki_std_verify_recover" haskokiStdVerifyRecover
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 
--- | The RSA modulus byte width behind a key object, if it carries
--- RSA material: the DER parses first, the stamped modulus
--- attribute covers the rest. (The key-management width helper is
--- not exported; this mirrors its derivation.)
-recoverModulusWidth :: ObjectState -> Maybe Int
-recoverModulusWidth ost = case keyBytesOf ost of
-  Just der -> case parseRsaPublic der of
-    Just (n, _) -> Just (BS.length n)
-    Nothing -> case parseRsaPrivate der of
-      Just crt -> Just (BS.length (crtN crt))
-      Nothing -> fromAttr
-  Nothing -> fromAttr
-  where
-    fromAttr = case Map.lookup AttrModulus (osAttrs ost) of
-      Just (ValBytes n) ->
-        let stripped = BS.dropWhile (== 0) n
-        in if BS.null stripped then Nothing else Just (BS.length stripped)
-      _ -> Nothing
-
 -- | Whether the registry serves a recovery route for the
 -- mechanism. The FFI consults the same registry the planner
 -- validates against, so the two never disagree.
@@ -388,7 +358,7 @@ runRecoverInit inst sid ifunc mid params key = do
       Just st
         | not (objectVisible st ost) ->
             pure (rvOf CKR_KEY_HANDLE_INVALID)
-        | otherwise -> case recoverModulusWidth ost of
+        | otherwise -> case rsaModulusBytes ost of
             Nothing
               | recoverRouteServed (rulesRegistry (envRules (siEnv inst))) mid op ->
                   pure (rvOf CKR_KEY_TYPE_INCONSISTENT)

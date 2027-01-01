@@ -10,7 +10,7 @@ module Haskoki.Runtime.Storage.AttrNames
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Storage.Base64
 import Haskoki.Runtime.Storage.Encoding
-import Haskoki.Runtime.Storage.Word64Hex
+import Haskoki.Runtime.Storage.FixedHex
 
 -- ---------------------------------------------------------------------------
 -- Attribute names

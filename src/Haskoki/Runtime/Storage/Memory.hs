@@ -56,6 +56,9 @@ import Haskoki.Runtime.Storage
   , JobBody (..)
   , JobRecord (..)
   , LoadedState (..)
+  , tallyOf
+  , touchesJob
+  , touchesObject
   , ObjectPut (..)
   , ObjectRecord (..)
   , Reconcile (..)
@@ -185,7 +188,8 @@ mkStore world limits inj qVar sVar cVar tok closedVar claims = Store
   -- One process, one owner: nobody to wait for or to hear from.
   , storeBeginWrite = pure (Right ())
   , storeEndWrite = pure ()
-  , storeNews = pure (Right Nothing)
+  , storeHasNews = pure False
+  , storeNews = const (pure (Right Nothing))
   , storeMark = \_ -> pure ()
   , storeUnmark = \_ -> pure ()
   , storeMarkedElsewhere = \_ -> pure False
@@ -583,7 +587,7 @@ protocolLocked world limits inj qVar sVar delta0 = do
 -- committed-against state.
 validateDelta :: MemoryWorld -> StoreLimits -> StoreDelta -> IO (Either StoreError ())
 validateDelta world limits delta = withMVar (mwState world) $ \st ->
-  pure (case checkLimits limits delta (currentLoaded st) of
+  pure (case checkLimits limits delta (currentLoaded delta st) of
     Just err -> Left err
     Nothing -> case checkTokenRefs (Map.toList (wsTokens st)) delta of
       Just err -> Left err
@@ -596,15 +600,16 @@ validateDelta world limits delta = withMVar (mwState world) $ \st ->
     revOf :: WorldState -> ObjectId -> Maybe Revision
     revOf st oid = orRevision <$> Map.lookup oid (wsObjects st)
 
--- | The current state as loaded associations (no decode
--- round-trip: validation reads the raw state).
-currentLoaded :: WorldState -> LoadedState
-currentLoaded st = LoadedState
+-- | What the delta leaves of the current state.
+currentLoaded :: StoreDelta -> WorldState -> LoadedState
+currentLoaded delta st = LoadedState
   { lsTokens = Map.elems (wsTokens st)
-  , lsObjects =
-      [ (orId o, orToken o, utf8Bytes (encodeObjectRecord o))
-      | o <- Map.elems (wsObjects st) ]
-  , lsJobs = sortOn jrPersistentId (Map.elems (wsJobs st))
+  , lsObjects = tallyOf
+      [ utf8Bytes (encodeObjectRecord o)
+      | o <- Map.elems (wsObjects st), not (touchesObject delta (orId o) (orToken o)) ]
+  , lsJobs = tallyOf
+      [ utf8Bytes (encodeJobRecord j)
+      | j <- Map.elems (wsJobs st), not (touchesJob delta (jrPersistentId j) (jrToken j)) ]
   , lsCredentials = sortOn crToken (Map.elems (wsCredentials st))
   }
 

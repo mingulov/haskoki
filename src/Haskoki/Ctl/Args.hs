@@ -12,6 +12,7 @@ module Haskoki.Ctl.Args
   , runCommand
   , given
   , givenAll
+  , givenWords
   , refused
   , usageError
   , withConfigFile
@@ -57,6 +58,9 @@ given name = listToMaybe . givenAll name
 -- | Every value of an option. A switch that is there has one empty value.
 givenAll :: String -> Given -> [String]
 givenAll name (Given os _) = Map.findWithDefault [] name os
+
+givenWords :: Given -> [String]
+givenWords (Given _ ws) = ws
 
 -- ---------------------------------------------------------------------------
 -- Results

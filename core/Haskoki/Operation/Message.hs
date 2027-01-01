@@ -31,7 +31,6 @@ module Haskoki.Operation.Message
   , aeadMessageLength
   , lookupMessage
   , messageBuffered
-  , validateMessageIn
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -49,6 +48,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust, isNothing)
 
+import Haskoki.ByteBuffer (bufferBytes, bufferFrom, bufferLength, emptyBuffer)
 import Haskoki.Model (SessionState)
 import Haskoki.Operation
   ( CipherDir (..)
@@ -90,7 +90,7 @@ import Haskoki.Operation
   , commonParams
   , mkActiveMessage
   , resetToBuffered
-  , validateOperationIn
+  , growBuffer
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Operation.Signature
@@ -196,7 +196,7 @@ messageBuffered ops kind = case lookupMessage ops kind of
   Nothing -> Nothing
   Just ms -> Just $ case msInner ms of
     MsgIdle -> 0
-    MsgOpen _ _ buf -> BS.length buf
+    MsgOpen _ _ buf -> bufferLength buf
 
 -- | Resolve the family's outer context: the slot must hold a
 -- message operation of exactly this family. A classic-occupied
@@ -421,7 +421,7 @@ aeadMessageLength ops fam call = do
     (Nothing, MsgIdle, Right (MsgOneShotCipher params _ input)) ->
       size params (BS.length input)
     (Nothing, MsgOpen _ _ buf, Left (MsgNextCipher params part True)) ->
-      size params (BS.length buf + BS.length part)
+      size params (bufferLength buf + BS.length part)
     _ -> Nothing
 
 -- | Per-call parameters override when present: a nonempty 'MsgNext'
@@ -466,16 +466,6 @@ msgEffectParams mech initPa stored incoming
   where
     merged = nextParams stored incoming
     effective = nextParams initPa merged
-
--- | Length preflight for message accumulation: the monomorphic
--- message entry over the open message's buffered bytes plus the
--- incoming part, decided from the two lengths alone through
--- 'validateOperationIn'. Admitted bytes are the joined buffer the
--- next-paths store; an over-limit pair rejects without building
--- it. Callers abort the open message on denial while the outer
--- context survives.
-validateMessageIn :: ByteString -> ByteString -> Either StepDeny ByteString
-validateMessageIn = validateOperationIn
 
 -- | Gate one message data call on the outer auth state. A grantless
 -- first call on a pending slot terminates the whole outer context
@@ -553,7 +543,7 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
                 ( storeMessage o (ms' { msInner = MsgOpen
                     { miParams = params
                     , miAad = mbAad begin
-                    , miBuffered = BS.empty
+                    , miBuffered = emptyBuffer
                     } })
                 , s
                 , StepOutcome CKR_OK [] Nothing ["message begun"] [] Nothing
@@ -610,7 +600,7 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
           -- Length preflight before joining: an over-limit pair
           -- rejects without building the concatenation.
           case (,) <$> partParams (commonMech (msCommon ms')) storedPa params end
-                   <*> validateMessageIn buf part of
+                   <*> growBuffer CKR_ARGUMENTS_BAD buf part of
             Left d -> ( storeMessage o (abortMessage ms')
                       , s
                       , denyOutcome d)
@@ -622,14 +612,14 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
           , s
           , StepOutcome CKR_OK [] Nothing
               ["buffered " ++ show (BS.length part)
-                ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
+                ++ " bytes (" ++ show (bufferLength buf') ++ " total)"] [] Nothing
           )
       -- An ending part with invalid merged parameters or a wrong
       -- CCM length terminates the message (that is not repairable
       -- alignment): the outer context survives for the next
       -- message.
       | Left d <- checkMsgCipherParams (commonMech (msCommon ms')) pa
-          >> checkDataLen dir (commonMech (msCommon ms')) pa (BS.length buf') =
+          >> checkDataLen dir (commonMech (msCommon ms')) pa (bufferLength buf') =
           ( storeMessage o (abortMessage ms')
           , s
           , denyOutcome d
@@ -643,34 +633,34 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                 ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
                 , s
                 , StepOutcome CKR_OK
-                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad buf']
+                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad (bufferBytes buf')]
                     Nothing
                     ["message end planned over "
-                      ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                      ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                 )
             | isAesStreamMech (commonMech (msCommon ms'))
             || isDesStreamMech (commonMech (msCommon ms')) ->
                 ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
                 , s
                 , StepOutcome CKR_OK
-                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad buf']
+                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad (bufferBytes buf')]
                     Nothing
                     ["message end planned over "
-                      ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                      ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                 )
             | isCtsMech (commonMech (msCommon ms'))
-            , BS.length buf' < csBlock spec ->
+            , bufferLength buf' < csBlock spec ->
                 ( storeMessage o (abortMessage ms')
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "cts encrypt needs at least one block of input"))
             | isXtsMech (commonMech (msCommon ms'))
-            , BS.length buf' < 16 ->
+            , bufferLength buf' < 16 ->
                 ( storeMessage o (abortMessage ms')
                 , s
                 , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
                     "xts encrypt needs at least 16 bytes of input"))
-            | csPad spec -> case pkcs7Pad (csBlock spec) buf' of
+            | csPad spec -> case pkcs7Pad (csBlock spec) (bufferBytes buf') of
                 Nothing ->
                   ( storeMessage o (abortMessage ms')
                   , s
@@ -683,9 +673,9 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                       [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad padded]
                       Nothing
                       ["message end planned over "
-                        ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                        ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                   )
-            | BS.length buf' `mod` csBlock spec /= 0
+            | bufferLength buf' `mod` csBlock spec /= 0
             , not (isCtsMech (commonMech (msCommon ms')))
             , not (isXtsMech (commonMech (msCommon ms'))) ->
                 ( storeMessage o (abortMessage ms')
@@ -696,19 +686,19 @@ runCipherNext ops st fam dir params part end = case withMessageSlot ops fam of
                 ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
                 , s
                 , StepOutcome CKR_OK
-                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad buf']
+                    [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad (bufferBytes buf')]
                     Nothing
                     ["message end planned over "
-                      ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                      ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                 )
           (DirDecrypt, Just _) ->
             ( storeMessage o (ms' { msInner = MsgOpen pa aad buf' })
             , s
             , StepOutcome CKR_OK
-                [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad buf']
+                [FxMessageCipher dir (commonMech sc) (commonKey sc) pa aad (bufferBytes buf')]
                 Nothing
                 ["message end planned over "
-                  ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                  ++ show (bufferLength buf') ++ " bytes"] [] Nothing
             )
           _ ->
             ( storeMessage o (abortMessage ms')
@@ -741,24 +731,24 @@ runSignNext ops st fam params part end = case withMessageSlot ops fam of
             Left d -> ( storeMessage o (abortMessage ms')
                       , s
                       , denyOutcome d)
-            Right pa -> case validateMessageIn buf part of
+            Right pa -> case growBuffer CKR_ARGUMENTS_BAD buf part of
               Left d -> ( storeMessage o (abortMessage ms')
                         , s
                         , denyOutcome d)
-              Right buf' | end, Just d <- x931MultiDeny sc buf' ->
+              Right buf' | end, Just d <- x931MultiDeny sc (bufferBytes buf') ->
                 ( storeMessage o (abortMessage ms'), s, denyOutcome d)
               Right buf' ->
                 ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
                 , s
                 , if end
                   then StepOutcome CKR_OK
-                    [FxMessageSign (commonMech sc) (commonKey sc) pa buf']
+                    [FxMessageSign (commonMech sc) (commonKey sc) pa (bufferBytes buf')]
                     Nothing
                     ["message end planned over "
-                      ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                      ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                   else StepOutcome CKR_OK [] Nothing
                     ["buffered " ++ show (BS.length part)
-                      ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
+                      ++ " bytes (" ++ show (bufferLength buf') ++ " total)"] [] Nothing
                 )
 
 -- | Verify next: buffer the part, or plan the single end effect
@@ -791,7 +781,7 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
               Left d -> ( storeMessage o (abortMessage ms')
                         , s
                         , denyOutcome d)
-              Right pa -> case validateMessageIn buf part of
+              Right pa -> case growBuffer CKR_ARGUMENTS_BAD buf part of
                 Left d -> ( storeMessage o (abortMessage ms')
                           , s
                           , denyOutcome d)
@@ -801,19 +791,19 @@ runVerifyNext ops st fam params part witness = case withMessageSlot ops fam of
                     , s
                     , StepOutcome CKR_OK [] Nothing
                         ["buffered " ++ show (BS.length part)
-                          ++ " bytes (" ++ show (BS.length buf') ++ " total)"] [] Nothing
+                          ++ " bytes (" ++ show (bufferLength buf') ++ " total)"] [] Nothing
                     )
-                  Just _ | Just d <- x931MultiDeny sc buf' ->
+                  Just _ | Just d <- x931MultiDeny sc (bufferBytes buf') ->
                     ( storeMessage o (abortMessage ms'), s, denyOutcome d)
                   Just wit ->
                     ( storeMessage o (ms' { msInner = MsgOpen merged BS.empty buf' })
                     , s
                     , StepOutcome CKR_OK
                         [FxMessageVerify (commonMech sc) (commonKey sc)
-                          pa buf' wit]
+                          pa (bufferBytes buf') wit]
                         Nothing
                         ["message end planned over "
-                          ++ show (BS.length buf') ++ " bytes"] [] Nothing
+                          ++ show (bufferLength buf') ++ " bytes"] [] Nothing
                     )
 
 -- ---------------------------------------------------------------------------
@@ -894,7 +884,7 @@ runCipherOneShot ops st fam dir params aad input = case withMessageSlot ops fam 
         where opened = openParams ms params
   where
     planEffect o s ms' used effectInput =
-      ( storeMessage o (ms' { msInner = MsgOpen used aad input })
+      ( storeMessage o (ms' { msInner = MsgOpen used aad (bufferFrom input) })
       , s
       , StepOutcome CKR_OK
           [FxMessageCipher dir (commonMech sc) (commonKey sc) used aad effectInput]
@@ -960,7 +950,7 @@ runSignOneShot ops st fam params input = case withMessageSlot ops fam of
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty (bufferFrom input) })
                  , s
                  , StepOutcome CKR_OK
                      [FxMessageSign (commonMech sc) (commonKey sc) pa input]
@@ -1003,7 +993,7 @@ runVerifyOneShot ops st fam params input witness = case withMessageSlot ops fam 
             Left denied -> denied
             Right (o, s, ms') ->
               let sc = msCommon ms'
-              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty input })
+              in ( storeMessage o (ms' { msInner = MsgOpen params BS.empty (bufferFrom input) })
                  , s
                  , StepOutcome CKR_OK
                      [FxMessageVerify (commonMech sc) (commonKey sc) pa input witness]

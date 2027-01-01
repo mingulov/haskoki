@@ -77,7 +77,6 @@ import Haskoki.Runtime.Async
   , JobFunction (..)
   , JobRequest (..)
   , PollOutcome (..)
-  , StartDeny (..)
   , TerminalState (..)
   , asyncTableId
   , cancelJob
@@ -87,6 +86,8 @@ import Haskoki.Runtime.Async
   , jobReadyNeed
   , pollJob
   , startJob
+  , denyCode
+  , termCode
   )
 import Haskoki.Runtime.Detached
   ( DetachCtx
@@ -296,19 +297,6 @@ submitAsync c jfunc input cap ticks = case byteFunction of
       JobSign -> Just F_Sign
       JobDigest -> Just F_Digest
       _ -> Nothing
-
--- | The code of a refused submission.
-denyCode :: StartDeny -> ReturnCode
-denyCode StartSessionNotAsync = CKR_SESSION_ASYNC_NOT_SUPPORTED
-denyCode StartOverCapacity = CKR_HOST_MEMORY
-denyCode StartBadCapacity = CKR_ARGUMENTS_BAD
-denyCode StartIncompatibleWork = CKR_ARGUMENTS_BAD
-
--- | The code of a job that ended.
-termCode :: TerminalState -> ReturnCode
-termCode (TermDelivered _) = CKR_OK
-termCode TermCanceled = CKR_FUNCTION_CANCELED
-termCode (TermFailed code _) = code
 
 -- | Answer an ended job and retire it. A canceled job whose durable
 -- mark is outstanding answers pending and stays live for the retry: a

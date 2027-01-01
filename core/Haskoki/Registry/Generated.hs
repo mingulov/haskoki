@@ -494,6 +494,8 @@ module Haskoki.Registry.Generated
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameTable)
+
 -- | Catalog entries @(numeric id, canonical name, aliases)@ in ID order.
 -- The 3.2 header contributes 464 rows. One stable-number extension adds one.
 generatedInventory :: [(Word64, Text, [Text])]
@@ -967,19 +969,16 @@ generatedInventory =
 
 -- | Resolve a canonical or alias mechanism name to its id.
 generatedIdByName :: Text -> Maybe Word64
-generatedIdByName name =
-  case lookup name [(n, w) | (w, n, _) <- generatedInventory] of
-    Just w -> Just w
-    Nothing ->
-      lookup name [(a, w) | (w, _, als) <- generatedInventory, a <- als]
+generatedIdByName = idOfName inventoryNames
 
 -- | Resolve a generated id by name. PARTIAL: calls 'error' on unknown text;
 -- static call sites use the generated 'ckm_*' constants instead,
 -- dynamic lookup stays explicitly fallible via 'generatedIdByName'.
 mustGeneratedId :: Text -> Word64
-mustGeneratedId name = case generatedIdByName name of
-  Just w -> w
-  Nothing -> error ("mustGeneratedId: unknown " ++ show name)
+mustGeneratedId = mustIdOfName inventoryNames
+
+inventoryNames :: NameTable
+inventoryNames = nameTable generatedInventory
 
 -- | Named mechanism ids, one per canonical inventory row.
 -- Total bindings: no lookup, no failure mode.

@@ -74,8 +74,6 @@ spec mkScope = testGroup "store contract"
       , testCase ":memory: refuses at resolve and at open" caseMemoryRefuses
       , testCase "a localhost-authority twin sees the same sidecars" caseUriAuthorityTwin
       , testCase "a non-local authority refuses" caseUriAuthorityRefuses
-      , testCase "async store open refuses a version-1 store without writing" testV1AsyncRefusalWritesNothing
-      , testCase "async store open seeds the home credential and reopens" testAsyncOpenSeedsHomeCredential
       , testCase "corrupt records diagnosed" testCorruptDiagnosed
       , testCase "raw columns contain no pointers or handles" testRawColumnsClean
       , testCase "a destroyed object leaves no bytes in the file" testDestroyedBytesGone

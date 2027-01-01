@@ -79,7 +79,7 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 import Data.Word (Word64)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (derOctet, montgomerySpkiFields, spkiPoint, unwrapEcPoint)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhKdfServed, xdhCurveOfDer, xdhSecretWidth)
@@ -130,22 +130,12 @@ wrapCompEcdhCodec = ParameterCodec "wrapcomp-ecdh-params" 1
 wrapCompEcdhCodecFor :: WrapCompEcdhRecipe -> ParameterCodec
 wrapCompEcdhCodecFor _ = wrapCompEcdhCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode wrap-composition ECDH parameters (total; validation is strict).
 encodeWrapCompEcdhParams :: Int -> ByteString -> Int -> ByteString
 encodeWrapCompEcdhParams kdf shared aesBits =
-  encodeWord64 kdf
-    <> encodeWord64 (BS.length shared) <> shared
-    <> encodeWord64 aesBits
+  u64be kdf
+    <> u64be (BS.length shared) <> shared
+    <> u64be aesBits
 
 -- | Decode wrap-composition ECDH parameters: truncation, overrun
 -- lengths, and trailing bytes all fail (never a crash, never a
@@ -154,14 +144,14 @@ decodeWrapCompEcdhParams :: ByteString -> Maybe (Int, ByteString, Int)
 decodeWrapCompEcdhParams bs = do
   let (w0, r0) = BS.splitAt 8 bs
       (w1, r1) = BS.splitAt 8 r0
-  kdf <- decodeWord64 w0
-  sLen <- decodeWord64 w1
+  kdf <- exactU64be w0
+  sLen <- exactU64be w1
   let (shared, r2) = BS.splitAt sLen r1
   if BS.length shared /= sLen
     then Nothing
     else do
       let (w3, rest) = BS.splitAt 8 r2
-      aesBits <- decodeWord64 w3
+      aesBits <- exactU64be w3
       if BS.null rest
         then pure (kdf, shared, aesBits)
         else Nothing

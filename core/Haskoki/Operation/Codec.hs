@@ -48,9 +48,9 @@ import Data.Bits (shiftL, testBit, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (sort)
-import Data.Word (Word16, Word32, Word64, Word8)
+import Data.Word (Word16, Word32, Word8)
 
-import Haskoki.Bytes (foldBE, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, prefixed, takePrefixed, takeW64be, u16be, u32be, u64be)
 import Haskoki.Operation.Message (MsgBegin (..), MsgNext (..), MsgOneShot (..))
 import Haskoki.Operation.State (CipherSpec (..), MsgFamily (..))
 import Haskoki.Registry (MechanismId (..), Operation (..))
@@ -138,25 +138,10 @@ takeU32 bs = do
   (h, rest) <- takeN 4 bs
   pure (fromIntegral (foldBE h), rest)
 
-takeU64 :: ByteString -> Maybe (Word64, ByteString)
-takeU64 bs = do
-  (h, rest) <- takeN 8 bs
-  pure (fromInteger (foldBE h), rest)
-
 checkLen :: Int -> ByteString -> Maybe ()
 checkLen n bs
   | BS.length bs < n = Nothing
   | otherwise = Just ()
-
-lenPrefix :: ByteString -> ByteString
-lenPrefix p = u32be (BS.length p) <> p
-
-takeLenPrefixed :: ByteString -> Maybe (ByteString, ByteString)
-takeLenPrefixed bs = do
-  (n32, rest0) <- takeU32 bs
-  let n = fromIntegral n32
-  _ <- checkLen n rest0
-  pure (BS.splitAt n rest0)
 
 asFlag :: Word8 -> Maybe Bool
 asFlag 0 = Just False
@@ -193,7 +178,7 @@ encodeInitInput mech permits auth params =
 -- permits decode in canonical ascending order.
 decodeInitInput :: ByteString -> Maybe (MechanismId, [Operation], Bool, ByteString)
 decodeInitInput bs = do
-  (m64, r1) <- takeU64 bs
+  (m64, r1) <- takeW64be bs
   (p16, r2) <- takeU16 r1
   (flags, params) <- takeU8 r2
   guard (p16 .&. 0xFFC0 == 0 && flags .&. 0xFE == 0)
@@ -330,27 +315,27 @@ decodeCancelInput bs = do
 
 -- | Frame a message-begin: per-message parameters plus AAD.
 encodeMsgBegin :: MsgBegin -> ByteString
-encodeMsgBegin (MsgBegin params aad) = lenPrefix params <> aad
+encodeMsgBegin (MsgBegin params aad) = prefixed params <> aad
 
 -- | Parse a framed message-begin.
 decodeMsgBegin :: ByteString -> Maybe MsgBegin
 decodeMsgBegin bs = do
-  (params, aad) <- takeLenPrefixed bs
+  (params, aad) <- takePrefixed bs
   pure (MsgBegin params aad)
 
 -- | Frame a message-next part.
 encodeMsgNext :: MsgNext -> ByteString
 encodeMsgNext next = case next of
   MsgNextCipher params part end ->
-    BS.singleton 0 <> lenPrefix params <> BS.singleton (if end then 1 else 0) <> part
+    BS.singleton 0 <> prefixed params <> BS.singleton (if end then 1 else 0) <> part
   MsgNextSign params part end ->
-    BS.singleton 1 <> lenPrefix params <> BS.singleton (if end then 1 else 0) <> part
+    BS.singleton 1 <> prefixed params <> BS.singleton (if end then 1 else 0) <> part
   MsgNextVerify params part mw ->
-    BS.singleton 2 <> lenPrefix params <> wit <> part
+    BS.singleton 2 <> prefixed params <> wit <> part
     where
       wit = case mw of
         Nothing -> BS.singleton 0
-        Just w -> BS.singleton 1 <> lenPrefix w
+        Just w -> BS.singleton 1 <> prefixed w
 
 -- | Parse a framed message-next part, gated on the family: a
 -- cipher-tagged blob decodes under either cipher family, sign under
@@ -360,22 +345,22 @@ decodeMsgNext fam bs = do
   (tag, r0) <- takeU8 bs
   case tag of
     0 | fam == MsgEncrypt || fam == MsgDecrypt -> do
-      (params, r1) <- takeLenPrefixed r0
+      (params, r1) <- takePrefixed r0
       (e, part) <- takeU8 r1
       end <- asFlag e
       pure (MsgNextCipher params part end)
     1 | fam == MsgSign -> do
-      (params, r1) <- takeLenPrefixed r0
+      (params, r1) <- takePrefixed r0
       (e, part) <- takeU8 r1
       end <- asFlag e
       pure (MsgNextSign params part end)
     2 | fam == MsgVerify -> do
-      (params, r1) <- takeLenPrefixed r0
+      (params, r1) <- takePrefixed r0
       (wflag, r2) <- takeU8 r1
       case wflag of
         0 -> pure (MsgNextVerify params r2 Nothing)
         1 -> do
-          (w, part) <- takeLenPrefixed r2
+          (w, part) <- takePrefixed r2
           pure (MsgNextVerify params part (Just w))
         _ -> Nothing
     _ -> Nothing
@@ -384,11 +369,11 @@ decodeMsgNext fam bs = do
 encodeMsgOneShot :: MsgOneShot -> ByteString
 encodeMsgOneShot one = case one of
   MsgOneShotCipher params aad input ->
-    BS.singleton 0 <> lenPrefix params <> lenPrefix aad <> input
+    BS.singleton 0 <> prefixed params <> prefixed aad <> input
   MsgOneShotSign params input ->
-    BS.singleton 1 <> lenPrefix params <> input
+    BS.singleton 1 <> prefixed params <> input
   MsgOneShotVerify params input witness ->
-    BS.singleton 2 <> lenPrefix params <> lenPrefix witness <> input
+    BS.singleton 2 <> prefixed params <> prefixed witness <> input
 
 -- | Parse a framed one-shot message, gated on the family.
 decodeMsgOneShot :: MsgFamily -> ByteString -> Maybe MsgOneShot
@@ -396,14 +381,14 @@ decodeMsgOneShot fam bs = do
   (tag, r0) <- takeU8 bs
   case tag of
     0 | fam == MsgEncrypt || fam == MsgDecrypt -> do
-      (params, r1) <- takeLenPrefixed r0
-      (aad, input) <- takeLenPrefixed r1
+      (params, r1) <- takePrefixed r0
+      (aad, input) <- takePrefixed r1
       pure (MsgOneShotCipher params aad input)
     1 | fam == MsgSign -> do
-      (params, input) <- takeLenPrefixed r0
+      (params, input) <- takePrefixed r0
       pure (MsgOneShotSign params input)
     2 | fam == MsgVerify -> do
-      (params, r1) <- takeLenPrefixed r0
-      (witness, input) <- takeLenPrefixed r1
+      (params, r1) <- takePrefixed r0
+      (witness, input) <- takePrefixed r1
       pure (MsgOneShotVerify params input witness)
     _ -> Nothing

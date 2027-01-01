@@ -27,7 +27,7 @@ module Haskoki.FFI.Standard.Pure
   , readFrame
   ) where
 
-import Data.Bits (shiftL, xor, (.|.))
+import Data.Bits (xor, (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -37,6 +37,7 @@ import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr)
 
+import Haskoki.Bytes (exactW64le, takeW64le)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -124,7 +125,7 @@ parseTemplateFrame :: ByteString -> Either FrameError [(AttributeType, Attribute
 parseTemplateFrame bs = frameRecords bs >>= decodeFrameRecords
 
 frameRecords :: ByteString -> Either FrameError [(Word64, ByteString)]
-frameRecords bs = case takeU64le bs of
+frameRecords bs = case takeW64le bs of
   Nothing -> Left FrameTruncated
   Just (n, rest)
     | n > maxTemplateAttrs -> Left FrameTooManyAttrs
@@ -137,8 +138,8 @@ frameRecords bs = case takeU64le bs of
     takeRecords :: Int -> ByteString -> Maybe ([(Word64, ByteString)], ByteString)
     takeRecords 0 rest = Just ([], rest)
     takeRecords k rest = do
-      (t, r1) <- takeU64le rest
-      (len64, r2) <- takeU64le r1
+      (t, r1) <- takeW64le rest
+      (len64, r2) <- takeW64le r1
       let len = fromIntegral len64
       if BS.length r2 < len
         then Nothing
@@ -174,17 +175,6 @@ decodeFrameRecords = mapM decodeEntry
         Nothing -> Left (FrameBadValue at)
         Just v -> Right (at, v)
 
--- | Take one little-endian u64.
-takeU64le :: ByteString -> Maybe (Word64, ByteString)
-takeU64le bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (h, rest) = BS.splitAt 8 bs
-      in Just (foldr step 0 (BS.unpack h), rest)
-  where
-    step :: Word8 -> Word64 -> Word64
-    step b acc = acc `shiftL` 8 .|. fromIntegral b
-
 -- | Decode one caller-native attribute value against its owning
 -- type's shape: booleans are one byte of 0x00\/0x01, unsigned
 -- longs are 8-byte little-endian over the whole 'Word64' domain,
@@ -204,18 +194,10 @@ decodeNativeValue t bs
       [0] -> Just (ValBool False)
       [1] -> Just (ValBool True)
       _ -> Nothing
-  | shapeMatches t (ValULong 0) = ValULong <$> decodeULongLE bs
+  | shapeMatches t (ValULong 0) = ValULong <$> exactW64le bs
   | BS.length bs > maxAttributeBytes = Nothing
   | t == AttrEcParams = Just (ValBytes (ecParamsFromWire bs))
   | otherwise = Just (ValBytes bs)
-
--- | 8-byte little-endian decoding; total over 8-byte inputs
--- (only wrong lengths reject). Platform-width conversions guard
--- at their own site (e.g. 'Haskoki.Object.decodeHandle').
-decodeULongLE :: ByteString -> Maybe Word64
-decodeULongLE bs
-  | BS.length bs /= 8 = Nothing
-  | otherwise = Just (foldr (\b acc -> acc `shiftL` 8 .|. fromIntegral b) 0 (BS.unpack bs))
 
 -- ---------------------------------------------------------------------------
 -- Wire mappings (pure)

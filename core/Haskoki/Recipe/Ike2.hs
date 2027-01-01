@@ -49,7 +49,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Recipe.Ike (maxIkeMaterial)
 import Haskoki.Registry.Experimental.Generated (mustExperimentalId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -99,12 +99,6 @@ encodeIke2MultiParams prf plus sks b1 b2 =
     <> u64be (BS.length b1) <> b1
     <> u64be (BS.length b2) <> b2
 
-decodeSized :: ByteString -> Maybe (ByteString, ByteString)
-decodeSized bs = do
-  (n, r0) <- takeU64be bs
-  if n < 0 || n > BS.length r0 then Nothing
-    else Just (BS.splitAt n r0)
-
 decodeHandles :: Int -> ByteString -> Maybe ([Word64], ByteString)
 decodeHandles 0 bs = Just ([], bs)
 decodeHandles n bs = do
@@ -123,8 +117,8 @@ decodeIke2MultiParams bs = case BS.uncons bs of
       (n, r2) <- takeU64be r1
       if n < 0 then Nothing else do
         (sks, r3) <- decodeHandles n r2
-        (b1, r4) <- decodeSized r3
-        (b2, rest) <- decodeSized r4
+        (b1, r4) <- takeSized r3
+        (b2, rest) <- takeSized r4
         if not (BS.null rest) then Nothing
           else Just (prf, flags, sks, b1, b2)
 
@@ -155,8 +149,8 @@ decodeIke2ResumeParams :: ByteString -> Maybe (Word8, ByteString, ByteString)
 decodeIke2ResumeParams bs = case BS.uncons bs of
   Nothing -> Nothing
   Just (prf, r0) -> do
-    (b1, r1) <- decodeSized r0
-    (b2, rest) <- decodeSized r1
+    (b1, r1) <- takeSized r0
+    (b2, rest) <- takeSized r1
     if not (BS.null rest) then Nothing
       else Just (prf, b1, b2)
 

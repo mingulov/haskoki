@@ -58,7 +58,7 @@ import Data.List (find)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Der (curveNameOf, edwardsTable)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -78,23 +78,13 @@ eddsaCodec = ParameterCodec "eddsa-params" 1
 eddsaCodecFor :: EddsaRecipe -> ParameterCodec
 eddsaCodecFor _ = eddsaCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode EdDSA parameters (total; validation is strict): the
 -- prehash flag word (0 pure, 1 prehash) plus the
 -- length-prefixed context string.
 encodeEddsaParams :: Bool -> ByteString -> ByteString
 encodeEddsaParams ph ctx =
-  encodeWord64 (if ph then 1 else 0)
-    <> encodeWord64 (BS.length ctx) <> ctx
+  u64be (if ph then 1 else 0)
+    <> u64be (BS.length ctx) <> ctx
 
 -- | Decode EdDSA parameters: no parameter decodes to no prehash and
 -- no context ('eddsaParamsFitKey' tells the two apart); truncation,
@@ -106,8 +96,8 @@ decodeEddsaParams bs
   | otherwise = do
       let (w0, r0) = BS.splitAt 8 bs
           (w1, r1) = BS.splitAt 8 r0
-      ph <- decodeWord64 w0
-      cLen <- decodeWord64 w1
+      ph <- exactU64be w0
+      cLen <- exactU64be w1
       if ph /= 0 && ph /= 1
         then Nothing
         else do

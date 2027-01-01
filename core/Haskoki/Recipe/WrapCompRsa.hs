@@ -33,7 +33,6 @@ module Haskoki.Recipe.WrapCompRsa
   , wrapCompRsaKeyOk
   , wrapCompRsaKekFits
   , wrapCompRsaSplitBlob
-  , wrapCompRsaModulusBytes
   , wrapCompRsaFrameHead
   , wrapCompRsaUnframeHead
   ) where
@@ -43,9 +42,8 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 import Data.Word (Word64)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Der (RsaCrt (..), parseRsaPrivate, parseRsaPublic)
 import Haskoki.Recipe.RsaOaep (oaepCodeDigest, oaepDigestCode, oaepDigestWidth)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -74,24 +72,14 @@ wrapCompRsaCodec = ParameterCodec "wrapcomp-rsa-params" 1
 wrapCompRsaCodecFor :: WrapCompRsaRecipe -> ParameterCodec
 wrapCompRsaCodecFor _ = wrapCompRsaCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode wrap-composition RSA parameters (total; unknown
 -- stems encode as code 0, which never validates).
 encodeWrapCompRsaParams :: Text -> Text -> ByteString -> Int -> ByteString
 encodeWrapCompRsaParams digest mgf label aesBits =
-  encodeWord64 (code digest)
-    <> encodeWord64 (code mgf)
-    <> encodeWord64 (BS.length label) <> label
-    <> encodeWord64 aesBits
+  u64be (code digest)
+    <> u64be (code mgf)
+    <> u64be (BS.length label) <> label
+    <> u64be aesBits
   where
     code stem = case oaepDigestCode stem of
       Just c -> c
@@ -104,9 +92,9 @@ decodeWrapCompRsaParams bs = do
   let (w0, r0) = BS.splitAt 8 bs
       (w1, r1) = BS.splitAt 8 r0
       (w2, r2) = BS.splitAt 8 r1
-  c1 <- decodeWord64 w0
-  c2 <- decodeWord64 w1
-  sLen <- decodeWord64 w2
+  c1 <- exactU64be w0
+  c2 <- exactU64be w1
+  sLen <- exactU64be w2
   d <- oaepCodeDigest c1
   m <- oaepCodeDigest c2
   let (label, r3) = BS.splitAt sLen r2
@@ -114,7 +102,7 @@ decodeWrapCompRsaParams bs = do
     then Nothing
     else do
       let (w4, rest) = BS.splitAt 8 r3
-      aesBits <- decodeWord64 w4
+      aesBits <- exactU64be w4
       if BS.null rest
         then pure (d, m, label, aesBits)
         else Nothing
@@ -170,17 +158,6 @@ wrapCompRsaSplitBlob k blob
   , BS.length rest `mod` 8 == 0 =
       Just (BS.splitAt k blob)
   | otherwise = Nothing
-
--- | Scan the modulus width in bytes from RSA key material: the
--- SPKI modulus, else the PKCS#8 CRT modulus, else 'Nothing'
--- (opaque halves carry no modulus - the planner falls back to
--- the @CKA_MODULUS@ attribute there).
-wrapCompRsaModulusBytes :: ByteString -> Maybe Int
-wrapCompRsaModulusBytes mat = case parseRsaPublic mat of
-  Just (n, _) -> Just (BS.length n)
-  Nothing -> case parseRsaPrivate mat of
-    Just crt -> Just (BS.length (crtN crt))
-    Nothing -> Nothing
 
 -- | Frame one OAEP seal as the modulus-wide head: exact-k
 -- seals pass through (the real and synthetic backends); seals at

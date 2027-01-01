@@ -2,11 +2,12 @@
 -}
 module Haskoki.Runtime.Storage.ObjectDocs
   ( encodeObjectRecord
-  , objectRecordBytes
+  , emptyObjectRecordBytes
   , decodeObjectRecord
   , encodeAttrsDoc
   , decodeAttrsDoc
-  , unknownAttrName
+  , AttrsDoc (..)
+  , readAttrsDoc
   , knownMaterialEncodings
   ) where
 
@@ -26,7 +27,6 @@ import Haskoki.Runtime.Storage.Base64
 import Haskoki.Runtime.Storage.Encoding
 import Haskoki.Runtime.Storage.FixedHex
 import Haskoki.Runtime.Storage.Records
-import Haskoki.Runtime.Storage.Word64Hex
 
 -- ---------------------------------------------------------------------------
 -- Object documents
@@ -46,19 +46,14 @@ encodeObjectRecord o = renderJson $ JObject
   , ("revision", JString (encodeHex16 (unRevision (orRevision o))))
   ]
 
--- | The length of an object document from the lengths of its variable
--- parts, so that a backend need not load an object to count it: a key
--- type is present, the attribute document, the material encoding name,
--- the material.
-objectRecordBytes :: Bool -> Int -> Int -> Maybe Int -> Int
-objectRecordBytes hasKeyType attrs encName material =
-  length (encodeObjectRecord blank) + (if hasKeyType then 14 else 0)
-    + (attrs - 2) + encName + maybe 0 (\n -> 4 * ((n + 2) `div` 3) - 2) material
-  where
-    blank = ObjectRecord
-      { orId = ObjectId 0, orToken = TokenId 0, orClass = 0, orKeyType = Nothing
-      , orAttrs = Map.empty, orMaterialEncoding = "", orMaterial = Nothing
-      , orRevision = Revision 1 }
+-- | The length of an object document without its variable parts. A
+-- backend adds those from the stored lengths, so that it need not load
+-- an object to count it.
+emptyObjectRecordBytes :: Int
+emptyObjectRecordBytes = length (encodeObjectRecord ObjectRecord
+  { orId = ObjectId 0, orToken = TokenId 0, orClass = 0, orKeyType = Nothing
+  , orAttrs = Map.empty, orMaterialEncoding = "", orMaterial = Nothing
+  , orRevision = Revision 1 })
 
 -- | Decode an object document; unknown format versions and
 -- cross-shape attribute bytes all fail.
@@ -111,17 +106,25 @@ encodeAttrsDoc :: Map AttributeType AttributeValue -> String
 encodeAttrsDoc attrs = renderJson
   (JObject [(attrName t, encodeAttrValue v) | (t, v) <- Map.toAscList attrs])
 
+-- | What attribute-document bytes say.
+data AttrsDoc
+  = AttrsDoc !(Map AttributeType AttributeValue)
+  | AttrsUnknown !String
+    -- ^ The first name that is no attribute here.
+  | AttrsCorrupt
+
+readAttrsDoc :: String -> AttrsDoc
+readAttrsDoc s = case parseJson s of
+  Just (JObject pairs) -> case find (isNothing . nameAttr . fst) pairs of
+    Just (name, _) -> AttrsUnknown name
+    Nothing -> maybe AttrsCorrupt AttrsDoc (decodeAttrPairs pairs)
+  _ -> AttrsCorrupt
+
 -- | Decode attribute-document bytes; unknown names and
 -- cross-shape values fail.
 decodeAttrsDoc :: String -> Maybe (Map AttributeType AttributeValue)
-decodeAttrsDoc s = do
-  JObject pairs <- parseJson s
-  decodeAttrPairs pairs
-
--- | The first name in attribute-document bytes that is no attribute here.
-unknownAttrName :: String -> Maybe String
-unknownAttrName s = case parseJson s of
-  Just (JObject pairs) -> find (isNothing . nameAttr) (map fst pairs)
+decodeAttrsDoc s = case readAttrsDoc s of
+  AttrsDoc attrs -> Just attrs
   _ -> Nothing
 
 -- Identifier projections ('unTokenId' et al.) come from 'Haskoki.Types'.

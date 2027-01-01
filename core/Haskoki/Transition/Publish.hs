@@ -51,8 +51,13 @@ import Haskoki.Types
 -- failure aborts the whole delta and reports the fault; partial
 -- application is not observable.
 publishDelta :: Model -> StateDelta -> Either ModelFault Model
-publishDelta model (StateDelta ops) = go model ops
+publishDelta model (StateDelta ops)
+  | null [() | DeltaDestroyObject _ <- ops] = go model ops
+  | otherwise = dropHandles <$> go model ops
   where
+    -- Once for the delta: a close or logout destroys many objects.
+    dropHandles m = m
+      { mHandles = Map.filter ((`Map.member` mObjects m) . hbObject) (mHandles m) }
     go :: Model -> [DeltaOp] -> Either ModelFault Model
     go m [] = Right m
     go m (op : rest) = case applyOp m op of
@@ -85,10 +90,8 @@ applyOp m op = case op of
       in Right m { mObjects = Map.insert oid ost (mObjects m) }
   DeltaDestroyObject oid -> case Map.lookup oid (mObjects m) of
     Nothing -> Left (FaultUnknownObject oid)
-    Just _ -> Right m
-      { mObjects = Map.delete oid (mObjects m)
-      , mHandles = Map.filter ((/= oid) . hbObject) (mHandles m)
-      }
+    -- 'publishDelta' drops the handles.
+    Just _ -> Right m { mObjects = Map.delete oid (mObjects m) }
   DeltaCreateObjectFull oid attrs owner slot -> case Map.lookup oid (mObjects m) of
     Just _ -> Left (FaultDuplicateObject oid)
     Nothing ->

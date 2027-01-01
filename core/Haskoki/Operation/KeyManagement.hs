@@ -56,6 +56,7 @@ module Haskoki.Operation.KeyManagement
   , pendingWantsToken
     -- * Object reading
   , keyBytesOf
+  , rsaModulusBytes
   , policyFromObject
   , keyTypeCompatible
   , keyClassCompatible

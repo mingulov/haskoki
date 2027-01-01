@@ -80,9 +80,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   )
 import Haskoki.Der
-  ( RsaCrt (..)
-  , parseRsaPrivate
-  , parseRsaPublic
+  ( rsaDerModulusBytes
   )
 import Haskoki.Engine.Backend
   ( KeyMaterial (..)
@@ -1309,21 +1307,13 @@ signAsyncOutLen m sid mech params
 -- first, else the raw stamped modulus attribute WITHOUT zero
 -- stripping. An overstated gate only keeps the call synchronous;
 -- an understated one would submit a job the delivery sizing could
--- never satisfy, so this errs long where 'recoverModulusWidth'
+-- never satisfy, so this errs long where 'rsaModulusBytes'
 -- errs short.
 rsaSignWidth :: ObjectState -> Maybe Int
-rsaSignWidth ost = case keyBytesOf ost of
-  Just der -> case parseRsaPublic der of
-    Just (n, _) -> Just (BS.length n)
-    Nothing -> case parseRsaPrivate der of
-      Just crt -> Just (BS.length (crtN crt))
-      Nothing -> fromAttr
-  Nothing -> fromAttr
-  where
-    fromAttr = case Map.lookup AttrModulus (osAttrs ost) of
-      Just (ValBytes n) ->
-        if BS.null n then Nothing else Just (BS.length n)
-      _ -> Nothing
+rsaSignWidth ost = (keyBytesOf ost >>= rsaDerModulusBytes) <|>
+  case Map.lookup AttrModulus (osAttrs ost) of
+    Just (ValBytes n) | not (BS.null n) -> Just (BS.length n)
+    _ -> Nothing
 
 -- | Only a fresh fixed-width FxSign execution with adequate caller storage
 -- can become pending. Planner refusals, staged recalls, queries, finals,

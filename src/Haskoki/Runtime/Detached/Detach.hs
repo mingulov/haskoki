@@ -17,6 +17,7 @@ import qualified Data.ByteString.Char8 as BC8
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import Haskoki.Bytes (prefixed, takePrefixed)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , JobFunction (..)
@@ -30,6 +31,7 @@ import Haskoki.Runtime.Async
   , jobSnapshotState
   , jobSnapshotWork
   , withDetachLease
+  , termCode
   )
 import Haskoki.Runtime.Attach
   ( Attachment (..)
@@ -88,12 +90,6 @@ detachCode out = case out of
   DetachUnsaveable {} -> CKR_STATE_UNSAVEABLE
   DetachStore _ -> CKR_GENERAL_ERROR
   DetachNoToken -> CKR_TOKEN_NOT_PRESENT
-
--- | Terminal-state code (mirrors the async export mapping).
-termCode :: TerminalState -> ReturnCode
-termCode (TermDelivered _) = CKR_OK
-termCode TermCanceled = CKR_FUNCTION_CANCELED
-termCode (TermFailed code _) = code
 
 -- | A submit-time live effect the detached record carries, so
 -- whoever completes the job answers it.
@@ -233,7 +229,7 @@ detachReady dc table jid eff view snap bs =
 encodeResultBody :: Recipe -> ByteString -> ByteString
 encodeResultBody recipe bs =
   let (name, params) = encodeRecipe recipe
-  in u32prefixed (BC8.pack name) <> u32prefixed params <> u32prefixed bs
+  in prefixed (BC8.pack name) <> prefixed params <> prefixed bs
 
 -- | Strict prepared-result decode.
 decodeResultBody :: ByteString -> Maybe (Recipe, ByteString)

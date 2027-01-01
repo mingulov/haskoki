@@ -21,6 +21,8 @@ module Haskoki.Attribute.Experimental.Generated
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
+
 -- | Enabled experimental attributes @(numeric id, canonical name)@
 -- in ID order.
 experimentalAttributes :: [(Word64, Text)]
@@ -31,22 +33,20 @@ experimentalAttributes =
 
 -- | Resolve an enabled experimental attribute name to its id.
 experimentalAttributeByName :: Text -> Maybe Word64
-experimentalAttributeByName name =
-  lookup name [(n, v) | (v, n) <- experimentalAttributes]
+experimentalAttributeByName = idOfName attributeNames
 
 -- | Name an enabled experimental attribute by id.
 experimentalAttributeNameById :: Word64 -> Maybe Text
-experimentalAttributeNameById w =
-  lookup w experimentalAttributes
+experimentalAttributeNameById = nameOfId attributeNames
+
+attributeNames :: NameTable
+attributeNames = nameTable [(w, n, []) | (w, n) <- experimentalAttributes]
 
 -- | Resolve an enabled experimental attribute id by name. PARTIAL:
 -- calls 'error' on unknown text; static call sites use the
 -- generated 'xcka_*' constants instead.
 mustExperimentalAttributeId :: Text -> Word64
-mustExperimentalAttributeId name =
-  case experimentalAttributeByName name of
-    Just w -> w
-    Nothing -> error ("mustExperimentalAttributeId: unknown " ++ show name)
+mustExperimentalAttributeId = mustIdOfName attributeNames
 
 -- | Named experimental attribute ids, one per enabled row.
 xcka_FLAGS :: Word64

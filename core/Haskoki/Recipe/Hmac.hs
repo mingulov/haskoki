@@ -54,11 +54,10 @@ module Haskoki.Recipe.Hmac
   , hmacParamsValid
   ) where
 
-import Data.Bits (shiftL, shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word8)
 
+import Haskoki.Bytes (exactW64le, w64le)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -91,17 +90,12 @@ hmacCodecFor r
 -- | Encode a GENERAL tag length (8-byte caller-native
 -- little-endian, the in-memory @CK_ULONG@ shape).
 encodeMacGeneral :: Int -> ByteString
-encodeMacGeneral n = BS.pack [byte s | s <- [0, 8 .. 56]]
-  where
-    byte :: Int -> Word8
-    byte s = fromIntegral ((n `shiftR` s) .&. 0xff)
+encodeMacGeneral = w64le . fromIntegral
 
 -- | Strict decode: exactly 8 bytes, no trailing input, decoded
 -- caller-native little-endian (the in-memory @CK_ULONG@ shape).
 decodeMacGeneral :: ByteString -> Maybe Int
-decodeMacGeneral bs
-  | BS.length bs /= 8 = Nothing
-  | otherwise = Just (BS.foldr (\b a -> a `shiftL` 8 + fromIntegral b) 0 bs)
+decodeMacGeneral bs = fromIntegral <$> exactW64le bs
 
 -- | HMAC parameter validation: GENERAL rows accept an in-range length
 -- (@1 .. full width@). Plain rows have no parameter in the standard;

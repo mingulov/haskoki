@@ -8,10 +8,12 @@ module Haskoki.Runtime.Async.Jobs
   , workReservation
   , JobRequest (..)
   , StartDeny (..)
+  , denyCode
   , effectHoldable
   , Job (..)
   , JobState (..)
   , TerminalState (..)
+  , termCode
   ) where
 
 import Control.Concurrent.MVar
@@ -125,6 +127,14 @@ data StartDeny
   | StartIncompatibleWork
   deriving (Eq, Show)
 
+-- | The code of a refused submission.
+denyCode :: StartDeny -> ReturnCode
+denyCode deny = case deny of
+  StartSessionNotAsync -> CKR_SESSION_ASYNC_NOT_SUPPORTED
+  StartOverCapacity -> CKR_HOST_MEMORY
+  StartBadCapacity -> CKR_ARGUMENTS_BAD
+  StartIncompatibleWork -> CKR_ARGUMENTS_BAD
+
 -- | Whether an effect can produce an answer the job can hold:
 -- the work/result compatibility rule. Every completion
 -- gates on bytes-like holdings (@isBytesLike@), so only
@@ -199,3 +209,10 @@ data TerminalState
   | TermCanceled
   | TermFailed !ReturnCode !String
   deriving (Eq, Show)
+
+-- | The code of a job that ended.
+termCode :: TerminalState -> ReturnCode
+termCode end = case end of
+  TermDelivered _ -> CKR_OK
+  TermCanceled -> CKR_FUNCTION_CANCELED
+  TermFailed code _ -> code

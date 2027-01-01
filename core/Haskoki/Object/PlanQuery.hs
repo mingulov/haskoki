@@ -60,7 +60,7 @@ import Haskoki.Object.TemplateValidation
 import Haskoki.Object.PlanCerts
 
 -- | Plan a one-shot find: matches carry equality over the read-back
--- view ('readView': the same representation 'planGetAttributes'
+-- view ('viewOf': the same representation 'planGetAttributes'
 -- returns, plus the common storage defaults a storage object
 -- reports) in ascending object-id order, restricted to objects
 -- visible to the calling session. An empty template matches every
@@ -133,7 +133,7 @@ planFindObjects rules model st tmpl = case checkDuplicates tmpl of
 matchesTemplate :: Map AttributeType AttributeValue -> ObjectState -> Bool
 matchesTemplate q ost = all hit (Map.toList q)
   where
-    view = withUniqueId ost (viewForFind (Map.keysSet q) (osAttrs ost))
+    view = viewOf (Map.keysSet q) ost
     hit (t, _)
       | t `elem` sealedAttrs, payloadSealed view = False
     hit (t, v) = Map.lookup t view == Just v
@@ -214,9 +214,8 @@ normalizeEcParams attrs = case Map.lookup AttrEcParams attrs of
 -- and the curve-name normalization run only for the named
 -- attributes that they change (find skips the DER parse when the
 -- template does not name @CKA_VALUE@), then the common storage
--- defaults. Both 'planGetAttributes' (via 'readView') and
--- 'planFindObjects' match over this representation, so a value a
--- read returns always finds.
+-- defaults. Both 'planGetAttributes' and 'planFindObjects' use this
+-- representation ('viewOf'), so a value a read returns always finds.
 viewForFind :: Set AttributeType -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 viewForFind names attrs = effectiveAttrs (bits (norm (proj attrs)))
   where
@@ -231,18 +230,20 @@ viewForFind names attrs = effectiveAttrs (bits (norm (proj attrs)))
       | otherwise = id
 
 -- | The full shared read/find view ('viewForFind' over both
--- projected attributes): the representation 'planGetAttributes'
--- returns.
+-- projected attributes), for a copy.
 readView :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 readView = viewForFind (Set.fromList [AttrValue, AttrEcParams, AttrValueBits])
 
--- | Add @CKA_UNIQUE_ID@ to the view of a storage object: its id,
--- which no other object has and which a token object keeps.
-withUniqueId :: ObjectState -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-withUniqueId ost view
-  | isStorageObject (osAttrs ost) = Map.insert AttrUniqueId (ValBytes uid) view
+-- | The view of an object for the named attributes. A storage object
+-- also has @CKA_UNIQUE_ID@: its id, which no other object has and which
+-- a token object keeps.
+viewOf :: Set AttributeType -> ObjectState -> Map AttributeType AttributeValue
+viewOf names ost
+  | Set.member AttrUniqueId names, isStorageObject (osAttrs ost) =
+      Map.insert AttrUniqueId (ValBytes uid) view
   | otherwise = view
   where
+    view = viewForFind names (osAttrs ost)
     uid = BS8.pack (printf "%016x" (unObjectId (osId ost)))
 
 -- | Plan an attribute read: the handle must resolve and be
@@ -261,7 +262,7 @@ planGetAttributes model st h wanted = case resolveHandle model h of
         invalidHandle "object not visible to session"
     | otherwise ->
     let PartialReads code results =
-          getAttributes (withUniqueId ost (readView (osAttrs ost))) wanted
+          getAttributes (viewOf (Set.fromList wanted) ost) wanted
         outs =
           [ NativeOutput (RegionBytes (show t) IntentNull) (encodeValue v)
           | (t, ResOk v) <- results

@@ -246,6 +246,8 @@ HS_EXPORT_TAIL = '''  ) where
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameTable)
+
 -- | Catalog entries @(numeric id, canonical name, aliases)@ in ID order.
 -- The 3.2 header contributes 464 rows. One stable-number extension adds one.
 generatedInventory :: [(Word64, Text, [Text])]
@@ -279,19 +281,16 @@ def render_hs(entries):
     lines.append("")
     lines.append("-- | Resolve a canonical or alias mechanism name to its id.")
     lines.append("generatedIdByName :: Text -> Maybe Word64")
-    lines.append("generatedIdByName name =")
-    lines.append("  case lookup name [(n, w) | (w, n, _) <- generatedInventory] of")
-    lines.append("    Just w -> Just w")
-    lines.append("    Nothing ->")
-    lines.append("      lookup name [(a, w) | (w, _, als) <- generatedInventory, a <- als]")
+    lines.append("generatedIdByName = idOfName inventoryNames")
     lines.append("")
     lines.append("-- | Resolve a generated id by name. PARTIAL: calls 'error' on unknown text;")
     lines.append("-- static call sites use the generated 'ckm_*' constants instead,")
     lines.append("-- dynamic lookup stays explicitly fallible via 'generatedIdByName'.")
     lines.append("mustGeneratedId :: Text -> Word64")
-    lines.append("mustGeneratedId name = case generatedIdByName name of")
-    lines.append("  Just w -> w")
-    lines.append('  Nothing -> error ("mustGeneratedId: unknown " ++ show name)')
+    lines.append("mustGeneratedId = mustIdOfName inventoryNames")
+    lines.append("")
+    lines.append("inventoryNames :: NameTable")
+    lines.append("inventoryNames = nameTable generatedInventory")
     lines.append("")
     lines.append("-- | Named mechanism ids, one per canonical inventory row.")
     lines.append("-- Total bindings: no lookup, no failure mode.")

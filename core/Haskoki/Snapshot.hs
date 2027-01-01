@@ -98,8 +98,9 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
+import Haskoki.ByteBuffer (bufferBytes, bufferFrom)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Bytes (foldBE, u32be, u64be)
+import Haskoki.Bytes (foldBE, takeW64be, u32be, u64be)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object (objectVisible, resolveHandle)
 import Haskoki.Operation (grantAdmitsPending, maxBuffered)
@@ -125,6 +126,7 @@ import Haskoki.Operation.State
   , activeRecover
   , activeSign
   , activeVerify
+  , bufferedLen
   , bufferedOf
   , commonAuth
   , commonKey
@@ -650,7 +652,7 @@ encodeActive mac model stream active
       -- A staged digest of a key is only a hash, unless the buffer
       -- behind it still holds the fed bytes.
       _ | holdsKeyOf sc
-        , isNothing (stagedOf sc) || not (BS.null (bufferedOf sc)) ->
+        , isNothing (stagedOf sc) || bufferedLen sc > 0 ->
           Left (SaveHoldsKey SlotDigest)
       PhaseLive ds -> case stream of
         Nothing -> Left (SaveStreamLive SlotDigest)
@@ -722,7 +724,7 @@ encodeInner MsgIdle = Right (BS.singleton 0x00)
 encodeInner (MsgOpen p a b) = do
   pBs <- putLen p
   aBs <- putLen a
-  bBs <- putLen b
+  bBs <- putLen (bufferBytes b)
   pure (BS.singleton 0x01 <> pBs <> aBs <> bBs)
 
 -- | One staged output without the presence flag.
@@ -833,11 +835,7 @@ getU32 = Get $ \bs ->
 
 -- | Big-endian u64.
 getU64 :: Get Word64
-getU64 = Get $ \bs ->
-  let (h, rest) = BS.splitAt 8 bs
-  in if BS.length h /= 8
-    then Left "truncated snapshot"
-    else Right (fromInteger (foldBE h), rest)
+getU64 = Get (maybe (Left "truncated snapshot") Right . takeW64be)
 
 -- | Exactly @n@ bytes, or truncation.
 getBytes :: Int -> Get ByteString
@@ -1020,7 +1018,7 @@ getInner = do
   t <- getU8
   case t of
     0 -> pure MsgIdle
-    1 -> MsgOpen <$> getLenBytes <*> getLenBytes <*> getLenBytes
+    1 -> MsgOpen <$> getLenBytes <*> getLenBytes <*> (bufferFrom <$> getLenBytes)
     _ -> getFail ("inner tag out of range: " ++ show t)
 
 -- | Optional cipher shape.

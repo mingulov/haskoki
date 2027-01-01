@@ -11,6 +11,7 @@ module Haskoki.Operation.KeyManagement.Wrap
   ( withWrappingKey
   , isCbcWrapMech
   , withRsaWrappingKey
+  , rsaModulusBytes
   , withEcCompWrappingKey
   , withWrapTarget
   , planRsaWrapKey
@@ -24,6 +25,7 @@ module Haskoki.Operation.KeyManagement.Wrap
   , kwBlobFramed
   ) where
 
+import Control.Applicative ((<|>))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -34,7 +36,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , encodeValue
   )
-import Haskoki.Der (RsaCrt (..), parseRsaPrivate, parseRsaPublic)
+import Haskoki.Der (rsaDerModulusBytes)
 import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( effectiveAttrs
@@ -129,25 +131,14 @@ withSecretWrappingKey kinds model st usage label dMech h = case resolveHandle mo
         Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
           "wrapping key lacks material")
 
--- | Modulus byte width of an RSA wrapping key: the stored DER
--- parses first (authoritative - the same parser that stamps
--- keygen components), the stamped @CKA_MODULUS@ second. The DER
--- integers parse minimal, and a real modulus always sets its top
--- bit, so the parsed length is the modulus width.
+-- | Modulus byte width of an RSA key object: the stored DER first, the
+-- stamped @CKA_MODULUS@ for material that does not parse.
 rsaModulusBytes :: ObjectState -> Maybe Int
-rsaModulusBytes ost =
-  case keyBytesOf ost of
-    Just der -> case parseRsaPublic der of
-      Just (n, _) -> Just (BS.length n)
-      Nothing -> case parseRsaPrivate der of
-        Just crt -> Just (BS.length (crtN crt))
-        Nothing -> fromAttr
-    Nothing -> fromAttr
+rsaModulusBytes ost = (keyBytesOf ost >>= rsaDerModulusBytes) <|> stamped
   where
-    fromAttr = case Map.lookup AttrModulus (osAttrs ost) of
-      Just (ValBytes n) ->
-        let stripped = BS.dropWhile (== 0) n
-        in if BS.null stripped then Nothing else Just (BS.length stripped)
+    stamped = case Map.lookup AttrModulus (osAttrs ost) of
+      Just (ValBytes n)
+        | width <- BS.length (BS.dropWhile (== 0) n), width > 0 -> Just width
       _ -> Nothing
 
 -- | Resolve an RSA wrapping key: the handle resolves to a visible

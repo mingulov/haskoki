@@ -20,7 +20,6 @@ import Haskoki.Runtime.Storage.Base64
 import Haskoki.Runtime.Storage.Encoding
 import Haskoki.Runtime.Storage.FixedHex
 import Haskoki.Runtime.Storage.Records
-import Haskoki.Runtime.Storage.Word64Hex
 
 -- ---------------------------------------------------------------------------
 -- Job documents

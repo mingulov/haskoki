@@ -47,13 +47,14 @@ module Haskoki.Recipe.Dh
   , dhPrimeWidthOfDer
   ) where
 
-import Data.Bits ((.&.), shiftL)
+import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word64, Word8)
+import Data.Word (Word64)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
+import Haskoki.Der (dhPkcs8Fields, dhSpkiFields)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -73,20 +74,10 @@ dhCodec = ParameterCodec "dh-params" 1
 dhCodecFor :: DhRecipe -> ParameterCodec
 dhCodecFor _ = dhCodec
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode DH parameters (total; validation is strict).
 encodeDhParams :: Int -> ByteString -> ByteString
 encodeDhParams kdf peer =
-  encodeWord64 kdf <> encodeWord64 (BS.length peer) <> peer
+  u64be kdf <> u64be (BS.length peer) <> peer
 
 -- | Decode DH parameters: truncation, overrun lengths, and
 -- trailing bytes all fail (never a crash, never a partial read).
@@ -94,8 +85,8 @@ decodeDhParams :: ByteString -> Maybe (Int, ByteString)
 decodeDhParams bs = do
   let (w0, r0) = BS.splitAt 8 bs
       (w1, r1) = BS.splitAt 8 r0
-  kdf <- decodeWord64 w0
-  pLen <- decodeWord64 w1
+  kdf <- exactU64be w0
+  pLen <- exactU64be w1
   let (peer, rest) = BS.splitAt pLen r1
   if BS.length peer /= pLen || not (BS.null rest)
     then Nothing
@@ -110,72 +101,13 @@ dhParamsValid _ params = case decodeDhParams params of
   Just (0, peer) -> not (BS.null peer)
   _ -> False
 
--- | The DH public-key OIDs (DER-encoded): @dhpublicnumber@
--- (1.2.840.10046.2.1, X9.42 keys) and @dhKeyAgreement@
--- (1.2.840.113549.1.3.1, PKCS#3 keys - what OpenSSL emits).
--- The scan gate that keeps EC/RSA/DSA DER from misreading as
--- DH domain parameters.
-dhOidDers :: [ByteString]
-dhOidDers =
-  [ BS.pack [0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3e, 0x02, 0x01]
-  , BS.pack [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x03, 0x01]
-  ]
-
--- | Take one DER TLV: @(tag, content, rest)@. 'Nothing' on
--- truncation or an indefinite length (never a partial read).
-takeTlv :: ByteString -> Maybe (Word8, ByteString, ByteString)
-takeTlv bs = do
-  (tag, r0) <- BS.uncons bs
-  (loct, r1) <- BS.uncons r0
-  if loct < 0x80
-    then do
-      let (content, rest) = BS.splitAt (fromIntegral loct) r1
-      if BS.length content /= fromIntegral loct then Nothing
-        else pure (tag, content, rest)
-    else do
-      let n = fromIntegral (loct .&. 0x7f)
-      if n == 0 || n > 4 then Nothing else do
-        let (lenBs, r2) = BS.splitAt n r1
-        if BS.length lenBs /= n then Nothing else do
-          let ln = BS.foldl' (\a b -> a `shiftL` 8 + fromIntegral b) 0 lenBs
-              (content, rest) = BS.splitAt ln r2
-          if BS.length content /= ln then Nothing
-            else pure (tag, content, rest)
-
--- | Prime byte width from DH key DER (PKCS#8 or SPKI): the
--- normalized length of the @p@ INTEGER in the algorithm
--- parameters (one sign pad at most), 'Nothing' unless the OID
--- gate passes and the shape is exact. Serves the planner's width
--- cap; the backend re-parses authoritatively at execution.
+-- | Prime byte width of a DH key (PKCS#8 or SPKI), 'Nothing' for any
+-- other DER. Serves the planner's width cap; the backend re-parses
+-- authoritatively at execution.
 dhPrimeWidthOfDer :: ByteString -> Maybe Int
 dhPrimeWidthOfDer der = do
-  (outerTag, outer, _) <- takeTlv der
-  if outerTag /= 0x30 then Nothing else do
-    (_, first, rest0) <- takeTlv outer
-    algId <- algWithDhOid first
-      `orElse` (do (_, second, _) <- takeTlv rest0; algWithDhOid second)
-    (_, params, _) <- takeTlv algId
-    (pTag, pBs, _) <- takeTlv params
-    if pTag /= 0x02 then Nothing
-      else pure (BS.length (stripSignPad pBs))
-  where
-    orElse :: Maybe a -> Maybe a -> Maybe a
-    orElse (Just x) _ = Just x
-    orElse Nothing y = y
-    -- An AlgorithmIdentifier body whose OID is a DH OID:
-    -- PKCS#8 carries it as outer[1], SPKI as outer[0].
-    algWithDhOid :: ByteString -> Maybe ByteString
-    algWithDhOid body = do
-      (oidTag, _, oidRest) <- takeTlv body
-      -- Rebuild the candidate: the OID TLV must equal a gate
-      -- OID exactly (tag + length + value).
-      let oidTlv = BS.take (BS.length body - BS.length oidRest) body
-      if oidTag /= 0x06 || oidTlv `notElem` dhOidDers then Nothing
-        else Just oidRest
-    stripSignPad :: ByteString -> ByteString
-    stripSignPad b = case BS.uncons b of
-      Just (0x00, rest) | not (BS.null rest) -> rest
-      _ -> b
+  (p, _, _, _) <- dhPkcs8Fields der <|> dhSpkiFields der
+  pure (BS.length p)
 
 -- | The maximum served prime width in bytes (4096 bits): the
 -- planner cap for unscannable base material (synthetic opaque

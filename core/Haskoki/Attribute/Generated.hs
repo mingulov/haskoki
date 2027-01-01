@@ -29,6 +29,8 @@ module Haskoki.Attribute.Generated
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
+
 -- | Attribute inventory: @(numeric id, canonical name, aliases)@.
 generatedAttributes :: [(Word64, Text, [Text])]
 generatedAttributes =
@@ -292,29 +294,34 @@ generatedTemplateRules =
   ]
 
 attributeIdByName :: Text -> Maybe Word64
-attributeIdByName name = lookup name [(n, w) | (w, n, _) <- generatedAttributes]
+attributeIdByName = idOfName attributeNames
 
 attributeNameById :: Word64 -> Maybe Text
-attributeNameById w = lookup w [(w', n) | (w', n, _) <- generatedAttributes]
+attributeNameById = nameOfId attributeNames
+
+attributeNames :: NameTable
+attributeNames = nameTable generatedAttributes
 
 classIdByName :: Text -> Maybe Word64
-classIdByName name = lookup name [(n, w) | (w, n, _) <- generatedClasses]
-
-keyTypeIdByName :: Text -> Maybe Word64
-keyTypeIdByName name = lookup name [(n, w) | (w, n, _) <- generatedKeyTypes]
+classIdByName = idOfName classNames
 
 classNameById :: Word64 -> Maybe Text
-classNameById w = lookup w [(w', n) | (w', n, _) <- generatedClasses]
+classNameById = nameOfId classNames
+
+classNames :: NameTable
+classNames = nameTable generatedClasses
+
+keyTypeIdByName :: Text -> Maybe Word64
+keyTypeIdByName = idOfName keyTypeNames
 
 keyTypeNameById :: Word64 -> Maybe Text
-keyTypeNameById w = lookup w [(w', n) | (w', n, _) <- generatedKeyTypes]
+keyTypeNameById = nameOfId keyTypeNames
+
+keyTypeNames :: NameTable
+keyTypeNames = nameTable generatedKeyTypes
 
 mustClassId :: Text -> Word64
-mustClassId name = case classIdByName name of
-  Just w -> w
-  Nothing -> error ("mustClassId: unknown " ++ show name)
+mustClassId = mustIdOfName classNames
 
 mustKeyTypeId :: Text -> Word64
-mustKeyTypeId name = case keyTypeIdByName name of
-  Just w -> w
-  Nothing -> error ("mustKeyTypeId: unknown " ++ show name)
+mustKeyTypeId = mustIdOfName keyTypeNames

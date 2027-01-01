@@ -17,6 +17,7 @@ import Data.Char (chr, ord)
 import Data.IORef (newIORef)
 import Data.List (isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca)
@@ -139,7 +140,7 @@ caseForeignDestroyDropsHandle = do
         { mHandles = Map.singleton (ExternalHandle 7) (HandleBinding (ObjectId 1))
         , mNextHandle = 8
         }
-      news = StoreNews [(TokenRecord tid slot (Generation 1) "t" tokenAuthNew, [])] [] []
+      news = StoreNews [TokenRecord tid slot (Generation 1) "t" tokenAuthNew] [] Set.empty [] []
   after <- either (assertFailure . show) pure (applyNews (Map.singleton slot tid) news model)
   assertEqual "bindings" Map.empty (mHandles after)
   assertEqual "its number is not given again" 8 (mNextHandle after)

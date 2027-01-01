@@ -55,7 +55,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -92,15 +92,6 @@ maxIkeOutput = 255 * 64
 maxIkeMaterial :: Int
 maxIkeMaterial = 65536
 
-decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 = takeU64be
-
-decodeSized :: ByteString -> Maybe (ByteString, ByteString)
-decodeSized bs = do
-  (n, r0) <- decodeWord64 bs
-  if n < 0 || n > BS.length r0 then Nothing
-    else Just (BS.splitAt n r0)
-
 -- | Encode the canonical frame.
 encodeIkeParams :: Word8 -> Word8 -> Word8 -> Word64 -> ByteString -> ByteString -> Word64 -> ByteString
 encodeIkeParams prf flags keynum aux b1 b2 prev =
@@ -120,10 +111,10 @@ decodeIkeParams bs = case BS.uncons bs of
     Just (flags, r1) -> case BS.uncons r1 of
       Nothing -> Nothing
       Just (keynum, r2) -> do
-        (auxN, r3) <- decodeWord64 r2
-        (b1, r4) <- decodeSized r3
-        (b2, r5) <- decodeSized r4
-        (prevN, rest) <- decodeWord64 r5
+        (auxN, r3) <- takeU64be r2
+        (b1, r4) <- takeSized r3
+        (b2, r5) <- takeSized r4
+        (prevN, rest) <- takeU64be r5
         if not (BS.null rest) then Nothing
           else if BS.length b1 + BS.length b2 > maxIkeMaterial
             then Nothing

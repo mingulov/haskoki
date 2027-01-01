@@ -10,15 +10,20 @@ module Commit.Decisions
   , testAuthProjection
   , testAuthPutsSkipLoad
   , testNextJobReservation
-  , testObjectRecordBytes
+  , testKeptObjects
   ) where
 
+import Control.Exception (bracket)
+import Control.Monad (forM_)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as T
+import qualified Database.SQLite3 as S
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Bytes (w64be)
 import Haskoki.Model (Model (..), addToken, emptyModel)
 import Haskoki.Outcome (StateDelta (..))
 import Data.Word (Word64)
@@ -43,7 +48,9 @@ import Haskoki.Runtime.Storage
   , encodeHexWord64
   , encodeAttrsDoc
   , encodeObjectRecord
-  , objectRecordBytes
+  , encodeHex16
+  , tallyOf
+  , touchesObject
   , encodeTokenRecord
   , nextJobReservation
   , noFaults
@@ -53,6 +60,7 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.FFI.Standard (authPutsOf, projectAuthPuts)
 import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStoreWith)
+import Haskoki.Runtime.Storage.SQLite.Records (keptObjects)
 import Haskoki.Session (ActiveLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
@@ -334,19 +342,45 @@ testNextJobReservation = do
     (Just "bogus")
     (coverDeletedJobIds (Just "bogus") [41])
 
--- | The size computed from the part lengths is the size of the
--- document, for every shape of an object.
-testObjectRecordBytes :: IO ()
-testObjectRecordBytes = sequence_
-  [ assertEqual (show (kty, BS.length <$> mat, Map.size attrs))
-      (length (encodeObjectRecord rec))
-      (objectRecordBytes (kty /= Nothing) (length (encodeAttrsDoc attrs))
-        (length enc) (BS.length <$> mat))
-  | kty <- [Nothing, Just 31]
-  , (enc, mat) <- ("none", Nothing) : [("raw", Just (BS.replicate n 7)) | n <- [0 .. 4]]
-  , attrs <- [Map.empty, Map.fromList [(AttrLabel, ValBytes "k\"1"), (AttrToken, ValBool True)]]
-  , let rec = ObjectRecord
-          { orId = ObjectId 7, orToken = TokenId 1, orClass = 4, orKeyType = kty
+-- | SQLite's tally of the objects that a delta leaves is the tally of
+-- their documents, for every shape of an object.
+testKeptObjects :: IO ()
+testKeptObjects = bracket (S.open ":memory:") S.close $ \db -> do
+  S.exec db "CREATE TABLE objects (object_id TEXT PRIMARY KEY, token_id TEXT, key_type_key BLOB,\
+    \ attributes_json TEXT, material_encoding TEXT, material_blob BLOB)"
+  forM_ records $ \r -> bracket (S.prepare db "INSERT INTO objects VALUES (?, ?, ?, ?, ?, ?)") S.finalize $ \st -> do
+    S.bind st
+      [ S.SQLText (T.pack (encodeHex16 (unObjectId (orId r))))
+      , S.SQLText (T.pack (encodeHex16 (unTokenId (orToken r))))
+      , maybe S.SQLNull (S.SQLBlob . w64be) (orKeyType r)
+      , S.SQLText (T.pack (encodeAttrsDoc (orAttrs r)))
+      , S.SQLText (T.pack (orMaterialEncoding r))
+      , maybe S.SQLNull S.SQLBlob (orMaterial r) ]
+    S.step st >>= assertEqual "insert" S.Done
+  forM_ records $ \r -> do
+    let others = emptyDelta { sdDropObjects = [orId o | o <- records, orId o /= orId r] }
+    keptObjects db others >>= assertEqual (show (orId r)) (Right (tallyOf [size r]))
+  forM_
+    [ ("nothing", emptyDelta)
+    , ("a put", emptyDelta { sdPutObjects = map (ObjectPut Nothing) (take 1 records) })
+    , ("an unknown drop", emptyDelta { sdDropObjects = [ObjectId 999] })
+    , ("a token", emptyDelta { sdDropTokens = [TokenId 1] })
+    , ("a token and its object", emptyDelta
+        { sdDropTokens = [TokenId 1], sdDropObjects = map orId (take 3 records) })
+    ] $ \(what, delta) ->
+      keptObjects db delta >>= assertEqual what (Right (tallyOf
+        [size r | r <- records, not (touchesObject delta (orId r) (orToken r))]))
+  where
+    size = length . encodeObjectRecord
+    records =
+      [ ObjectRecord
+          { orId = ObjectId n, orToken = TokenId (n `mod` 2), orClass = 4, orKeyType = kty
           , orAttrs = attrs, orMaterialEncoding = enc, orMaterial = mat
           , orRevision = Revision 3 }
-  ]
+      | (n, (kty, (enc, mat), attrs)) <- zip [7 ..]
+          [ (kty, material, attrs)
+          | kty <- [Nothing, Just 31]
+          , material <- ("none", Nothing) : [("raw", Just (BS.replicate n 7)) | n <- [0 .. 4]]
+          , attrs <- [Map.empty, Map.fromList [(AttrLabel, ValBytes "k\"1"), (AttrToken, ValBool True)]]
+          ]
+      ]

@@ -14,6 +14,7 @@ module Haskoki.Runtime.Storage.SQLite.Shared
   ( beginTxn
   , beginWriteConn
   , endWriteConn
+  , hasNewsConn
   , newsConn
   , dataVersion
   , markConn
@@ -30,7 +31,8 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Internal as BSI
 import Data.Int (Int16, Int64)
 import Data.IORef (readIORef, writeIORef)
-import Data.Maybe (isJust)
+import Data.Map.Strict (Map)
+import Data.Maybe (isNothing)
 import Data.Word (Word8)
 import qualified Database.SQLite3 as S
 import Foreign.C.Error (throwErrnoIfMinus1_)
@@ -50,7 +52,7 @@ import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.SQLite.Types
-import Haskoki.Types (TokenId (..))
+import Haskoki.Types (ObjectId, Revision, TokenId (..))
 
 -- | Begin the transaction of one commit: the one the call already holds
 -- ('beginWriteConn'), else a new one. The commit ends it either way.
@@ -93,17 +95,24 @@ endWriteConn conn = (`finally` tryPutMVar (sqTurn conn) ()) $ withConn conn (pur
     when (not ended) $
       writeIORef (sqOpenTxn conn) (Just "the write lock could not be given back")
 
--- | Everything processes share, when another connection committed since
--- the last answer. The first look is one 'pread' of the file change
--- counter, which every commit moves (ours too); @PRAGMA data_version@
--- then tells the commits of others from ours. The counter to remember is
--- read under the read lock: a writer killed in its commit leaves a moved
--- counter behind, which the next lock takes back.
-newsConn :: SQLiteConn -> IO (Either StoreError (Maybe StoreNews))
-newsConn conn = do
+-- | One 'pread' of the file change counter, which every commit moves
+-- (ours too).
+hasNewsConn :: SQLiteConn -> IO Bool
+hasNewsConn conn = do
   counter <- changeCounter (sqDbFd conn)
-  (seenCounter, seenVersion) <- readIORef (sqSeen conn)
-  if isJust counter && counter == seenCounter
+  (seenCounter, _) <- readIORef (sqSeen conn)
+  pure (isNothing counter || counter /= seenCounter)
+
+-- | What other connections committed since the last answer, against the
+-- revisions that the caller has. @PRAGMA data_version@ tells their
+-- commits from ours. The counter to remember is read under the read
+-- lock: a writer killed in its commit leaves a moved counter behind,
+-- which the next lock takes back.
+newsConn :: SQLiteConn -> Map ObjectId Revision -> IO (Either StoreError (Maybe StoreNews))
+newsConn conn known = do
+  due <- hasNewsConn conn
+  (_, seenVersion) <- readIORef (sqSeen conn)
+  if not due
     then pure (Right Nothing)
     else withLive conn (const (Right Nothing)) $ \db -> do
       held <- readIORef (sqWriting conn)
@@ -130,11 +139,13 @@ newsConn conn = do
           if version == seen
             then pure (Right (version, now, Nothing))
             else do
-              eToks <- loadTokens db
+              eToks <- loadTokenRecords db
+              eObjs <- loadChangedObjects db known
               eCreds <- loadCredentials db
               eMeta <- loadMeta db
               pure (do
-                news <- StoreNews <$> eToks <*> eCreds <*> eMeta
+                (present, changed) <- eObjs
+                news <- StoreNews <$> eToks <*> pure changed <*> pure present <*> eCreds <*> eMeta
                 Right (version, now, Just news))
 
 -- | A number that changes when another connection commits.

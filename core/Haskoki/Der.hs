@@ -106,6 +106,7 @@ module Haskoki.Der
   , RsaCrt (..)
   , parseRsaPrivate
   , parseRsaPublic
+  , rsaDerModulusBytes
   , spkiPoint
   , ecSpkiFields
   , ecPkcs8HasPub

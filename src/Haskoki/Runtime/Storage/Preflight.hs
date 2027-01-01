@@ -67,6 +67,7 @@ import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..), DesiredToken (..), IdentityRefusal (..), ReconcilePlan (..), StoreError (..), TokenRecord (..), tokenBlank
   , labelNotes, reconcileIdentities, renderIdentityRefusal, tokensWithoutCredentials )
+import Haskoki.Runtime.Storage.FixedHex (hexBytes)
 import Haskoki.Runtime.Storage.SQLite
   ( MigrateTxnError (..), MigrationHooks, OwnedStoreFile, OwnerState (..), SQLiteMigration (..), StoreSnapshot (..)
   , clearColdJournalOwned, guardFlags, migrateOwned, noMigrationHooks, probeOwner, readFileCloexec
@@ -103,7 +104,7 @@ sha256Hex bytes =
             then pure (Left ("SHA-256 returned " ++ show n ++ " bytes"))
             else do
               d <- BS.packCStringLen (castPtr md, 32)
-              pure (Right (concatMap hexByte (BS.unpack d)))
+              pure (Right (hexBytes d))
   where
     -- The output buffer holds EVP_MAX_MD_SIZE (64) bytes; SHA-256
     -- writes 32. The input of an empty string is a throwaway
@@ -112,9 +113,6 @@ sha256Hex bytes =
     withInputBytes bs action
       | BS.null bs = allocaBytes 1 $ \p -> action (p, 0)
       | otherwise = BS.useAsCStringLen bs (\(p, n) -> action (castPtr p, fromIntegral n))
-    hexByte :: Word8 -> String
-    hexByte w = [digit (w `shiftR` 4), digit (w .&. 15)]
-    digit n = "0123456789abcdef" !! fromIntegral n
 
 -- | Why a config cannot drive a check or migration of this file.
 data PreflightRefusal

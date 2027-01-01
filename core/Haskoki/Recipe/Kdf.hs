@@ -63,7 +63,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -139,23 +139,13 @@ kdfCodeDigest code
   | code == 13 = Just "RIPEMD160"
   | otherwise = Nothing
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode PBKD2 parameters (total; validation is strict):
 -- @prf:u64be iters:u64be saltLen:u64be salt pwdLen:u64be pwd@.
 encodePbkd2Params :: Int -> Int -> ByteString -> ByteString -> ByteString
 encodePbkd2Params prf iters salt pwd =
-  encodeWord64 prf <> encodeWord64 iters
-    <> encodeWord64 (BS.length salt) <> salt
-    <> encodeWord64 (BS.length pwd) <> pwd
+  u64be prf <> u64be iters
+    <> u64be (BS.length salt) <> salt
+    <> u64be (BS.length pwd) <> pwd
 
 -- | Decode PBKD2 parameters to (PRF stem, iterations, salt,
 -- password): unknown PRF codes, truncation, overrun lengths,
@@ -166,13 +156,13 @@ decodePbkd2Params bs = do
   let (w0, r0) = BS.splitAt 8 bs
       (w1, r1) = BS.splitAt 8 r0
       (w2, r2) = BS.splitAt 8 r1
-  c0 <- decodeWord64 w0
-  iters <- decodeWord64 w1
-  sLen <- decodeWord64 w2
+  c0 <- exactU64be w0
+  iters <- exactU64be w1
+  sLen <- exactU64be w2
   stem <- kdfCodeDigest c0
   let (salt, r3) = BS.splitAt sLen r2
   (w3, pwd) <- if BS.length salt /= sLen then Nothing else Just (BS.splitAt 8 r3)
-  pLen <- decodeWord64 w3
+  pLen <- exactU64be w3
   let (pwb, rest) = BS.splitAt pLen pwd
   if BS.length pwb /= pLen || not (BS.null rest)
     then Nothing

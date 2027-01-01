@@ -38,7 +38,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustClassId)
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -74,15 +74,6 @@ maxByteOpsOutput = 65536
 maxByteOpsMaterial :: Int
 maxByteOpsMaterial = 65536
 
-decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 = takeU64be
-
-decodeSized :: ByteString -> Maybe (ByteString, ByteString)
-decodeSized bs = do
-  (n, r0) <- decodeWord64 bs
-  if n < 0 || n > BS.length r0 then Nothing
-    else Just (BS.splitAt n r0)
-
 -- | Encode the canonical frame.
 encodeByteOpsParams :: Word64 -> Word64 -> ByteString -> ByteString
 encodeByteOpsParams aux off blob =
@@ -94,9 +85,9 @@ encodeByteOpsParams aux off blob =
 -- trailing bytes, or over-ceiling material).
 decodeByteOpsParams :: ByteString -> Maybe (Word64, Word64, ByteString)
 decodeByteOpsParams bs = do
-  (auxN, r0) <- decodeWord64 bs
-  (offN, r1) <- decodeWord64 r0
-  (blob, rest) <- decodeSized r1
+  (auxN, r0) <- takeU64be bs
+  (offN, r1) <- takeU64be r0
+  (blob, rest) <- takeSized r1
   if not (BS.null rest) then Nothing
     else if BS.length blob > maxByteOpsMaterial then Nothing
       else Just (fromIntegral auxN, fromIntegral offN, blob)

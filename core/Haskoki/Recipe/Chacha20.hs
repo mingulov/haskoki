@@ -39,7 +39,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -92,20 +92,10 @@ chachaNonceLen = 12
 chachaMaxCounter :: Int
 chachaMaxCounter = 4294967295
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode AEAD parameters: tag length, nonce length, nonce, AAD.
 encodeChachaPolyParams :: ByteString -> ByteString -> Int -> ByteString
 encodeChachaPolyParams nonce aad tagLen =
-  encodeWord64 tagLen <> encodeWord64 (BS.length nonce) <> nonce <> aad
+  u64be tagLen <> u64be (BS.length nonce) <> nonce <> aad
 
 -- | Decode AEAD parameters: @(nonce, aad, tagLen)@. 'Nothing' on
 -- truncation or negative lengths (which cannot encode).
@@ -113,8 +103,8 @@ decodeChachaPolyParams :: ByteString -> Maybe (ByteString, ByteString, Int)
 decodeChachaPolyParams bs = do
   let (wTag, r1) = BS.splitAt 8 bs
   let (wNonce, r2) = BS.splitAt 8 r1
-  tagLen <- decodeWord64 wTag
-  nonceLen <- decodeWord64 wNonce
+  tagLen <- exactU64be wTag
+  nonceLen <- exactU64be wNonce
   if nonceLen < 0 || BS.length r2 < nonceLen
     then Nothing
     else let (nonce, aad) = BS.splitAt nonceLen r2
@@ -132,7 +122,7 @@ chachaPolyParamsValid _ bs = case decodeChachaPolyParams bs of
 -- | Encode raw-stream parameters: counter, nonce length, nonce.
 encodeChachaStreamParams :: Int -> ByteString -> ByteString
 encodeChachaStreamParams counter nonce =
-  encodeWord64 counter <> encodeWord64 (BS.length nonce) <> nonce
+  u64be counter <> u64be (BS.length nonce) <> nonce
 
 -- | Decode raw-stream parameters: @(counter, nonce)@. 'Nothing'
 -- on truncation, negative lengths, or trailing garbage (the
@@ -141,8 +131,8 @@ decodeChachaStreamParams :: ByteString -> Maybe (Int, ByteString)
 decodeChachaStreamParams bs = do
   let (wCtr, r1) = BS.splitAt 8 bs
   let (wNonce, r2) = BS.splitAt 8 r1
-  counter <- decodeWord64 wCtr
-  nonceLen <- decodeWord64 wNonce
+  counter <- exactU64be wCtr
+  nonceLen <- exactU64be wNonce
   if nonceLen < 0 || BS.length r2 /= nonceLen
     then Nothing
     else Just (counter, r2)

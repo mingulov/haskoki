@@ -9,10 +9,14 @@ module Haskoki.Runtime.Storage.Contract
   , storeClosed
   ) where
 
+import Data.Map.Strict (Map)
+import Data.Set (Set)
 import Data.Word (Word64)
 import Haskoki.Runtime.Attach (ClaimAuthority)
 import Haskoki.Types
   ( Generation (..)
+  , ObjectId (..)
+  , Revision (..)
   , TokenId (..)
   , redactShown
   )
@@ -109,11 +113,16 @@ data Store = Store
   -- Whatever it answers, 'storeEndWrite' has to follow.
   , storeBeginWrite :: IO (Either StoreError ())
   , storeEndWrite :: IO ()
-  -- | What the token part of a model must be rebuilt from, when
-  -- another process committed since the last answer. Cheap when
-  -- nothing changed. An error does not lose the news: the next call
-  -- asks again.
-  , storeNews :: IO (Either StoreError (Maybe StoreNews))
+  -- | Whether somebody committed since the last 'storeNews' (one of
+  -- our own commits counts too). Cheap, and takes no lock.
+  , storeHasNews :: IO Bool
+  -- | What the token part of a model must be brought in line with,
+  -- when another process committed since the last answer. Takes the
+  -- revisions of the objects that the model has. An error does not lose
+  -- the news: the next call asks again. Ask under the gate of the
+  -- model: a commit of our own between the answer and its use would be
+  -- undone.
+  , storeNews :: Map ObjectId Revision -> IO (Either StoreError (Maybe StoreNews))
   -- | Show other processes that something of ours goes on, until
   -- 'storeUnmark' or the end of this process. Take a mark, and ask
   -- for the mark of another process, under the write lock.
@@ -124,7 +133,11 @@ data Store = Store
 
 -- | One consistent look at what processes share.
 data StoreNews = StoreNews
-  { snTokens :: ![(TokenRecord, [ObjectRecord])]
+  { snTokens :: ![TokenRecord]
+  , snObjects :: ![ObjectRecord]
+    -- ^ The objects that the model lacks or has in another revision.
+  , snPresent :: !(Set ObjectId)
+    -- ^ Every stored object.
   , snCredentials :: ![CredentialRecord]
   , snMeta :: ![(String, String)]
   }

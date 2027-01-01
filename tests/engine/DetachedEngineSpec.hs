@@ -19,7 +19,7 @@ import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Array (peekArray, pokeArray)
 import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
-import Foreign.StablePtr (StablePtr, castPtrToStablePtr, castStablePtrToPtr, deRefStablePtr, newStablePtr, freeStablePtr)
+import Foreign.StablePtr (StablePtr, castStablePtrToPtr, deRefStablePtr)
 import Foreign.Storable (peek, poke, peekByteOff, pokeByteOff)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory
@@ -32,6 +32,7 @@ import System.Directory
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import AsyncContexts
 import EngineVectors (hmacKey1, sha256Abc)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -48,28 +49,12 @@ import Haskoki.Engine.Driver (KeyResolver, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic (..))
 import Haskoki.FFI.Async
-  ( AsyncAcquisition (..)
-  , AsyncCtx (..)
-  , AsyncData
-  , JobHandle
-  , StoreBox (..)
-  , asyncAcquisition
-  , asyncLiveHandles
-  , haskokiAsyncCancel
-  , haskokiAsyncClose
-  , haskokiAsyncComplete
-  , haskokiAsyncDigestInit
-  , haskokiAsyncGetId
-  , haskokiAsyncJoin
-  , haskokiAsyncOpen
-  , haskokiAsyncOpenOn
-  , haskokiAsyncPoll
-  , haskokiAsyncStart
-  , haskokiAsyncStoreClose
-  , haskokiAsyncStoreOpen
-  , haskokiAsyncStoreOpenWith
-  , registerBorrowedCtx
-  , retireCtx
+  ( AsyncCtx (..)
+  , cancelAsync
+  , completeAsync
+  , detachAsync
+  , joinAsync
+  , pollAsync
   )
 import Haskoki.FFI.Standard
   ( StdAcquisition (..), StdAsyncBinding (..), StdInstance (..), StdStore (..)
@@ -178,16 +163,13 @@ import Haskoki.Runtime.Storage
   , StoreDelta (..)
   , StoredDoc (..)
   , TokenRecord (..)
-  , defaultLimits
   , docTopKeys
   , emptyDelta
-  , noFaults
   )
 import Haskoki.Runtime.Storage.Memory
   ( MemoryWorld
   , newMemoryWorld
   , openMemoryStore
-  , openMemoryStoreWith
   )
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
@@ -216,13 +198,13 @@ spec envLock = testGroup "Detached engine"
   , testCase "OpenSSL4 opaque: unsaveable typed, KAT kept" caseNativeUnsaveable
   , testCase "SQLite file store survives close and reopen" caseSQLiteReopen
   , testCase "durable job docs carry no addresses" caseNoAddresses
-  , testCase "FFI detach: get_id, close, reopen, join, KAT" (caseFfiDetachRejoin envLock)
-  , testCase "FFI poll withholds pending when a cancel mark fails" (caseFfiPollWithholdsOnFailedCancelMark envLock)
-  , testCase "FFI complete withholds pending when a cancel mark fails" (caseFfiCompleteWithholdsOnFailedCancelMark envLock)
-  , testCase "FFI cancel settles when the row is gone" (caseFfiCancelSettlesWhenRowGone envLock)
-  , testCase "FFI detach without a store fails typed" (caseFfiNoStore envLock)
-  , testCase "FFI join refusals are typed" (caseFfiJoinRefusals envLock)
-  , testCase "FFI poll failure resolves failed" (caseFfiPollFailed envLock)
+  , testCase "detach, close, reopen, join, KAT" caseJobDetachRejoin
+  , testCase "poll withholds pending when a cancel mark fails" caseJobPollWithholdsOnFailedCancelMark
+  , testCase "complete withholds pending when a cancel mark fails" caseJobCompleteWithholdsOnFailedCancelMark
+  , testCase "cancel settles when the row is gone" caseJobCancelSettlesWhenRowGone
+  , testCase "detach without a store fails typed" caseJobNoStore
+  , testCase "join refusals are typed" caseJobJoinRefusals
+  , testCase "poll failure resolves failed" caseJobPollFailed
   , testCase "caseAsyncJoinBoundary" (caseAsyncJoinBoundary envLock)
   , testCase "caseAsyncReadyJoinCapacity" (caseAsyncReadyJoinCapacity envLock)
   , testCase "complete withholds pending when a cancel mark fails" (caseSurfaceCompleteWithholdsOnFailedCancelMark envLock)
@@ -849,7 +831,7 @@ caseNoAddresses = withSynth $ \be -> do
       | otherwise = pure ()
 
 -- ---------------------------------------------------------------------------
--- FFI surface (Haskell-driven; the C proof is tests/c + the script)
+-- Detach and join of a session context
 -- ---------------------------------------------------------------------------
 
 rvOK, rvBad, rvGeneral, rvPending, rvSavedInvalid, rvStateUnsaveable :: CULong
@@ -860,358 +842,159 @@ rvStateUnsaveable = CULong 0x180
 rvPending = CULong 0x204
 rvSavedInvalid = CULong 0x160
 
-nullStable :: StablePtr a
-nullStable = castPtrToStablePtr nullPtr
+-- | A context on the store, its session digest-initialized.
+withDigestCtx :: Store -> (AsyncCtx -> IO a) -> IO a
+withDigestCtx store action = withStoreCtx store $ \ctx -> initDigestOn ctx >> action ctx
 
-isLiveStable :: StablePtr a -> Bool
-isLiveStable p = castStablePtrToPtr p /= nullPtr
+-- | A fresh store with the home token, closed afterwards.
+withHomeStore :: (Store -> IO a) -> IO a
+withHomeStore = bracket (snd <$> homeStore) storeClose
 
-closeCtxSlot :: StablePtr AsyncCtx -> IO ()
-closeCtxSlot ctx = alloca $ \slot -> do
-  poke slot ctx
-  haskokiAsyncClose slot
-  after <- peek slot
-  assertEqual "close nulls the slot" True (not (isLiveStable after))
+joinDigest :: AsyncCtx -> Word64 -> IO JobId
+joinDigest ctx pid = joinAsync ctx JobDigest pid 32
+  >>= either (\rv -> assertFailure ("join refused: " ++ show rv)) pure
 
-closeBoxSlot :: StablePtr StoreBox -> IO ()
-closeBoxSlot box = alloca $ \slot -> do
-  poke slot box
-  haskokiAsyncStoreClose slot
-  after <- peek slot
-  assertEqual "store close nulls the slot" True (not (isLiveStable after))
+rowStates :: Store -> Word64 -> IO [JobExecState]
+rowStates store pid = do
+  jobs <- loadJobs store
+  pure [jrState r | r <- jobs, jrPersistentId r == pid]
 
-ctxSession :: StablePtr AsyncCtx -> IO CULong
-ctxSession ctx = do
-  c <- deRefStablePtr ctx
-  pure (CULong (fromIntegral (unSessionId (acSession c))))
+-- One generation detaches and closes; the next one joins the job on the
+-- same store and completes it with KAT bytes.
+caseJobDetachRejoin :: IO ()
+caseJobDetachRejoin = withHomeStore $ \store -> do
+  pid <- withDigestCtx store $ \ctx -> do
+    jid <- submitDigest ctx "abc" 32 1
+    pid <- detachAsync ctx JobDigest jid noDetachEffect
+      >>= either (\rv -> assertFailure ("detach refused: " ++ show rv)) pure
+    assertEqual "persistent id" 1 pid
+    pollAsync ctx JobDigest jid >>= assertEqual "detached job left the context" rvBad
+    liveCount ctx >>= assertEqual "no live jobs after detach" 0
+    pure pid
+  withDigestCtx store $ \ctx -> do
+    jid <- joinDigest ctx pid
+    liveCount ctx >>= assertEqual "the join lives in generation 2" 1
+    pollAsync ctx JobDigest jid >>= assertEqual "joined ready" rvOK
+    allocaBytes 40 $ \pRes -> allocaBytes 32 $ \pBuf -> do
+      pokeByteOff pRes 8 pBuf
+      pokeByteOff pRes 16 (CULong 32)
+      completeAsync ctx JobDigest jid pRes >>= assertEqual "complete ok" rvOK
+      (peekByteOff pRes 16 :: IO CULong) >>= assertEqual "KAT length" 32
+      peekArray 32 (pBuf :: Ptr Word8) >>= assertEqual "KAT bytes" (BS.unpack sha256Abc)
 
-ffiDigestInit :: StablePtr AsyncCtx -> CULong -> IO CULong
-ffiDigestInit ctx sess =
-  haskokiAsyncDigestInit ctx sess (CULong 0x250) nullPtr 0
-
-ffiStartDigest :: StablePtr AsyncCtx -> CULong -> ByteString -> Word64 -> Word64
-  -> IO (CULong, StablePtr JobHandle)
-ffiStartDigest ctx sess input cap ticks = alloca $ \hSlot -> do
-  poke hSlot nullStable
-  rv <- BS.useAsCString input $ \p ->
-    haskokiAsyncStart ctx sess 2 (castPtr p) (CULong (fromIntegral (BS.length input)))
-      (CULong cap) (CULong ticks) hSlot
-  job <- peek hSlot
-  pure (rv, job)
-
--- Full detach generation turnover through the exports: store open,
--- open_on, init, start, get_id, close (finalize), open_on again
--- (reinitialize), join, poll, complete - KAT bytes, fresh handle.
-caseFfiDetachRejoin :: MVar () -> IO ()
-caseFfiDetachRejoin envLock = do
-  box <- haskokiAsyncStoreOpen nullPtr
-  assertEqual "store opens" True (isLiveStable box)
-  ctx1 <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  assertEqual "ctx1 opens" True (isLiveStable ctx1)
-  sess1 <- ctxSession ctx1
-  rvInit <- ffiDigestInit ctx1 sess1
-  assertEqual "init ok" rvOK rvInit
-  (rvStart, job1) <- ffiStartDigest ctx1 sess1 "abc" 32 1
-  assertEqual "start pending" rvPending rvStart
-  assertEqual "job1 live" True (isLiveStable job1)
-  pid <- alloca $ \pidOut -> do
-    rv <- haskokiAsyncGetId ctx1 job1 2 pidOut
-    assertEqual "get_id ok" rvOK rv
-    peek pidOut
-  assertEqual "persistent id" 1 pid
-  rvStale <- haskokiAsyncPoll ctx1 job1 2
-  assertEqual "old handle stale" rvBad rvStale
-  c1 <- deRefStablePtr ctx1
-  nLive <- asyncLiveHandles c1
-  assertEqual "no live handles after detach" 0 nLive
-  closeCtxSlot ctx1
-  -- Generation 2 on the same store.
-  ctx2 <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  assertEqual "ctx2 opens" True (isLiveStable ctx2)
-  sess2 <- ctxSession ctx2
-  rvInit2 <- ffiDigestInit ctx2 sess2
-  assertEqual "re-init ok" rvOK rvInit2
-  job2 <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    poke needOut (0 :: Word64)
-    rv <- haskokiAsyncJoin ctx2 (CULong pid) 2 sess2 32 hSlot needOut
-    assertEqual "join pending" rvPending rv
-    peek hSlot
-  assertEqual "job2 live" True (isLiveStable job2)
-  -- Freshness = registered in the NEW context's live set (the old
-  -- handle is stale above). Pointer inequality would be bogus here:
-  -- the RTS may reuse a freed StablePtr slot in one process.
-  c2 <- deRefStablePtr ctx2
-  nLive2 <- asyncLiveHandles c2
-  assertEqual "job2 lives in generation 2" 1 nLive2
-  rvPoll <- haskokiAsyncPoll ctx2 job2 2
-  assertEqual "joined ready" rvOK rvPoll
-  (n, bytes) <- allocaBytes 40 $ \pRes -> allocaBytes 32 $ \pBuf -> do
-    pokeByteOff pRes 8 pBuf
-    poke (castPtr pRes `plusPtr` 16 :: Ptr CULong) (CULong 32)
-    rv <- haskokiAsyncComplete ctx2 job2 2 (castPtr pRes :: Ptr AsyncData)
-    assertEqual "complete ok" rvOK rv
-    CULong got <- peek (castPtr pRes `plusPtr` 16 :: Ptr CULong)
-    taken <- peekArray (fromIntegral got) (pBuf :: Ptr Word8)
-    pure (got, taken)
-  assertEqual "KAT length" 32 n
-  assertEqual "KAT bytes" (BS.unpack sha256Abc) bytes
-  closeCtxSlot ctx2
-  closeBoxSlot box
-
--- | A box over a test-held memory world whose commits fail while
--- the gate is set, for failed-mark retention tests.
-openGatedBox :: IO (StablePtr StoreBox, IORef Bool, IORef Bool)
-openGatedBox = do
-  world <- newMemoryWorld
-  gate <- newIORef False
-  loadGate <- newIORef False
-  let acq = asyncAcquisition
-        { aaOpenStore = \_ -> do
-            eSt <- openMemoryStoreWith world defaultLimits noFaults
-            pure $ case eSt of
-              Left _ -> Left ()
-              Right st -> Right st
-                { storeCommit = \delta -> do
-                    active <- readIORef gate
-                    if active
-                      then pure (NotCommitted (StoreIO "commit injection"))
-                      else storeCommit st delta
-                , storeLoadJobs = do
-                    active <- readIORef loadGate
-                    if active
-                      then pure (Right [])
-                      else storeLoadJobs st
-                }
+-- | A context with a joined digest job, over a store whose commits fail
+-- while the first switch is on and whose job table reads empty while
+-- the second is on.
+withGatedJoin :: (Store -> IORef Bool -> IORef Bool -> AsyncCtx -> JobId -> Word64 -> IO ()) -> IO ()
+withGatedJoin action = withHomeStore $ \plain -> do
+  failCommit <- newIORef False
+  hideRows <- newIORef False
+  let store = plain
+        { storeCommit = \delta -> readIORef failCommit >>= \case
+            True -> pure (NotCommitted (StoreIO "commit injection"))
+            False -> storeCommit plain delta
+        , storeLoadJobs = readIORef hideRows >>= \case
+            True -> pure (Right [])
+            False -> storeLoadJobs plain
         }
-  box <- haskokiAsyncStoreOpenWith acq nullPtr
-  assertEqual "store opens" True (isLiveStable box)
-  pure (box, gate, loadGate)
-
--- | Generation 1 detaches a digest; generation 2 joins it on the
--- same box. Returns the joined handle and the persistent id.
-ffiJoinDigest :: MVar () -> StablePtr StoreBox -> IO (StablePtr AsyncCtx, StablePtr JobHandle, Word64)
-ffiJoinDigest envLock box = do
-  ctx1 <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  sess1 <- ctxSession ctx1
-  rvInit <- ffiDigestInit ctx1 sess1
-  assertEqual "init ok" rvOK rvInit
-  (rvStart, job1) <- ffiStartDigest ctx1 sess1 "abc" 32 1
-  assertEqual "start pending" rvPending rvStart
-  pid <- alloca $ \pidOut -> do
-    rv <- haskokiAsyncGetId ctx1 job1 2 pidOut
-    assertEqual "get_id ok" rvOK rv
-    peek pidOut
-  closeCtxSlot ctx1
-  ctx2 <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  sess2 <- ctxSession ctx2
-  rvInit2 <- ffiDigestInit ctx2 sess2
-  assertEqual "re-init ok" rvOK rvInit2
-  job2 <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    poke needOut (0 :: Word64)
-    rv <- haskokiAsyncJoin ctx2 (CULong pid) 2 sess2 32 hSlot needOut
-    assertEqual "join pending" rvPending rv
-    peek hSlot
-  pure (ctx2, job2, pid)
+  pid <- withDigestCtx store submitDetached
+  withDigestCtx store $ \ctx -> do
+    jid <- joinDigest ctx pid
+    action store failCommit hideRows ctx jid pid
 
 -- | Cancel a joined job while commits fail: cancel-failed with the
--- handle kept (the existing failed-cancel shape the retention
--- tests build on).
-ffiFailCancel :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO ()
-ffiFailCancel ctx job = do
-  rvCancel <- haskokiAsyncCancel ctx job
-  assertEqual "cancel fails" (rvOf CKR_OPERATION_CANCEL_FAILED) rvCancel
-  c <- deRefStablePtr ctx
-  asyncLiveHandles c >>= assertEqual "cancel keeps the handle" 1
+-- job kept.
+failCancel :: AsyncCtx -> JobId -> IO ()
+failCancel ctx jid = do
+  cancelAsync ctx jid >>= assertEqual "cancel fails" (rvOf CKR_OPERATION_CANCEL_FAILED)
+  liveCount ctx >>= assertEqual "cancel keeps the job" 1
 
 -- A poll that observes a local cancellation whose durable mark
 -- failed withholds its verdict for the retry: pending out, the
--- handle kept; the retry lands the mark and retires.
-caseFfiPollWithholdsOnFailedCancelMark :: MVar () -> IO ()
-caseFfiPollWithholdsOnFailedCancelMark envLock = do
-  (box, gate, _) <- openGatedBox
-  (ctx2, job2, pid) <- ffiJoinDigest envLock box
-  c2 <- deRefStablePtr ctx2
-  writeIORef gate True
-  ffiFailCancel ctx2 job2
-  rvPoll <- haskokiAsyncPoll ctx2 job2 2
-  assertEqual "poll withholds pending" (rvOf CKR_PENDING) rvPoll
-  asyncLiveHandles c2 >>= assertEqual "poll keeps the handle" 1
-  writeIORef gate False
-  rvPoll2 <- haskokiAsyncPoll ctx2 job2 2
-  assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED) rvPoll2
-  asyncLiveHandles c2 >>= assertEqual "retry retires the handle" 0
-  sb <- deRefStablePtr box
-  eJobs <- storeLoadJobs (sbStore sb)
-  jobs <- either (assertFailure . show) pure eJobs
-  assertEqual "row canceled" [JobCanceled] [jrState r | r <- jobs, jrPersistentId r == pid]
-  closeCtxSlot ctx2
-  closeBoxSlot box
+-- job kept; the retry lands the mark and retires.
+caseJobPollWithholdsOnFailedCancelMark :: IO ()
+caseJobPollWithholdsOnFailedCancelMark = withGatedJoin $ \store failCommit _ ctx jid pid -> do
+  writeIORef failCommit True
+  failCancel ctx jid
+  pollAsync ctx JobDigest jid >>= assertEqual "poll withholds pending" rvPending
+  liveCount ctx >>= assertEqual "poll keeps the job" 1
+  writeIORef failCommit False
+  pollAsync ctx JobDigest jid >>= assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED)
+  liveCount ctx >>= assertEqual "retry retires the job" 0
+  rowStates store pid >>= assertEqual "row canceled" [JobCanceled]
 
 -- A completion that observes a local cancellation whose durable
 -- mark failed withholds its verdict for the retry: pending out,
--- the delivery struct untouched, the handle kept; the retry lands
+-- the delivery buffer untouched, the job kept; the retry lands
 -- the mark and retires.
-caseFfiCompleteWithholdsOnFailedCancelMark :: MVar () -> IO ()
-caseFfiCompleteWithholdsOnFailedCancelMark envLock = do
-  (box, gate, _) <- openGatedBox
-  (ctx2, job2, pid) <- ffiJoinDigest envLock box
-  c2 <- deRefStablePtr ctx2
+caseJobCompleteWithholdsOnFailedCancelMark :: IO ()
+caseJobCompleteWithholdsOnFailedCancelMark = withGatedJoin $ \store failCommit _ ctx jid pid -> do
   let complete = allocaBytes 40 $ \pRes -> allocaBytes 32 $ \pBuf -> do
         pokeByteOff pRes 8 pBuf
-        poke (castPtr pRes `plusPtr` 16 :: Ptr CULong) (CULong 32)
+        pokeByteOff pRes 16 (CULong 32)
         pokeByteOff pBuf 0 (0xa5 :: Word8)
-        rv <- haskokiAsyncComplete ctx2 job2 2 (castPtr pRes :: Ptr AsyncData)
+        rv <- completeAsync ctx JobDigest jid pRes
         canary <- peekByteOff pBuf 0 :: IO Word8
         pure (rv, canary)
-  writeIORef gate True
-  ffiFailCancel ctx2 job2
-  (rvComp, canary) <- complete
-  assertEqual "complete withholds pending" (rvOf CKR_PENDING) rvComp
-  assertEqual "delivery untouched" 0xa5 canary
-  asyncLiveHandles c2 >>= assertEqual "complete keeps the handle" 1
-  writeIORef gate False
-  (rvComp2, _) <- complete
-  assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED) rvComp2
-  asyncLiveHandles c2 >>= assertEqual "retry retires the handle" 0
-  sb <- deRefStablePtr box
-  eJobs <- storeLoadJobs (sbStore sb)
-  jobs <- either (assertFailure . show) pure eJobs
-  assertEqual "row canceled" [JobCanceled] [jrState r | r <- jobs, jrPersistentId r == pid]
-  closeCtxSlot ctx2
-  closeBoxSlot box
+  writeIORef failCommit True
+  failCancel ctx jid
+  complete >>= assertEqual "complete withholds pending, delivery untouched" (rvPending, 0xa5)
+  liveCount ctx >>= assertEqual "complete keeps the job" 1
+  writeIORef failCommit False
+  complete >>= assertEqual "retry canceled" (rvOf CKR_FUNCTION_CANCELED) . fst
+  liveCount ctx >>= assertEqual "retry retires the job" 0
+  rowStates store pid >>= assertEqual "row canceled" [JobCanceled]
 
 -- A cancel whose durable row is gone settles instead of looping:
 -- nothing exists to disagree with the local fate, so the cancel
--- succeeds and retires its handle.
-caseFfiCancelSettlesWhenRowGone :: MVar () -> IO ()
-caseFfiCancelSettlesWhenRowGone envLock = do
-  (box, _, loadGate) <- openGatedBox
-  (ctx2, job2, _) <- ffiJoinDigest envLock box
-  c2 <- deRefStablePtr ctx2
-  writeIORef loadGate True
-  rvCancel <- haskokiAsyncCancel ctx2 job2
-  assertEqual "cancel ok" rvOK rvCancel
-  asyncLiveHandles c2 >>= assertEqual "cancel retires the handle" 0
-  writeIORef loadGate False
-  closeCtxSlot ctx2
-  closeBoxSlot box
+-- succeeds and retires its job.
+caseJobCancelSettlesWhenRowGone :: IO ()
+caseJobCancelSettlesWhenRowGone = withGatedJoin $ \_ _ hideRows ctx jid _ -> do
+  writeIORef hideRows True
+  cancelAsync ctx jid >>= assertEqual "cancel ok" rvOK
+  liveCount ctx >>= assertEqual "cancel retires the job" 0
+  writeIORef hideRows False
 
--- A context with no bound store cannot detach or join: durability is
--- unavailable, so both report typed failures with null outputs.
-caseFfiNoStore :: MVar () -> IO ()
-caseFfiNoStore envLock = do
-  ctx <- withEnvLock envLock haskokiAsyncOpen
-  assertEqual "ctx opens" True (isLiveStable ctx)
-  sess <- ctxSession ctx
-  rvInit <- ffiDigestInit ctx sess
-  assertEqual "init ok" rvOK rvInit
-  (rvStart, job) <- ffiStartDigest ctx sess "abc" 32 1
-  assertEqual "start pending" rvPending rvStart
-  alloca $ \pidOut -> do
-    poke pidOut (99 :: Word64)
-    rv <- haskokiAsyncGetId ctx job 2 pidOut
-    assertEqual "get_id without store" rvStateUnsaveable rv
-    z <- peek pidOut
-    assertEqual "pid zeroed on failure" 0 z
-  alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    rv <- haskokiAsyncJoin ctx 1 2 sess 32 hSlot needOut
-    assertEqual "join without store" rvGeneral rv
-    h <- peek hSlot
-    assertEqual "handle null on failure" True (not (isLiveStable h))
-  -- The job itself is untouched by the refusals.
-  rvPoll <- haskokiAsyncPoll ctx job 2
-  assertEqual "job still live" rvOK rvPoll
-  closeCtxSlot ctx
+-- A context without a store cannot detach or join; the job itself is
+-- untouched by the refusals.
+caseJobNoStore :: IO ()
+caseJobNoStore = withBareCtx $ \ctx -> do
+  initDigestOn ctx
+  jid <- submitDigest ctx "abc" 32 1
+  detachAsync ctx JobDigest jid noDetachEffect
+    >>= assertEqual "detach without store" (Left rvStateUnsaveable)
+  joinAsync ctx JobDigest 1 32 >>= assertEqual "join without store" (Left rvGeneral)
+  pollAsync ctx JobDigest jid >>= assertEqual "job still live" rvOK
 
--- Join refusals through the exports: unknown ids and wrong functions
--- are typed, and the durable job survives them.
-caseFfiJoinRefusals :: MVar () -> IO ()
-caseFfiJoinRefusals envLock = do
-  box <- haskokiAsyncStoreOpen nullPtr
-  ctx <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  sess <- ctxSession ctx
-  rvInit <- ffiDigestInit ctx sess
-  assertEqual "init ok" rvOK rvInit
-  alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    rv <- haskokiAsyncJoin ctx 77 2 sess 32 hSlot needOut
-    assertEqual "unknown pid" rvSavedInvalid rv
-    h <- peek hSlot
-    assertEqual "handle null" True (not (isLiveStable h))
-  (_, job) <- ffiStartDigest ctx sess "abc" 32 1
-  pid <- alloca $ \pidOut -> do
-    rv <- haskokiAsyncGetId ctx job 2 pidOut
-    assertEqual "get_id ok" rvOK rv
-    peek pidOut
-  alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    rv <- haskokiAsyncJoin ctx (CULong pid) 1 sess 32 hSlot needOut
-    assertEqual "wrong function" rvBad rv
-  (rvJoin, job2) <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    rv <- haskokiAsyncJoin ctx (CULong pid) 2 sess 32 hSlot needOut
-    h <- peek hSlot
-    pure (rv, h)
-  assertEqual "retry joins" rvPending rvJoin
-  assertEqual "joined live" True (isLiveStable job2)
-  closeCtxSlot ctx
-  closeBoxSlot box
+-- Unknown ids and wrong functions are typed, and the durable job
+-- survives them.
+caseJobJoinRefusals :: IO ()
+caseJobJoinRefusals = withHomeStore $ \store -> withDigestCtx store $ \ctx -> do
+  joinAsync ctx JobDigest 77 32 >>= assertEqual "unknown pid" (Left rvSavedInvalid)
+  pid <- submitDetached ctx
+  joinAsync ctx JobSign pid 32 >>= assertEqual "wrong function" (Left rvBad)
+  liveCount ctx >>= assertEqual "refusals admit nothing" 0
+  _ <- joinDigest ctx pid
+  liveCount ctx >>= assertEqual "retry joins" 1
 
--- A joined job that fails on FFI poll resolves failed: the poll
+-- A joined job that fails on poll resolves failed: the poll
 -- returns the general error and marks the durable record failed, a
 -- join from another context sees failed (not active), and after the
 -- owner's close a later join still sees failed (not canceled).
-caseFfiPollFailed :: MVar () -> IO ()
-caseFfiPollFailed envLock = do
-  box <- haskokiAsyncStoreOpen nullPtr
-  assertEqual "store opens" True (isLiveStable box)
-  ctxA <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  ctxB <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  sessA <- ctxSession ctxA
-  sessB <- ctxSession ctxB
-  rvInitA <- ffiDigestInit ctxA sessA
-  assertEqual "init A ok" rvOK rvInitA
-  rvInitB <- ffiDigestInit ctxB sessB
-  assertEqual "init B ok" rvOK rvInitB
-  (rvStart, job0) <- ffiStartDigest ctxA sessA "abc" 32 1
-  assertEqual "start pending" rvPending rvStart
-  pid <- alloca $ \pidOut -> do
-    rv <- haskokiAsyncGetId ctxA job0 2 pidOut
-    assertEqual "get_id ok" rvOK rv
-    peek pidOut
-  jobA <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    rv <- haskokiAsyncJoin ctxA (CULong pid) 2 sessA 32 hSlot needOut
-    assertEqual "join A pending" rvPending rv
-    peek hSlot
-  cA <- deRefStablePtr ctxA
-  invalidateSession (acEnv cA) (acSession cA)
-  rvPoll <- haskokiAsyncPoll ctxA jobA 2
-  assertEqual "poll fails general" rvGeneral rvPoll
-  rvJoinB <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    haskokiAsyncJoin ctxB (CULong pid) 2 sessB 32 hSlot needOut
-  assertEqual "other context sees failed, not active" rvGeneral rvJoinB
-  boxRec <- deRefStablePtr box
-  jobs <- loadJobs (sbStore boxRec)
-  case [r | r <- jobs, jrPersistentId r == pid] of
-    [rec] -> assertEqual "durable failed" JobFailed (jrState rec)
-    other -> assertFailure ("expected one record, got " ++ show other)
-  closeCtxSlot ctxA
-  ctxC <- withEnvLock envLock (haskokiAsyncOpenOn box)
-  sessC <- ctxSession ctxC
-  rvInitC <- ffiDigestInit ctxC sessC
-  assertEqual "init C ok" rvOK rvInitC
-  rvJoinC <- alloca $ \hSlot -> alloca $ \needOut -> do
-    poke hSlot nullStable
-    haskokiAsyncJoin ctxC (CULong pid) 2 sessC 32 hSlot needOut
-  assertEqual "later join sees failed, not canceled" rvGeneral rvJoinC
-  closeCtxSlot ctxB
-  closeCtxSlot ctxC
-  closeBoxSlot box
+caseJobPollFailed :: IO ()
+caseJobPollFailed = withHomeStore $ \store -> withDigestCtx store $ \other -> do
+  pid <- withDigestCtx store $ \owner -> do
+    pid <- submitDetached owner
+    jid <- joinDigest owner pid
+    invalidateSession (acEnv owner) (acSession owner)
+    pollAsync owner JobDigest jid >>= assertEqual "poll fails general" rvGeneral
+    joinAsync other JobDigest pid 32
+      >>= assertEqual "other context sees failed, not active" (Left rvGeneral)
+    rowStates store pid >>= assertEqual "durable failed" [JobFailed]
+    pure pid
+  withDigestCtx store $ \later ->
+    joinAsync later JobDigest pid 32
+      >>= assertEqual "later join sees failed, not canceled" (Left rvGeneral)
 
 -- Provider reinit reloads token metadata and token objects from the
 -- store into the fresh model (sessions/handles are never reloaded).
@@ -1275,7 +1058,7 @@ withSurfaceStore envLock tag wrap action = do
         result <- saOpenStore stdAcquisition env config
         pure $ fmap (fmap (\ss -> ss { stdStore = wrap (stdStore ss) })) result }
   bracket (openStdInstanceWith acquisition cfg) haskokiStdClose $ \ctx -> do
-    assertBool "Standard SQLite opened" (isLiveStable ctx)
+    assertBool "Standard SQLite opened" (castStablePtrToPtr ctx /= nullPtr)
     inst <- deRefStablePtr ctx
     ss <- maybe (assertFailure "missing Standard store") pure (siStore inst)
     dc <- maybe (assertFailure "missing Standard detach context") pure
@@ -1307,11 +1090,10 @@ surfaceStart ctx h out cap = do
 surfaceSid :: CULong -> SessionId
 surfaceSid = SessionId . fromIntegral
 
-surfaceView :: StdInstance -> CULong -> IO (StablePtr AsyncCtx, AsyncCtx)
+surfaceView :: StdInstance -> CULong -> IO AsyncCtx
 surfaceView inst h = do
   views <- readIORef (siAsyncViews inst)
-  view <- maybe (assertFailure "missing view") pure (Map.lookup (surfaceSid h) views)
-  (view,) <$> deRefStablePtr view
+  maybe (assertFailure "missing view") pure (Map.lookup (surfaceSid h) views)
 
 surfaceBinding :: StdInstance -> CULong -> IO StdAsyncBinding
 surfaceBinding inst h = do
@@ -1322,19 +1104,19 @@ surfaceEmpty :: StdInstance -> CULong -> IO ()
 surfaceEmpty inst h = do
   bindings <- readIORef (siAsyncBindings inst)
   assertBool "no binding/output address" (Map.notMember (surfaceSid h, JobDigest) bindings)
-  (_, c) <- surfaceView inst h
-  asyncLiveHandles c >>= assertEqual "no private handle" 0
+  c <- surfaceView inst h
+  liveCount c >>= assertEqual "no private handle" 0
 
 surfaceDetach :: StablePtr StdInstance -> StdInstance -> CULong -> IO CULong
 surfaceDetach ctx inst h = surfaceName "C_Digest" $ \name -> alloca $ \pid -> do
   old <- surfaceBinding inst h
-  (view, _) <- surfaceView inst h
+  view <- surfaceView inst h
   poke pid 0xa5a5a5a5a5a5a5a5
   surfaceRV "durable GetID" CKR_OK (haskokiStdAsyncGetId ctx h name pid)
   value <- peek pid
   assertBool "nonzero persistent scalar" (value /= 0 && value /= 0xa5a5a5a5a5a5a5a5)
   surfaceEmpty inst h
-  surfaceRV "revoked native handle" CKR_ARGUMENTS_BAD (haskokiAsyncPoll view (sabHandle old) 2)
+  surfaceRV "detached job" CKR_ARGUMENTS_BAD (pollAsync view JobDigest (sabJob old))
   allocaBytes 40 $ \result -> do
     pokeArray (castPtr result) (replicate 40 (0xa5 :: Word8))
     surfaceRV "Complete after detach" CKR_OPERATION_NOT_INITIALIZED (haskokiStdAsyncComplete ctx h name result)
@@ -1431,23 +1213,14 @@ caseAsyncJoinBoundary envLock = do
       writeIORef staleGeneration True
       refuse "stale token generation" target "C_Digest" pid 32 CKR_SAVED_STATE_INVALID
       writeIORef staleGeneration False
-      -- Reach the worker's wrong-slot validation using a store-bound view
-      -- borrowed against another slot's session.
-      (_, wc) <- surfaceView inst wrongSlot
-      let borrowed = wc { acDetach = Just dc }
-      bracket
-        (newStablePtr borrowed >>= \v ->
-          registerBorrowedCtx v (acTable borrowed) >> pure v)
-        (\v -> retireCtx v >> freeStablePtr v) $ \v ->
-        alloca $ \handle -> alloca $ \need -> do
-          surfaceRV "wrong-slot worker validation" CKR_SESSION_HANDLE_INVALID
-            (haskokiAsyncJoin v pid 2 wrongSlot 32 handle need)
-          peek handle >>= assertBool "wrong-slot creates no handle" . not . isLiveStable
-      (tv, _) <- surfaceView inst target
-      alloca $ \handle -> alloca $ \need -> do
-        surfaceRV "invalid-session worker validation" CKR_SESSION_HANDLE_INVALID
-          (haskokiAsyncJoin tv pid 2 999999 32 handle need)
-        peek handle >>= assertBool "invalid session creates no handle" . not . isLiveStable
+      -- A view of another slot's session bound to this token's detach
+      -- state, and a view of a session that does not exist.
+      wc <- surfaceView inst wrongSlot
+      tv <- surfaceView inst target
+      forM_ [wc { acDetach = Just dc }, tv { acSession = SessionId 999999 }] $ \view -> do
+        joinAsync view JobDigest (fromIntegral pid) 32
+          >>= assertEqual "session validation" (Left (rvOf CKR_SESSION_HANDLE_INVALID))
+        liveCount view >>= assertEqual "refused join admits nothing" 0
       -- A fresh target joins without a prior C_DigestInit (#92);
       -- the spare record keeps the boundary id idle for the legs
       -- below.
@@ -1488,8 +1261,8 @@ caseAsyncJoinBoundary envLock = do
       before <- tableStats (siAsyncTable inst)
       surfaceRV "occupied target before allocation" CKR_ARGUMENTS_BAD (surfaceJoin ctx target 999999 out 32)
       tableStats (siAsyncTable inst) >>= assertEqual "occupied target allocates no second handle" before
-      (_, attached) <- surfaceView inst target
-      asyncLiveHandles attached >>= assertEqual "one attached handle" 1
+      attached <- surfaceView inst target
+      liveCount attached >>= assertEqual "one attached handle" 1
       -- Source cancel and close after revocation cannot resolve the new job.
       surfaceRV "source cancel after detach" CKR_OK (haskokiStdSessionCancel ctx source 0x7f40)
       surfaceRV "source close after detach" CKR_OK (haskokiStdCloseSession ctx source)
@@ -1574,10 +1347,10 @@ caseAsyncReadyJoinCapacity envLock = do
       source <- surfaceOpen ctx 0 True
       surfaceStart ctx source old 64
       when ready $ do
-        (view, _) <- surfaceView inst source
+        view <- surfaceView inst source
         binding <- surfaceBinding inst source
-        surfaceRV "first ready barrier" CKR_PENDING (haskokiAsyncPoll view (sabHandle binding) 2)
-        surfaceRV "second ready barrier" CKR_OK (haskokiAsyncPoll view (sabHandle binding) 2)
+        surfaceRV "first ready barrier" CKR_PENDING (pollAsync view JobDigest (sabJob binding))
+        surfaceRV "second ready barrier" CKR_OK (pollAsync view JobDigest (sabJob binding))
       pid <- surfaceDetach ctx inst source
       surfaceRV "post-detach zero-flag cancel" CKR_OK (haskokiStdSessionCancel ctx source 0)
       surfaceRV "post-detach close" CKR_OK (haskokiStdCloseSession ctx source)
@@ -1590,12 +1363,9 @@ caseAsyncReadyJoinCapacity envLock = do
           short = 31
       surfaceRV "public short capacity" CKR_BUFFER_TOO_SMALL (surfaceJoin ctx target pid out short)
       surfaceEmpty inst target
-      (view, _) <- surfaceView inst target
-      alloca $ \handle -> alloca $ \pNeed -> do
-        poke pNeed 0xa5a5a5a5a5a5a5a5
-        surfaceRV "private need evidence" CKR_BUFFER_TOO_SMALL (haskokiAsyncJoin view pid 2 target short handle pNeed)
-        peek pNeed >>= assertEqual "need is the output width" (fromIntegral need :: Word64)
-        peek handle >>= assertBool "short has no handle" . not . isLiveStable
+      view <- surfaceView inst target
+      joinAsync view JobDigest (fromIntegral pid) (fromIntegral short)
+        >>= assertEqual "short join refused" (Left (rvOf CKR_BUFFER_TOO_SMALL))
       surfaceEmpty inst target
       surfaceCanary out 64
       surfaceCanary old 64
@@ -1642,7 +1412,7 @@ caseAsyncReadyJoinCapacity envLock = do
     target <- surfaceOpen ctx 0 True
     surfaceInit ctx target
     surfaceRV "join before finalize" CKR_OK (surfaceJoin ctx target attachedPid out 32)
-    (_, c) <- surfaceView inst target
+    c <- surfaceView inst target
     -- Retain diagnostics, then reopen only the store after Standard closes
     -- to inspect durable cleanup. This is not the separate-process proof.
     writeIORef saved (Just (inst, c, dc, pid, attachedPid))
@@ -1650,7 +1420,7 @@ caseAsyncReadyJoinCapacity envLock = do
   readIORef saved >>= \case
     Nothing -> assertFailure "missing finalize fixture"
     Just (inst, c, dc, idle, active) -> do
-      asyncLiveHandles c >>= assertEqual "finalize frees joined handle" 0
+      liveCount c >>= assertEqual "finalize frees joined handle" 0
       inspectAttachment dc (fromIntegral idle) >>= assertEqual "finalize preserves idle attachment" (Just AvIdle)
       inspectAttachment dc (fromIntegral active) >>= assertEqual "finalize cancels active attachment" (Just (AvTerminal JobCanceled))
       assertEqual "finalize clears all public bindings" 0 . Map.size =<< readIORef (siAsyncBindings inst)
@@ -1682,10 +1452,10 @@ caseAsyncReadyJoinCapacity envLock = do
         target <- surfaceOpen ctx 0 True
         surfaceInit ctx target
         surfaceRV "join for mark failure" CKR_OK (surfaceJoin ctx target pid out 32)
-        (view, _) <- surfaceView inst target
+        view <- surfaceView inst target
         binding <- surfaceBinding inst target
-        surfaceRV "mark fixture countdown" CKR_PENDING (haskokiAsyncPoll view (sabHandle binding) 2)
-        surfaceRV "mark fixture ready" CKR_OK (haskokiAsyncPoll view (sabHandle binding) 2)
+        surfaceRV "mark fixture countdown" CKR_PENDING (pollAsync view JobDigest (sabJob binding))
+        surfaceRV "mark fixture ready" CKR_OK (pollAsync view JobDigest (sabJob binding))
         ids <- sessionJobs (siAsyncTable inst) (surfaceSid target)
         jid <- case ids of [j] -> pure j; _ -> assertFailure "single joined runtime id"
         writeIORef failMark True
@@ -1787,27 +1557,20 @@ caseAsyncOpaqueSurface envLock = do
     source <- surfaceOpen ctx 0 True
     surfaceStart ctx source out 32
     binding <- surfaceBinding inst source
-    (view, c) <- surfaceView inst source
-    alloca $ \pid -> do
-      forM_ [1, 999] $ \function -> do
-        poke pid 0xa5a5a5a5a5a5a5a5
-        surfaceRV "private numeric wrong-function GetID" CKR_ARGUMENTS_BAD (haskokiAsyncGetId view (sabHandle binding) function pid)
-        peek pid >>= assertEqual "numeric refusal zeros id" (0 :: Word64)
-        asyncLiveHandles c >>= assertEqual "numeric refusal retains live job" 1
-    -- Obtain the runtime id only through sessionJobs. Never cast or inspect
-    -- the opaque native handle's representation, even while it is live.
-    ids <- sessionJobs (siAsyncTable inst) (surfaceSid source)
-    jid <- case ids of [j] -> pure j; _ -> assertFailure "fresh single-job session required"
-    markJobOpaque dc (siAsyncTable inst) jid "opaque native adapter fixture"
+    view <- surfaceView inst source
+    detachAsync view JobSign (sabJob binding) noDetachEffect
+      >>= assertEqual "wrong-function detach" (Left rvBad)
+    liveCount view >>= assertEqual "the refusal keeps the live job" 1
+    markJobOpaque dc (siAsyncTable inst) (sabJob binding) "opaque native adapter fixture"
     surfaceName "C_Digest" $ \name -> alloca $ \pid -> do
       poke pid 0xa5a5a5a5a5a5a5a5
       surfaceRV "opaque public GetID" CKR_STATE_UNSAVEABLE (haskokiStdAsyncGetId ctx source name pid)
       peek pid >>= assertEqual "unsaveable id zero" 0
     loadJobs store >>= assertEqual "zero new durable records" []
-    asyncLiveHandles c >>= assertEqual "opaque refusal keeps handle" 1
+    liveCount view >>= assertEqual "opaque refusal keeps handle" 1
     after <- surfaceBinding inst source
-    assertBool "opaque binding unchanged" ((sabHandle binding, sabOutput binding, sabCapacity binding)
-      == (sabHandle after, sabOutput after, sabCapacity after))
+    assertBool "opaque binding unchanged" ((sabJob binding, sabOutput binding, sabCapacity binding)
+      == (sabJob after, sabOutput after, sabCapacity after))
     surfaceCanary out 32
     surfaceComplete ctx source out
 
@@ -1836,6 +1599,6 @@ caseAsyncOpaqueSurface envLock = do
           peek pid >>= assertEqual "store refusal zeros id" 0
         writeIORef inject False
         after <- surfaceBinding inst source
-        assertBool "store refusal preserves live binding" (sabHandle binding == sabHandle after)
+        assertBool "store refusal preserves live binding" (sabJob binding == sabJob after)
         loadJobs store >>= assertEqual "failure creates no durable record" []
         surfaceComplete ctx source out)

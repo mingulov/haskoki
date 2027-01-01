@@ -149,7 +149,6 @@ import Haskoki.Runtime.Detached
   , joinPolicyName
   , openDetached
   , retireLiveTable
-  , retireLiveTableFor
   )
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..), defaultConfig)
 import Haskoki.Runtime.Lifecycle
@@ -603,6 +602,9 @@ caseScopedRetireExactlyOnce = do
   enableAsyncSession tableA sid
   enableAsyncSession tableB sid
   enableAsyncSession tableS sid
+  -- One context per table on the shared store.
+  dcA <- otherCtx store
+  dcB <- otherCtx store
   let tidA = asyncTableId tableA
       tidB = asyncTableId tableB
   assertBool "table identities distinct" (tidA /= tidB)
@@ -610,23 +612,23 @@ caseScopedRetireExactlyOnce = do
   DetachOk pid1 <- detachJob dc tableS s0 JobDigest noDetachEffect
   Right s1 <- startFixtureJob tableS (digestHandRequest sid 1)
   DetachOk pid2 <- detachJob dc tableS s1 JobDigest noDetachEffect
-  let joinOn table pid = joinJob dc env table JoinRequest
+  let joinOn dcJ table pid = joinJob dcJ env table JoinRequest
         { jqPid = pid
         , jqFunction = JobDigest
         , jqSession = sid
         , jqCapacity = 64
         }
-  JoinOk jA <- joinOn tableA pid1
-  JoinOk jB <- joinOn tableB pid2
+  JoinOk jA <- joinOn dcA tableA pid1
+  JoinOk jB <- joinOn dcB tableB pid2
   revA <- inspectReverse dc tidA jA
   assertEqual "A reverse resolves" (Just pid1) revA
   revB <- inspectReverse dc tidB jB
   assertEqual "B reverse resolves" (Just pid2) revB
-  rA1 <- retireLiveTableFor dc tidA
+  rA1 <- retireLiveTable dcA
   assertEqual "A retires once" [(pid1, Nothing)] rA1
-  rA2 <- retireLiveTableFor dc tidA
+  rA2 <- retireLiveTable dcA
   assertEqual "A retire idempotent" [] rA2
-  rB1 <- retireLiveTableFor dc tidB
+  rB1 <- retireLiveTable dcB
   assertEqual "B retires separately" [(pid2, Nothing)] rB1
   jobs <- loadJobsM5 store
   let stateOf p = [jrState r | r <- jobs, jrPersistentId r == p]
@@ -636,9 +638,12 @@ caseScopedRetireExactlyOnce = do
   assertEqual "pid1 terminal" (Just (AvTerminal JobCanceled)) av1
   av2 <- inspectAttachment dc pid2
   assertEqual "pid2 terminal" (Just (AvTerminal JobCanceled)) av2
-  rNone <- retireLiveTable dc
-  assertEqual "whole-context retire finds nothing left" [] rNone
+  rNone <- retireLiveTable dcB
+  assertEqual "B retire idempotent" [] rNone
   storeClose store
+  where
+    otherCtx store = openDetached store (TokenId 1)
+      >>= either (\e -> assertFailure ("openDetached failed: " ++ show e)) pure
 
 -- | A rival-table refusal disturbs nothing: the owner's cancel
 -- still wins and resolves the durable record; the rival's table

@@ -124,12 +124,14 @@ module Haskoki.Runtime.Async
   , AsyncWork (..)
   , JobRequest (..)
   , StartDeny (..)
+  , denyCode
     -- * Completion records and codecs
   , Completion (..)
   , encodeCompletion
   , decodeCompletion
     -- * Outcomes
   , TerminalState (..)
+  , termCode
   , JobState (..)
   , JobEvent (..)
   , JobReject (..)

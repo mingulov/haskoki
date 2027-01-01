@@ -3,7 +3,8 @@ HMAC.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module OperationTests.InputBounds
-  ( casePreflightLengths
+  ( caseBufferParts
+  , casePreflightLengths
   , caseAppendBufferedSlot
   , casePreflightCipherUpdate
   , casePreflightCipherOneShot
@@ -31,6 +32,7 @@ import Test.Tasty.HUnit
   , assertFailure
   )
 
+import Haskoki.ByteBuffer (appendBytes, bufferBytes, bufferFrom, bufferLength, emptyBuffer)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( HandleBinding (..)
@@ -73,7 +75,7 @@ import Haskoki.Operation
   , sdReason
   , setBuffered
   , setHmacLive
-  , validateOperationIn
+  , growBuffer
   )
 import Haskoki.Operation.Cipher
   ( finishCipher
@@ -82,7 +84,6 @@ import Haskoki.Operation.Cipher
   , planCipherOneShot
   , planCipherUpdate
   , retryCipherFinal
-  , validateCipherIn
   )
 import Haskoki.Operation.Digest
   ( finishDigest
@@ -97,7 +98,6 @@ import Haskoki.Operation.Message
   , messageBuffered
   , planMessageBegin
   , planMessageNext
-  , validateMessageIn
   )
 import Haskoki.Operation.Signature
   ( finishSign
@@ -108,7 +108,7 @@ import Haskoki.Operation.Signature
   , planVerifyFinal
   , planVerifyOneShot
   , planVerifyUpdate
-  , validateSignatureIn
+  , appendSignatureIn
   )
 import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
 import Haskoki.Registry
@@ -141,45 +141,64 @@ assertBoundDenied label res = case res of
       "multipart input exceeds the buffer bound" (sdReason d)
   Right _ -> assertFailure (label ++ ": admitted over-limit input")
 
+-- | A buffer gives its parts back in order, whatever their sizes, and
+-- equals the same bytes that came in one part.
+caseBufferParts :: IO ()
+caseBufferParts = sequence_
+  [ do
+      assertEqual (label ++ " bytes") joined (bufferBytes buffer)
+      assertEqual (label ++ " length") (BS.length joined) (bufferLength buffer)
+      assertBool (label ++ " equality") (buffer == bufferFrom joined)
+  | (label, sizes) <-
+      [ ("none", []), ("empty parts", [0, 0]), ("single bytes", replicate 70 1)
+      , ("falling", [64, 32, 9, 3, 1]), ("rising", [1, 3, 9, 32, 64])
+      , ("mixed", [5, 0, 300, 2, 2, 1, 40, 7, 7, 500]) ]
+  , let parts = [BS.replicate n (fromIntegral i) | (i, n) <- zip [1 :: Int ..] sizes]
+        joined = BS.concat parts
+        buffer = foldl appendBytes emptyBuffer parts
+  ]
+
 -- | The shared preflight admits exactly the pairs whose joined
 -- bytes fit the bound: empty pairs, exact-boundary pairs, and a
 -- full buffer with an empty part admit with the joined bytes; any
 -- pair past the bound rejects with the pinned refusal.
 casePreflightLengths :: IO ()
 casePreflightLengths = do
-  case validateOperationIn BS.empty BS.empty of
+  case grow BS.empty BS.empty of
     Right joined -> assertEqual "empty joins empty" BS.empty joined
     Left d -> assertFailure ("empty pair rejected: " ++ show d)
   let nearFull = BS.replicate (maxBuffered - 1) 0x41
-  case validateOperationIn nearFull (BS.singleton 0x42) of
+  case grow nearFull (BS.singleton 0x42) of
     Right joined -> do
       assertEqual "boundary length" maxBuffered (BS.length joined)
       assertEqual "boundary bytes" (nearFull <> BS.singleton 0x42) joined
     Left d -> assertFailure ("boundary pair rejected: " ++ show d)
-  case validateOperationIn (BS.replicate maxBuffered 0x41) BS.empty of
+  case grow (BS.replicate maxBuffered 0x41) BS.empty of
     Right joined ->
       assertEqual "full buffer with empty part" maxBuffered (BS.length joined)
     Left d -> assertFailure ("full buffer with empty part rejected: " ++ show d)
   assertBoundDenied "one past the bound" $
-    validateOperationIn (BS.replicate maxBuffered 0x41) (BS.singleton 0x42)
+    grow (BS.replicate maxBuffered 0x41) (BS.singleton 0x42)
   assertBoundDenied "oversized part on empty buffer" $
-    validateOperationIn BS.empty (BS.replicate (maxBuffered + 1) 0)
+    grow BS.empty (BS.replicate (maxBuffered + 1) 0)
   assertBoundDenied "oversized pair" $
-    validateOperationIn (BS.replicate maxBuffered 0x41)
+    grow (BS.replicate maxBuffered 0x41)
       (BS.replicate maxBuffered 0x42)
   -- Each monomorphic family entry decides identically: the cipher
   -- and message entries reject an over-limit pair, the signature
   -- entry admits the empty pair.
   let sc0 = mkSlotCommon aesCbcMech OpEncrypt Nothing BS.empty AuthNone
-  case validateCipherIn sc0 (BS.replicate (maxBuffered + 1) 0) of
+  case appendBuffered sc0 (BS.replicate (maxBuffered + 1) 0) of
     Left d -> assertEqual "cipher entry code" CKR_ARGUMENTS_BAD (sdCode d)
     Right _ -> assertFailure "cipher entry admitted over-limit input"
-  case validateSignatureIn sc0 BS.empty of
+  case bufferedOf <$> appendSignatureIn sc0 BS.empty of
     Right joined -> assertEqual "signature entry admits empty" BS.empty joined
     Left d -> assertFailure ("signature entry rejected empty: " ++ show d)
-  case validateMessageIn (BS.replicate maxBuffered 0x41) (BS.singleton 0x42) of
+  case grow (BS.replicate maxBuffered 0x41) (BS.singleton 0x42) of
     Left d -> assertEqual "message entry code" CKR_ARGUMENTS_BAD (sdCode d)
     Right _ -> assertFailure "message entry admitted over-limit input"
+  where
+    grow old = fmap bufferBytes . growBuffer CKR_ARGUMENTS_BAD (bufferFrom old)
 
 -- | 'appendBuffered' stores the joined bytes on the slot on the
 -- admitted path and reports the pinned bound refusal past it, so a

@@ -9,7 +9,9 @@ module Haskoki.Runtime.Storage.SQLite.Records
   , allTokenIds
   , loadTokens
   , loadTokenRecords
-  , loadObjectSizes
+  , loadChangedObjects
+  , keptObjects
+  , keptJobs
   , decodeObjectRow
   , note
   , loadJobs
@@ -27,8 +29,13 @@ module Haskoki.Runtime.Storage.SQLite.Records
 
 import Control.Concurrent.MVar (MVar, modifyMVar_)
 import Data.IORef (IORef)
+import Data.List (nub)
+import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Data.Set (Set)
+import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
+import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
@@ -44,7 +51,8 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , checkExpectedRevisions
   , coverDeletedJobIds
-  , decodeAttrsDoc
+  , AttrsDoc (..)
+  , Tally (..)
   , decodeCredentialRecord
   , decodeHex16
   , decodeJobRecord
@@ -52,8 +60,9 @@ import Haskoki.Runtime.Storage
   , execStateName
   , jobIdCounterKey
   , knownMaterialEncodings
-  , objectRecordBytes
-  , unknownAttrName
+  , emptyObjectRecordBytes
+  , encodeHex16
+  , readAttrsDoc
   )
 import Haskoki.Runtime.Storage.SQLite.Statements
 import Haskoki.Runtime.Storage.Stats
@@ -150,12 +159,42 @@ loadTokens db = do
       Nothing -> pure (Left (StoreCorrupt ("corrupt token record: " ++ T.unpack tid)))
       Just tok -> do
         eObjs <- queryRows db
-          "SELECT object_id, token_id, class_key, key_type_key, attributes_json, material_encoding, material_blob, revision FROM objects WHERE token_id = ? ORDER BY object_id"
+          (objectRows <> " WHERE token_id = ? ORDER BY object_id")
           [S.SQLText tid]
         case eObjs of
           Left err -> pure (Left err)
           Right orows -> pure (mapM decodeObjectRow orows >>= \objs -> Right (tok, objs))
     loadOne _ = pure (Left (StoreCorrupt "corrupt token row shape"))
+
+-- | The columns that 'decodeObjectRow' reads.
+objectRows :: Text
+objectRows = "SELECT object_id, token_id, class_key, key_type_key, attributes_json, material_encoding, material_blob, revision FROM objects"
+
+-- | The ids of all stored objects, and the objects that are missing in
+-- the given revisions or differ from them.
+loadChangedObjects
+  :: S.Database -> Map ObjectId Revision -> IO (Either StoreError (Set ObjectId, [ObjectRecord]))
+loadChangedObjects db known = do
+  eRows <- queryRows db "SELECT object_id, revision FROM objects" []
+  case eRows >>= mapM revisionRow of
+    Left err -> pure (Left err)
+    Right stored -> do
+      rows <- mapM (one . fst) (filter (\(o, r) -> Map.lookup o known /= Just r) stored)
+      pure ((,) (Set.fromList (map fst stored)) . concat <$> sequence rows)
+  where
+    one oid = do
+      eRows <- queryRows db (objectRows <> " WHERE object_id = ?") [objectKey oid]
+      pure (eRows >>= mapM decodeObjectRow)
+
+objectKey :: ObjectId -> S.SQLData
+objectKey (ObjectId n) = S.SQLText (T.pack (encodeHex16 n))
+
+revisionRow :: [S.SQLData] -> Either StoreError (ObjectId, Revision)
+revisionRow row = case row of
+  [S.SQLText oidT, S.SQLInteger n]
+    | Just oid <- decodeHex16 (T.unpack oidT), Just rev <- decodeRevision n ->
+        Right (ObjectId oid, Revision rev)
+  _ -> Left (StoreCorrupt "corrupt revision row")
 
 -- | Load every token without its objects.
 loadTokenRecords :: S.Database -> IO (Either StoreError [TokenRecord])
@@ -167,24 +206,46 @@ loadTokenRecords db = do
       maybe (Left (StoreCorrupt "corrupt token record")) Right (decodeTokenRecord (T.unpack doc))
     decodeRow _ = Left (StoreCorrupt "corrupt token row shape")
 
--- | Every object's id, home token and document size, from the column
--- lengths alone: SQLite does not read the values for them.
-loadObjectSizes :: S.Database -> IO (Either StoreError [(ObjectId, TokenId, Int)])
-loadObjectSizes db = do
-  eRows <- queryRows db
-    "SELECT object_id, token_id, key_type_key IS NOT NULL, octet_length(attributes_json), octet_length(material_encoding), octet_length(material_blob) FROM objects" []
-  pure (eRows >>= mapM sizeOf)
+-- | The tally of the objects that a delta leaves. SQLite counts the
+-- lengths of the stored values and does not read them.
+keptObjects :: S.Database -> StoreDelta -> IO (Either StoreError Tally)
+keptObjects db delta = keptTally db delta "objects" size "object_id"
+  (map objectKey (sdDropObjects delta ++ map (orId . opRecord) (sdPutObjects delta)))
   where
-    sizeOf [S.SQLText oid, S.SQLText tid, S.SQLInteger kty, S.SQLInteger attrs, S.SQLInteger enc, mat] = do
-      o <- note "object_id" (decodeHex16 (T.unpack oid))
-      t <- note "token_id" (decodeHex16 (T.unpack tid))
-      m <- case mat of
-        S.SQLNull -> Right Nothing
-        S.SQLInteger n -> Right (Just (fromIntegral n))
-        _ -> Left (StoreCorrupt "corrupt material_blob shape")
-      Right (ObjectId o, TokenId t,
-        objectRecordBytes (kty /= 0) (fromIntegral attrs) (fromIntegral enc) m)
-    sizeOf _ = Left (StoreCorrupt "corrupt object row shape")
+    -- 'encodeObjectRecord': a key type is 18 characters in place of
+    -- null, an attribute document replaces "{}", and base64 in quotes
+    -- replaces null.
+    size = T.pack (show emptyObjectRecordBytes)
+      <> " + 14 * (key_type_key IS NOT NULL) + octet_length(attributes_json) - 2\
+         \ + octet_length(material_encoding)\
+         \ + coalesce((octet_length(material_blob) + 2) / 3 * 4 - 2, 0)"
+
+-- | The tally of the jobs that a delta leaves.
+keptJobs :: S.Database -> StoreDelta -> IO (Either StoreError Tally)
+keptJobs db delta = keptTally db delta "detached_jobs" "octet_length(record_json)" "persistent_id_key"
+  (map (S.SQLBlob . encodeBlobW64) (sdDropJobs delta ++ map jrPersistentId (sdPutJobs delta)))
+
+-- | The tally of a whole table less the rows of dropped tokens and the
+-- rows with the given keys.
+keptTally :: S.Database -> StoreDelta -> Text -> Text -> Text -> [S.SQLData]
+  -> IO (Either StoreError Tally)
+keptTally db delta table size key touched = do
+  whole <- tally "" []
+  gone <- sequence $
+    [tally " WHERE token_id = ?" [t] | t <- dropped]
+      ++ [tally (" WHERE " <> key <> " = ?" <> mconcat (" AND token_id <> ?" <$ dropped)) (k : dropped)
+         | k <- nub touched]
+  pure (foldl less <$> whole <*> sequence gone)
+  where
+    dropped = [S.SQLText (T.pack (encodeHex16 t)) | TokenId t <- nub (sdDropTokens delta)]
+    less (Tally n a) (Tally m b) = Tally (n - m) (a - b)
+    tally cond params = do
+      eRows <- queryRows db
+        ("SELECT count(*), coalesce(sum(" <> size <> "), 0) FROM " <> table <> cond) params
+      pure (case eRows of
+        Right [[S.SQLInteger n, S.SQLInteger bytes]] -> Right (Tally (fromIntegral n) (fromIntegral bytes))
+        Right _ -> Left (StoreCorrupt ("corrupt sizes in " ++ T.unpack table))
+        Left err -> Left err)
 
 -- | Decode one object row; every quantity range-checks (no blind
 -- casts from the SQLite domain into 'Int').
@@ -197,9 +258,10 @@ decodeObjectRow [S.SQLText oidT, S.SQLText tidT, S.SQLBlob clsB, ktyD, S.SQLText
     S.SQLNull -> Right Nothing
     S.SQLBlob b -> Just <$> note "key_type_key" (decodeBlobW64 b)
     _ -> Left (StoreCorrupt "corrupt key_type_key shape")
-  attrs <- case unknownAttrName (T.unpack attrT) of
-    Just name -> Left (StoreUnknownAttribute name)
-    Nothing -> note "attributes_json" (decodeAttrsDoc (T.unpack attrT))
+  attrs <- case readAttrsDoc (T.unpack attrT) of
+    AttrsDoc m -> Right m
+    AttrsUnknown name -> Left (StoreUnknownAttribute name)
+    AttrsCorrupt -> note "attributes_json" Nothing
   let menc = T.unpack mencT
   _ <- if menc `elem` knownMaterialEncodings
     then Right ()
@@ -304,26 +366,16 @@ loadMeta db = do
     decodeMetaRow [S.SQLText k, S.SQLText v] = Right (T.unpack k, T.unpack v)
     decodeMetaRow _ = Left (StoreCorrupt "corrupt store_meta row shape")
 
--- | Enforce expected revisions from one revision-map scan,
--- reusing the shared pure guard.
+-- | Enforce expected revisions against the stored ones of the objects
+-- that the delta guards.
 checkRevisionsDb :: S.Database -> StoreDelta -> IO (Either StoreError ())
-checkRevisionsDb db delta
-  | null [() | ObjectPut (Just _) _ <- sdPutObjects delta] = pure (Right ())
-  | otherwise = do
-      eRows <- queryRows db "SELECT object_id, revision FROM objects" []
-      case eRows of
-        Left err -> pure (Left err)
-        Right rows -> case mapM parseRev rows of
-          Nothing -> pure (Left (StoreCorrupt "corrupt revision row"))
-          Just pairs -> pure (maybe (Right ()) Left
-            (checkExpectedRevisions (`Map.lookup` Map.fromList pairs) delta))
-  where
-    parseRev :: [S.SQLData] -> Maybe (ObjectId, Revision)
-    parseRev [S.SQLText oidT, S.SQLInteger n] = do
-      oid <- decodeHex16 (T.unpack oidT)
-      rev <- decodeRevision n
-      pure (ObjectId oid, Revision rev)
-    parseRev _ = Nothing
+checkRevisionsDb db delta = do
+  rows <- sequence
+    [ queryRows db "SELECT object_id, revision FROM objects WHERE object_id = ?" [objectKey (orId o)]
+    | ObjectPut (Just _) o <- sdPutObjects delta ]
+  pure (do
+    stored <- mapM revisionRow . concat =<< sequence rows
+    maybe (Right ()) Left (checkExpectedRevisions (`Map.lookup` Map.fromList stored) delta))
 
 -- | Compare a delta's expected meta rows against reloaded meta
 -- with full key/value equality. Every expected row must be

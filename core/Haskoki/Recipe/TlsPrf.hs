@@ -67,25 +67,19 @@ maxTlsPrfOutput = 255 * 32
 maxTlsPrfSeed :: Int
 maxTlsPrfSeed = 65536
 
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
-decodeWord64 :: ByteString -> Maybe (Int, ByteString)
-decodeWord64 = takeU64be
-
 -- | Encode the label + seed frame.
 encodeTlsPrfParams :: ByteString -> ByteString -> ByteString
 encodeTlsPrfParams lab seed =
-  encodeWord64 (BS.length lab) <> lab
-    <> encodeWord64 (BS.length seed) <> seed
+  u64be (BS.length lab) <> lab
+    <> u64be (BS.length seed) <> seed
 
 -- | Decode the label + seed frame ('Nothing' on truncation,
 -- trailing bytes, or an over-ceiling seed).
 decodeTlsPrfParams :: ByteString -> Maybe (ByteString, ByteString)
 decodeTlsPrfParams bs = do
-  (ll, r1) <- decodeWord64 bs
+  (ll, r1) <- takeU64be bs
   (lab, r2) <- Just (BS.splitAt ll r1)
-  (sl, r3) <- decodeWord64 r2
+  (sl, r3) <- takeU64be r2
   (seed, rest) <- Just (BS.splitAt sl r3)
   if BS.length lab /= ll || BS.length seed /= sl || not (BS.null rest)
     then Nothing

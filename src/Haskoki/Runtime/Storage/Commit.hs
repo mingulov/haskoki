@@ -26,7 +26,7 @@ import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Maybe (listToMaybe)
 import Haskoki.Runtime.Storage.Deltas
 import Haskoki.Runtime.Storage.Records
-import Haskoki.Runtime.Storage.Word64Hex
+import Haskoki.Runtime.Storage.FixedHex
 import Haskoki.Types (TokenId)
 
 -- ---------------------------------------------------------------------------

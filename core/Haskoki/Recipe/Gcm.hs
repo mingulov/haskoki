@@ -23,7 +23,7 @@ module Haskoki.Recipe.Gcm
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
-import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -58,20 +58,10 @@ gcmTagLens = [4, 8, 12, 13, 14, 15, 16]
 gcmIvMax :: Int
 gcmIvMax = 128
 
--- | Encode one 8-byte big-endian word.
-encodeWord64 :: Int -> ByteString
-encodeWord64 = u64be
-
--- | Decode one 8-byte big-endian word.
-decodeWord64 :: ByteString -> Maybe Int
-decodeWord64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just n
-  _ -> Nothing
-
 -- | Encode GCM parameters: tag length, IV length, IV, AAD.
 encodeGcmParams :: ByteString -> ByteString -> Int -> ByteString
 encodeGcmParams iv aad tagLen =
-  encodeWord64 tagLen <> encodeWord64 (BS.length iv) <> iv <> aad
+  u64be tagLen <> u64be (BS.length iv) <> iv <> aad
 
 -- | Decode GCM parameters: @(iv, aad, tagLen)@. 'Nothing' on
 -- truncation or negative lengths (which cannot encode).
@@ -79,8 +69,8 @@ decodeGcmParams :: ByteString -> Maybe (ByteString, ByteString, Int)
 decodeGcmParams bs = do
   let (wTag, r1) = BS.splitAt 8 bs
   let (wIv, r2) = BS.splitAt 8 r1
-  tagLen <- decodeWord64 wTag
-  ivLen <- decodeWord64 wIv
+  tagLen <- exactU64be wTag
+  ivLen <- exactU64be wIv
   if ivLen < 0 || BS.length r2 < ivLen
     then Nothing
     else let (iv, aad) = BS.splitAt ivLen r2
