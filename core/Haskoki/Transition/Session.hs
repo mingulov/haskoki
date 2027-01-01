@@ -17,9 +17,9 @@ import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , lookupTokenAuth
@@ -446,8 +446,8 @@ planSetPin rules model req st =
 privateHandlesOnSlot :: Model -> SlotId -> [ExternalHandle]
 privateHandlesOnSlot model slot =
   [ h
-  | (h, b) <- Map.toAscList (mHandles model)
-  , Just ost <- [Map.lookup (hbObject b) (mObjects model)]
+  | (h, oid) <- Handles.toList (mHandles model)
+  , Just ost <- [Map.lookup oid (mObjects model)]
   , osSlot ost == slot
   , objectPrivate ost
   ]

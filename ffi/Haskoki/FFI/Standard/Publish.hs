@@ -70,6 +70,7 @@ import Foreign.StablePtr
   )
 import Foreign.Storable ( peek, poke)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -95,7 +96,6 @@ import Haskoki.Runtime.SlotEvents
   )
 import Haskoki.Model
   ( Model (..)
-  , HandleBinding (..)
   , ObjectState (..)
   , SessionState (..)
   , lookupSession
@@ -218,8 +218,8 @@ prepareStdRemoval rules model slot = do
     Nothing -> Left (FaultUnknownSlot slot)
     Just _ -> Right ()
   let sessions = map ssId (sessionsOnSlot model slot)
-      handles = [handle | (handle, binding) <- Map.toAscList (mHandles model)
-        , Just object <- [Map.lookup (hbObject binding) (mObjects model)]
+      handles = [handle | (handle, oid) <- Handles.toList (mHandles model)
+        , Just object <- [Map.lookup oid (mObjects model)]
         , osSlot object == slot]
   (_, operations, releases) <- foldM close (model, [], []) sessions
   let delta = StateDelta (operations ++ map DeltaUnbindHandle handles)

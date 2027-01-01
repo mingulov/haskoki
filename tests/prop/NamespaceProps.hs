@@ -26,6 +26,7 @@ import Gen
   , hitSummary
   , propSeedOverride
   )
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model (..), ObjectState (..), addToken, emptyModel)
 import Haskoki.Operation (OpAuth (..), emptySessionOps, insertOp, mkActiveSign, mkSlotCommon)
@@ -293,7 +294,7 @@ caseUnbind = mapM_ check
       case publishDelta seedBase (StateDelta ops) of
         Left _ -> pure ()
         Right m -> do
-          assertEqual "old binding deleted" Nothing (Map.lookup (ExternalHandle 9) (mHandles m))
+          assertEqual "old binding deleted" Nothing (Handles.lookup (ExternalHandle 9) (mHandles m))
           assertEqual "parked objects retained" (mObjects seedBase) (mObjects m)
 
 -- ---------------------------------------------------------------------------
@@ -458,10 +459,10 @@ caseConstructorWitnesses = mapM_ check witnesses
                 (Map.singleton AttrClass (ValULong 3)) (osAttrs ost))
       , ("bind", DeltaBindHandle (ExternalHandle 11) (ObjectId 9), \m ->
             assertEqual "bind inserts" True
-              (Map.member (ExternalHandle 11) (mHandles m)))
+              (Handles.member (ExternalHandle 11) (mHandles m)))
       , ("unbind", DeltaUnbindHandle (ExternalHandle 9), \m ->
             assertEqual "unbind deletes" True
-              (not (Map.member (ExternalHandle 9) (mHandles m))))
+              (not (Handles.member (ExternalHandle 9) (mHandles m))))
       , ("open-session",
           DeltaOpenSession (SessionId 4) (SlotId 1) False, \m ->
             assertEqual "open inserts session" True

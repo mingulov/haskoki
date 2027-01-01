@@ -34,6 +34,7 @@ import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Ctl (CtlExit (..), runCtl)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
@@ -63,7 +64,7 @@ import Haskoki.FFI.Standard
   , openStdInstance
   , tokenIdForSlot
   )
-import Haskoki.Model (HandleBinding (..), Model (..), addToken, emptyModel)
+import Haskoki.Model (Model (..), addToken, emptyModel)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Config
   ( Config (..)
@@ -127,12 +128,12 @@ caseForeignDestroyDropsHandle = do
   let slot = SlotId 0
       tid = TokenId 1
       model = (addToken emptyModel slot)
-        { mHandles = Map.singleton (ExternalHandle 7) (HandleBinding (ObjectId 1))
+        { mHandles = Handles.singleton (ExternalHandle 7) ((ObjectId 1))
         , mNextHandle = 8
         }
       news = StoreNews [TokenRecord tid slot (Generation 1) "t" tokenAuthNew] [] Set.empty [] []
   after <- either (assertFailure . show) pure (applyNews (Map.singleton slot tid) news model)
-  assertEqual "bindings" Map.empty (mHandles after)
+  assertEqual "bindings" Handles.empty (mHandles after)
   assertEqual "its number is not given again" 8 (mNextHandle after)
 
 fixturePath :: FilePath

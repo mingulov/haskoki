@@ -63,6 +63,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import EnvLock (withEnvLock)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -1217,7 +1218,7 @@ noteOpen rep inst gen = do
             _ -> case (rCtr, rVal) of
               (Just _, Nothing) -> Just "revision_counter"
               _ -> Nothing
-          liveMaxH = maximum (0 : [unExternalHandle h | h <- Map.keys (mHandles m)])
+          liveMaxH = maximum (0 : [unExternalHandle h | h <- map fst (Handles.toList (mHandles m))])
           restMaxR = maximum (0 : [unRevision (osRevision o) | o <- Map.elems (mObjects m)])
           showCtr = maybe "absent" show
           decision

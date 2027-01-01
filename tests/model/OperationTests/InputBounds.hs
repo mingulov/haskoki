@@ -30,11 +30,11 @@ import Test.Tasty.HUnit
   , assertFailure
   )
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.ByteBuffer (appendBytes, bufferBytes, bufferFrom, bufferLength, emptyBuffer)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -454,9 +454,9 @@ pkcsRoleModel =
         ]
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 31, pubOst), (ObjectId 32, privOst)]
-    , mHandles = Map.fromList
-        [ (ExternalHandle 21, HandleBinding (ObjectId 31))
-        , (ExternalHandle 22, HandleBinding (ObjectId 32))
+    , mHandles = Handles.fromList
+        [ (ExternalHandle 21, (ObjectId 31))
+        , (ExternalHandle 22, (ObjectId 32))
         ]
     }
 

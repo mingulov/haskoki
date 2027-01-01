@@ -28,10 +28,10 @@ import System.Environment (getExecutablePath)
 import System.FilePath (takeDirectory, (</>))
 import Test.Tasty.HUnit (assertFailure)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
@@ -177,8 +177,8 @@ modelWithKey =
         }
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9))
+    , mHandles = Handles.singleton (ExternalHandle 3)
+        ((ObjectId 9))
     }
 
 -- | Full engine: every behavior-backed pair executable.

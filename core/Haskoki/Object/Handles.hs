@@ -16,8 +16,7 @@ import Haskoki.Attribute
   , encodeValue
   )
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , lookupHandle
   )
@@ -51,4 +50,4 @@ resolveHandle m h = case lookupHandle m h of
   Nothing -> case profileOfHandle m h of
     Just ost -> Just ost
     Nothing -> mechanismOfHandle m h
-  Just b -> Map.lookup (hbObject b) (mObjects m)
+  Just oid -> Map.lookup oid (mObjects m)

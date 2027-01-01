@@ -48,11 +48,11 @@ import Data.Maybe (isJust)
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -172,19 +172,19 @@ findOidByLabel m lbl =
     (mObjects m)
 
 -- | Every handle binding naming an object, in handle order.
-bindingsFor :: Model -> ObjectId -> [(ExternalHandle, HandleBinding)]
+bindingsFor :: Model -> ObjectId -> [(ExternalHandle, ObjectId)]
 bindingsFor m oid =
   sortOn fst
     [ (h, b)
-    | (h, b) <- Map.toList (mHandles m)
-    , hbObject b == oid
+    | (h, b) <- Handles.toList (mHandles m)
+    , b == oid
     ]
 
 -- | Whether a binding and its object are there.
 bindingFreshIn :: Model -> ExternalHandle -> Bool
-bindingFreshIn m h = case Map.lookup h (mHandles m) of
+bindingFreshIn m h = case Handles.lookup h (mHandles m) of
   Nothing -> False
-  Just b -> Map.member (hbObject b) (mObjects m)
+  Just b -> Map.member (b) (mObjects m)
 
 sessionLoginOf :: Model -> SessionId -> Maybe SessionLogin
 sessionLoginOf m sid = ssLogin <$> Map.lookup sid (mSessions m)
@@ -433,12 +433,12 @@ caseMatrix = do
       if oracleHandleStale slot0 oo
         then checkDeleted m1 h
         else assertEqual ("untouched binding: " ++ show h)
-          (Map.lookup h (mHandles m0))
-          (Map.lookup h (mHandles m1))
+          (Handles.lookup h (mHandles m0))
+          (Handles.lookup h (mHandles m1))
     checkDeleted :: Model -> ExternalHandle -> IO ()
     checkDeleted m h =
       assertBool ("dead binding deleted: " ++ show h)
-        (Map.notMember h (mHandles m))
+        (not (Handles.member h (mHandles m)))
 
 -- | Cached operations bound to a private key on the logout slot
 -- retire; the unkeyed digest, the public-key verify, and the

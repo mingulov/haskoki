@@ -18,10 +18,10 @@ import Data.Word (Word32)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
@@ -145,8 +145,8 @@ opsModel ops = emptyModel
       , osOwner = Nothing
       , osSlot = SlotId 0
       }
-  , mHandles = Map.singleton (ExternalHandle 3)
-      (HandleBinding (ObjectId 9))
+  , mHandles = Handles.singleton (ExternalHandle 3)
+      ((ObjectId 9))
   }
 
 -- | Install actives with the real init planners (init must succeed).

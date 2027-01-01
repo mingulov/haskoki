@@ -40,8 +40,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (checkedCallWork, mkFixtureCallWork)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , lookupHandle
@@ -303,7 +302,7 @@ caseCreateEquivalence = do
         assertEqual "sim agrees on the handle" cH hS
         case publishDelta mS0 (pcDelta pc) of
           Left fault -> assertFailure ("sim delta fault: " ++ show fault)
-          Right mS1 -> case lookupHandle mS1 hS >>= lookupObject mS1 . hbObject of
+          Right mS1 -> case lookupHandle mS1 hS >>= lookupObject mS1 of
             Nothing -> assertFailure "sim stored object unresolvable"
             Just ost -> assertEqual "sim stored attributes"
               (Map.fromList tmpl) (osAttrs ost)

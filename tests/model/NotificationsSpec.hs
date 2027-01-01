@@ -27,6 +27,7 @@ import GHC.Conc (threadStatus, ThreadStatus (..), BlockReason (..))
 import Test.Tasty (TestTree, testGroup, after, DependencyType (AllFinish))
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.FFI.Standard
 import Haskoki.FFI.Instance
@@ -498,7 +499,7 @@ casePresenceHandleRetirement = do
   retired <- rightOrFail (publishDelta m delta)
   assertEqual "only unrelated session remains" [other] (Map.keys (mSessions retired))
   assertEqual "park token, destroy session object" [tok, unrelated] (Map.keys (mObjects retired))
-  assertEqual "remove all target bindings" [otherHandle] (Map.keys (mHandles retired))
+  assertEqual "remove all target bindings" [otherHandle] (map fst (Handles.toList (mHandles retired)))
   assertEqual "token object unchanged" (lookupObject m tok) (lookupObject retired tok)
   afterAuth <- maybe (assertFailure "token auth was deleted") pure (lookupTokenAuth retired slotA)
   assertEqual "active login reset" Nothing (taLogin afterAuth)

@@ -14,11 +14,11 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Data.Word (Word64)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u32be)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
@@ -282,8 +282,8 @@ modelWithAesKey =
         }
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton keyHandle
-        (HandleBinding (ObjectId 9))
+    , mHandles = Handles.singleton keyHandle
+        ((ObjectId 9))
     }
 
 cipherEnv :: OpEnv
@@ -507,9 +507,9 @@ modelWithTwoKeys =
       ost2 = mkKey (ObjectId 10) "fedcba9876543210fedcba9876543210"
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
-    , mHandles = Map.fromList
-        [ (keyHandle, HandleBinding (ObjectId 9))
-        , (otherHandle, HandleBinding (ObjectId 10))
+    , mHandles = Handles.fromList
+        [ (keyHandle, (ObjectId 9))
+        , (otherHandle, (ObjectId 10))
         ]
     }
 
@@ -880,9 +880,9 @@ modelWithAuthKeys =
       ost2 = mkKey (ObjectId 10) "fedcba9876543210fedcba9876543210"
   in emptyModel
     { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
-    , mHandles = Map.fromList
-        [ (keyHandle, HandleBinding (ObjectId 9))
-        , (otherHandle, HandleBinding (ObjectId 10))
+    , mHandles = Handles.fromList
+        [ (keyHandle, (ObjectId 9))
+        , (otherHandle, (ObjectId 10))
         ]
     }
 

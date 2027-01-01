@@ -35,11 +35,11 @@ import Test.Tasty.HUnit
   )
 
 import OwnershipCounters (assertZero)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (checkedCallWork, mkFixtureCallWork)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -153,7 +153,7 @@ realSignPlan = do
         }
       mK = m1
         { mObjects = Map.insert oid ost (mObjects m1)
-        , mHandles = Map.insert h (HandleBinding oid) (mHandles m1)
+        , mHandles = Handles.insert h oid (mHandles m1)
         }
   m2 <- case planDecoded defaultRules mK
       (DRInit sid InitSign (Just h) (MechanismId 0x251) [OpSign] False BS.empty) of

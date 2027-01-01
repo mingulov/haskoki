@@ -21,6 +21,7 @@ import Gen
   , propWith
   , shrinkDeltaSeq
   )
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model (..), emptyModel)
 import Haskoki.Operation (emptySessionOps)
@@ -131,7 +132,7 @@ caseUnbind = mapM_ check
           (publishDelta emptyModel (StateDelta a) >>= \m -> publishDelta m (StateDelta b))) [0 .. length ops]
       case whole of
         Left _ -> pure ()
-        Right m -> assertEqual "permanent binding removal" Nothing (Map.lookup h (mHandles m))
+        Right m -> assertEqual "permanent binding removal" Nothing (Handles.lookup h (mHandles m))
 
 -- ---------------------------------------------------------------------------
 -- Populated-state composition + lifecycle traces + hits
@@ -212,7 +213,7 @@ caseLifecycle = do
     assertEqual "attr retires its object" True
       (not (Map.member (ObjectId 11) (mObjects m)))
     assertEqual "attr retires its handle" True
-      (not (Map.member (ExternalHandle 11) (mHandles m)))
+      (not (Handles.member (ExternalHandle 11) (mHandles m)))
   checkTrace "token" tokenTrace $ \m -> do
     assertEqual "token retires its session" True
       (not (Map.member (SessionId 5) (mSessions m)))

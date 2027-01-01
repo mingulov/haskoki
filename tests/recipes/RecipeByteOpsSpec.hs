@@ -19,12 +19,12 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (ByteOpsExec (..), byteOpsParamsFor)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -158,9 +158,9 @@ mkByteOpsModel baseType canDerive = emptyModel
       [ (baseOid, mkUnsealedSecret baseOid baseType (BS.pack [0 .. 31]) canDerive)
       , (auxOid, mkUnsealedSecret auxOid ckkGenericSecret (BS.pack [32 .. 63]) True)
       ]
-  , mHandles = Map.fromList
-      [ (baseHandle, HandleBinding baseOid)
-      , (auxHandle, HandleBinding auxOid)
+  , mHandles = Handles.fromList
+      [ (baseHandle, baseOid)
+      , (auxHandle, auxOid)
       ]
   }
 

@@ -33,6 +33,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Test.Tasty.HUnit (assertBool)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -340,7 +341,7 @@ loginOf m sid = case lookupSession m sid of
 -- | Object/handle allocation counters: a refused creation must move none.
 countersOf :: Model -> (Int, Int, Int, Int)
 countersOf m =
-  (Map.size (mObjects m), Map.size (mHandles m), mNextObject m, mNextHandle m)
+  (Map.size (mObjects m), Handles.size (mHandles m), mNextObject m, mNextHandle m)
 
 -- | A private token HMAC key with the always-authenticate mark: the
 -- eligible shape for context grants.

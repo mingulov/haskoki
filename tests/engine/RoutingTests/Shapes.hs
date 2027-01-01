@@ -45,6 +45,7 @@ import HexBytes (hex)
 import NativeContexts (assertDigestGone)
 import EngineVectors (aes256Ct, aes256Iv, aes256Key, aes256Pt, hmacKey1, hmacMsg1, hmacOut1, sha256Abc)
 import OpenSSL.Fixtures (tamperLast)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u64be)
 import Haskoki.CallWork (callWorkEffect, checkedCallWork)
@@ -58,8 +59,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -188,11 +188,11 @@ seedKeys m = m
       [ (hmacOid, mkObject hmacOid), (aesOid, mkObject aesOid)
       , (chachaOid, mkObject chachaOid), (chachaPolyOid, mkObject chachaPolyOid)
       ]
-  , mHandles = Map.fromList
-      [ (hmacHandle, HandleBinding hmacOid)
-      , (aesHandle, HandleBinding aesOid)
-      , (chachaHandle, HandleBinding chachaOid)
-      , (chachaPolyHandle, HandleBinding chachaPolyOid)
+  , mHandles = Handles.fromList
+      [ (hmacHandle, hmacOid)
+      , (aesHandle, aesOid)
+      , (chachaHandle, chachaOid)
+      , (chachaPolyHandle, chachaPolyOid)
       ]
   }
 

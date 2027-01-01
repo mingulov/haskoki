@@ -54,10 +54,10 @@ import System.Posix.Files (fileExist)
 import System.Posix.Process (exitImmediately)
 import System.Process (CreateProcess (..), ProcessHandle, createProcess, proc)
 import Test.Tasty.HUnit (assertEqual, assertFailure)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , SessionState
   , addToken
   , emptyModel
@@ -608,9 +608,9 @@ mNextObject' = mNextObject
 
 -- | A handle resolves when its binding names a live object.
 resolves :: Model -> ExternalHandle -> Bool
-resolves m h = case Map.lookup h (mHandles m) of
+resolves m h = case Handles.lookup h (mHandles m) of
   Nothing -> False
-  Just b -> isJust (lookupObject m (hbObject b))
+  Just b -> isJust (lookupObject m (b))
 
 -- | The three-token fixture catalog (demo/ops/audit).
 threeLabels :: [String]

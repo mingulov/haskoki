@@ -12,9 +12,9 @@ module Haskoki.Transition.Publish
 import qualified Data.Map.Strict as Map
 
 import Data.Maybe (isJust)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , initialOpRevs
@@ -51,13 +51,8 @@ import Haskoki.Types
 -- failure aborts the whole delta and reports the fault; partial
 -- application is not observable.
 publishDelta :: Model -> StateDelta -> Either ModelFault Model
-publishDelta model (StateDelta ops)
-  | null [() | DeltaDestroyObject _ <- ops] = go model ops
-  | otherwise = dropHandles <$> go model ops
+publishDelta model (StateDelta ops) = go model ops
   where
-    -- Once for the delta: a close or logout destroys many objects.
-    dropHandles m = m
-      { mHandles = Map.filter ((`Map.member` mObjects m) . hbObject) (mHandles m) }
     go :: Model -> [DeltaOp] -> Either ModelFault Model
     go m [] = Right m
     go m (op : rest) = case applyOp m op of
@@ -90,8 +85,10 @@ applyOp m op = case op of
       in Right m { mObjects = Map.insert oid ost (mObjects m) }
   DeltaDestroyObject oid -> case Map.lookup oid (mObjects m) of
     Nothing -> Left (FaultUnknownObject oid)
-    -- 'publishDelta' drops the handles.
-    Just _ -> Right m { mObjects = Map.delete oid (mObjects m) }
+    Just _ -> Right m
+      { mObjects = Map.delete oid (mObjects m)
+      , mHandles = Handles.dropObject oid (mHandles m)
+      }
   DeltaCreateObjectFull oid attrs owner slot -> case Map.lookup oid (mObjects m) of
     Just _ -> Left (FaultDuplicateObject oid)
     Nothing ->
@@ -128,15 +125,15 @@ applyOp m op = case op of
   DeltaBindHandle h oid -> case Map.lookup oid (mObjects m) of
     Nothing -> Left (FaultUnknownObject oid)
     Just _
-      | Map.member h (mHandles m) -> Left (FaultDuplicateHandle h)
+      | Handles.member h (mHandles m) -> Left (FaultDuplicateHandle h)
       | otherwise -> Right m
-          { mHandles = Map.insert h (HandleBinding oid) (mHandles m)
+          { mHandles = Handles.insert h oid (mHandles m)
           , mNextHandle = max (mNextHandle m) (unExternalHandle h + 1)
           }
   -- Presence retirement and logout permanently delete bindings, while retaining parked
   -- token records and the monotonic allocation counter. Repeated deletion is
   -- harmless.
-  DeltaUnbindHandle h -> Right m { mHandles = Map.delete h (mHandles m) }
+  DeltaUnbindHandle h -> Right m { mHandles = Handles.delete h (mHandles m) }
   DeltaOpenSession sid slot readOnly
     | Map.member sid (mSessions m) -> Left (FaultDuplicateSession sid)
     | otherwise -> case Map.lookup slot (mTokenAuth m) of

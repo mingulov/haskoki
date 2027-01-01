@@ -18,6 +18,7 @@ import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Text.Printf (printf)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeResult (..)
   , AttributeType (..)
@@ -30,8 +31,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Der (derInt, dhSpkiFields, dsaSpkiFields, ecParamsNameOfOid, mldsaSpkiFields, mlkemSpkiFields, pkcs8KeyOctets, pqcExpandedKey, sec1Scalar, slhdsaSpkiFields, whole)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   )
@@ -108,16 +108,9 @@ planFindObjects rules model st tmpl = case checkDuplicates tmpl of
       , pcReasons = ["find matched " ++ show (length outs) ++ " objects"]
       }
   where
-    -- The lowest current handle of every object, built once per search.
-    currentHandles :: Map ObjectId ExternalHandle
-    currentHandles = Map.fromListWith min
-      [ (hbObject b, h)
-      | (h, b) <- Map.toAscList (mHandles model)
-      , Map.member (hbObject b) (mObjects model)
-      ]
     assign :: Int -> [(ObjectId, ObjectState)] -> ([DeltaOp], [NativeOutput])
     assign _ [] = ([], [])
-    assign next ((oid, _) : rest) = case Map.lookup oid currentHandles of
+    assign next ((oid, _) : rest) = case Handles.handleOf oid (mHandles model) of
       Just h ->
         let (binds, outs) = assign next rest
         in (binds, NativeOutput (RegionHandle "object") (encodeHandle h) : outs)

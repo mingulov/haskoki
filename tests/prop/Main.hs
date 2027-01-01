@@ -19,6 +19,7 @@ import qualified ConfigProps
 import qualified DeltaProps
 import qualified DigestCmdProps
 import qualified ErrorProps
+import qualified HandleTableProps
 import qualified NamespaceProps
 import qualified OracleProps
 import qualified SnapshotProps
@@ -46,6 +47,7 @@ main = do
       , ConfigProps.spec seedOv count
       , ErrorProps.spec seedOv count
       , DeltaProps.spec count
+      , HandleTableProps.spec seedOv count
       , SnapshotProps.spec count
       , StreamProps.spec count
       , DigestCmdProps.spec seedOv count

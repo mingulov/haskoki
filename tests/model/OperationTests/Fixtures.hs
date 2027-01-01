@@ -41,10 +41,10 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -158,8 +158,8 @@ modelWithKey =
         }
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9))
+    , mHandles = Handles.singleton (ExternalHandle 3)
+        ((ObjectId 9))
     }
 
 testEnv :: OpEnv

@@ -28,6 +28,7 @@ import NativeContexts (assertDigestGone)
 import HexBytes (hex)
 import EngineVectors (aes256Ct, aes256Iv, aes256Key, aes256Pt, hmacKey1, hmacMsg1, hmacOut1, longMsg, sha256Long)
 import OpenSSL.Fixtures (ecMsg, ecPrivDer, ecPubDer, ecSigRaw)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend
   ( AeadSpec (..)
@@ -47,8 +48,7 @@ import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
@@ -267,12 +267,12 @@ mkObject oid = ObjectState
 smokeModel :: Model
 smokeModel = emptyModel
   { mObjects = Map.fromList [(oid, mkObject oid) | oid <- [hmacOid, aesOid, ecPrivOid, ecPubOid, gcmOid]]
-  , mHandles = Map.fromList
-      [ (ExternalHandle 101, HandleBinding hmacOid)
-      , (ExternalHandle 102, HandleBinding aesOid)
-      , (ExternalHandle 103, HandleBinding ecPrivOid)
-      , (ExternalHandle 104, HandleBinding ecPubOid)
-      , (ExternalHandle 105, HandleBinding gcmOid)
+  , mHandles = Handles.fromList
+      [ (ExternalHandle 101, hmacOid)
+      , (ExternalHandle 102, aesOid)
+      , (ExternalHandle 103, ecPrivOid)
+      , (ExternalHandle 104, ecPubOid)
+      , (ExternalHandle 105, gcmOid)
       ]
   }
 
@@ -342,10 +342,10 @@ recModel :: Model
 recModel = smokeModel
   { mObjects = Map.insert rsaPrivOid (mkObject rsaPrivOid)
       (Map.insert rsaPubOid (mkObject rsaPubOid) (mObjects smokeModel))
-  , mHandles = Map.insert (ExternalHandle 106)
-      (HandleBinding rsaPrivOid)
-      (Map.insert (ExternalHandle 107)
-        (HandleBinding rsaPubOid) (mHandles smokeModel))
+  , mHandles = Handles.insert (ExternalHandle 106)
+      rsaPrivOid
+      (Handles.insert (ExternalHandle 107)
+        rsaPubOid (mHandles smokeModel))
   }
 
 recEnv :: OpEnv

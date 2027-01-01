@@ -19,12 +19,12 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (MuExec (..), muParamsFor)
 import Haskoki.FFI.NativeParams (muToCanonical)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -164,7 +164,7 @@ mkPub cls kty = ObjectState
 mkMuModel :: Word64 -> Word64 -> Model
 mkMuModel cls kty = emptyModel
   { mObjects = Map.fromList [(pubOid, mkPub cls kty)]
-  , mHandles = Map.fromList [(pubHandle, HandleBinding pubOid)]
+  , mHandles = Handles.fromList [(pubHandle, pubOid)]
   }
 
 muCaps :: [(MechanismId, Operation)]

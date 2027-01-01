@@ -14,10 +14,11 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word64)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Data.Maybe (isJust, isNothing)
 import Text.Read (readMaybe)
-import Haskoki.Model (HandleBinding (..), Model (..), ObjectState (..))
+import Haskoki.Model (Model (..), ObjectState (..))
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -92,7 +93,7 @@ raiseCounters meta m = do
   handle <- counter "handle_counter"
   revision <- counter "revision_counter"
   object <- counter "object_counter"
-  let liveMaxH = maximum (0 : [n | ExternalHandle n <- Map.keys (mHandles m)])
+  let liveMaxH = maybe 0 unExternalHandle (Handles.highest (mHandles m))
       liveMaxR = maximum (0 : [unRevision (osRevision o) | o <- Map.elems (mObjects m)])
       -- Session objects have ids of their own range.
       shared = [o | (o, st) <- Map.toList (mObjects m), isNothing (osOwner st)]
@@ -119,7 +120,7 @@ raiseCounters meta m = do
 applyNews :: Map SlotId TokenId -> StoreNews -> Model -> Either StoreError Model
 applyNews layout news m = raiseCounters (snMeta news) m
   { mObjects = objects
-  , mHandles = Map.filter ((`Map.member` objects) . hbObject) (mHandles m)
+  , mHandles = Handles.keepObjects (`Map.member` objects) (mHandles m)
   , mTokenAuth = Map.mapWithKey auth (mTokenAuth m)
   }
   where

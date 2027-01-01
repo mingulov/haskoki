@@ -130,6 +130,7 @@ library haskoki-core
     Haskoki.ReturnCode.Generated
     Haskoki.Outcome
     Haskoki.CallWork
+    Haskoki.HandleTable
     Haskoki.Model
     Haskoki.NameTable
     Haskoki.Rules
@@ -694,6 +695,7 @@ test-suite haskoki-prop-tests
     ConfigProps
     ErrorProps
     DeltaProps
+    HandleTableProps
     SnapshotProps
     StreamProps
     DigestCmdProps

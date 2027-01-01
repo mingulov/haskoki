@@ -18,12 +18,12 @@ import Foreign.Ptr (castPtr, nullPtr)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (CryptoError (..))
 import Haskoki.FFI.MessageParams (MsgParamError (..), decodeMessageParams)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -195,7 +195,7 @@ openModel = do
 seedKey :: Model -> Model
 seedKey m = m
   { mObjects = Map.insert keyOid ost (mObjects m)
-  , mHandles = Map.insert keyHandle (HandleBinding keyOid) (mHandles m)
+  , mHandles = Handles.insert keyHandle keyOid (mHandles m)
   }
   where
     ost = ObjectState

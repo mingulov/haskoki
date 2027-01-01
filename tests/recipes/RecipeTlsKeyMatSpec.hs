@@ -30,13 +30,14 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (KeyMatExec (..), keyMatParamsFor)
 import Haskoki.FFI.NativeParams
   ( tlsKeyMat12ToCanonical
   , tlsKeyMat10ToCanonical
   )
-import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
+import Haskoki.Model (Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -175,8 +176,8 @@ mkKeyMatModel :: Word64 -> Bool -> Model
 mkKeyMatModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
       [(baseOid, mkUnsealedSecret baseOid baseType (BS.pack [0 .. 47]) canDerive)]
-  , mHandles = Map.fromList
-      [(baseHandle, HandleBinding baseOid)]
+  , mHandles = Handles.fromList
+      [(baseHandle, baseOid)]
   }
 
 -- | The single key-material template: no length (lengths come

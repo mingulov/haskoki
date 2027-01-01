@@ -30,13 +30,13 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import HexBytes (hex)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Der (curveTable)
 import Haskoki.Engine.Backend (EcdhSpec (..))
 import Haskoki.Engine.Driver (ecdhParamsFor)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -275,7 +275,7 @@ baseHandle = ExternalHandle 401
 mkBaseModel :: Word64 -> BS.ByteString -> Bool -> Model
 mkBaseModel keyType mat canDerive = emptyModel
   { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
+  , mHandles = Handles.fromList [(baseHandle, baseOid)]
   }
   where
     baseClass

@@ -30,11 +30,11 @@ import Data.Maybe (isJust, isNothing)
 import System.Exit (die)
 import System.IO (hPutStrLn, stderr)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -282,7 +282,7 @@ mustFind m lbl = case findByLabel m lbl of
 
 mustHandle :: Model -> ObjectId -> IO ExternalHandle
 mustHandle m oid = case
-  [ h | (h, b) <- Map.toList (mHandles m), hbObject b == oid ] of
+  [ h | (h, b) <- Handles.toList (mHandles m), b == oid ] of
   (h : _) -> pure h
   [] -> die ("no handle bound for: " ++ show oid)
 

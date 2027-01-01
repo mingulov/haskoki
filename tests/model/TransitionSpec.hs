@@ -18,6 +18,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork
   ( WorkMismatch (..)
@@ -31,8 +32,7 @@ import Haskoki.CallWork
   , mkFixtureCallWork
   )
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , addToken
@@ -216,7 +216,7 @@ caseUnbindHandle = do
       case removed of
         Left fault -> assertBool (show fault) False
         Right after -> do
-          assertEqual "no binding survives" Map.empty (mHandles after)
+          assertEqual "no binding survives" Handles.empty (mHandles after)
           assertEqual "parked record retained" (mObjects before) (mObjects after)
           assertEqual "counter never recycled" (mNextHandle before) (mNextHandle after)
       assertEqual "later fault aborts the entire delta" (Left (FaultUnknownSession (SessionId 999)))
@@ -962,7 +962,7 @@ caseCoherentDigest = do
 seedSignKey :: Model -> ExternalHandle -> Model
 seedSignKey m h = m
   { mObjects = Map.insert oid ost (mObjects m)
-  , mHandles = Map.insert h (HandleBinding oid) (mHandles m)
+  , mHandles = Handles.insert h oid (mHandles m)
   }
   where
     oid = ObjectId 9
@@ -1146,8 +1146,8 @@ msgModel =
         }
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9))
+    , mHandles = Handles.singleton (ExternalHandle 3)
+        ((ObjectId 9))
     }
 
 msgEnv :: OpEnv

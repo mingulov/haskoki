@@ -20,6 +20,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (IkeExec (..), ikeParamsFor)
 import Haskoki.FFI.NativeParams
@@ -28,7 +29,7 @@ import Haskoki.FFI.NativeParams
   , ikePrfPlusToCanonical
   , ikePrfToCanonical
   )
-import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
+import Haskoki.Model (Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -188,9 +189,9 @@ mkIkeModel baseType canDerive = emptyModel
       [ (baseOid, mkSecret baseOid baseType "secret" canDerive)
       , (auxOid, mkSecret auxOid ckkGenericSecret "auxkey" True)
       ]
-  , mHandles = Map.fromList
-      [ (baseHandle, HandleBinding baseOid)
-      , (auxHandle, HandleBinding auxOid)
+  , mHandles = Handles.fromList
+      [ (baseHandle, baseOid)
+      , (auxHandle, auxOid)
       ]
   }
 

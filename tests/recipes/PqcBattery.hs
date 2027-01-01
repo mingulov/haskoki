@@ -31,11 +31,11 @@ import Data.Word (Word64)
 import Test.Tasty.HUnit (assertEqual, assertFailure)
 import HexBytes (hex)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (KeyMaterial (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -176,8 +176,8 @@ modelWithKey =
         }
   in emptyModel
     { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 7)
-        (HandleBinding (ObjectId 9))
+    , mHandles = Handles.singleton (ExternalHandle 7)
+        ((ObjectId 9))
     }
 
 

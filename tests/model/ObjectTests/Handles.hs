@@ -17,6 +17,7 @@ import Control.Monad (foldM)
 import qualified Data.ByteString.Char8 as BC8
 import Test.Tasty.HUnit (assertBool)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -60,7 +61,7 @@ caseHandleTableStays = do
         snd <$> runCommit b (findReq sid [])
       check name step = do
         m <- rounds step
-        assertEqual (name ++ ": bindings") 2 (Map.size (mHandles m))
+        assertEqual (name ++ ": bindings") 2 (Handles.size (mHandles m))
         pure m
   mD <- check "destroy" destroyed
   assertBool "numbers go on" (mNextHandle mD > mNextHandle m3)

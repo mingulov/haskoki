@@ -13,11 +13,12 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (SshExec (..), sshParamsFor)
 import Haskoki.FFI.NativeParams (sshKdfToCanonical)
-import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
+import Haskoki.Model (Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -180,8 +181,8 @@ mkSshModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
       [ (baseOid, mkSecret baseOid baseType "shared-secret-material" canDerive)
       ]
-  , mHandles = Map.fromList
-      [ (baseHandle, HandleBinding baseOid)
+  , mHandles = Handles.fromList
+      [ (baseHandle, baseOid)
       ]
   }
 

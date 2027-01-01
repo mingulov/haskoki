@@ -76,6 +76,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Test.Tasty.HUnit (assertBool)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -148,7 +149,7 @@ caseCreateContradiction = do
   (code, m2) <- runReject m1 (createReq sid tmpl)
   assertEqual "code" CKR_TEMPLATE_INCONSISTENT code
   assertEqual "no partial object" 0 (Map.size (mObjects m2))
-  assertEqual "no binding" 0 (Map.size (mHandles m2))
+  assertEqual "no binding" 0 (Handles.size (mHandles m2))
 
 caseCreateIncomplete :: IO ()
 caseCreateIncomplete = do
@@ -310,7 +311,7 @@ caseCopyHistoryForgeUpRefused = do
   (pc, m1) <- runCommit m0 (createReq sid (secretAes (BS.replicate 16 7)))
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
       forges =
         [ ("local", (AttrLocal, ValBool True))
         , ("never-extractable", (AttrNeverExtractable, ValBool True))
@@ -322,7 +323,7 @@ caseCopyHistoryForgeUpRefused = do
     assertEqual ("no handle emitted: " ++ tag) [] (rejOutputs rej)
     assertEqual ("empty delta: " ++ tag) (StateDelta []) (rejDelta rej)
     assertEqual ("object count unchanged: " ++ tag) nObjs (Map.size (mObjects m2))
-    assertEqual ("handle count unchanged: " ++ tag) nHandles (Map.size (mHandles m2))
+    assertEqual ("handle count unchanged: " ++ tag) nHandles (Handles.size (mHandles m2))
     ) forges
 
 -- | Copying a legacy key materializes the absent protection flags:
@@ -435,13 +436,13 @@ copyImmutableRefused name src over = do
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
   (rej, m2) <- runRejectFull m1 (copyReq sid h [over])
   assertEqual ("refused: " ++ name) CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual ("no handle emitted: " ++ name) [] (rejOutputs rej)
   assertEqual ("empty delta: " ++ name) (StateDelta []) (rejDelta rej)
   assertEqual ("object count unchanged: " ++ name) nObjs (Map.size (mObjects m2))
-  assertEqual ("handle count unchanged: " ++ name) nHandles (Map.size (mHandles m2))
+  assertEqual ("handle count unchanged: " ++ name) nHandles (Handles.size (mHandles m2))
 
 -- | The three immutable overrides for one source: a public-key
 -- class, a data class, and a changed key type.
@@ -540,13 +541,13 @@ copyPolicyRefused name src over = do
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
   (rej, m2) <- runRejectFull m1 (copyReq sid h over)
   assertEqual ("refused: " ++ name) CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual ("no handle emitted: " ++ name) [] (rejOutputs rej)
   assertEqual ("empty delta: " ++ name) (StateDelta []) (rejDelta rej)
   assertEqual ("object count unchanged: " ++ name) nObjs (Map.size (mObjects m2))
-  assertEqual ("handle count unchanged: " ++ name) nHandles (Map.size (mHandles m2))
+  assertEqual ("handle count unchanged: " ++ name) nHandles (Handles.size (mHandles m2))
 
 -- | P-256 and P-384 EC_PARAMS DER blobs (the wire OIDs).
 ecParamsP256b, ecParamsP384b :: ByteString
@@ -630,14 +631,14 @@ caseCopyPqcComponentRefused = do
   (sid, m0) <- openSession seeded
   (h, m1) <- publishBare m0 sid mldsaBare
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
   (rej, m2) <- runRejectFull m1
     (copyReq sid h [(AttrSeed, ValBytes (BS.replicate 32 0x33))])
   assertEqual "refused: mldsa/seed" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual "no handle emitted: mldsa/seed" [] (rejOutputs rej)
   assertEqual "empty delta: mldsa/seed" (StateDelta []) (rejDelta rej)
   assertEqual "object count unchanged: mldsa/seed" nObjs (Map.size (mObjects m2))
-  assertEqual "handle count unchanged: mldsa/seed" nHandles (Map.size (mHandles m2))
+  assertEqual "handle count unchanged: mldsa/seed" nHandles (Handles.size (mHandles m2))
 
 -- | An EC private key copied with relabelled EC_PARAMS (P-256 to
 -- P-384) is refused read-only.
@@ -656,14 +657,14 @@ caseCopyTrustedForgedRefused = do
   (pc, m2) <- runCommit m1 (createReq sid (secretAes (BS.replicate 16 7)))
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m2)
-      nHandles = Map.size (mHandles m2)
+      nHandles = Handles.size (mHandles m2)
   (rej, m3) <- runRejectFull m2
     (copyReq sid h [(AttrTrusted, ValBool True)])
   assertEqual "refused: trusted-forged" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual "no handle emitted: trusted-forged" [] (rejOutputs rej)
   assertEqual "empty delta: trusted-forged" (StateDelta []) (rejDelta rej)
   assertEqual "object count unchanged: trusted-forged" nObjs (Map.size (mObjects m3))
-  assertEqual "handle count unchanged: trusted-forged" nHandles (Map.size (mHandles m3))
+  assertEqual "handle count unchanged: trusted-forged" nHandles (Handles.size (mHandles m3))
 
 -- | A TRUSTED source copied with an empty template by a non-SO user
 -- is refused read-only: the copy would otherwise inherit TRUSTED.
@@ -677,13 +678,13 @@ caseCopyTrustedInheritedRefused = do
   let mU = m1
         { mSessions = Map.adjust (\st -> st { ssLogin = LoginUser }) sid (mSessions m1) }
       nObjs = Map.size (mObjects mU)
-      nHandles = Map.size (mHandles mU)
+      nHandles = Handles.size (mHandles mU)
   (rej, m2) <- runRejectFull mU (copyReq sid h [])
   assertEqual "refused: trusted-inherited" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual "no handle emitted: trusted-inherited" [] (rejOutputs rej)
   assertEqual "empty delta: trusted-inherited" (StateDelta []) (rejDelta rej)
   assertEqual "object count unchanged: trusted-inherited" nObjs (Map.size (mObjects m2))
-  assertEqual "handle count unchanged: trusted-inherited" nHandles (Map.size (mHandles m2))
+  assertEqual "handle count unchanged: trusted-inherited" nHandles (Handles.size (mHandles m2))
 
 -- | A signing key with ALWAYS_AUTHENTICATE=TRUE copied with FALSE is
 -- refused read-only.
@@ -754,7 +755,7 @@ caseCopyAllowedWidenRefused = do
   (pcT, m2) <- runCommit m1 (createReq sid target)
   _ <- commitHandle pcT
   let nObjs = Map.size (mObjects m2)
-      nHandles = Map.size (mHandles m2)
+      nHandles = Handles.size (mHandles m2)
   (rej, m3) <- runRejectFull m2 (copyReq sid hw
     [ (AttrAllowedMechanisms, ValBytes (BS.pack [9,10,11,12,13,14,15,16]))
     , (AttrDecrypt, ValBool True)
@@ -764,7 +765,7 @@ caseCopyAllowedWidenRefused = do
   assertEqual "chain no handle" [] (rejOutputs rej)
   assertEqual "chain empty delta" (StateDelta []) (rejDelta rej)
   assertEqual "chain object count" nObjs (Map.size (mObjects m3))
-  assertEqual "chain handle count" nHandles (Map.size (mHandles m3))
+  assertEqual "chain handle count" nHandles (Handles.size (mHandles m3))
   (pcF, _) <- runCommit m3 (findReq sid [label "evil-copy"])
   evil <- findHandles pcF
   assertEqual "no evil copy exists" [] evil
@@ -795,13 +796,13 @@ caseCopyExemptionsStillWork = do
   okLeg "copyable" [(AttrCopyable, ValBool False)] $ \ost ->
     assertEqual "copyable stored" (Just (ValBool False)) (Map.lookup AttrCopyable (osAttrs ost))
   let nObjs = Map.size (mObjects m2)
-      nHandles = Map.size (mHandles m2)
+      nHandles = Handles.size (mHandles m2)
   (rej, m3) <- runRejectFull m2 (copyReq sid h [(AttrModifiable, ValBool True)])
   assertEqual "modifiable loosen refused" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual "modifiable loosen no handle" [] (rejOutputs rej)
   assertEqual "modifiable loosen empty delta" (StateDelta []) (rejDelta rej)
   assertEqual "modifiable loosen objects" nObjs (Map.size (mObjects m3))
-  assertEqual "modifiable loosen handles" nHandles (Map.size (mHandles m3))
+  assertEqual "modifiable loosen handles" nHandles (Handles.size (mHandles m3))
 
 -- | Two-step MODIFIABLE bypass blocked: a non-modifiable wrapping
 -- key copied with MODIFIABLE=TRUE is refused read-only, so no
@@ -819,7 +820,7 @@ caseCopyModifiableLoosenTwoStepBlocked = do
   (pc, m1) <- runCommit m0 (createReq sid src)
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
   case planCall defaultRules m1
     (copyReq sid h [(AttrModifiable, ValBool True)]) of
     Reject rej -> do
@@ -830,7 +831,7 @@ caseCopyModifiableLoosenTwoStepBlocked = do
       assertEqual "loosen no handle" [] (rejOutputs rej)
       assertEqual "loosen empty delta" (StateDelta []) (rejDelta rej)
       assertEqual "loosen objects" nObjs (Map.size (mObjects m2))
-      assertEqual "loosen handles" nHandles (Map.size (mHandles m2))
+      assertEqual "loosen handles" nHandles (Handles.size (mHandles m2))
       (pcF, _) <- runCommit m2 (findReq sid [(AttrModifiable, ValBool True)])
       evil <- findHandles pcF
       assertEqual "no loosened copy exists" [] evil
@@ -914,13 +915,13 @@ caseCopySealedPrivateToPublicRefused = do
   (pc, m2) <- runCommit m1 (createReq sid src)
   h <- commitHandle pc
   let nObjs = Map.size (mObjects m2)
-      nHandles = Map.size (mHandles m2)
+      nHandles = Handles.size (mHandles m2)
   (rej, m3) <- runRejectFull m2 (copyReq sid h [(AttrPrivate, ValBool False)])
   assertEqual "sealed private refused" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
   assertEqual "sealed private no handle" [] (rejOutputs rej)
   assertEqual "sealed private empty delta" (StateDelta []) (rejDelta rej)
   assertEqual "sealed private objects" nObjs (Map.size (mObjects m3))
-  assertEqual "sealed private handles" nHandles (Map.size (mHandles m3))
+  assertEqual "sealed private handles" nHandles (Handles.size (mHandles m3))
 
 -- | MODIFIABLE tightening on copy still works: true to false, and
 -- same-value false, both copy.
@@ -1027,7 +1028,7 @@ caseCopySealedSameValueRefused = do
   (sid, m0) <- openSession seeded
   (h, m1) <- publishBare m0 sid mldsaBare
   let nObjs = Map.size (mObjects m1)
-      nHandles = Map.size (mHandles m1)
+      nHandles = Handles.size (mHandles m1)
   (rej, m2) <- runRejectFull m1
     (copyReq sid h [(AttrSeed, ValBytes (BS.replicate 32 0x22))])
   assertEqual "refused: mldsa/same-seed" CKR_ATTRIBUTE_READ_ONLY (rejCode rej)
@@ -1036,7 +1037,7 @@ caseCopySealedSameValueRefused = do
   assertEqual "object count unchanged: mldsa/same-seed"
     nObjs (Map.size (mObjects m2))
   assertEqual "handle count unchanged: mldsa/same-seed"
-    nHandles (Map.size (mHandles m2))
+    nHandles (Handles.size (mHandles m2))
 
 -- | Correct and wrong guesses about sealed material get provably
 -- identical answers: the two rejections compare equal as whole

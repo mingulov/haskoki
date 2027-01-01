@@ -7,7 +7,6 @@ needs coherent shapes plus lookup and delta-application helpers.
 module Haskoki.Model
   ( SessionState (..)
   , ObjectState (..)
-  , HandleBinding (..)
   , Model (..)
   , Switches (..)
   , noSwitches
@@ -35,6 +34,7 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType, AttributeValue)
 import Haskoki.Operation.State (SessionOps, SlotKind (..))
 import Haskoki.Rules (Rules (..))
@@ -82,13 +82,6 @@ data ObjectState = ObjectState
   , osSlot :: !SlotId
   } deriving (Eq, Show)
 
--- | One external-handle binding: the object it names. The binding goes with its object, at the
--- logout that hides the object, and with its token: a program can make any
--- number of handles. Allocation is monotonic, no handle is given twice.
-newtype HandleBinding = HandleBinding
-  { hbObject :: ObjectId
-  } deriving (Eq, Show)
-
 -- | The pure model: sessions, objects, the external-handle map,
 -- per-slot token auth, and allocation counters. Counters make id and
 -- handle allocation deterministic under test seeds. A slot holds a
@@ -96,7 +89,10 @@ newtype HandleBinding = HandleBinding
 data Model = Model
   { mSessions :: !(Map SessionId SessionState)
   , mObjects :: !(Map ObjectId ObjectState)
-  , mHandles :: !(Map ExternalHandle HandleBinding)
+  , mHandles :: !Handles.HandleTable
+    -- ^ A handle goes with its object, at the logout that hides the
+    -- object, and with its token: a program can make any number of
+    -- handles. Allocation is monotonic, no handle is given twice.
   , mTokenAuth :: !(Map SlotId TokenAuth)
   , mNextSession :: !Int
   , mNextObject :: !Int
@@ -160,7 +156,7 @@ emptyModel :: Model
 emptyModel = Model
   { mSessions = Map.empty
   , mObjects = Map.empty
-  , mHandles = Map.empty
+  , mHandles = Handles.empty
   , mTokenAuth = Map.empty
   , mNextSession = 1
   , mNextObject = 1
@@ -187,11 +183,10 @@ lookupSession m sid = Map.lookup sid (mSessions m)
 lookupObject :: Model -> ObjectId -> Maybe ObjectState
 lookupObject m oid = Map.lookup oid (mObjects m)
 
--- | Look up a handle binding by handle. A present binding may still
--- be stale (generation mismatch or object gone); use
--- 'Haskoki.Object.resolveHandle' for guarded resolution.
-lookupHandle :: Model -> ExternalHandle -> Maybe HandleBinding
-lookupHandle m h = Map.lookup h (mHandles m)
+-- | The object id a handle was given for. The object may be gone; use
+-- 'Haskoki.Object.resolveHandle' to get the object.
+lookupHandle :: Model -> ExternalHandle -> Maybe ObjectId
+lookupHandle m h = Handles.lookup h (mHandles m)
 
 -- | Look up a slot's token auth ('Nothing' = no token present).
 lookupTokenAuth :: Model -> SlotId -> Maybe TokenAuth

@@ -55,6 +55,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Test.Tasty.HUnit (assertBool)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeResult (..)
   , AttributeType (..)
@@ -650,7 +651,7 @@ caseFindContradiction = do
   (sid, m1) <- openSession seeded
   (code, m2) <- runReject m1 (findReq sid [label "x", label "y"])
   assertEqual "code" CKR_TEMPLATE_INCONSISTENT code
-  assertEqual "no bindings minted" 0 (Map.size (mHandles m2))
+  assertEqual "no bindings minted" 0 (Handles.size (mHandles m2))
 
 -- | Malformed object calls on every route reject with
 -- 'CKR_ARGUMENTS_BAD': missing handles and undecodable bodies.

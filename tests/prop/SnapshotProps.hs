@@ -14,12 +14,12 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Gen (lcgBytes)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.ByteBuffer (bufferBytes, bufferFrom)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u32be)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , emptyModel
@@ -189,7 +189,7 @@ modelWithAesKey =
   in emptyModel
         { mObjects = Map.singleton (ObjectId 9) ost
         , mHandles =
-            Map.singleton keyHandle (HandleBinding (ObjectId 9))
+            Handles.singleton keyHandle ((ObjectId 9))
         }
 
 cipherEnv :: OpEnv

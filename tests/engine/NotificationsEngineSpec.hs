@@ -30,6 +30,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 import NativeContexts (assertDigestGone)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
@@ -397,7 +398,7 @@ assertRetired f = do
   mapM liveCount (rfViews f) >>= assertEqual "only unrelated attachment remains" [0,0,0,0,0,1]
   assertEqual "session object destroyed" Nothing (lookupObject m (ObjectId 901))
   assertBool "token object parked" (lookupObject m (ObjectId 902) /= Nothing)
-  assertEqual "target handles permanently deleted" [ExternalHandle 903] (Map.keys (mHandles m))
+  assertEqual "target handles permanently deleted" [ExternalHandle 903] (map fst (Handles.toList (mHandles m)))
   assertEqual "active login reset" (Just Nothing) (taLogin <$> lookupTokenAuth m (SlotId 0))
   forM_ (take 2 (rfBuffers f)) $ \p -> peekArray 64 p >>= assertEqual "no later bytes or tail writes" (replicate 64 0xa5)
 

@@ -20,6 +20,7 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -265,7 +266,7 @@ caseCertNoPartial = do
         , [clsCert, typX509, subjCn]
         , [clsCert, typX509, valDer]
         ]
-      counts m = (Map.size (mObjects m), Map.size (mHandles m))
+      counts m = (Map.size (mObjects m), Handles.size (mHandles m))
       before = counts m0
   let go m [] = pure m
       go m (tmpl : rest) = do
@@ -685,13 +686,13 @@ caseCopyScopeRegression = do
         (Just (ValBytes "v2")) (Map.lookup AttrValue (osAttrs ost))
       assertEqual "label inherited"
         (Just (ValBytes "src")) (Map.lookup AttrLabel (osAttrs ost))
-  let (nObjs, nHandles) = (Map.size (mObjects m2), Map.size (mHandles m2))
+  let (nObjs, nHandles) = (Map.size (mObjects m2), Handles.size (mHandles m2))
   (rejC2, m3) <- runRejectFull m2
     (copyReq sid h [(AttrClass, ValULong secretClass)])
   assertEqual "class-override copy refused read-only" CKR_ATTRIBUTE_READ_ONLY (rejCode rejC2)
   assertEqual "class-override empty delta" (StateDelta []) (rejDelta rejC2)
   assertEqual "no class-override copy created" (nObjs, nHandles)
-    (Map.size (mObjects m3), Map.size (mHandles m3))
+    (Map.size (mObjects m3), Handles.size (mHandles m3))
 
 -- | Copy-template precedence: contradictory duplicates refuse;
 -- wrong-shape overrides refuse INCONSISTENT before the seal and
@@ -772,7 +773,7 @@ caseTrustedAtomicity = do
         (Just (ValBytes "atom")) (Map.lookup AttrLabel (osAttrs ost))
       assertEqual "trusted intact"
         Nothing (Map.lookup AttrTrusted (osAttrs ost))
-  let counts m = (Map.size (mObjects m), Map.size (mHandles m))
+  let counts m = (Map.size (mObjects m), Handles.size (mHandles m))
       before = counts m3
   (codeC, m4) <- runReject m3
     (createReq sid (certAttrs ++ [(AttrLabel, ValBytes "doomed"), trustedTrue]))

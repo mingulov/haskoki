@@ -20,13 +20,13 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Ike2Exec (..), ike2ParamsFor)
 import Haskoki.FFI.NativeParams (ike2MultiToCanonical, ike2ResumeToCanonical)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -186,10 +186,10 @@ mkMultiModel baseType canDerive = emptyModel
       , (sk1Oid, mkSecret sk1Oid ckkGenericSecret "sk0key" True)
       , (sk2Oid, mkSecret sk2Oid ckkGenericSecret "sk1key" True)
       ]
-  , mHandles = Map.fromList
-      [ (baseHandle, HandleBinding baseOid)
-      , (sk1Handle, HandleBinding sk1Oid)
-      , (sk2Handle, HandleBinding sk2Oid)
+  , mHandles = Handles.fromList
+      [ (baseHandle, baseOid)
+      , (sk1Handle, sk1Oid)
+      , (sk2Handle, sk2Oid)
       ]
   }
 

@@ -17,10 +17,10 @@ import qualified Data.ByteString as BS
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
 import Data.Word (Word64)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -55,7 +55,7 @@ derivedTmpl n =
 secretModel :: ObjectId -> ExternalHandle -> BS.ByteString -> Bool -> Model
 secretModel baseOid baseHandle mat canDerive = emptyModel
   { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
+  , mHandles = Handles.fromList [(baseHandle, baseOid)]
   }
   where
     ost = ObjectState

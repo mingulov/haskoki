@@ -18,10 +18,10 @@ import qualified Data.ByteString as BS
 import Data.List (isInfixOf)
 import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , addToken
   , emptyModel
@@ -405,7 +405,7 @@ enforceReloadedAbsentProtections slot objs2 = do
           [o] -> pure (orId o, orAttrs o)
           _ -> assertFailure ("missing reloaded row: " ++ show lab)
       handleOf oid =
-        case [h | (h, b) <- Map.toList (mHandles mBound), hbObject b == oid] of
+        case [h | (h, b) <- Handles.toList (mHandles mBound), b == oid] of
           [h] -> pure h
           hs -> assertFailure
             ("expected one handle, got " ++ show (length hs))

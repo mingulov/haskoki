@@ -32,11 +32,11 @@ import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import qualified Haskoki.HandleTable as Handles
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (encryptDataPartsFor)
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , emptyModel
   )
@@ -266,7 +266,7 @@ baseHandle = ExternalHandle 403
 mkBaseModel :: Word64 -> BS.ByteString -> Bool -> Model
 mkBaseModel keyType mat canDerive = emptyModel
   { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
+  , mHandles = Handles.fromList [(baseHandle, baseOid)]
   }
   where
     ost = ObjectState
