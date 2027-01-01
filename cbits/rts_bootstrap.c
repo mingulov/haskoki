@@ -50,8 +50,8 @@ static atomic_int g_boot_pid = ATOMIC_VAR_INIT(0);
 static atomic_int g_rts_ready = ATOMIC_VAR_INIT(0);
 
 /* Library-owned RTS argv: the host command line is never parsed or
- * rewritten (03 section 5). No custom RTS flags: one capability is already
- * the default, and the options below keep it there. */
+ * rewritten (03 section 5). One capability is already the default, and
+ * the options in haskoki_rts_ensure keep it there. */
 static int g_rts_argc = 1;
 static char *g_rts_argv[] = { (char *)"libhaskoki", NULL };
 static char **g_rts_argv_ptr = g_rts_argv;
@@ -67,7 +67,9 @@ static char **g_rts_argv_ptr = g_rts_argv;
  * string-literal black hole and hang the whole host process (GHC
  * #27272, seen on 9.10.3, 9.12.4 and 9.14.1), reachable here
  * through ordinary concurrent opens; and an unsafe GHCRTS option
- * used to abort the host inside startup. A process that already
+ * used to abort the host inside startup. The signals belong to the
+ * host (rts_opts): the SIGINT handler of the runtime would swallow
+ * Ctrl-C and leave every later call hanging. A process that already
  * runs a GHC RTS keeps its own capability count (hs_init_ghc
  * ignores later inits). The PKCS#11 surface is serialized on the C
  * state lock, so one capability costs nothing there; native callers
@@ -111,6 +113,7 @@ int haskoki_rts_ensure(void) {
     RtsConfig conf;
     conf = defaultRtsConfig;
     conf.rts_opts_enabled = RtsOptsIgnoreAll;
+    conf.rts_opts = "--install-signal-handlers=no";
     hs_init_ghc(&g_rts_argc, &g_rts_argv_ptr, conf);
     atomic_store_explicit(&g_rts_ready, 1, memory_order_release);
     return 0;

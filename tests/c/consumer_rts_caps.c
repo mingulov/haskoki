@@ -1,4 +1,4 @@
-/* tests/c/consumer_rts_caps.c - capability-count consumer.
+/* tests/c/consumer_rts_caps.c - how the module starts the GHC runtime.
  *
  * The provider pins one RTS capability and ignores GHCRTS: a second
  * capability lets two host threads first-evaluate the same constant
@@ -6,12 +6,18 @@
  * the whole host process, and an unsafe GHCRTS option used to abort
  * the host inside startup.
  *
- * Two legs, each in a fresh child process (the RTS starts once per
+ * The runtime must also leave the signals of the host alone: its own
+ * SIGINT handler swallowed Ctrl-C and made every later call hang.
+ *
+ * Three legs, each in a fresh child process (the RTS starts once per
  * process, and GHCRTS is read at startup):
  *   so-n4   load the built module with GHCRTS=-N4: C_Initialize must
  *           succeed and the live capability count must read 1.
  *   so-a8m  load it with an unsafe GHCRTS=-A8m: the host must survive
  *           startup and the count must read 1 all the same.
+ *   so-signals  C_Initialize must leave every signal handler as it was,
+ *           SIGINT must reach the handler of the host, and the next call
+ *           must still answer.
  *
  * The count is read through the RTS's own n_capabilities global via
  * dlsym over the loaded module (RTLD_GLOBAL): no provider surface
@@ -19,7 +25,7 @@
  * The source-level legs (rts_bootstrap.c compiled with its test-only
  * accessor) live in tests/c/rts_caps_probe.c, run by the same script.
  *
- * Usage: consumer_rts_caps <module.so>             (parent: runs both legs)
+ * Usage: consumer_rts_caps <module.so>             (parent: runs all legs)
  *        consumer_rts_caps <module.so> child <leg> (one leg; run by the parent)
  */
 #define _GNU_SOURCE
@@ -27,6 +33,7 @@
 #include "pkcs11.h"
 
 #include <dlfcn.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,9 +142,63 @@ static int run_leg(const char *mod, const char *leg) {
   return g_failures == 0 ? 0 : 1;
 }
 
+static volatile sig_atomic_t g_host_sigints = 0;
+
+static void host_sigint(int sig) {
+  (void)sig;
+  g_host_sigints++;
+}
+
+/* The signal leg: a host with its own SIGINT handler, like Python or
+ * Java. The self-alarm ends a call that hangs. */
+static int run_signal_leg(const char *mod) {
+  struct sigaction before[32], after, mine;
+  CK_C_GetFunctionList pGetList;
+  CK_FUNCTION_LIST_PTR tbl = NULL_PTR;
+  CK_ULONG n = 0;
+  CK_RV rv;
+  void *handle;
+  int sig;
+
+  alarm(30);
+  memset(&mine, 0, sizeof(mine));
+  mine.sa_handler = host_sigint;
+  CHECK(sigaction(SIGINT, &mine, NULL) == 0, "signals: host handler set");
+  for (sig = 1; sig < 32; sig++) {
+    sigaction(sig, NULL, &before[sig]);
+  }
+  handle = dlopen(mod, RTLD_NOW);
+  CHECK(handle != NULL, "signals: dlopen ok");
+  if (handle == NULL) {
+    return 1;
+  }
+  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
+  if (pGetList == NULL || pGetList(&tbl) != CKR_OK || tbl == NULL_PTR) {
+    CHECK(0, "signals: function list");
+    return 1;
+  }
+  rv = tbl->C_Initialize(NULL_PTR);
+  CHECK(rv == CKR_OK, "signals: C_Initialize ok (rv=%lu)", (unsigned long)rv);
+  for (sig = 1; sig < 32; sig++) {
+    if (sigaction(sig, NULL, &after) == 0 &&
+        after.sa_handler != before[sig].sa_handler) {
+      CHECK(0, "signals: handler of signal %d replaced", sig);
+    }
+  }
+  raise(SIGINT);
+  CHECK(g_host_sigints == 1, "signals: SIGINT reached the host");
+  fflush(stdout);
+  rv = tbl->C_GetSlotList(CK_TRUE, NULL_PTR, &n);
+  CHECK(rv == CKR_OK, "signals: the next call answers (rv=%lu)",
+        (unsigned long)rv);
+  rv = tbl->C_Finalize(NULL_PTR);
+  CHECK(rv == CKR_OK, "signals: C_Finalize ok (rv=%lu)", (unsigned long)rv);
+  return g_failures == 0 ? 0 : 1;
+}
+
 static int run_parent(const char *self, const char *mod) {
-  static const char *const leg_names[] = { "so-n4", "so-a8m" };
-  static const char *const leg_env[] = { "-N4", "-A8m" };
+  static const char *const leg_names[] = { "so-n4", "so-a8m", "so-signals" };
+  static const char *const leg_env[] = { "-N4", "-A8m", "" };
   size_t i;
   int failed = 0;
 
@@ -178,16 +239,17 @@ static int run_parent(const char *self, const char *mod) {
     }
   }
   if (failed) {
-    printf("FAIL: capability-count consumer\n");
+    printf("FAIL: runtime start consumer\n");
     return 1;
   }
-  printf("PASS: capability-count consumer (both legs)\n");
+  printf("PASS: runtime start consumer (all legs)\n");
   return 0;
 }
 
 int main(int argc, char **argv) {
   if (argc == 4 && strcmp(argv[2], "child") == 0) {
-    return run_leg(argv[1], argv[3]);
+    return strcmp(argv[3], "so-signals") == 0 ? run_signal_leg(argv[1])
+                                              : run_leg(argv[1], argv[3]);
   }
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
