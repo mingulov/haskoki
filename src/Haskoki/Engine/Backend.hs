@@ -404,9 +404,9 @@ cipherFacts spec = case spec of
   C_AES128_ECB      -> CipherFacts "AES-128-ECB"      CipherPlain  [16] 0 16
   C_AES192_ECB      -> CipherFacts "AES-192-ECB"      CipherPlain  [24] 0 16
   C_AES256_ECB      -> CipherFacts "AES-256-ECB"      CipherPlain  [32] 0 16
-  C_AES128_CTS      -> CipherFacts "AES-128-ECB"      CipherCts    [16] 16 1
-  C_AES192_CTS      -> CipherFacts "AES-192-ECB"      CipherCts    [24] 16 1
-  C_AES256_CTS      -> CipherFacts "AES-256-ECB"      CipherCts    [32] 16 1
+  C_AES128_CTS      -> CipherFacts "AES-128-CBC-CTS"  CipherCts    [16] 16 1
+  C_AES192_CTS      -> CipherFacts "AES-192-CBC-CTS"  CipherCts    [24] 16 1
+  C_AES256_CTS      -> CipherFacts "AES-256-CBC-CTS"  CipherCts    [32] 16 1
   C_AES128_CFB128   -> CipherFacts "AES-128-CFB"      CipherPlain  [16] 16 1
   C_AES192_CFB128   -> CipherFacts "AES-192-CFB"      CipherPlain  [24] 16 1
   C_AES256_CFB128   -> CipherFacts "AES-256-CFB"      CipherPlain  [32] 16 1

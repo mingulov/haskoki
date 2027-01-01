@@ -210,19 +210,14 @@ long hsk_ossl4_cipher_legacy(OSSL_LIB_CTX *ctx, const char *ciphername,
                              const unsigned char *in, size_t inlen,
                              unsigned char **out);
 
-/* --- AES-CTS (CBC-CS1 over the fetched ECB primitive) ------------------ */
+/* --- AES-CTS (CBC-CS1) -------------------------------------------------- */
 
-/* enc: 1 = encrypt, 0 = decrypt. The shim runs the NIST SP 800-38A
- * Addendum CBC-CS1 construction with the fetched ECB cipher as the
- * block primitive (instead of the provider AES-CBC-CTS fetch).
- * Wire order is short-tail
- * first, full pair block second (pinned by the ACVP CBC-CS1
- * vectors, not the RFC 3962 order).
- * Key length must match the fetched ECB cipher; iv is one block;
- * input keeps its length and must be >= 1 block (shorter input
- * returns HSK_OSSL4_ERR_BADPARAM). A single-block input degenerates
- * to plain CBC. Output length always equals input length. */
-long hsk_ossl4_cipher_cts(OSSL_LIB_CTX *ctx, const char *ecbname,
+/* enc: 1 = encrypt, 0 = decrypt. ciphername is AES-*-CBC-CTS. The order is
+ * that of SP 800-38A Addendum CBC-CS1: the short block first, the full
+ * block of the pair second (not the RFC 3962 order). The IV is one block.
+ * The output is as long as the input; less than one block answers
+ * HSK_OSSL4_ERR_BADPARAM, and one block is plain CBC. */
+long hsk_ossl4_cipher_cts(OSSL_LIB_CTX *ctx, const char *ciphername,
                           const char *propq, int enc, const unsigned char *key,
                           size_t keylen, const unsigned char *iv, size_t ivlen,
                           const unsigned char *in, size_t inlen,

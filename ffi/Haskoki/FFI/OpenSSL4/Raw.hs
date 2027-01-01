@@ -871,13 +871,11 @@ cipherLegacy ctx ciphername propq enc key keybits iv input =
           withBytes input $ \(pin, nin) ->
             withOut (c_cipher_legacy ctx cc cpq (if enc then 1 else 0) pkey nkey (fromIntegral keybits) piv niv pin nin)
 
--- | AES-CTS (CBC-CS1): @ecbname@ is the fetched ECB primitive the
--- shim builds the stealing construction over. Output length always
--- equals input length; input shorter than one block answers
--- 'errBadParam'.
+-- | AES-CTS (CBC-CS1). The output is as long as the input; less than
+-- one block answers 'errBadParam'.
 cipherCts :: Ptr OsslLibCtx -> String -> String -> Bool -> ByteString -> ByteString -> ByteString -> IO (Either Int ByteString)
-cipherCts ctx ecbname propq enc key iv input =
-  withCString ecbname $ \cc ->
+cipherCts ctx ciphername propq enc key iv input =
+  withCString ciphername $ \cc ->
     withCString propq $ \cpq ->
       withBytes key $ \(pkey, nkey) ->
         withBytes iv $ \(piv, niv) ->
