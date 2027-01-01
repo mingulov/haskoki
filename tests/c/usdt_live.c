@@ -1370,16 +1370,23 @@ static int phase_msg_recall_nonfinal(void) {
   rv = tab32->C_EncryptMessageNext(msess, NULL, 0, pt, sizeof(pt) - 1,
                                  small, &smallLen, CKF_END_OF_MESSAGE);
   CHECKRV(rv, CKR_BUFFER_TOO_SMALL, "recall final short stages");
-  qLen = 0;
+  /* The same bytes without the end flag are one more part: no output,
+   * and the message stays open. */
+  qLen = 99;
   rv = tab32->C_EncryptMessageNext(msess, NULL, 0, pt, sizeof(pt) - 1,
                                  NULL, &qLen, 0);
   CHECKRV(rv, CKR_OK, "recall query reports length");
-  CHECKM(qLen == 16, "recall query length 16");
+  CHECKM(qLen == 0, "recall non-final query length 0");
   outLen = sizeof(out);
   rv = tab32->C_EncryptMessageNext(msess, NULL, 0, pt, sizeof(pt) - 1,
                                  out, &outLen, 0);
-  CHECKRV(rv, CKR_OK, "recall non-final delivers");
-  CHECKM(outLen == 16, "recall delivers 16");
+  CHECKRV(rv, CKR_OK, "recall non-final buffers");
+  CHECKM(outLen == 0, "recall non-final gives nothing");
+  outLen = sizeof(out);
+  rv = tab32->C_EncryptMessageNext(msess, NULL, 0, NULL, 0,
+                                 out, &outLen, CKF_END_OF_MESSAGE);
+  CHECKRV(rv, CKR_OK, "recall end delivers");
+  CHECKM(outLen == 16, "recall end delivers 16");
   onceLen = sizeof(once);
   rv = tab32->C_EncryptMessage(msess, iv, sizeof(iv), NULL, 0, pt,
                              sizeof(pt) - 1, once, &onceLen);

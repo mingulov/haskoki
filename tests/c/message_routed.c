@@ -598,6 +598,10 @@ static void encrypt_legs(MessageApi *a) {
   rv("C_EncryptMessageNext","terminal-repeat-query",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,NULL,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
   output_length("C_EncryptMessageNext","terminal-repeat-query",&o,16);
   untouched("C_EncryptMessageNext","terminal-repeat-query",&o,16);
+  /* Without the end flag the same bytes are one more part: no output. */
+  reset_output(&o,733);
+  rv("C_EncryptMessageNext","staged-non-ending-query",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,NULL,&o.length,0),CKR_OK);
+  output_length("C_EncryptMessageNext","staged-non-ending-query",&o,0);
   rv("C_MessageEncryptFinal","terminal-repeat-query-staged",a->C_MessageEncryptFinal(f.session),CKR_OPERATION_ACTIVE);
   reset_output(&o,0);
   rv("C_EncryptMessageNext","terminal-zero-capacity",a->C_EncryptMessageNext(f.session,NULL,0,plain+7,9,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_BUFFER_TOO_SMALL);

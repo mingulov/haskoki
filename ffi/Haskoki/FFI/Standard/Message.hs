@@ -178,9 +178,11 @@ runMessageBuffered inst sid fam func input pOut pLen cap mode = do
           EncodeUpdate -> usdtNonTerminalRV inst m sid kind func
             Nothing rv
     Right pc
+      -- No output: the caller's end flag alone says whether the message
+      -- ended, for a part that is not the recall of a staged output too.
       | pcCode pc == CKR_OK && null (pcOutputs pc) -> do
           _ <- encodeLength pLen 0
-          case mode' of
+          case mode of
             EncodeTerminal -> usdtTerminalRV inst m sid kind func
               ModeSync PathCommit Nothing ckrOk
             EncodeUpdate -> pure ckrOk
@@ -228,8 +230,10 @@ runMessageQuery inst sid fam func input pLen mode = do
     Immediate pc
       | pcCode pc /= CKR_OK -> reportFailure PathReject
           (rvOf (pcCode pc))
+      -- The plan decides, not the staged output: the same bytes without
+      -- the end flag are one more part.
+      | null (pcOutputs pc), messageContinuation fam func input -> report 0
       | Just n <- matchingMessageLength fam m sid -> report n
-      | messageContinuation fam func input -> report 0
       | otherwise -> reportFailure PathReject ckrGeneralError
 
 messageBytes :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> ByteString -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong

@@ -503,12 +503,10 @@ class Checker:
         ph = self.phase("msg-recall-nonfinal")
         self.expect_end(ph, ph["end"][0]["op"], f["F_GenerateKey"],
                         M_AES_KEYGEN, 1, CKR_OK, 1, 0)
-        # N1: the non-final recall delivers the staged final bytes
-        # with a delivered end (staged state promotes it past the
-        # caller's end=0); the one-shot on the same still-open
-        # context pins a clean F_EncryptMessage identity (no
-        # intervening init: stranded retention would surface as
-        # F_EncryptMessageNext here).
+        # A part without the end flag after a short final one goes on
+        # with the message: no end for it, one for the real end. The
+        # one-shot after it has its own function code, so the short call
+        # left nothing behind.
         self.expect_end(ph, ph["end"][1]["op"], f["F_EncryptMessageNext"],
                         M_AES_CBC, 1, CKR_OK, 1, 0)
         self.expect_end(ph, ph["end"][2]["op"], f["F_EncryptMessage"],
