@@ -22,6 +22,8 @@ module Haskoki.Runtime.Storage.SQLite.Statements
   , execParams
   , queryRows
   , trySQLite
+  , storeError
+  , beginWrite
   , closeDb
   , changes
   , getAutoCommit
@@ -227,14 +229,26 @@ queryRows db sql params = trySQLite $ bracket (S.prepare db sql) S.finalize $ \s
 trySQLite :: forall a. IO a -> IO (Either StoreError a)
 trySQLite act = do
   e <- try act
-  pure (either (Left . toStore) Right (e :: Either S.SQLError a))
+  pure (either (Left . storeError) Right (e :: Either S.SQLError a))
+
+storeError :: S.SQLError -> StoreError
+storeError err
+  | S.sqlError err == S.ErrorFull = StoreFull why
+  | otherwise = StoreIO why
+  where why = "SQLite says: " ++ T.unpack (S.sqlErrorDetails err)
+          ++ " (" ++ show (S.sqlError err) ++ ", " ++ T.unpack (S.sqlErrorContext err) ++ ")"
+
+-- | Begin to write, for every writer of a store in use. Another process may
+-- hold the lock for a whole call, so this waits up to twelve busy timeouts:
+-- a minute. (The migration waits only one: nobody may use the store then.)
+beginWrite :: S.Database -> IO (Either S.SQLError ())
+beginWrite db = go (12 :: Int)
   where
-    toStore :: S.SQLError -> StoreError
-    toStore err
-      | S.sqlError err == S.ErrorFull = StoreFull why
-      | otherwise = StoreIO why
-      where why = "SQLite says: " ++ T.unpack (S.sqlErrorDetails err)
-              ++ " (" ++ show (S.sqlError err) ++ ", " ++ T.unpack (S.sqlErrorContext err) ++ ")"
+    go n = do
+      r <- try (S.exec db "BEGIN IMMEDIATE")
+      case r of
+        Left e | S.sqlError e == S.ErrorBusy, n > 1 -> go (n - 1)
+        _ -> pure r
 
 -- | Three small functions of direct-sqlite that GHC would copy into our
 -- modules. libhaskoki.so then looks for the C functions under their own

@@ -41,7 +41,7 @@ import Haskoki.Session (TokenAuth (..))
 import Haskoki.Runtime.Storage (CredentialRecord (..), ObjectRecord (..), StoreError (..), TokenRecord (..), tokenBlank)
 import Haskoki.Runtime.Storage.SQLite (ownedDbMatches, readStoreSnapshotAllowCold, resolveStoreSpelling, withOwnedStoreFile)
 import Haskoki.Runtime.Storage.SQLite.Records (firstFailure, loadCredentials, loadMeta, loadTokens)
-import Haskoki.Runtime.Storage.SQLite.Statements (closeQuiet, execParams, putMetaStmt, rollbackQuiet, trySQLite)
+import Haskoki.Runtime.Storage.SQLite.Statements (beginWrite, closeQuiet, execParams, putMetaStmt, rollbackQuiet, storeError, trySQLite)
 import Haskoki.Runtime.Trace (renderSpellingRefusal)
 import Haskoki.Types (SlotId (..))
 
@@ -150,9 +150,10 @@ carryIvCounters live temp = bracket
   $ \eRead -> case eRead of
       Left err -> pure (Left err)
       Right rdb -> do
-        begun <- trySQLite (S.exec rdb (T.pack "PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE"))
+        S.exec rdb (T.pack "PRAGMA busy_timeout = 5000")
+        begun <- beginWrite rdb
         case begun of
-          Left err -> pure (Left err)
+          Left err -> pure (Left (storeError err))
           Right () -> do
             eMeta <- loadMeta rdb
             end <- trySQLite (S.exec rdb (T.pack "ROLLBACK"))
@@ -168,9 +169,9 @@ carryIvCounters live temp = bracket
           Left err -> pure (Left err)
           Right wdb -> writeRows wdb rows `onException` rollbackQuiet wdb
     writeRows wdb rows = do
-      eBegin <- trySQLite (S.exec wdb (T.pack "BEGIN IMMEDIATE"))
+      eBegin <- beginWrite wdb
       case eBegin of
-        Left err -> pure (Left err)
+        Left err -> pure (Left (storeError err))
         Right () -> do
           ePuts <- firstFailure [execParams wdb sql params | (sql, params) <- map putMetaStmt rows]
           case ePuts of

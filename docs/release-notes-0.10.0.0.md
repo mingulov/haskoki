@@ -115,6 +115,8 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   larger buffer belongs to the call that made it.
 - `C_EncryptMessage` and the calls like it without a parameter use the one of the init call.
   XTS and DES messages take the lengths that the classic calls take.
+- `C_Initialize` on a new empty store and `C_AsyncGetID` wait up to a minute for another
+  process that writes, as all other calls do. They gave up after 5 seconds.
 - A part after a last part that did not fit goes on with the message.
 - `C_SignFinal` and the calls like it while a message operation runs answer
   `CKR_OPERATION_NOT_INITIALIZED`. It was `CKR_GENERAL_ERROR`.

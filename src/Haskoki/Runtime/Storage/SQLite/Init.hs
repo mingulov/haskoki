@@ -70,9 +70,9 @@ verifyPragmas db = do
 -- by 'openAndInit').
 initSchema :: S.Database -> FilePath -> IO (Either StoreError S.Database)
 initSchema db path = do
-  eBegin <- trySQLite (S.exec db "BEGIN IMMEDIATE")
+  eBegin <- beginWrite db
   case eBegin of
-    Left err -> pure (Left err)
+    Left err -> pure (Left (storeError err))
     Right () -> do
       -- The transaction itself makes page one: look for tables.
       eEmpty <- isZero db "SELECT COUNT(*) FROM sqlite_master"

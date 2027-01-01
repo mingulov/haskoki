@@ -24,9 +24,10 @@ module Haskoki.Runtime.Storage.SQLite.Shared
   ) where
 
 import Control.Concurrent.MVar (putMVar, takeMVar, tryPutMVar)
-import Control.Exception (finally, mask_, onException, try)
+import Control.Exception (finally, mask_, onException)
 import Control.Monad (when)
 import qualified Data.ByteString as BS
+import Data.Bifunctor (first)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Internal as BSI
 import Data.Int (Int16, Int64)
@@ -61,7 +62,7 @@ beginTxn conn db = do
   held <- readIORef (sqWriting conn)
   if held
     then Right () <$ writeIORef (sqWriting conn) False
-    else trySQLite (S.exec db "BEGIN IMMEDIATE")
+    else first storeError <$> beginWrite db
 
 -- | Take the write lock for a whole call. A closed or quarantined
 -- handle passes: its commit refuses with its own reason. So does a
@@ -71,18 +72,15 @@ beginTxn conn db = do
 beginWriteConn :: SQLiteConn -> IO (Either StoreError ())
 beginWriteConn conn = mask_ $ do
   takeMVar (sqTurn conn)
-  withLive conn (const (Right ())) (go (12 :: Int)) `onException` putMVar (sqTurn conn) ()
+  withLive conn (const (Right ())) hold `onException` putMVar (sqTurn conn) ()
   where
-    -- Each try waits as long as the connection's busy timeout (5 s).
-    go n db = do
-      r <- try (S.exec db "BEGIN IMMEDIATE")
+    hold db = do
+      r <- beginWrite db
       case r of
         Right () -> Right () <$ writeIORef (sqWriting conn) True
         Left e
           | S.sqlError e == S.ErrorReadOnly -> pure (Right ())
-          | S.sqlError e /= S.ErrorBusy -> pure (Left (StoreIO (show e)))
-          | n <= 1 -> pure (Left (StoreIO "another process keeps the store locked"))
-          | otherwise -> go (n - 1) db
+          | otherwise -> pure (Left (storeError e))
 
 -- | Give the write lock back when no commit used it.
 endWriteConn :: SQLiteConn -> IO ()

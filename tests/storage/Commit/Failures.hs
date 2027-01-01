@@ -7,7 +7,7 @@ module Commit.Failures
   ) where
 
 import Control.Exception
-  ( bracket
+  ( bracket, finally
   )
 import Control.Monad (when)
 import Data.ByteString (ByteString)
@@ -17,6 +17,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 import Database.SQLite3.Direct (getAutoCommit)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import System.Directory (removeDirectoryRecursive)
 import System.FilePath ((</>))
 import System.Timeout (timeout)
@@ -42,7 +43,8 @@ import Haskoki.Runtime.Storage
   , jobIdCounterKey
   , noFaults
   )
-import Haskoki.Runtime.Storage.SQLite (SQLiteTestHooks (..), openSQLiteStoreWith, openSQLiteStoreWithHooks)
+import Haskoki.Runtime.Storage.SQLite.Init (initSchema)
+import Haskoki.Runtime.Storage.SQLite (SQLiteTestHooks (..), noSQLiteTestHooks, openSQLiteStoreWith, openSQLiteStoreWithHooks)
 import SQLiteSeams
   ( CommitSeam (..)
   , TxnSeam (..)
@@ -473,6 +475,8 @@ commitFailureCases :: [TestTree]
 commitFailureCases =
   [ testCaseInfo "caseCommitBusyRollsBackWholeDelta: genuine SQLITE_BUSY at COMMIT under a held read lock"
       caseCommitBusyRollsBackWholeDelta
+  , testCase "a commit waits longer than one busy timeout" caseCommitWaitsForWriter
+  , testCase "the schema of a new store waits longer than one busy timeout" caseSchemaWaitsForWriter
   , testCaseInfo "injected commit-hook COMMIT failure after the transaction ended is unknown and quarantined"
       caseCommitOutcomeUnknownQuarantines
   , testCaseInfo "injected ROLLBACK denial after a still-active body ABORT quarantines the connection until close"
@@ -825,3 +829,34 @@ caseRollbackErrorEndsTxnQuarantinesTokens =
     assertMixedOld path tok
     pure ("injected ROLLBACK denial + seam-ended transaction; result " ++ show result
       ++ "; transaction statements " ++ show ops)
+
+-- | Another connection writes for four busy timeouts of ours.
+withBusyWriter :: FilePath -> IO a -> IO a
+withBusyWriter path act = bracket (S.open (T.pack path)) S.close $ \writer -> do
+  S.exec writer "BEGIN IMMEDIATE"
+  done <- newEmptyMVar
+  _ <- forkIO ((threadDelay 1200000 >> S.exec writer "ROLLBACK") `finally` putMVar done ())
+  act <* takeMVar done
+
+shortBusyTimeout :: S.Database -> IO ()
+shortBusyTimeout db = S.exec db "PRAGMA busy_timeout = 300"
+
+caseCommitWaitsForWriter :: IO ()
+caseCommitWaitsForWriter =
+  bracket (makeTempDir "haskoki-busy-commit") removeDirectoryRecursive $ \dir -> do
+    let path = dir </> "store.db"
+        hooks = noSQLiteTestHooks { sthBeforeBegin = shortBusyTimeout }
+    s <- openSQLiteStoreWithHooks path defaultLimits noFaults hooks >>= expectRight "open"
+    withBusyWriter path $
+      commitOk s "the commit" emptyDelta { sdPutMeta = [("probe", "new")] }
+    assertEqual "the commit is there" (Just "new") =<< metaOf s "probe"
+    storeClose s
+
+caseSchemaWaitsForWriter :: IO ()
+caseSchemaWaitsForWriter =
+  bracket (makeTempDir "haskoki-busy-schema") removeDirectoryRecursive $ \dir -> do
+    let path = dir </> "store.db"
+    bracket (S.open (T.pack path)) S.close $ \db -> do
+      shortBusyTimeout db
+      made <- withBusyWriter path (initSchema db path)
+      either (assertFailure . show) (const (pure ())) made
