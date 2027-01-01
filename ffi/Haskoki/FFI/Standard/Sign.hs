@@ -148,7 +148,7 @@ haskokiStdSign
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdSign ctx h pData dataLen pSig pLen =
-  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) pData dataLen pSig pLen $ \inst sid input ->
+  outputCall ctx h [SlotSign] CKR_DATA_LEN_RANGE pData dataLen pSig pLen $ \inst sid input ->
     withStdAsyncIdle inst sid . maybe
       (runCryptoQuery inst sid SlotSign F_Sign input "sign" pLen)
       (runStdSignBuffered inst sid input pSig pLen)
@@ -170,7 +170,7 @@ haskokiStdSignUpdate ctx h pData (CULong dataLen) =
 haskokiStdSignFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdSignFinal ctx h pSig pLen =
-  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) nullPtr 0 pSig pLen $ \inst sid input ->
+  outputCall ctx h [SlotSign] CKR_DATA_LEN_RANGE nullPtr 0 pSig pLen $ \inst sid input ->
     withStdAsyncIdle inst sid
       . cryptoOutput inst sid SlotSign F_SignFinal input "sign" pSig pLen
 
@@ -379,7 +379,7 @@ haskokiStdSignRecover
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdSignRecover ctx h pData dataLen pSig pLen =
-  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) pData dataLen pSig pLen $ \inst sid input ->
+  outputCall ctx h [SlotSign] CKR_DATA_LEN_RANGE pData dataLen pSig pLen $ \inst sid input ->
     cryptoOutput inst sid SlotSign F_SignRecover input "sign-recover" pSig pLen
 
 -- | Initialize a verify-recover operation over one key.
@@ -397,5 +397,5 @@ haskokiStdVerifyRecover
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdVerifyRecover ctx h pBlock blockLen pData pLen =
-  outputCall ctx h [SlotVerify] (inputFailure CKR_SIGNATURE_LEN_RANGE) pBlock blockLen pData pLen $ \inst sid input ->
+  outputCall ctx h [SlotVerify] CKR_SIGNATURE_LEN_RANGE pBlock blockLen pData pLen $ \inst sid input ->
     cryptoOutput inst sid SlotVerify F_VerifyRecover input "verify-recover" pData pLen

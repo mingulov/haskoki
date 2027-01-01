@@ -89,7 +89,7 @@ import Haskoki.Operation
   , stagedOf
   )
 import Haskoki.Operation.Codec ( decodeMsgNext, encodeMsgBegin, encodeMsgNext, encodeMsgOneShot)
-import Haskoki.Operation.Message (MsgBegin (..), MsgNext (..), MsgOneShot (..), aeadMessageLength, lookupMessage)
+import Haskoki.Operation.Message (MsgBegin (..), MsgNext (..), MsgOneShot (..), aeadMessageLength, lookupMessage, messageTooLong)
 import Haskoki.Recipe.MessageAead ( IvState (ivsLast), isMessageAead)
 import Haskoki.Operation.KeyManagement
   ( keyBytesOf
@@ -366,12 +366,19 @@ messageBegin inst sid fam func p pn a an = do
     executes (Immediate pc) = pcCode pc == CKR_OK
     executes _ = False
 
+-- | A message in one call that is too long is refused before anything
+-- else looks at it. The context stays, as after any such error.
+withinMessageLimit :: MsgFamily -> CULong -> IO CULong -> IO CULong
+withinMessageLimit fam dn run
+  | dn > fromIntegral maxInputBytes = pure (rvOf (messageTooLong fam))
+  | otherwise = run
+
 -- | @C_EncryptMessage@ and @C_DecryptMessage@. The parameters are
 -- planned with a dummy reservation first; the real one runs only
 -- when the plan executes, so a rejected or short call spends
 -- nothing and pins nothing.
 messageOneShot :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
-messageOneShot inst sid fam func p pn a an d dn out len = do
+messageOneShot inst sid fam func p pn a an d dn out len = withinMessageLimit fam dn $ do
   mAead <- messageAeadMech inst sid fam
   case mAead of
     Nothing -> do
@@ -661,7 +668,7 @@ foreign export ccall "haskoki_std_message_sign" haskokiStdMessageSign
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageSign :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageSign ctx h p pn d dn out len =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> withinMessageLimit MsgSign dn $ do
     frame <- decodeMessageSignFrame p (fromIntegral pn) d (fromIntegral dn)
     case frame of
       Left _ -> pure ckrArgsBad
@@ -722,7 +729,7 @@ foreign export ccall "haskoki_std_message_verify" haskokiStdMessageVerify
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerify :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerify ctx h p pn d dn out wn =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> withinMessageLimit MsgVerify dn $ do
     frame <- decodeMessageVerifyFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
     case frame of
       Left _ -> pure ckrArgsBad

@@ -412,7 +412,7 @@ caseMessageAbortOversize = do
         (MsgNextCipher BS.empty "abc" False)
       -- An open message aborts: inner idles, outer survives.
       (ops3, _, aborted) = abortMessageFor OversizePart MsgEncrypt ops2 st2
-  assertEqual "abort code" CKR_ARGUMENTS_BAD (soCode aborted)
+  assertEqual "abort code" CKR_DATA_LEN_RANGE (soCode aborted)
   assertEqual "abort reason" ["multipart input exceeds the buffer bound"]
     (soReasons aborted)
   assertEqual "message aborted" (Just MsgIdle) (innerOf (lookupMessage ops3 SlotEncrypt))
@@ -424,7 +424,7 @@ caseMessageAbortOversize = do
   assertEqual "witness aborts" (Just MsgIdle) (innerOf (lookupMessage opsW SlotEncrypt))
   -- An idle family reports the same with no state change.
   let (ops4, _, idleOut) = abortMessageFor OversizePart MsgEncrypt ops0 testSession
-  assertEqual "idle code" CKR_ARGUMENTS_BAD (soCode idleOut)
+  assertEqual "idle code" CKR_DATA_LEN_RANGE (soCode idleOut)
   assertEqual "idle unchanged" ops0 ops4
   -- Staged output keeps its retry-first refusal, untouched.
   let (opsS1, _, oS) = planMessageOneShot ops0 testSession MsgEncrypt "ctS"
@@ -437,7 +437,7 @@ caseMessageAbortOversize = do
       pure o
     other -> assertFailure ("expected one effect, got " ++ show other)
   let (opsS3, _, stagedOut) = abortMessageFor OversizePart MsgEncrypt opsS2 testSession
-  assertEqual "staged terminates with the input code" CKR_ARGUMENTS_BAD (soCode stagedOut)
+  assertEqual "staged terminates with the input code" CKR_DATA_LEN_RANGE (soCode stagedOut)
   assertEqual "staged clears" Nothing (stagedOf . msCommon =<< lookupMessage opsS3 SlotEncrypt)
   assertEqual "staged idles" (Just MsgIdle) (innerOf (lookupMessage opsS3 SlotEncrypt))
   -- A malformed Next aborts like an over-bound one, with its

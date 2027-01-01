@@ -3,6 +3,7 @@
  * The peak of the process (VmHWM) may grow by a few copies of the
  * input, not by a multiple of it, and not with the number of parts or
  * the iteration count of a key derivation. Peak memory only: no time is measured.
+ * A call over the limit of 16 MiB is refused with the code for it.
  *
  * Compile with -Ispec/vendor. Part of scripts/test-consumers.sh.
  * Usage: consumer_memory <path-to-libhaskoki.so>
@@ -85,6 +86,65 @@ static void gcm_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s,
   free(parts);
 }
 
+/* One call takes at most 16 MiB. More gets the length code that PKCS#11
+ * lists for the function; C_Digest has none. */
+static void too_long_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s) {
+  CK_BYTE iv[16] = {0}, mac[64];
+  CK_GCM_MESSAGE_PARAMS gp = {iv, 12, 0, CKG_NO_GENERATE, mac, 128};
+  CK_MECHANISM kg = {CKM_GENERIC_SECRET_KEY_GEN, NULL_PTR, 0};
+  CK_MECHANISM ag = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+  CK_MECHANISM hmac = {CKM_SHA256_HMAC, NULL_PTR, 0};
+  CK_MECHANISM sha = {CKM_SHA256, NULL_PTR, 0};
+  CK_MECHANISM cbc = {CKM_AES_CBC_PAD, iv, sizeof iv};
+  CK_MECHANISM gcm = {CKM_AES_GCM, &gp, sizeof gp};
+  CK_ULONG width = 32, n = 17 * MIB, room = n + 64, len;
+  CK_BBOOL yes = CK_TRUE;
+  CK_ATTRIBUTE mk[] = {{CKA_VALUE_LEN, &width, sizeof width},
+                       {CKA_SIGN, &yes, sizeof yes},
+                       {CKA_VERIFY, &yes, sizeof yes}};
+  CK_ATTRIBUTE ck[] = {{CKA_VALUE_LEN, &width, sizeof width},
+                       {CKA_ENCRYPT, &yes, sizeof yes},
+                       {CKA_DECRYPT, &yes, sizeof yes}};
+  CK_BYTE *in = calloc(1, n), *out = malloc(room);
+  CK_OBJECT_HANDLE h = 0, c = 0;
+#define TOO_LONG(init, call, want)                          \
+  len = room;                                               \
+  CHECK((init) == CKR_OK, #init);                           \
+  CHECK((call) == (want), #call " over the limit: " #want)
+  CHECK(in && out && f->C_GenerateKey(s, &kg, mk, 3, &h) == CKR_OK &&
+            f->C_GenerateKey(s, &ag, ck, 3, &c) == CKR_OK,
+        "keys for calls over the limit");
+  if (!in || !out)
+    return;
+  TOO_LONG(f->C_DigestInit(s, &sha), f->C_Digest(s, in, n, out, &len),
+           CKR_ARGUMENTS_BAD);
+  TOO_LONG(f->C_SignInit(s, &hmac, h), f->C_Sign(s, in, n, out, &len),
+           CKR_DATA_LEN_RANGE);
+  TOO_LONG(f->C_SignInit(s, &hmac, h), f->C_SignUpdate(s, in, n),
+           CKR_DATA_LEN_RANGE);
+  TOO_LONG(f->C_VerifyInit(s, &hmac, h), f->C_Verify(s, in, n, mac, 32),
+           CKR_DATA_LEN_RANGE);
+  TOO_LONG(f->C_EncryptInit(s, &cbc, c), f->C_Encrypt(s, in, n, out, &len),
+           CKR_DATA_LEN_RANGE);
+  TOO_LONG(f->C_EncryptInit(s, &cbc, c), f->C_EncryptUpdate(s, in, n, out, &len),
+           CKR_DATA_LEN_RANGE);
+  TOO_LONG(f->C_DecryptInit(s, &cbc, c), f->C_Decrypt(s, in, n, out, &len),
+           CKR_ENCRYPTED_DATA_LEN_RANGE);
+  TOO_LONG(f->C_DecryptInit(s, &cbc, c), f->C_DecryptUpdate(s, in, n, out, &len),
+           CKR_ENCRYPTED_DATA_LEN_RANGE);
+  TOO_LONG(f->C_MessageEncryptInit(s, &gcm, c),
+           f->C_EncryptMessage(s, &gp, sizeof gp, NULL_PTR, 0, in, n, out, &len),
+           CKR_DATA_LEN_RANGE);
+  CHECK(f->C_MessageEncryptFinal(s) == CKR_OK, "message encrypt final");
+  TOO_LONG(f->C_MessageDecryptInit(s, &gcm, c),
+           f->C_DecryptMessage(s, &gp, sizeof gp, NULL_PTR, 0, in, n, out, &len),
+           CKR_ENCRYPTED_DATA_LEN_RANGE);
+  CHECK(f->C_MessageDecryptFinal(s) == CKR_OK, "message decrypt final");
+#undef TOO_LONG
+  free(in);
+  free(out);
+}
+
 static void pbkdf2_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s) {
   static const CK_BYTE want[4] = {0x44, 0xdb, 0xa7, 0x58};
   CK_PKCS5_PBKD2_PARAMS2 p;
@@ -149,6 +209,7 @@ int main(int argc, char **argv) {
   pbkdf2_leg(f, s);
   digest_leg(f, s, input);
   gcm_leg(f, s, input);
+  too_long_leg(f, s);
   CHECK(f->C_Finalize(NULL_PTR) == CKR_OK, "C_Finalize");
   unlink(cfg);
   free(input);

@@ -205,7 +205,7 @@ haskokiStdEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdEncrypt ctx h pData dataLen pOut pLen =
-  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotEncrypt] CKR_DATA_LEN_RANGE pData dataLen pOut pLen $ \inst sid input ->
     cryptoOutput inst sid SlotEncrypt F_Encrypt input "encrypt" pOut pLen
 
 -- | Encrypt multipart update (streams releasable blocks; retains
@@ -214,7 +214,7 @@ haskokiStdEncryptUpdate
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdEncryptUpdate ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) pPart partLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotEncrypt] CKR_DATA_LEN_RANGE pPart partLen pOut pLen $ \inst sid input ->
     maybe
       (runCryptoUpdateQuery inst sid SlotEncrypt F_EncryptUpdate input "encrypt" pLen)
       (runCryptoUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate input "encrypt" pOut pLen)
@@ -224,7 +224,7 @@ haskokiStdEncryptUpdate ctx h pPart partLen pOut pLen =
 haskokiStdEncryptFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdEncryptFinal ctx h pOut pLen =
-  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotEncrypt] CKR_DATA_LEN_RANGE nullPtr 0 pOut pLen $ \inst sid input ->
     cryptoOutput inst sid SlotEncrypt F_EncryptFinal input "encrypt" pOut pLen
 
 -- | Initialize a decrypt operation over one key.
@@ -241,7 +241,7 @@ haskokiStdDecrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDecrypt ctx h pData dataLen pOut pLen =
-  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDecrypt] CKR_ENCRYPTED_DATA_LEN_RANGE pData dataLen pOut pLen $ \inst sid input ->
     cryptoOutput inst sid SlotDecrypt F_Decrypt input "decrypt" pOut pLen
 
 -- | Decrypt multipart update (streams releasable blocks; retains
@@ -250,7 +250,7 @@ haskokiStdDecryptUpdate
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDecryptUpdate ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) pPart partLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDecrypt] CKR_ENCRYPTED_DATA_LEN_RANGE pPart partLen pOut pLen $ \inst sid input ->
     maybe
       (runCryptoUpdateQuery inst sid SlotDecrypt F_DecryptUpdate input "decrypt" pLen)
       (runCryptoUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate input "decrypt" pOut pLen)
@@ -260,7 +260,7 @@ haskokiStdDecryptUpdate ctx h pPart partLen pOut pLen =
 haskokiStdDecryptFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdDecryptFinal ctx h pOut pLen =
-  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDecrypt] CKR_ENCRYPTED_DATA_LEN_RANGE nullPtr 0 pOut pLen $ \inst sid input ->
     cryptoOutput inst sid SlotDecrypt F_DecryptFinal input "decrypt" pOut pLen
 
 -- ---------------------------------------------------------------------------
@@ -475,7 +475,7 @@ haskokiStdDualDigestEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDualDigestEncrypt ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotDigest, SlotEncrypt] (inputFailure CKR_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDigest, SlotEncrypt] CKR_DATA_LEN_RANGE pPart partLen pOut pLen $ \inst sid input ->
     maybe
       (runDualUpdateQuery inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotDigest input pLen)
       (runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotDigest F_DigestUpdate False
@@ -487,7 +487,7 @@ haskokiStdDualDecryptDigest
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDualDecryptDigest ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotDigest, SlotDecrypt] (inputFailure CKR_ENCRYPTED_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDigest, SlotDecrypt] CKR_ENCRYPTED_DATA_LEN_RANGE pPart partLen pOut pLen $ \inst sid input ->
     maybe
       (runDualUpdateQuery inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotDigest input pLen)
       (runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotDigest F_DigestUpdate True
@@ -498,7 +498,7 @@ haskokiStdDualSignEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDualSignEncrypt ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotSign, SlotEncrypt] (inputFailure CKR_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotSign, SlotEncrypt] CKR_DATA_LEN_RANGE pPart partLen pOut pLen $ \inst sid input ->
     maybe
       (runDualUpdateQuery inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotSign input pLen)
       (runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotSign F_SignUpdate False
@@ -510,7 +510,7 @@ haskokiStdDualDecryptVerify
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDualDecryptVerify ctx h pPart partLen pOut pLen =
-  outputCall ctx h [SlotVerify, SlotDecrypt] (inputFailure CKR_ENCRYPTED_DATA_LEN_RANGE)
+  outputCall ctx h [SlotVerify, SlotDecrypt] CKR_ENCRYPTED_DATA_LEN_RANGE
       pPart partLen pOut pLen $ \inst sid input -> maybe
     (runDualUpdateQuery inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotVerify input pLen)
     (\cap -> do

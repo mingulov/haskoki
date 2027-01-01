@@ -19,7 +19,6 @@ module Haskoki.FFI.Standard.Crypto
   , runCryptoSilent
   , runCryptoSilentDecoded
   , outputCall
-  , inputFailure
   , cryptoOutput
   , runKeyPlan
   , runPlanWith
@@ -691,29 +690,26 @@ rebaseOtpPointers pOut = do
 -- length pointer or an unreadable input ends the operations of the call
 -- and refuses. Otherwise the input goes on, with the size of the
 -- caller's buffer, or 'Nothing' when there is no buffer and the call
--- only asks for the length.
+-- only asks for the length. The code is for more input than one call
+-- takes: the length code that PKCS#11 lists for the function, and
+-- 'CKR_ARGUMENTS_BAD' for a digest, which has none.
 outputCall
-  :: StablePtr StdInstance -> CULong -> [SlotKind] -> (DecodeError -> CULong)
+  :: StablePtr StdInstance -> CULong -> [SlotKind] -> ReturnCode
   -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong
   -> (StdInstance -> SessionId -> ByteString -> Maybe Word64 -> IO CULong)
   -> IO CULong
-outputCall ctx h slots failure pIn (CULong inLen) pOut pLen run =
+outputCall ctx h slots tooLong pIn (CULong inLen) pOut pLen run =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     let refuse rv = mapM_ (terminateSlot inst sid) slots >> pure rv
     if pLen == nullPtr then refuse ckrArgsBad else do
       eInput <- decodeInputBytes pIn inLen
       case eInput of
-        Left err -> refuse (failure err)
+        Left err -> refuse (rvOf (decodeFailureRv tooLong err))
         Right input
           | pOut == nullPtr -> run inst sid input Nothing
           | otherwise -> do
               CULong cap <- peek pLen
               run inst sid input (Just cap)
-
--- | The code for an unreadable input; an overlong one takes the given
--- code.
-inputFailure :: ReturnCode -> DecodeError -> CULong
-inputFailure tooLong = rvOf . decodeFailureRv tooLong
 
 -- | 'runCryptoQuery' without a buffer, 'runCryptoBuffered' with one.
 cryptoOutput
@@ -826,7 +822,7 @@ haskokiStdDigest
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
 haskokiStdDigest ctx h pData dataLen pOut pLen =
-  outputCall ctx h [SlotDigest] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDigest] CKR_ARGUMENTS_BAD pData dataLen pOut pLen $ \inst sid input ->
     withStdAsyncIdle inst sid . maybe
       (runCryptoQuery inst sid SlotDigest F_Digest input "digest" pLen)
       (runStdDigestBuffered inst sid input pOut pLen)
@@ -1006,7 +1002,7 @@ markKeyDigested inst sid = do
 haskokiStdDigestFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdDigestFinal ctx h pOut pLen =
-  outputCall ctx h [SlotDigest] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+  outputCall ctx h [SlotDigest] CKR_ARGUMENTS_BAD nullPtr 0 pOut pLen $ \inst sid input ->
     withStdAsyncIdle inst sid
       . cryptoOutput inst sid SlotDigest F_DigestFinal input "digest" pOut pLen
 

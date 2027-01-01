@@ -450,7 +450,7 @@ static int phase_sign_abandon_nullguard(void) {
 }
 
 /* Staged recall killed by an oversize recall: the Haskell decoder
- * refuses ARGS_BAD and the abandoned end must fire. The length is
+ * refuses DATA_LEN_RANGE and the abandoned end must fire. The length is
  * checked before any byte is read, so the small buffer is safe. */
 static int phase_sign_abandon_oversize(void) {
   CK_RV rv;
@@ -469,7 +469,7 @@ static int phase_sign_abandon_oversize(void) {
   bufLen = sizeof buf;
   rv = T->C_Sign(g_sess, (CK_BYTE_PTR)kMsg, 17UL * 1024UL * 1024UL,
                  buf, &bufLen);
-  CHECKRV(rv, CKR_ARGUMENTS_BAD, "oversize data refused");
+  CHECKRV(rv, CKR_DATA_LEN_RANGE, "oversize data refused");
   return 0;
 }
 

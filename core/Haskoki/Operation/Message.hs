@@ -42,6 +42,7 @@ module Haskoki.Operation.Message
   , endOpenMessage
   , abortMessageFor
   , AbortInput (..)
+  , messageTooLong
   ) where
 
 import qualified Data.ByteString as BS
@@ -241,9 +242,9 @@ endOpenMessage fam ops = case withMessageSlot ops fam of
 -- context survives.
 --
 -- Which refused Next input the FFI reports: the code and the
--- reason travel together, so an over-bound witness reports a
--- bad-length signature while parts, parameters and malformed
--- inputs report bad arguments.
+-- reason travel together, so an over-bound witness or part reports
+-- its length code while parameters and malformed inputs report bad
+-- arguments.
 data AbortInput
   = OversizeParams
   | OversizePart
@@ -251,34 +252,39 @@ data AbortInput
   | MalformedNext
   deriving (Eq, Show)
 
-abortDeny :: AbortInput -> StepDeny
-abortDeny OversizeParams = mkDeny CKR_ARGUMENTS_BAD
+-- | The code for more data than one message call takes.
+messageTooLong :: MsgFamily -> ReturnCode
+messageTooLong MsgDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
+messageTooLong _ = CKR_DATA_LEN_RANGE
+
+abortDeny :: MsgFamily -> AbortInput -> StepDeny
+abortDeny _ OversizeParams = mkDeny CKR_ARGUMENTS_BAD
   "multipart parameters exceed the buffer bound"
-abortDeny OversizePart = mkDeny CKR_ARGUMENTS_BAD
+abortDeny fam OversizePart = mkDeny (messageTooLong fam)
   "multipart input exceeds the buffer bound"
-abortDeny OversizeWitness = mkDeny CKR_SIGNATURE_LEN_RANGE
+abortDeny _ OversizeWitness = mkDeny CKR_SIGNATURE_LEN_RANGE
   "multipart witness exceeds the buffer bound"
-abortDeny MalformedNext = mkDeny CKR_ARGUMENTS_BAD
+abortDeny _ MalformedNext = mkDeny CKR_ARGUMENTS_BAD
   "multipart next input is malformed"
 
 abortMessageFor
   :: AbortInput -> MsgFamily -> SessionOps -> SessionState
   -> (SessionOps, SessionState, StepOutcome)
 abortMessageFor what fam ops st = case withMessageSlot ops fam of
-  Left _ -> (ops, st, denyOutcome (abortDeny what))
+  Left _ -> (ops, st, denyOutcome (abortDeny fam what))
   Right ms -> case msInner ms of
     MsgIdle -> case stagedOf (msCommon ms) of
       Just _ -> ( storeMessage ops (ms { msCommon = resetToBuffered (msCommon ms) })
                 , st
-                , denyOutcome (abortDeny what))
-      Nothing -> (ops, st, denyOutcome (abortDeny what))
+                , denyOutcome (abortDeny fam what))
+      Nothing -> (ops, st, denyOutcome (abortDeny fam what))
     MsgOpen _ _ _ -> case gateMessage ops st ms of
       Left denied -> denied
       Right (o, s, ms') ->
         ( storeMessage o
             (abortMessage ms' { msCommon = resetToBuffered (msCommon ms') })
         , s
-        , denyOutcome (abortDeny what))
+        , denyOutcome (abortDeny fam what))
 
 -- | Conclude a fully delivered message: idle the inner state and
 -- count the delivery. Short-buffer staging does not conclude.
