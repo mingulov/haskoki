@@ -15,7 +15,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
-import Haskoki.FFI.MessageParams (CounterUse (..))
+import Haskoki.FFI.MessageParams (CounterUse (..), NoIv (..))
 import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
@@ -50,6 +50,13 @@ spec = testGroup "IV counters"
   , testCase "restart continues a short counter" caseRestartContinues
   , testCase "failed begin still ends the write turn" caseBeginReleases
   ]
+
+otherUse, unreadable :: Either NoIv (Word64, Integer)
+otherUse = Left IvOtherUse
+unreadable = cannotKeep "its record is not readable"
+
+cannotKeep :: String -> Either NoIv (Word64, Integer)
+cannotKeep = Left . IvUnavailable . ("the IV counter cannot be kept: " ++)
 
 -- | A live instance with the given store (a memory store in most of
 -- these tests; the reservation path is backend-agnostic).
@@ -92,13 +99,13 @@ caseXorBasisEnforced = do
   let fp = BS.replicate 32 0x41
       res = reserveIvCounter inst fp False
   first <- res (CounterXor 0xa5) (Just 32)
-  assertEqual "first use wins" (Just (0, 0xa5)) first
+  assertEqual "first use wins" (Right (0, 0xa5)) first
   second <- res (CounterXor 0xde) (Just 32)
-  assertEqual "later buffer ignored" (Just (1, 0xa5)) second
+  assertEqual "later buffer ignored" (Right (1, 0xa5)) second
   mixed <- res CounterPlain (Just 32)
-  assertEqual "plain after xor refuses" (Nothing :: Maybe (Word64, Integer)) mixed
+  assertEqual "plain after xor refuses" otherUse mixed
   again <- res (CounterXor 0xa5) (Just 32)
-  assertEqual "same generator continues" (Just (2, 0xa5)) again
+  assertEqual "same generator continues" (Right (2, 0xa5)) again
 
 -- | Round 2 finding #1, the sharing half: a zero XOR basis counts
 -- the plain map, so zeroed buffers share it; a nonzero basis after
@@ -112,9 +119,9 @@ caseZeroXorSharesPlain = do
   r1 <- res (CounterXor 0) (Just 32)
   r2 <- res CounterPlain (Just 32)
   assertEqual "zero xor shares the map"
-    [Just (0, 0), Just (1, 0), Just (2, 0)] [r0, r1, r2]
+    [Right (0, 0), Right (1, 0), Right (2, 0)] [r0, r1, r2]
   bad <- res (CounterXor 5) (Just 32)
-  assertEqual "nonzero xor after plain refuses" (Nothing :: Maybe (Word64, Integer)) bad
+  assertEqual "nonzero xor after plain refuses" otherUse bad
 
 -- | Round 2 finding #2: the fixed-bits layout subscribes on first
 -- use and pins across operations; an operation that already holds
@@ -126,13 +133,13 @@ caseLayoutPinned = do
   let fp = BS.replicate 32 0x46
       res = reserveIvCounter inst fp False
   r0 <- res CounterPlain (Just 32)
-  assertEqual "first layout subscribes" (Just (0, 0)) r0
+  assertEqual "first layout subscribes" (Right (0, 0)) r0
   bad <- res CounterPlain (Just 40)
-  assertEqual "layout change refuses" (Nothing :: Maybe (Word64, Integer)) bad
+  assertEqual "layout change refuses" otherUse bad
   r1 <- res CounterPlain (Just 32)
-  assertEqual "same layout continues" (Just (1, 0)) r1
+  assertEqual "same layout continues" (Right (1, 0)) r1
   r2 <- res CounterPlain Nothing
-  assertEqual "open operation skips the check" (Just (2, 0)) r2
+  assertEqual "open operation skips the check" (Right (2, 0)) r2
 
 -- | Round 3 finding #4: within one operation the core owns
 -- generator consistency, so the key check skips it: a zeroed XOR
@@ -147,9 +154,9 @@ caseLiveOpSkipsGen = do
   r1 <- res (CounterXor 0) Nothing
   r2 <- res (CounterXor 1) Nothing
   assertEqual "live xor reuse continues"
-    [Just (0, 0), Just (1, 0), Just (2, 0)] [r0, r1, r2]
+    [Right (0, 0), Right (1, 0), Right (2, 0)] [r0, r1, r2]
   bad <- res (CounterXor 1) (Just 32)
-  assertEqual "new operation still pins" (Nothing :: Maybe (Word64, Integer)) bad
+  assertEqual "new operation still pins" otherUse bad
 
 -- | Round 3 finding #2: the rows the unreleased development builds
 -- wrote (a bare value, a value\/basis pair) refuse everything: no
@@ -178,17 +185,17 @@ caseLegacyRowsMigrate = do
         writeIORef (siIvCounters inst) Map.empty
   seed (BS.replicate 32 0x47) "7"
   s <- reserveIvCounter inst (BS.replicate 32 0x47) False CounterPlain (Just 32)
-  assertEqual "scalar row refuses" (Nothing :: Maybe (Word64, Integer)) s
+  assertEqual "scalar row refuses" unreadable s
   sx <- reserveIvCounter inst (BS.replicate 32 0x47) False (CounterXor 9) (Just 32)
-  assertEqual "scalar row refuses xor" (Nothing :: Maybe (Word64, Integer)) sx
+  assertEqual "scalar row refuses xor" unreadable sx
   seed (BS.replicate 32 0x48) "(5,Nothing)"
   p <- reserveIvCounter inst (BS.replicate 32 0x48) False CounterPlain (Just 32)
-  assertEqual "pair row refuses" (Nothing :: Maybe (Word64, Integer)) p
+  assertEqual "pair row refuses" unreadable p
   seed (BS.replicate 32 0x49) "(3,Just 9)"
   b <- reserveIvCounter inst (BS.replicate 32 0x49) False (CounterXor 9) (Just 32)
-  assertEqual "recorded basis still refuses" (Nothing :: Maybe (Word64, Integer)) b
+  assertEqual "recorded basis still refuses" unreadable b
   bp <- reserveIvCounter inst (BS.replicate 32 0x49) False CounterPlain (Just 32)
-  assertEqual "migrated xor refuses plain" (Nothing :: Maybe (Word64, Integer)) bp
+  assertEqual "migrated xor refuses plain" unreadable bp
 
 -- | Round 3 finding #1: on a write-protected store every counter
 -- reservation refuses. Two clients sharing the store would mint
@@ -201,7 +208,7 @@ caseProtectedRefuses = do
   inst <- openCounterInstance (Just store)
   let fp = BS.replicate 32 0x4a
   r <- reserveIvCounter inst fp True CounterPlain (Just 32)
-  assertEqual "protected refuses" (Nothing :: Maybe (Word64, Integer)) r
+  assertEqual "protected refuses" (cannotKeep "the token is write-protected") r
   meta <- storeLoadMeta store >>= either (fail . show) pure
   assertBool "protected wrote a row"
     (not (any (("ivctr." `isPrefixOf`) . fst) meta))
@@ -216,7 +223,7 @@ caseReserveDurable = do
   inst <- openCounterInstance (Just store)
   let fp = BS.replicate 32 0x42
   r <- reserveIvCounter inst fp False CounterPlain (Just 32)
-  assertEqual "first value" (Just (0, 0)) r
+  assertEqual "first value" (Right (0, 0)) r
   meta <- storeLoadMeta store >>= either (fail . show) pure
   assertBool "reservation left no durable row"
     (any (("ivctr." `isPrefixOf`) . fst) meta)
@@ -235,9 +242,9 @@ caseRestartContinues = do
             inst <- openCounterInstance (Just store)
             act (reserveIvCounter inst fp False CounterPlain (Just 32))
     first <- withInstance (replicateM 2)
-    assertEqual "first values" [Just (0, 0), Just (1, 0)] first
+    assertEqual "first values" [Right (0, 0), Right (1, 0)] first
     again <- withInstance (replicateM 1)
-    assertEqual "restart continues" [Just (2, 0)] again
+    assertEqual "restart continues" [Right (2, 0)] again
 
 -- | Finding #4: whatever 'storeBeginWrite' answers, the turn ends.
 caseBeginReleases :: IO ()
@@ -251,6 +258,6 @@ caseBeginReleases = do
         }
   inst <- openCounterInstance (Just mock)
   r <- reserveIvCounter inst (BS.replicate 32 0x44) False CounterPlain (Just 32)
-  assertEqual "failed begin refuses" (Nothing :: Maybe (Word64, Integer)) r
+  assertEqual "failed begin refuses" (cannotKeep (show (StoreIO "mock begin failure"))) r
   n <- readIORef ended
   assertEqual "failed begin still ends the turn" 1 n

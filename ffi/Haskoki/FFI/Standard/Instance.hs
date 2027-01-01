@@ -113,6 +113,7 @@ import Haskoki.Runtime.SlotEvents
   , closeSlotEvents)
 import Haskoki.FFI.MessageParams
   ( CounterUse (..)
+  , NoIv (..)
   )
 import Haskoki.Model
   ( Model (..)
@@ -766,7 +767,7 @@ ckrUserPinNotInitialized = rvOf CKR_USER_PIN_NOT_INITIALIZED
 
 -- | The next IV counter value of a key ('reserveKeyCounter').
 reserveIvCounter
-  :: StdInstance -> ByteString -> Bool -> CounterUse -> Maybe Word -> IO (Maybe (Word64, Integer))
+  :: StdInstance -> ByteString -> Bool -> CounterUse -> Maybe Word -> IO (Either NoIv (Word64, Integer))
 reserveIvCounter inst = reserveKeyCounter (stdStore <$> siStore inst) (siIvCounters inst)
 
 -- | Detaching and joining a job keep its record in the token's store,

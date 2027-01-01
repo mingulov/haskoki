@@ -326,7 +326,7 @@ static void aead_generator_legs(MessageApi *a) {
     rv("pinned","re-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
     rv("pinned","re-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
     p.ulIvFixedBits=40;
-    rv("pinned","layout-change",made_iv(a,s,d,&p,"pinned"),CKR_GENERAL_ERROR);
+    rv("pinned","layout-change",made_iv(a,s,d,&p,"pinned"),CKR_MECHANISM_PARAM_INVALID);
     p.ulIvFixedBits=32;
     rv("pinned","layout-back",made_iv(a,s,d,&p,"pinned"),CKR_OK);
     rv("pinned","re-final",a->C_MessageEncryptFinal(s),CKR_OK);
@@ -341,7 +341,7 @@ static void aead_generator_legs(MessageApi *a) {
     rv("pinned","nz-opener",a->C_MessageDecryptInit(d,&m,key),CKR_OK);
     rv("pinned","nz-init",a->C_MessageEncryptInit(s,&m,key),CKR_OK);
     memcpy(nonce,gcmNonce,12); nonce[11]^=0x55;
-    rv("pinned","gen-switch",made_iv(a,s,d,&p,"pinned"),CKR_GENERAL_ERROR);
+    rv("pinned","gen-switch",made_iv(a,s,d,&p,"pinned"),CKR_MECHANISM_PARAM_INVALID);
     rv("pinned","nz-final",a->C_MessageEncryptFinal(s),CKR_OK);
     rv("pinned","nz-opener-final",a->C_MessageDecryptFinal(d),CKR_OK);
   }

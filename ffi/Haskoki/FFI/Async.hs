@@ -37,7 +37,7 @@ module Haskoki.FFI.Async
   ) where
 
 import Control.Exception (mask_)
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.ByteString.Unsafe (unsafeUseAsCString)
@@ -109,7 +109,7 @@ import Haskoki.Runtime.Detached
   , pollJoined
   , relinquishActive
   )
-import Haskoki.Runtime.Lifecycle (Env, envRules, snapshotModel)
+import Haskoki.Runtime.Lifecycle (Env, emitEnvGeneralError, envRules, snapshotModel)
 import Haskoki.Runtime.Storage (StoreError (..))
 import Haskoki.Transition (planCall)
 import Haskoki.Types
@@ -399,7 +399,14 @@ detachAsync c jfunc jid effect = do
       out <- detachJob dc (acTable c) jid jfunc effect
       case out of
         DetachOk pid -> Right pid <$ retireLive c jid
-        other -> pure (Left (rvOf (detachCode other)))
+        other -> Left <$> told c "C_AsyncGetID" (show other) (detachCode other)
+
+-- | The code of a refusal, with its reason in the trace if the code does
+-- not tell it.
+told :: AsyncCtx -> String -> String -> ReturnCode -> IO CULong
+told c call why code = do
+  when (code == CKR_GENERAL_ERROR) $ emitEnvGeneralError (acEnv c) call why
+  pure (rvOf code)
 
 -- | Join a persistent id as a fresh live job, or the code of the
 -- refusal. Masked, so that a committed join always ends in the live set.
@@ -416,7 +423,7 @@ joinAsync c jfunc pid cap = case acDetach c of
       }
     case out of
       JoinOk jid -> Right jid <$ admitLive c jid
-      other -> pure (Left (rvOf (joinCode other)))
+      other -> Left <$> told c "C_AsyncJoin" (show other) (joinCode other)
 
 -- | The production effect runner over the context backend. Keys
 -- resolve against a fresh model snapshot at drive time, so a key

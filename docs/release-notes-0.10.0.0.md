@@ -102,8 +102,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   `CKR_BUFFER_TOO_SMALL`.
 - **The IV counters of `CKG_GENERATE_COUNTER`** and `CKG_GENERATE_COUNTER_XOR` belong to the
   key, not to the operation. Keys of the token keep them over a restart and
-  `token reset`. A key stays with the layout of its first use, and a write-protected token
-  refuses counters, because it cannot store them.
+  `token reset`. A key stays with the generator and the fixed bits of its first use: others
+  answer `CKR_MECHANISM_PARAM_INVALID`. A write-protected token refuses counters, because
+  it cannot store them.
 - **`C_GetOperationState`** answers `CKR_STATE_UNSAVEABLE` for an HMAC that has got data.
 - **`C_GetAttributeValue`** looks at the handle first, then at the template. On a full
   token a wrong template is named before `CKR_DEVICE_MEMORY`.

@@ -70,7 +70,8 @@ import Haskoki.Runtime.Live
   , FlipWait (..)
   )
 import Haskoki.Runtime.Lifecycle
-  ( snapshotModel
+  ( emitEnvGeneralError
+  , snapshotModel
   )
 import Haskoki.Runtime.Storage
   ( JobRecord (..)
@@ -277,7 +278,8 @@ joinRecordWritable :: StdInstance -> SessionId -> IO CULong -> IO CULong
 joinRecordWritable inst sid action = do
   protected <- storeWriteProtected inst sid
   if protected
-    then pure ckrGeneralError
+    then ckrGeneralError <$ emitEnvGeneralError (siEnv inst) "C_AsyncJoin"
+      "the token is write-protected"
     else action
 
 -- | Public 3.2 translation of internal join refusals (#112). The

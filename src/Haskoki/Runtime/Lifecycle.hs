@@ -36,6 +36,7 @@ module Haskoki.Runtime.Lifecycle
   , envTracer
   , setEnvTracer
   , emitEnvRejectionCause
+  , emitEnvGeneralError
   , drainEnvTracer
   , sameEnv
   , initialize
@@ -90,6 +91,7 @@ import Haskoki.Outcome
   , RevisionDep
   , StateDelta (..)
   )
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.Rules (Rules (..), defaultRules, experimentalRules)
 import Haskoki.Runtime.Catalog (readConfigLiveLimits)
 import Haskoki.Runtime.Config
@@ -106,7 +108,7 @@ import Haskoki.Runtime.Storage
   , reserveRestoredIds
   , restoredObject
   )
-import Haskoki.Runtime.Trace (Tracer, drainTracer, emitRejectionCause)
+import Haskoki.Runtime.Trace (Tracer, drainTracer, emitRejectionCause, emitTrace, plainEvent)
 import Haskoki.Session (AdmitDeny (..), TokenAuth (..), admitToken)
 import Haskoki.Transition (publishDelta, reservationStale)
 import Haskoki.Types
@@ -247,6 +249,15 @@ emitEnvRejectionCause :: Env -> Rejection -> IO ()
 emitEnvRejectionCause env rej = when (isJust (rejCause rej)) $ do
   mTr <- readTVarIO (envTracer env)
   forM_ mTr $ \tr -> emitRejectionCause tr rej >> drainTracer tr
+
+-- | The same for a @CKR_GENERAL_ERROR@ that no plan gave.
+emitEnvGeneralError :: Env -> String -> String -> IO ()
+emitEnvGeneralError env call why = do
+  mTr <- readTVarIO (envTracer env)
+  forM_ mTr $ \tr -> do
+    let rv = returnCodeToRV CKR_GENERAL_ERROR
+    _ <- emitTrace tr (plainEvent call "sync" Nothing rv "rejected" why) rv
+    drainTracer tr
 
 -- | Drain the environment's tracer, if any. Close paths call
 -- this after calls quiesce; best effort (drain failures are

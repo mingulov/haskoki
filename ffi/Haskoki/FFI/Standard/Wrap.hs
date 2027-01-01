@@ -317,10 +317,10 @@ withAuthWrapParams
 withAuthWrapParams inst wrapping mid p n raw k
   | not (isMessageAead mid) = k raw Nothing
   | otherwise = do
-      mCall <- withAeadParams inst queryReserve (AeadUse True wrapping True) mid p n pure
+      mCall <- withAeadParams inst (if wrapping then F_WrapKeyAuthenticated else F_UnwrapKeyAuthenticated) queryReserve (AeadUse True wrapping True) mid p n
       case mCall of
-        Nothing -> pure ckrGeneralError
-        Just call -> case decodeAeadMessage mid (acParams call) of
+        Left rv -> pure rv
+        Right call -> case decodeAeadMessage mid (acParams call) of
           Nothing -> k (acParams call) Nothing
           Just msg -> case oneShotIv msg of
             Left _ -> k (BS.singleton 0) Nothing

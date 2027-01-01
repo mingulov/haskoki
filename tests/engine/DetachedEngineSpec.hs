@@ -10,6 +10,7 @@ import Control.Exception (IOException, bracket, catch, finally, try)
 import Control.Monad (forM_, replicateM, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import qualified Data.ByteString.Char8 as BC8
 import Data.IORef (IORef, newIORef, modifyIORef', readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.List (isInfixOf)
@@ -125,6 +126,7 @@ import Haskoki.Runtime.Lifecycle
   , invalidateSession
   , newEnv
   , restoreStoreState
+  , setEnvTracer
   , snapshotModel
   )
 import Haskoki.Runtime.Storage
@@ -160,6 +162,7 @@ import Haskoki.Types
 import DetachedWorld
 import SessionEnv (seatDigest)
 import KeyTemplates (aesTmpl, kemPubTmpl, kemPrivTmpl, keyReservation)
+import Haskoki.Runtime.Trace (newTracer)
 
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Detached engine"
@@ -1381,12 +1384,18 @@ caseAsyncOpaqueSurface envLock = do
         source <- surfaceOpen ctx 0 True
         surfaceStart ctx source out 32
         binding <- surfaceBinding inst source
+        rows <- newIORef []
+        newTracer 64 (\l -> modifyIORef' rows (l :) >> pure (Right ())) False
+          >>= setEnvTracer (siEnv inst)
         writeIORef inject True
         alloca $ \pid -> do
           poke pid 0xa5a5a5a5a5a5a5a5
           surfaceRV "GetID store refusal" (if missingHome then CKR_TOKEN_NOT_PRESENT else CKR_GENERAL_ERROR)
             (haskokiStdAsyncGetId ctx source name pid)
           peek pid >>= assertEqual "store refusal zeros id" 0
+        told <- readIORef rows
+        assertEqual "a general error tells its cause" (not missingHome)
+          (any (\l -> all (`BC8.isInfixOf` l) ["C_AsyncGetID", "GetID commit injection"]) told)
         writeIORef inject False
         after <- surfaceBinding inst source
         assertBool "store refusal preserves live binding" (sabJob binding == sabJob after)

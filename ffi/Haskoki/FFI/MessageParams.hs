@@ -22,6 +22,7 @@ module Haskoki.FFI.MessageParams
   , AeadCall (..)
   , AeadUse (..)
   , CounterUse (..)
+  , NoIv (..)
   , readAeadParams
   ) where
 
@@ -206,25 +207,30 @@ data CounterUse
   | CounterXor !Integer
   deriving (Eq, Show, Read)
 
+-- | Why the token makes no IV.
+data NoIv
+  = IvOtherUse -- ^ the key counts with another generator or other fixed bits
+  | IvUnavailable !String -- ^ no random data, or the counter cannot be kept
+  deriving (Eq, Show)
+
 -- | Read the message structure of an AEAD mechanism. The IV is read only
--- when a message starts, and the tag is never read here. 'Nothing' if the
--- random source fails, or if a counter generator's reservation fails
--- (a counter without a reservation never counts from a guess).
+-- when a message starts, and the tag is never read here. A counter that
+-- cannot be reserved never counts from a guess.
 readAeadParams
-  :: (Int -> IO (Maybe ByteString)) -> (CounterUse -> Word -> IO (Maybe (Word64, Integer)))
+  :: (Int -> IO (Maybe ByteString)) -> (CounterUse -> Word -> IO (Either NoIv (Word64, Integer)))
   -> AeadUse -> MechanismId
-  -> Ptr Word8 -> Word64 -> IO (Maybe AeadCall)
+  -> Ptr Word8 -> Word64 -> IO (Either NoIv AeadCall)
 readAeadParams random reserve use mech p size
-  | size == 0 && not (auIv use || auTag use) = pure (Just (refused BS.empty))
+  | size == 0 && not (auIv use || auTag use) = pure (Right (refused BS.empty))
   | otherwise = readStruct (aeadStruct mech) p size >>=
-      maybe (pure (Just (refused badAead))) (uncurry finish)
+      maybe (pure (Right (refused badAead))) (uncurry finish)
   where
     refused image = AeadCall image nullPtr nullPtr 0 False
     finish dataLen AeadFields
       { afIv = iv, afIvLen = mIvLen, afFixedBits = fixed, afGenerator = gen
       , afTag = tag, afTagLen = mTagLen } =
       case checked of
-        Nothing -> pure (Just (refused badAead))
+        Nothing -> pure (Right (refused badAead))
         Just (ivLen, tagLen, mGen) -> ifThere ivLen tagLen mGen $ do
           ivBytes <- if auIv use
             then BS.packCStringLen (castPtr iv, ivLen)
@@ -233,9 +239,11 @@ readAeadParams random reserve use mech p size
               allBits = allBitsFor ivLen
               candidate = foldBE ivBytes .&. low
           mMint <- case mGen of
-            Nothing -> pure (Just (ivBytes, IvGiven))
+            Nothing -> pure (Right (ivBytes, IvGiven))
             Just g
-              | needsRandom g -> fmap (\bs -> (ivBytes, IvMade g fixedI bs)) <$> random ivLen
+              | needsRandom g ->
+                  maybe (Left (IvUnavailable "no random data for the IV"))
+                    (\bs -> Right (ivBytes, IvMade g fixedI bs)) <$> random ivLen
               | g == IvCounterXor -> do
                   mVB <- reserve (CounterXor candidate) fixedW
                   pure $ do
@@ -243,23 +251,23 @@ readAeadParams random reserve use mech p size
                     -- The minted IV counts the key's stored basis,
                     -- not whatever the buffer holds now.
                     let iv' = toBytes ivLen ((foldBE ivBytes .&. (low `xor` allBits)) .|. (basis .&. low))
-                    Just (iv', IvMade g fixedI (w64be v))
+                    Right (iv', IvMade g fixedI (w64be v))
               | isCounterGenerator g -> do
                   mVB <- reserve CounterPlain fixedW
                   pure $ do
                     (v, _) <- mVB
-                    Just (ivBytes, IvMade g fixedI (w64be v))
-              | otherwise -> pure (Just (ivBytes, IvMade g fixedI BS.empty))
+                    Right (ivBytes, IvMade g fixedI (w64be v))
+              | otherwise -> pure (Right (ivBytes, IvMade g fixedI BS.empty))
           pure $ do
             (ivForEncode, source) <- mMint
             let msg = AeadMessage ivForEncode tagLen (fromIntegral dataLen) source
-            Just (AeadCall (encodeAeadMessage mech msg) iv tag tagLen (isJust mGen))
+            Right (AeadCall (encodeAeadMessage mech msg) iv tag tagLen (isJust mGen))
       where
         ifThere ivLen tagLen mGen act = do
           there <- and <$> sequence (
             [(if isJust mGen then writable else readable) iv (fromIntegral ivLen) | auIv use]
             <> [(if auEncrypts use then writable else readable) tag (fromIntegral tagLen) | auTag use])
-          if there then act else pure (Just (refused badAead))
+          if there then act else pure (Right (refused badAead))
         fixedI = fromIntegral fixed :: Int
         fixedW = fromIntegral fixed :: Word
         widthOf n = 8 * n - fixedI

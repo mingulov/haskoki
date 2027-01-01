@@ -61,6 +61,7 @@ import Haskoki.Der
   )
 import Haskoki.FFI.MessageParams
   ( CounterUse (..)
+  , NoIv (..)
   )
 import Haskoki.FFI.NativeTemplates (expandTemplates)
 import Haskoki.Model
@@ -308,9 +309,9 @@ pinsMatch = sameBytes
 -- | A size query mints nothing durable: value 0 with the caller's
 -- own basis, discarded with the query. One-shot wrap shares it:
 -- wrap refuses counter generators before the base matters.
-queryReserve :: CounterUse -> Word -> IO (Maybe (Word64, Integer))
-queryReserve CounterPlain _ = pure (Just (0, 0))
-queryReserve (CounterXor cand) _ = pure (Just (0, cand))
+queryReserve :: CounterUse -> Word -> IO (Either NoIv (Word64, Integer))
+queryReserve CounterPlain _ = pure (Right (0, 0))
+queryReserve (CounterXor cand) _ = pure (Right (0, cand))
 
 -- | The attribute type of a native id, stable or
 -- enabled-experimental (absent from the pinned 3.2 header).

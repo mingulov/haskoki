@@ -73,6 +73,7 @@ import Haskoki.FFI.MessageParams
   , CounterUse (..)
   , MsgParamError (MsgInitBare)
   , readAeadParams
+  , NoIv (..)
   )
 import Haskoki.Model
   ( Model (..)
@@ -88,6 +89,7 @@ import Haskoki.Operation
   , StagedOutput (..)
   , msgFamilyKind
   , stagedOf
+  , functionCName
   )
 import Haskoki.Operation.Codec ( decodeMsgNext, encodeMsgBegin, encodeMsgNext, encodeMsgOneShot)
 import Haskoki.Operation.Message (MsgBegin (..), MsgNext (..), MsgOneShot (..), aeadMessageLength, lookupMessage, messageTooLong)
@@ -110,7 +112,8 @@ import Haskoki.Request
   , Request (..)
   )
 import Haskoki.Runtime.Lifecycle
-  ( envRules
+  ( emitEnvGeneralError
+  , envRules
   , snapshotModel
   )
 import Haskoki.Runtime.Usdt ( OpMode (..), usdtSlotStaged)
@@ -293,7 +296,7 @@ messageKeyMaterial m sid fam = do
 -- nothing. An operation that already holds IV state skips the key
 -- checks: the core owns within-operation consistency, with its
 -- precise codes.
-messageReserve :: StdInstance -> SessionId -> MsgFamily -> IO (CounterUse -> Word -> IO (Maybe (Word64, Integer)))
+messageReserve :: StdInstance -> SessionId -> MsgFamily -> IO (CounterUse -> Word -> IO (Either NoIv (Word64, Integer)))
 messageReserve inst sid fam = do
   m <- snapshotModel (siEnv inst)
   protected <- storeWriteProtected inst sid
@@ -306,19 +309,21 @@ messageReserve inst sid fam = do
       case eDig of
         EngineOk dig | BS.length dig == 32 ->
           reserveIvCounter inst dig protected use (checks fixed)
-        _ -> pure Nothing
-    Nothing -> \_ _ -> pure Nothing
+        _ -> pure (Left (IvUnavailable "the key cannot be digested"))
+    Nothing -> \_ _ -> pure (Left (IvUnavailable "the key is gone"))
 
-
-
--- | Read the message structure of an AEAD call. 'Nothing' when the
--- structure does not parse or a counter reservation fails: callers
--- map that to 'ckrGeneralError'.
+-- | Read the message structure of an AEAD call, or give the code of the
+-- call when the token makes no IV for it.
 withAeadParams
-  :: StdInstance -> (CounterUse -> Word -> IO (Maybe (Word64, Integer))) -> AeadUse -> MechanismId -> Ptr Word8 -> CULong
-  -> (AeadCall -> IO a) -> IO (Maybe a)
-withAeadParams inst reserve use mech p (CULong pn) k =
-  readAeadParams random reserve use mech p (fromIntegral pn) >>= traverse k
+  :: StdInstance -> FunctionId -> (CounterUse -> Word -> IO (Either NoIv (Word64, Integer)))
+  -> AeadUse -> MechanismId -> Ptr Word8 -> CULong -> IO (Either CULong AeadCall)
+withAeadParams inst func reserve use mech p (CULong pn) =
+  readAeadParams random reserve use mech p (fromIntegral pn) >>= \r -> case r of
+    Right call -> pure (Right call)
+    Left IvOtherUse -> pure (Left (rvOf CKR_MECHANISM_PARAM_INVALID))
+    Left (IvUnavailable why) -> do
+      emitEnvGeneralError (siEnv inst) (functionCName func) why
+      pure (Left ckrGeneralError)
   where
     random n = do
       drawn <- randomBytes (siBackend inst) n
@@ -353,10 +358,10 @@ messageBegin inst sid fam func p pn a an = do
     Just mech -> decodeInputBytes a (fromIntegral an) >>= \eAad -> case eAad of
       Left _ -> pure ckrArgsBad
       Right aad -> do
-        mCall0 <- withAeadParams inst queryReserve use mech p pn pure
+        mCall0 <- withAeadParams inst func queryReserve use mech p pn
         case mCall0 of
-          Nothing -> pure ckrGeneralError
-          Just call0 -> do
+          Left rv -> pure rv
+          Right call0 -> do
             m <- snapshotModel (siEnv inst)
             let frame0 = encodeMsgBegin (MsgBegin (acParams call0) aad)
                 req0 = Request Pkcs11_3_2 func (Just sid) Nothing frame0 []
@@ -364,10 +369,10 @@ messageBegin inst sid fam func p pn a an = do
               planned
                 | executes planned -> do
                     reserve <- messageReserve inst sid fam
-                    mCall1 <- withAeadParams inst reserve use mech p pn pure
+                    mCall1 <- withAeadParams inst func reserve use mech p pn
                     case mCall1 of
-                      Nothing -> pure ckrGeneralError
-                      Just call1 -> do
+                      Left rv -> pure rv
+                      Right call1 -> do
                         rv <- run (encodeMsgBegin (MsgBegin (acParams call1) aad))
                         when (rv == ckrOk) $ writeMadeIv inst sid call1
                         pure rv
@@ -411,10 +416,10 @@ messageOneShot inst sid fam func p pn a an d dn out len = withinMessageLimit fam
       case (,) <$> eAad <*> eInput of
         Left _ -> pure ckrArgsBad
         Right (aad, input) -> do
-          mCall0 <- withAeadParams inst queryReserve use mech p pn pure
+          mCall0 <- withAeadParams inst func queryReserve use mech p pn
           case mCall0 of
-            Nothing -> pure ckrGeneralError
-            Just call0 -> do
+            Left rv -> pure rv
+            Right call0 -> do
               tag0 <- givenTag fam call0
               let what0 = Right (MsgOneShotCipher (acParams call0) aad (input <> tag0))
                   -- Only the parameter structure is re-read; the
@@ -424,12 +429,12 @@ messageOneShot inst sid fam func p pn a an d dn out len = withinMessageLimit fam
                   -- re-plan; the spend is safe-direction.
                   reread = do
                     reserve <- messageReserve inst sid fam
-                    mCall <- withAeadParams inst reserve use mech p pn pure
+                    mCall <- withAeadParams inst func reserve use mech p pn
                     case mCall of
-                      Nothing -> pure Nothing
-                      Just call1 -> do
+                      Left rv -> pure (Left rv)
+                      Right call1 -> do
                         tag1 <- givenTag fam call1
-                        pure (Just (call1, Right (MsgOneShotCipher (acParams call1) aad (input <> tag1))))
+                        pure (Right (call1, Right (MsgOneShotCipher (acParams call1) aad (input <> tag1))))
               aeadMessageBytes inst sid fam func call0 what0 reread out len EncodeTerminal
   where
     use = AeadUse True (fam == MsgEncrypt) True
@@ -492,13 +497,13 @@ messageNext inst sid fam func p pn d dn out len flags
           -- Parts keep the IV the message started with: no
           -- reservation, so no second read either.
           Right part -> do
-            mCall0 <- withAeadParams inst (\_ _ -> pure Nothing) (AeadUse False (fam == MsgEncrypt) end) mech p pn pure
+            mCall0 <- withAeadParams inst func queryReserve (AeadUse False (fam == MsgEncrypt) end) mech p pn
             case mCall0 of
-              Nothing -> pure ckrGeneralError
-              Just call0 -> do
+              Left rv -> pure rv
+              Right call0 -> do
                 tag <- if end then givenTag fam call0 else pure BS.empty
                 let what0 = Left (MsgNextCipher (acParams call0) (part <> tag) end)
-                aeadMessageBytes inst sid fam func call0 what0 (pure (Just (call0, what0))) out len mode
+                aeadMessageBytes inst sid fam func call0 what0 (pure (Right (call0, what0))) out len mode
   where
     end = flags == 1
     mode = if end then EncodeTerminal else EncodeUpdate
@@ -518,7 +523,7 @@ givenTag fam call
 -- the dummy plan executes — so rejected and short calls spend nothing
 -- and pin nothing.
 aeadMessageBytes :: StdInstance -> SessionId -> MsgFamily -> FunctionId -> AeadCall -> Either MsgNext MsgOneShot
-  -> IO (Maybe (AeadCall, Either MsgNext MsgOneShot)) -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong
+  -> IO (Either CULong (AeadCall, Either MsgNext MsgOneShot)) -> Ptr Word8 -> Ptr CULong -> UsdtEncodeMode -> IO CULong
 aeadMessageBytes inst sid fam func call0 what0 reread pOut pLen mode
   | pLen == nullPtr = pure ckrArgsBad
   | otherwise = do
@@ -552,13 +557,13 @@ aeadMessageBytes inst sid fam func call0 what0 reread pOut pLen mode
     rereadBuffered = do
       mReal <- reread
       case mReal of
-        Nothing -> pure ckrGeneralError
-        Just (call1, what1) -> buffered call1 what1
+        Left rv -> pure rv
+        Right (call1, what1) -> buffered call1 what1
     rereadQuery = do
       mReal <- reread
       case mReal of
-        Nothing -> pure ckrGeneralError
-        Just (_, what1) ->
+        Left rv -> pure rv
+        Right (_, what1) ->
           messageBytes inst sid fam func (either encodeMsgNext encodeMsgOneShot what1) pOut pLen mode
     dummyFallback frame
       | pOut == nullPtr = messageBytes inst sid fam func frame pOut pLen mode
