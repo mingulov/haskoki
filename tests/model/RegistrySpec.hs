@@ -8,13 +8,18 @@ catalog-only rows stay unimplemented.
 module RegistrySpec (spec) where
 
 import Data.Char (toUpper)
+import qualified Data.ByteString as BS
 import Data.List (sort, sortOn)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Numeric (showHex)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Model (ObjectState (..))
+import Haskoki.Operation (keySizeServed)
 import Haskoki.Registry
   ( Descriptor (..)
   , EngineCapabilities
@@ -44,13 +49,34 @@ import Haskoki.Registry
   )
 import Haskoki.Registry.Generated (mustGeneratedId)
 import qualified Haskoki.Registry.Generated as Gen
-import Haskoki.Types (Pkcs11Version (..))
+import Haskoki.Types (ObjectId (..), Pkcs11Version (..), Revision (..), SlotId (..))
+
+-- | A client may take the smallest or the largest key that a mechanism
+-- offers.
+caseOfferedSizes :: IO ()
+caseOfferedSizes = do
+  assertBool "XCBC takes 16 bytes only"
+    (not (keySizeServed (MechanismId (mustGeneratedId "CKM_AES_XCBC_MAC")) (keyOf 32)))
+  assertEqual "offered and refused" [] refusedSizes
+  where
+    refusedSizes =
+      [ (descCanonical d, size)
+      | mech <- behaviorIds curatedRegistry
+      , Just d <- [lookupBehavior curatedRegistry mech]
+      , descKeyUnit d == KeyBytes
+      , size <- [descMinKey d, descMaxKey d]
+      , not (keySizeServed mech (keyOf (fromIntegral size)))
+      ]
+    keyOf n = ObjectState
+      { osId = ObjectId 1, osRevision = Revision 0, osOwner = Nothing, osSlot = SlotId 0
+      , osAttrs = Map.singleton AttrValue (ValBytes (BS.replicate n 7)) }
 
 spec :: TestTree
 spec = testGroup "descriptor registry"
   [ testCase "reject descriptor with no codec" caseNoCodec
   , testCase "reject descriptor with no source-backed policy" caseNoPolicy
   , testCase "aliases deduplicate in mechanism list" caseAliases
+  , testCase "a key of an offered size is served" caseOfferedSizes
   , testCase "catalog-only row stays unimplemented" caseCatalogOnly
   , testCase "curated registry pins reviewed population" caseCurated
   , testCase "registry dump matches mechanisms.json projection" caseJsonProjection

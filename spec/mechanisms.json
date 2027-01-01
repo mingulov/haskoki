@@ -28148,7 +28148,7 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bytes",
-        "max_key_size": 32,
+        "max_key_size": 16,
         "min_key_size": 16
       },
       "notes": "XCBC-MAC recipe (core/Haskoki/Recipe/XcbcMac.hs, RFC 3566): empty params, 128-bit AES keys only, full 16-byte tag. The driver composes the RFC 3566 subkey schedule (K1/K2/K3 via AES-128-ECB) plus CBC-MAC chaining with 10* padding over the backend AES-128-ECB route \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverXcbc: RFC 3566 cases #1-#4); constructions pinned (SyntheticSpec caseXcbc); params/init/map pinned (RecipeXcbcMacSpec).",
@@ -28256,7 +28256,7 @@
           "CKF_MESSAGE_VERIFY"
         ],
         "key_size_unit": "bytes",
-        "max_key_size": 32,
+        "max_key_size": 16,
         "min_key_size": 16
       },
       "notes": "XCBC-MAC recipe (core/Haskoki/Recipe/XcbcMac.hs, RFC 3566): empty params, 128-bit AES keys only, first 12 bytes of the 16-byte tag. The driver composes the RFC 3566 subkey schedule (K1/K2/K3 via AES-128-ECB) plus CBC-MAC chaining with 10* padding over the backend AES-128-ECB route \u2014 real AES on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverXcbc: RFC 3566 cases #1-#4); constructions pinned (SyntheticSpec caseXcbc); params/init/map pinned (RecipeXcbcMacSpec).",

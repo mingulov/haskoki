@@ -78,6 +78,7 @@ import Haskoki.Recipe.Gmac
 import Haskoki.Recipe.XcbcMac
   ( XcbcRecipe (..)
   , xcbcCodecFor
+  , xcbcKeyLen
   , xcbcRecipes
   )
 import Haskoki.Recipe.Dh
@@ -545,7 +546,7 @@ xcbcDescs =
       , mechRoute OpMessageSign (xcbName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (xcbName r) ["A37", "A39"]
       ]
-      KeyBytes 16 32
+      KeyBytes (fromIntegral xcbcKeyLen) (fromIntegral xcbcKeyLen)
   | r <- xcbcRecipes
   ]
 
