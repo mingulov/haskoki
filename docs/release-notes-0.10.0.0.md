@@ -88,6 +88,12 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   operation starts: `CKR_KEY_TYPE_INCONSISTENT`. 0.9 took it, and the signature then
   failed with `CKR_FUNCTION_FAILED`. The XCBC MACs take AES keys of 128 bits only:
   `CKR_KEY_SIZE_RANGE`, and `C_GetMechanismInfo` says so.
+- **A wrong length** has its own code in more places, where it was `CKR_GENERAL_ERROR`:
+  `CKR_KEY_SIZE_RANGE` from the init call for a key that the MACs of DES3, Camellia and
+  ARIA, Poly1305 and ChaCha20-Poly1305 cannot use, or an RSA key too short for the hash;
+  `CKR_DATA_LEN_RANGE` or `CKR_ENCRYPTED_DATA_LEN_RANGE` for CCM data that is not as long
+  as `ulDataLen` says, data for HOTP, and no data for `C_SignRecover` with
+  `CKM_RSA_X_509`.
 - **Async calls** take the exact name of the function that started the job. A refused
   `C_AsyncJoin` answers `CKR_ARGUMENTS_BAD`, `CKR_SAVED_STATE_INVALID` or
   `CKR_BUFFER_TOO_SMALL`, `C_AsyncGetID` without a store `CKR_STATE_UNSAVEABLE`. A closed

@@ -17,6 +17,7 @@ module Haskoki.Recipe.Chacha20
   ( Chacha20Recipe (..)
   , chachaRecipes
   , chachaRecipeFor
+  , chachaKeyLen
   , chachaPolyCodec
   , chachaStreamCodec
   , chachaCodecFor
@@ -179,3 +180,7 @@ chachaParamsValid :: Chacha20Recipe -> ByteString -> Bool
 chachaParamsValid r bs
   | chachaName r == "CKM_CHACHA20_POLY1305" = chachaPolyParamsValid r bs
   | otherwise = chachaStreamParamsValid r bs
+
+-- | The only key length in bytes.
+chachaKeyLen :: Int
+chachaKeyLen = 32

@@ -27,6 +27,7 @@ import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Ccm (ccmParamsValid, ccmRecipeFor, decodeCcmParams)
 import Haskoki.Recipe.Chacha20
   ( Chacha20Recipe (..)
+  , chachaKeyLen
   , chachaParamsValid
   , chachaRecipeFor
   , decodeChachaPolyParams
@@ -80,21 +81,8 @@ aeadPartsFor mech keyLen params =
       guard (chachaName r == "CKM_CHACHA20_POLY1305")
       guard (chachaParamsValid r params)
       (nonce, aad, tagLen) <- decodeChachaPolyParams params
-      guard (keyLen == 32)
+      guard (keyLen == chachaKeyLen)
       pure (AeadSpec "ChaCha20-Poly1305" (BS.length nonce) tagLen, nonce, aad)
-
--- | CCM data-length agreement: @ulDataLen@ must equal the
--- plaintext length (encrypt: the input; decrypt: the input minus
--- the tag). Short decrypt inputs defer to the authentication
--- failure in 'runAeadSealed' instead of failing here.
-ccmLengthBad :: CipherDir -> ByteString -> ByteString -> Int -> Bool
-ccmLengthBad dir params input tagLen = case decodeCcmParams params of
-  Just (_, _, _, dataLen) -> case dir of
-    DirEncrypt -> dataLen /= BS.length input
-    DirDecrypt
-      | BS.length input < tagLen -> False
-      | otherwise -> dataLen /= BS.length input - tagLen
-  Nothing -> True
 
 -- | An AEAD mechanism regardless of triple validity (drives the
 -- parameter-refusal branch: rejected triples are 'CryptoFailed',
@@ -126,11 +114,7 @@ runAead env dir mech key params input = case key of
   KeyBytes kb -> case aeadPartsFor mech (BS.length kb) params of
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: AEAD (mechanism, key length, params) rejected by the recipe"))
-    Just (spec, iv, aad)
-      | isCcmMech mech, ccmLengthBad dir params input (aeadTagLen spec) ->
-          pure (GotCryptoError (CryptoFailed
-            "driver: CCM ulDataLen does not match the input length"))
-      | otherwise -> runAeadSealed env dir spec key iv aad input
+    Just (spec, iv, aad) -> runAeadSealed env dir spec key iv aad input
   _ -> pure (GotCryptoError (CryptoBadKey "driver"
     "AEAD needs raw symmetric key bytes"))
 

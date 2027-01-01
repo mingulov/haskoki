@@ -208,6 +208,11 @@ static long rsa_sign(OSSL_LIB_CTX *ctx, const char *propq,
         EVP_PKEY_free(pkey);
         return HSK_OSSL4_ERR_BADPARAM;
     }
+    /* X9.31 adds a header, the id of the hash and a trailer. */
+    if (how->ready && how->pad == RSA_X931_PADDING && msglen + 3 > k) {
+        EVP_PKEY_free(pkey);
+        return HSK_OSSL4_ERR_BADPARAM;
+    }
     rc = rsa_sig_start(ctx, propq, pkey, how, 1, msglen, &mctx, &pctx);
     if (rc == HSK_OSSL4_OK)
         rc = how->ready ? hsk_ossl4_pkey_sign_out(pctx, msg, msglen, out)

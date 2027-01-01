@@ -620,6 +620,149 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(prv == CKR_OK, "refusal: session closes");
 }
 
+/* A length that the mechanism cannot take has a code of its own, never
+ * CKR_GENERAL_ERROR: the data for the call, the key at Init. */
+typedef CK_RV (*OneCall)(CK_SESSION_HANDLE, CK_BYTE_PTR, CK_ULONG, CK_BYTE_PTR,
+                         CK_ULONG_PTR);
+
+static void wrong_data(CK_SESSION_HANDLE s, CK_C_EncryptInit init, OneCall call,
+                       CK_MECHANISM *m, CK_OBJECT_HANDLE key, CK_ULONG n,
+                       CK_RV want, const char *tag) {
+  CK_BYTE in[80], out[256];
+  CK_ULONG len = sizeof(out);
+  CK_RV irv, rv;
+  memset(in, 'd', sizeof(in));
+  irv = init(s, m, key);
+  rv = irv == CKR_OK ? call(s, in, n, out, &len) : irv;
+  CHECKC(rv == want, "length: %s, %lu bytes (0x%lx)", tag, n, rv);
+}
+
+static void length_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
+  static CK_BYTE nonce[12], val[40];
+  CK_BYTE c0[8] = { 0 };
+  CK_CCM_PARAMS cp = { 16, nonce, 12, NULL_PTR, 0, 16 };
+  CK_MECHANISM ccm = { CKM_AES_CCM, &cp, sizeof(cp) };
+  CK_OTP_PARAM op = { CK_OTP_COUNTER, c0, sizeof(c0) };
+  CK_OTP_PARAMS ops = { &op, 1 };
+  CK_MECHANISM hotp = { CKM_HOTP, &ops, sizeof(ops) };
+  CK_MECHANISM x509 = { CKM_RSA_X_509, NULL_PTR, 0 };
+  CK_MECHANISM x931 = { CKM_RSA_X9_31, NULL_PTR, 0 };
+  CK_MECHANISM sha256 = { CKM_SHA256_RSA_PKCS, NULL_PTR, 0 };
+  CK_ULONG four = 4;
+  static CK_BYTE rsaN[] = { 0xbb,0xc6,0xc7,0x1b,0x8f,0x5f,0x5c,0xc7,0x1a,0x37,0xf8,0xa6,
+    0x16,0x01,0x0c,0xea,0x11,0x53,0x18,0x52,0x6d,0xff,0x3f,0xd0,
+    0x2c,0xbe,0xc5,0x7a,0x7a,0x0d,0xa6,0xad,0x13,0xeb,0x3a,0x4a,
+    0xee,0xd8,0x45,0x44,0x1c,0xe3,0xc6,0x0e,0x36,0x0e,0xfc,0xea,
+    0x7c,0xa1,0xd1,0x07,0x1f,0xee,0xf6,0x74,0x4d,0xc6,0x02,0x00,
+    0xb5,0x50,0x4e,0x67 };
+  static CK_BYTE rsaD[] = { 0x77,0x28,0x68,0xe9,0x40,0x4e,0x0f,0x9d,0xf9,0x31,0x53,0x84,
+    0x71,0xaa,0x30,0xfb,0xc8,0x0a,0xa7,0x00,0x87,0xf4,0xd6,0x15,
+    0xd0,0x8f,0x2e,0xd9,0xcd,0xe2,0x23,0xc5,0xd2,0x93,0xde,0x7e,
+    0x5f,0xd0,0xa1,0x44,0x76,0xea,0x22,0x83,0x6f,0x1b,0xf6,0x76,
+    0xf8,0xb3,0x01,0x17,0x51,0x4a,0xcf,0xfe,0xc3,0x39,0xa7,0xfa,
+    0x41,0x33,0x96,0xc1 };
+  static CK_BYTE rsaP[] = { 0xe7,0x8f,0xd5,0x95,0x5e,0x35,0xad,0x75,0xe5,0x4d,0x26,0x53,
+    0xbf,0x7b,0xa8,0x3a,0x97,0x32,0x0a,0x03,0x6c,0x8f,0x7e,0x42,
+    0x42,0x8d,0xd0,0xd2,0x99,0x83,0xbd,0x09 };
+  static CK_BYTE rsaQ[] = { 0xcf,0x97,0xfb,0x94,0xff,0xf5,0xa3,0x52,0x76,0xa1,0x6c,0xa6,
+    0xd4,0x3e,0x40,0x1b,0xf8,0x2f,0xd2,0x60,0x31,0x54,0x16,0x04,
+    0x14,0x14,0xbd,0x9a,0x4a,0xe3,0xfb,0xef };
+  static CK_BYTE rsaDp[] = { 0xb0,0xcb,0xb3,0xa1,0xb0,0x65,0x41,0x43,0xd3,0x47,0xbd,0x2c,
+    0x91,0xf5,0x22,0xb3,0x61,0x3e,0xd6,0x40,0x59,0x01,0x91,0xbf,
+    0x9b,0x3a,0xd5,0xa6,0x05,0x89,0x7c,0xa9 };
+  static CK_BYTE rsaDq[] = { 0xb3,0x27,0xb7,0xf0,0x34,0x21,0xda,0x8c,0x7d,0x62,0xfc,0xb0,
+    0xd1,0x74,0xd3,0xc1,0x0f,0xa4,0xbd,0xcb,0x54,0x66,0xfc,0x05,
+    0x13,0x0b,0x7f,0x42,0x1c,0x25,0xbb,0x33 };
+  static CK_BYTE rsaQi[] = { 0x5a,0x10,0x9c,0x10,0x0b,0x7c,0xf8,0x32,0x90,0xe2,0x26,0x87,
+    0xee,0x76,0x24,0x90,0x4d,0x76,0xf0,0xb7,0x89,0x05,0x5e,0xb1,
+    0x21,0xd9,0xba,0xab,0xa0,0xf0,0x41,0x28 };
+  CK_BYTE e[3] = { 1, 0, 1 }, out[256];
+  CK_BBOOL t = CK_TRUE, f = CK_FALSE;
+  CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+  CK_KEY_TYPE rsa = CKK_RSA;
+  CK_ATTRIBUTE privt[] = { { CKA_CLASS, &cls, sizeof(cls) },
+                           { CKA_KEY_TYPE, &rsa, sizeof(rsa) },
+                           { CKA_SIGN, &t, sizeof(t) },
+                           { CKA_SIGN_RECOVER, &t, sizeof(t) },
+                           { CKA_TOKEN, &f, sizeof(f) },
+                           { CKA_MODULUS, rsaN, sizeof(rsaN) },
+                           { CKA_PUBLIC_EXPONENT, e, sizeof(e) },
+                           { CKA_PRIVATE_EXPONENT, rsaD, sizeof(rsaD) },
+                           { CKA_PRIME_1, rsaP, sizeof(rsaP) },
+                           { CKA_PRIME_2, rsaQ, sizeof(rsaQ) },
+                           { CKA_EXPONENT_1, rsaDp, sizeof(rsaDp) },
+                           { CKA_EXPONENT_2, rsaDq, sizeof(rsaDq) },
+                           { CKA_COEFFICIENT, rsaQi, sizeof(rsaQi) } };
+  struct { CK_MECHANISM_TYPE mech; CK_KEY_TYPE kt; CK_ULONG good, bad; int general; } keys[] = {
+    { CKM_DES3_MAC, CKK_DES3, 24, 17, 0 },
+    { CKM_DES3_MAC_GENERAL, CKK_DES3, 24, 17, 1 },
+    { CKM_DES3_CMAC, CKK_DES3, 24, 17, 0 },
+    { CKM_DES3_CMAC_GENERAL, CKK_DES3, 24, 17, 1 },
+    { CKM_CAMELLIA_MAC, CKK_CAMELLIA, 16, 17, 0 },
+    { CKM_CAMELLIA_MAC_GENERAL, CKK_CAMELLIA, 24, 33, 1 },
+    { CKM_ARIA_MAC, CKK_ARIA, 32, 17, 0 },
+    { CKM_ARIA_MAC_GENERAL, CKK_ARIA, 16, 8, 1 },
+    { CKM_POLY1305, CKK_POLY1305, 32, 31, 0 },
+  };
+  CK_MECHANISM_TYPE small[] = { CKM_SHA384_RSA_PKCS, CKM_SHA512_RSA_PKCS,
+                                CKM_SHA3_384_RSA_PKCS, CKM_SHA3_512_RSA_PKCS };
+  CK_SESSION_HANDLE s = 0;
+  CK_OBJECT_HANDLE k = 0, k2 = 0, priv = 0;
+  CK_ULONG i, len;
+  CK_RV rv;
+  rv = open_session_on(T, &s);
+  CHECKC(rv == CKR_OK, "length: session opens");
+  for (i = 0; i < sizeof(val); i++) val[i] = (CK_BYTE)(i * 7 + 1);
+
+  rv = make_secret(T, s, CKK_AES, val, 16, &k);
+  wrong_data(s, T->C_EncryptInit, T->C_Encrypt, &ccm, k, 16, CKR_OK, "CCM encrypt");
+  wrong_data(s, T->C_EncryptInit, T->C_Encrypt, &ccm, k, 17, CKR_DATA_LEN_RANGE, "CCM encrypt");
+  wrong_data(s, T->C_EncryptInit, T->C_Encrypt, &ccm, k, 5, CKR_DATA_LEN_RANGE, "CCM encrypt");
+  wrong_data(s, T->C_DecryptInit, T->C_Decrypt, &ccm, k, 33, CKR_ENCRYPTED_DATA_LEN_RANGE, "CCM decrypt");
+  len = sizeof(out);
+  (void)T->C_EncryptInit(s, &ccm, k);
+  (void)T->C_EncryptUpdate(s, val, 5, out, &len);
+  len = sizeof(out);
+  rv = T->C_EncryptFinal(s, out, &len);
+  CHECKC(rv == CKR_DATA_LEN_RANGE, "length: CCM encrypt final (0x%lx)", rv);
+  len = sizeof(out);
+  (void)T->C_DecryptInit(s, &ccm, k);
+  (void)T->C_DecryptUpdate(s, val, 33, out, &len);
+  len = sizeof(out);
+  rv = T->C_DecryptFinal(s, out, &len);
+  CHECKC(rv == CKR_ENCRYPTED_DATA_LEN_RANGE, "length: CCM decrypt final (0x%lx)", rv);
+
+  rv = make_secret(T, s, CKK_HOTP, val, 20, &k);
+  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 0, CKR_OK, "HOTP");
+  wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 1, CKR_DATA_LEN_RANGE, "HOTP");
+
+  for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+    CK_MECHANISM m = { keys[i].mech, NULL_PTR, 0 };
+    if (keys[i].general) {
+      m.pParameter = &four;
+      m.ulParameterLen = sizeof(four);
+    }
+    (void)make_secret(T, s, keys[i].kt, val, keys[i].good, &k);
+    rv = make_secret(T, s, keys[i].kt, val, keys[i].bad, &k2);
+    wrong_data(s, T->C_SignInit, T->C_Sign, &m, k, 16, CKR_OK, "a key that fits");
+    if (rv == CKR_OK)
+      wrong_data(s, T->C_SignInit, T->C_Sign, &m, k2, 16, CKR_KEY_SIZE_RANGE, "a key that does not fit");
+  }
+
+  rv = T->C_CreateObject(s, privt, sizeof(privt) / sizeof(privt[0]), &priv);
+  CHECKC(rv == CKR_OK, "length: RSA-512 key imports (0x%lx)", rv);
+  for (i = 0; i < sizeof(small) / sizeof(small[0]); i++) {
+    CK_MECHANISM m = { small[i], NULL_PTR, 0 };
+    wrong_data(s, T->C_SignInit, T->C_Sign, &m, priv, 16, CKR_KEY_SIZE_RANGE, "RSA-512 with a long hash");
+  }
+  wrong_data(s, T->C_SignInit, T->C_Sign, &sha256, priv, 16, CKR_OK, "RSA-512 with SHA-256");
+  wrong_data(s, T->C_SignInit, T->C_Sign, &x931, priv, 48, CKR_OK, "RSA-512 X9.31");
+  wrong_data(s, T->C_SignInit, T->C_Sign, &x931, priv, 64, CKR_DATA_LEN_RANGE, "RSA-512 X9.31");
+  wrong_data(s, T->C_SignRecoverInit, T->C_SignRecover, &x509, priv, 0, CKR_DATA_LEN_RANGE, "RSA X.509 sign-recover");
+  rv = T->C_CloseSession(s);
+  CHECKC(rv == CKR_OK, "length: session closes");
+}
+
 int main(int argc, char **argv) {
   void *handle;
   CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
@@ -662,6 +805,7 @@ int main(int argc, char **argv) {
   }
   ERRORS_SCENARIO("3.2", g_t32);
   refusal_code_legs(g_t30);
+  length_code_legs(g_t30);
 
   /* Login probes once: token auth state is shared across tables. */
   rv = open_session_on_legacy(legacy, &lsess);

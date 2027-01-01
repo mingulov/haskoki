@@ -81,6 +81,7 @@ module Haskoki.Operation
   , appendBuffered
   ) where
 
+import Control.Applicative ((<|>))
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
@@ -101,9 +102,9 @@ import Haskoki.Output
   )
 import Haskoki.Recipe.Ccm (ccmParamsValid, ccmRecipeFor)
 import Haskoki.Recipe.Cipher (BlockCipherRecipe (crName), cipherKeyLenValid, cipherParamsValid, cipherRecipeFor, ctsName, desStreamNames, kwPkcs7Name, kwpNames, rc4Name, streamNames, wrapNames, xtsName)
-import Haskoki.Recipe.CbcMac (cbcmacParamsValid, cbcmacRecipeFor)
-import Haskoki.Recipe.Cmac (cmacParamsValid, cmacRecipeFor)
-import Haskoki.Recipe.Des3Mac (des3macParamsValid, des3macRecipeFor)
+import Haskoki.Recipe.CbcMac (cbcmacCipher, cbcmacParamsValid, cbcmacRecipeFor)
+import Haskoki.Recipe.Cmac (cmacCipher, cmacParamsValid, cmacRecipeFor)
+import Haskoki.Recipe.Des3Mac (des3macCipher, des3macParamsValid, des3macRecipeFor)
 import Haskoki.Recipe.Gmac (gmacParamsValid, gmacRecipeFor)
 import Haskoki.Recipe.MessageAead (isMessageAead)
 import Haskoki.Recipe.XcbcMac (xcbcKeyLen, xcbcParamsValid, xcbcRecipeFor)
@@ -112,7 +113,7 @@ import Haskoki.Recipe.Ecdsa (ecdsaParamsValid, ecdsaRecipeFor)
 import Haskoki.Recipe.Dsa (dsaParamsValid, dsaRecipeFor)
 import Haskoki.Recipe.Eddsa (eddsaParamsFitKey, eddsaParamsValid, eddsaRecipeFor)
 import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
-import Haskoki.Recipe.Chacha20 (chachaParamsValid, chachaRecipeFor)
+import Haskoki.Recipe.Chacha20 (chachaKeyLen, chachaParamsValid, chachaRecipeFor)
 import Haskoki.Recipe.Hmac (hmacParamsValid, hmacRecipeFor)
 import Haskoki.Recipe.Kmac
   ( kmacKeyLenValid
@@ -130,14 +131,14 @@ import Haskoki.Recipe.PqcSign (pqcSignParamsValid, pqcSignRecipeFor)
 import Haskoki.Recipe.MuGen (MuRecipe, decodeMuParams, muParamsValid, muRecipeFor)
 import Haskoki.Recipe.Otp (hotpParamsValid, hotpRecipeFor)
 import Haskoki.Recipe.RsaOaep (rsaOaepParamsValid, rsaOaepRecipeFor)
-import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
-import Haskoki.Recipe.Poly1305 (poly1305ParamsValid, poly1305RecipeFor)
+import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1KeyFits, rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
+import Haskoki.Recipe.Poly1305 (poly1305KeyLen, poly1305ParamsValid, poly1305RecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
 import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
 import Haskoki.Recipe.RsaPss (rsaPssParamsValid, rsaPssRecipeFor, rsaPssSaltFits)
 import Haskoki.Registry
   ( EngineCapabilities
-  , MechanismId
+  , MechanismId (..)
   , Operation (..)
   , Registry
   , lookupBehavior
@@ -145,6 +146,7 @@ import Haskoki.Registry
   , descRoutes
   , supports
   )
+import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Request (OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
@@ -623,16 +625,30 @@ limitsOfKey :: Model -> Maybe ObjectId -> KeyLimits
 limitsOfKey model key =
   maybe (KeyLimits Nothing Nothing) keyLimits (key >>= lookupObject model)
 
--- | Whether a cipher or a MAC takes a key of this length; refused here
--- so the backend never meets one it cannot run.
+-- | Whether a mechanism takes a key of this length; refused here so the
+-- backend never meets one it cannot run.
 keySizeServed :: MechanismId -> ObjectState -> Bool
-keySizeServed mech ost = case Map.lookup AttrValue (osAttrs ost) of
-  Just (ValBytes v) -> all ($ BS.length v) $ catMaybes
-    [ cipherKeyLenValid <$> cipherRecipeFor mech
-    , kmacKeyLenValid <$ kmacRecipeFor mech
-    , (== xcbcKeyLen) <$ xcbcRecipeFor mech
-    ]
-  _ -> True
+keySizeServed mech ost = valueFits && modulusFits
+  where
+    valueFits = case Map.lookup AttrValue (osAttrs ost) of
+      Just (ValBytes v) -> all ($ BS.length v) $ catMaybes
+        [ cipherKeyLenValid <$> (cipherRecipeFor mech <|> macCipherFor mech)
+        , kmacKeyLenValid <$ kmacRecipeFor mech
+        , (== xcbcKeyLen) <$ xcbcRecipeFor mech
+        , (== poly1305KeyLen) <$ poly1305RecipeFor mech
+        , (== chachaKeyLen) <$ chachaRecipeFor mech
+        ]
+      _ -> True
+    modulusFits = case (rsaPkcs1RecipeFor mech, klModulusBits (keyLimits ost)) of
+      (Just r, Just bits) -> rsaPkcs1KeyFits r bits
+      _ -> True
+
+-- | The CBC cipher that a MAC runs on, which owns the lengths of its keys.
+macCipherFor :: MechanismId -> Maybe BlockCipherRecipe
+macCipherFor mech = cipherRecipeFor . MechanismId . mustGeneratedId =<<
+  (cmacCipher <$> cmacRecipeFor mech)
+  <|> (cbcmacCipher <$> cbcmacRecipeFor mech)
+  <|> (des3macCipher <$ des3macRecipeFor mech)
 
 -- | Allocate a single slot from validated init arguments.
 allocateSingle

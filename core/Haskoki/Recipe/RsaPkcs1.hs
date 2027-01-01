@@ -36,6 +36,7 @@ module Haskoki.Recipe.RsaPkcs1
   ( RsaPkcs1Recipe (..)
   , rsaPkcs1Recipes
   , rsaPkcs1RecipeFor
+  , rsaPkcs1KeyFits
   , rsaPkcs1Codec
   , rsaPkcs1CodecFor
   , rsaPkcs1ParamsValid
@@ -45,6 +46,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -91,3 +93,10 @@ rsaPkcs1Recipes =
 -- | Resolve a mechanism id to its RSA v1.5 recipe, if covered.
 rsaPkcs1RecipeFor :: MechanismId -> Maybe RsaPkcs1Recipe
 rsaPkcs1RecipeFor = recipeLookup mustGeneratedId rrName rsaPkcs1Recipes
+
+-- | Whether a modulus of this many bits has room for the signature block:
+-- the hash, the up to 19 bytes that name it, and 11 bytes of padding.
+rsaPkcs1KeyFits :: RsaPkcs1Recipe -> Int -> Bool
+rsaPkcs1KeyFits r bits = case rrDigestStem r >>= digestWidth of
+  Just width -> width + 19 + 11 <= (bits + 7) `div` 8
+  Nothing -> True

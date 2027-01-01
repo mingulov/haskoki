@@ -665,12 +665,6 @@ caseDriverCcm = withBackend $ \env -> do
       (FxCipher DirDecrypt aesCcmMech (Just aesOid) (params 6) out)
     >>= expectBytes
   assertEqual "decrypt recovers" "hello!" pt
-  -- ulDataLen mismatch is a recipe refusal (CryptoFailed, never Unsupported).
-  bad <- runEffect env resolver
-      (FxCipher DirEncrypt aesCcmMech (Just aesOid) (params 5) "hello!")
-  case bad of
-    GotCryptoError (CryptoFailed _) -> pure ()
-    other -> assertFailure ("expected Failed, got: " ++ show other)
   -- Tag tamper fails closed (never a wrong plaintext).
   let (ct, tag) = BS.splitAt 6 out
   tampered <- runEffect env resolver

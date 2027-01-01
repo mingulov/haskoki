@@ -35,6 +35,7 @@ import Haskoki.Operation
   , KeyPolicy (..)
   , MsgFamily (..)
   , MsgInner (..)
+  , KeyLimits (..)
   , MsgState (..)
   , OpAuth (..)
   , OpEnv (..)
@@ -582,7 +583,7 @@ caseMessage count =
             _ -> (hmacSha256Mech, Nothing)
           ms = MsgState fam
             (mkKeyedCommon mech (msgOperation fam) part)
-            inner mspec (fromIntegral (seed `mod` 5)) Nothing
+            inner mspec (fromIntegral (seed `mod` 5)) Nothing (KeyLimits Nothing Nothing)
       roundtripKeyed (msgFamilyKind fam) (mkActiveMessage ms)
 
 -- ---------------------------------------------------------------------------

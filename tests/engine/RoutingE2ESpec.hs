@@ -26,7 +26,7 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: RSA-X.509 wrap/unwrap, trailing key bytes" caseDriverRsaX509Wrap
   , testCase "driver: RSA v1.5 cipher FxCipher/FxMessageCipher" caseDriverPkcsCipher
   , testCase "driver: gcm roundtrip + tamper fails closed" caseDriverGcm
-  , testCase "driver: ccm roundtrip + datalen + tamper" caseDriverCcm
+  , testCase "driver: ccm roundtrip + tamper" caseDriverCcm
   , testCase "driver: ecdsa roundtrip both encodings" caseDriverEcdsa
   , testCase "driver: mldsa pre-hash roundtrip + generic" caseDriverMldsaPrehash
   , testCase "driver: slhdsa pre-hash roundtrip + generic" caseDriverSlhdsaPrehash

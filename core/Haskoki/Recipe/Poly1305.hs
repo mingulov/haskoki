@@ -29,6 +29,7 @@ module Haskoki.Recipe.Poly1305
   ( Poly1305Recipe (..)
   , poly1305Recipes
   , poly1305RecipeFor
+  , poly1305KeyLen
   , poly1305Codec
   , poly1305CodecFor
   , poly1305ParamsValid
@@ -66,3 +67,7 @@ poly1305Recipes = [Poly1305Recipe "CKM_POLY1305"]
 -- | Resolve a mechanism id to its Poly1305 recipe, if covered.
 poly1305RecipeFor :: MechanismId -> Maybe Poly1305Recipe
 poly1305RecipeFor = recipeLookup mustGeneratedId polyName poly1305Recipes
+
+-- | The only key length in bytes.
+poly1305KeyLen :: Int
+poly1305KeyLen = 32

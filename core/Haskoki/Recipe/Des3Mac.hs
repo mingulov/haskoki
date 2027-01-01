@@ -36,6 +36,7 @@ module Haskoki.Recipe.Des3Mac
   , des3macCodecFor
   , des3macParamsValid
   , des3macBlockLen
+  , des3macCipher
   , des3macPlainOutLen
   ) where
 
@@ -97,3 +98,7 @@ des3macRecipes =
 -- | Resolve a mechanism id to its 3DES-MAC recipe, if covered.
 des3macRecipeFor :: MechanismId -> Maybe Des3MacRecipe
 des3macRecipeFor = recipeLookup mustGeneratedId rdmName des3macRecipes
+
+-- | The cipher that the MAC runs on.
+des3macCipher :: MechanismName
+des3macCipher = "CKM_DES3_CBC"

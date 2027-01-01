@@ -35,6 +35,7 @@ module Haskoki.Recipe.Cmac
   , cmacCodecFor
   , cmacParamsValid
   , cmacBlockLen
+  , cmacCipher
   ) where
 
 import Data.ByteString (ByteString)
@@ -96,3 +97,9 @@ cmacRecipes =
 -- | Resolve a mechanism id to its CMAC recipe, if covered.
 cmacRecipeFor :: MechanismId -> Maybe CmacRecipe
 cmacRecipeFor = recipeLookup mustGeneratedId rcName cmacRecipes
+
+-- | The cipher that the MAC runs on.
+cmacCipher :: CmacRecipe -> MechanismName
+cmacCipher r
+  | rcDes3 r = "CKM_DES3_CBC"
+  | otherwise = "CKM_AES_CBC"

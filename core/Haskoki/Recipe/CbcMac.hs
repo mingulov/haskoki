@@ -39,6 +39,7 @@ module Haskoki.Recipe.CbcMac
   , cbcmacCodecFor
   , cbcmacParamsValid
   , cbcmacBlockLen
+  , cbcmacCipher
   , cbcmacPlainOutLen
   ) where
 
@@ -112,3 +113,10 @@ cbcmacRecipes =
 -- | Resolve a mechanism id to its CBC-MAC recipe, if covered.
 cbcmacRecipeFor :: MechanismId -> Maybe CbcMacRecipe
 cbcmacRecipeFor = recipeLookup mustGeneratedId cbmName cbcmacRecipes
+
+-- | The cipher that the MAC runs on.
+cbcmacCipher :: CbcMacRecipe -> MechanismName
+cbcmacCipher r = case cbmCipher r of
+  CbcAes -> "CKM_AES_CBC"
+  CbcAria -> "CKM_ARIA_CBC"
+  CbcCamellia -> "CKM_CAMELLIA_CBC"

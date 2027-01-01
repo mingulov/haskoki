@@ -1774,25 +1774,15 @@ caseRecoverRefusesNonPair = withBackend $ \env -> do
 
 caseRecoverEmptyInput :: IO ()
 caseRecoverEmptyInput = withBackend $ \env -> do
-  -- X.509: the planner admits the empty input (it fits the
-  -- capacity); the driver refuses it (no empty X.509 block) and
-  -- the finisher surfaces the failure, freeing the slot.
+  -- X.509: raw RSA has no empty block, so the plan refuses it as C_Sign
+  -- does, and the operation ends.
   let (xops0, xi0) = initOperation recEnv emptySessionOps smokeSession
         (InitArgs OpSignRecover x509Mech BS.empty (Just recPrivKeyP)
           Nothing (Just recShape))
   assertEqual "x509 empty init ok" CKR_OK (ioCode xi0)
   let (xops1, _, xu1) = planSignRecoverOneShot xops0 smokeSession "rec" BS.empty
-  assertEqual "x509 empty plans" CKR_OK (soCode xu1)
-  case soEffects xu1 of
-    [fx] -> do
-      res <- runEffect env keyFor fx
-      case res of
-        GotCryptoError (CryptoFailed _) -> pure ()
-        other -> assertFailure ("expected driver failure, got: " ++ show other)
-      let (o, fin) = finishSignRecover F_SignRecover xops1 SlotSign "rec" res (IntentBuffer 512)
-      assertEqual "x509 empty surfaces" CKR_GENERAL_ERROR (soCode fin)
-      assertEqual "x509 empty frees" [] (activeSlots o)
-    other -> assertFailure ("one sign effect, got " ++ show other)
+  assertEqual "x509 empty refused" CKR_DATA_LEN_RANGE (soCode xu1)
+  assertEqual "x509 empty frees" [] (activeSlots xops1)
   -- PKCS: the empty input pads, signs, and recovers the empty
   -- payload (type-1 framing admits empty data).
   (sig, rec) <- roundRecover env keyFor pkcsMech BS.empty

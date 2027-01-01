@@ -96,7 +96,7 @@ import Haskoki.Operation
   , paramsFitKey
   , paramsServed
   )
-import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
+import Haskoki.Operation.Cipher (ccmLength, pkcs7Pad, pkcs7Unpad)
 import Haskoki.Operation.Signature
   (isGenericPrehashMech, x931InputDeny, x931MultiDeny)
 import Haskoki.Output (OutputPlan (..), planOneShot, verdictPlan)
@@ -382,18 +382,12 @@ partParams ms stored incoming end
         _ -> stored
   where mech = commonMech (msCommon ms)
 
--- | CCM names the length of the message in its parameters (6.13.4).
+-- | The length of a CCM message is the one that its parameters name.
 checkDataLen :: CipherDir -> MechanismId -> ByteString -> Int -> Either StepDeny ()
 checkDataLen dir mech params size
-  | isJust (ccmRecipeFor mech)
-  , Just msg <- decodeAeadMessage mech params
-  , size /= amDataLen msg + tagIn msg = Left (mkDeny code
-      "CCM data length differs from the length of the message")
+  | isJust (ccmRecipeFor mech), Just msg <- decodeAeadMessage mech params =
+      ccmLength dir (amTagLen msg) (amDataLen msg) size
   | otherwise = Right ()
-  where
-    (code, tagIn) = case dir of
-      DirEncrypt -> (CKR_DATA_LEN_RANGE, const 0)
-      DirDecrypt -> (CKR_ENCRYPTED_DATA_LEN_RANGE, amTagLen)
 
 -- | How many bytes of output an AEAD message call gives, the tag not
 -- counted, so that a caller with a small buffer is told before anything is

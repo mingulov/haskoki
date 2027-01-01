@@ -31,21 +31,22 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
 import Haskoki.Engine.Driver.Common (Tagger, tagWithKeyBytes)
 import Haskoki.Recipe.CbcMac
-  ( CbcMacCipher (..)
-  , CbcMacRecipe (..)
+  ( CbcMacRecipe (..)
+  , cbcmacCipher
   , cbcmacBlockLen
   , cbcmacPlainOutLen
   , cbcmacRecipeFor
   )
-import Haskoki.Recipe.Cmac (CmacRecipe (..), cmacBlockLen, cmacRecipeFor)
+import Haskoki.Recipe.Cmac (CmacRecipe (..), cmacBlockLen, cmacCipher, cmacRecipeFor)
 import Haskoki.Recipe.Des3Mac
   ( Des3MacRecipe (..)
+  , des3macCipher
   , des3macBlockLen
   , des3macPlainOutLen
   , des3macRecipeFor
   )
 import Haskoki.Recipe.Hmac (decodeMacGeneral)
-import Haskoki.Recipe.XcbcMac (xcbcOutLen, xcbcRecipeFor)
+import Haskoki.Recipe.XcbcMac (xcbcKeyLen, xcbcOutLen, xcbcRecipeFor)
 import Haskoki.Registry (MechanismId)
 
 -- | The cipher of a MAC and the length its tag is cut to ('Nothing': the
@@ -70,29 +71,25 @@ blockMacFor env mech params = listToMaybe
 cmacSpecFor :: MacSpecFor
 cmacSpecFor mech params keyLen = do
   r <- cmacRecipeFor mech
-  spec <- cipherCtor (if rcDes3 r then "CKM_DES3_CBC" else "CKM_AES_CBC") keyLen
+  spec <- cipherCtor (cmacCipher r) keyLen
   (,) spec <$> tagCut (rcGeneral r) (cmacBlockLen r) Nothing params
 
 xcbcSpecFor :: MacSpecFor
 xcbcSpecFor mech params keyLen = do
   r <- xcbcRecipeFor mech
-  guard (keyLen == 16)
+  guard (keyLen == xcbcKeyLen)
   (,) C_AES128_CBC <$> tagCut False 16 (Just (xcbcOutLen r)) params
 
 cbcmacSpecFor :: MacSpecFor
 cbcmacSpecFor mech params keyLen = do
   r <- cbcmacRecipeFor mech
-  let cipher = case cbmCipher r of
-        CbcAes -> "CKM_AES_CBC"
-        CbcAria -> "CKM_ARIA_CBC"
-        CbcCamellia -> "CKM_CAMELLIA_CBC"
-  spec <- cipherCtor cipher keyLen
+  spec <- cipherCtor (cbcmacCipher r) keyLen
   (,) spec <$> tagCut (cbmGeneral r) (cbcmacBlockLen r) (Just (cbcmacPlainOutLen r)) params
 
 des3macSpecFor :: MacSpecFor
 des3macSpecFor mech params keyLen = do
   r <- des3macRecipeFor mech
-  spec <- cipherCtor "CKM_DES3_CBC" keyLen
+  spec <- cipherCtor des3macCipher keyLen
   (,) spec <$> tagCut (rdmGeneral r) (des3macBlockLen r) (Just (des3macPlainOutLen r)) params
 
 -- | The tag length: a parameter of the GENERAL mechanisms, of at most a

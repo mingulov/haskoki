@@ -29,6 +29,7 @@ module Haskoki.Operation.Cipher
   , cipherUpdateLength
   , pkcs7Pad
   , pkcs7Unpad
+  , ccmLength
   ) where
 
 import Data.Bits (xor)
@@ -94,6 +95,7 @@ import Haskoki.Outcome (ResourceRelease)
 import Haskoki.Output (OutputPlan (..), planOneShot)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
+import Haskoki.Recipe.Ccm (ccmRecipeFor, decodeCcmParams)
 import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaNextImage, chachaRecipeFor)
 import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor, desOfbName, desStreamNames, ofbName, rc2RecipeFor, streamNames)
 import Haskoki.Types (Consumption (..), OpState (..))
@@ -139,6 +141,27 @@ withCipherSlot ops kind = do
           "cipher slot holds the wrong direction")
     Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "the slot holds a message operation")
+
+-- | What the engine gets for a whole input, or why its length is wrong.
+effectInput :: CipherDir -> SlotCommon -> CipherSpec -> ByteString -> Either StepDeny ByteString
+effectInput dir sc spec input = do
+  case decodeCcmParams (commonParams sc) of
+    Just (_, _, tagLen, dataLen) | isJust (ccmRecipeFor (commonMech sc)) ->
+      ccmLength dir tagLen dataLen (BS.length input)
+    _ -> Right ()
+  case dir of
+    DirEncrypt -> encryptInput (commonMech sc) spec input
+    DirDecrypt -> Right input
+
+-- | CCM names the length of its data in the parameters (6.13.4).
+ccmLength :: CipherDir -> Int -> Int -> Int -> Either StepDeny ()
+ccmLength dir tagLen dataLen size
+  | size == want = Right ()
+  | otherwise = Left (mkDeny code "CCM data length differs from the length of the input")
+  where
+    (code, want) = case dir of
+      DirEncrypt -> (CKR_DATA_LEN_RANGE, dataLen)
+      DirDecrypt -> (CKR_ENCRYPTED_DATA_LEN_RANGE, dataLen + tagLen)
 
 -- | The effect input for an encrypt step: padded bytes, or the raw
 -- buffer when unpadded (which must already be block-aligned; the
@@ -465,20 +488,18 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
       | otherwise -> case gateDataCall st sc of
           GateDeny d ->
             (removeSingle kind ops, st, denyOutcome d)
-          GateOk st' sc' -> case dir of
-            DirEncrypt -> case encryptInput (commonMech sc') spec input of
-              Left d -> (removeSingle kind ops, st', denyOutcome d)
-              Right padded -> runOneShot ops st' kind dir sc' spec input padded
-            DirDecrypt -> runOneShot ops st' kind dir sc' spec input input
+          GateOk st' sc' -> case effectInput dir sc' spec input of
+            Left d -> (removeSingle kind ops, st', denyOutcome d)
+            Right ready -> runOneShot ops st' kind dir sc' spec input ready
   where
-    runOneShot o s k d sc' spec raw effectInput =
+    runOneShot o s k d sc' spec raw ready =
       case appendBuffered (cipherLengthCode d) sc' raw of
         Left deny -> (removeSingle k o, s, denyOutcome deny)
         Right sc'' ->
           ( insertOp (mkActiveCipher d (setDualLink Nothing sc'') spec) o
           , s
           , StepOutcome CKR_OK
-              [FxCipher d (commonMech sc'') (commonKey sc'') (commonParams sc'') effectInput]
+              [FxCipher d (commonMech sc'') (commonKey sc'') (commonParams sc'') ready]
               Nothing
               ["cipher one-shot planned over " ++ show (BS.length raw) ++ " bytes"] [] Nothing
           )
@@ -503,23 +524,13 @@ planCipherFinal ops st kind _name = case withCipherSlot ops kind of
        let -- The updates of a stream cipher gave everything out.
            sc' | isJust (streamModeOf (commonMech sc0)) = setBuffered BS.empty sc0
                | otherwise = sc0
-       in case dir of
-        DirEncrypt -> case encryptInput (commonMech sc') spec (bufferedOf sc') of
-          Left d -> (removeSingle kind ops, st', denyOutcome d)
-          Right padded ->
-            ( insertOp (mkActiveCipher dir sc' spec) ops
-            , st'
-            , StepOutcome CKR_OK
-                [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') padded]
-                Nothing
-                ["cipher final planned over "
-                  ++ show (bufferedLen sc') ++ " bytes"] [] Nothing
-            )
-        DirDecrypt ->
+       in case effectInput dir sc' spec (bufferedOf sc') of
+        Left d -> (removeSingle kind ops, st', denyOutcome d)
+        Right ready ->
           ( insertOp (mkActiveCipher dir sc' spec) ops
           , st'
           , StepOutcome CKR_OK
-              [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') (bufferedOf sc')]
+              [FxCipher dir (commonMech sc') (commonKey sc') (finalParamsFor sc') ready]
               Nothing
               ["cipher final planned over "
                 ++ show (bufferedLen sc') ++ " bytes"] [] Nothing

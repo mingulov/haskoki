@@ -34,6 +34,7 @@ import Haskoki.Operation
   , KeyPolicy (..)
   , MsgFamily (..)
   , MsgInner (..)
+  , KeyLimits (..)
   , MsgState (..)
   , OpAuth (..)
   , OpEnv (..)
@@ -1128,7 +1129,7 @@ saveMessageSlot :: MsgFamily -> Maybe CipherSpec -> IO BS.ByteString
 saveMessageSlot fam mspec = do
   let sc = mkSlotCommon aesCbcMech (msgOperation fam) (Just (ObjectId 9))
         "0123456789abcdef" AuthNone
-      ms = MsgState fam sc MsgIdle mspec 0 Nothing
+      ms = MsgState fam sc MsgIdle mspec 0 Nothing (KeyLimits Nothing Nothing)
       stA = (mkSession (SessionId 1))
         { ssOps = insertOp (mkActiveMessage ms) emptySessionOps }
   expectSaved modelWithTwoKeys stA Pkcs11_3_2 (msgFamilyKind fam)
@@ -1169,7 +1170,7 @@ caseMessagePresence = do
         (Just (ObjectId 9)) "0123456789abcdef" AuthNone
   assertEqual "message roundtrip"
     (Just (mkActiveMessage
-      (MsgState MsgEncrypt scV MsgIdle (Just (CipherSpec 16 False)) 0 Nothing)))
+      (MsgState MsgEncrypt scV MsgIdle (Just (CipherSpec 16 False)) 0 Nothing (KeyLimits Nothing Nothing))))
     (lookupSingle (ssOps stV) SlotEncrypt)
   let (_, _, mo) = planMessageOneShot (ssOps stV) stV MsgEncrypt "message"
         (MsgOneShotCipher BS.empty BS.empty "block#1-block#2-")

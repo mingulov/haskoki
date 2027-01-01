@@ -143,6 +143,8 @@ signRecoverAllowance sc spec
 rawFloorDeny :: SlotCommon -> ByteString -> Maybe StepDeny
 rawFloorDeny sc input
   | Just deny <- x931InputDeny sc input = Just deny
+  | isJust (hotpRecipeFor (commonMech sc)), len > 0 =
+      Just (mkDeny CKR_DATA_LEN_RANGE "HOTP signs its counter and takes no data")
   | Just want <- rsaPssRawInputLen (commonMech sc) (commonParams sc)
   , len /= want =
       Just (mkDeny CKR_DATA_LEN_RANGE
@@ -798,11 +800,12 @@ planSignRecoverOneShot ops st _name input =
         | bufferedLen sc > 0 ->
             (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
               "recovery input already buffered"))
-        | BS.length input + signRecoverAllowance sc spec > rsCapacity spec ->
+        | BS.length input + signRecoverAllowance sc spec > rsCapacity spec
+            || BS.null input && commonMech sc == MechanismId ckm_RSA_X_509 ->
             ( removeSingle SlotSign ops
             , st
             , denyOutcome (mkDeny CKR_DATA_LEN_RANGE
-                "recovery data exceeds the signature capacity"))
+                "recovery data is empty or exceeds the signature capacity"))
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotSign ops, st, denyOutcome d)

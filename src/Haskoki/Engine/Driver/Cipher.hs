@@ -24,6 +24,7 @@ import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Chacha20
   ( Chacha20Recipe (..)
+  , chachaKeyLen
   , chachaParamsValid
   , chachaRecipeFor
   , decodeChachaStreamParams
@@ -73,7 +74,7 @@ cipherSpecFor mech keyLen params =
       r <- chachaRecipeFor mech
       guard (chachaName r == "CKM_CHACHA20")
       guard (chachaParamsValid r params)
-      guard (keyLen == 32)
+      guard (keyLen == chachaKeyLen)
       pure C_CHACHA20
 
 -- | A cipher mechanism regardless of triple validity (drives the
