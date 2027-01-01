@@ -19,8 +19,8 @@ Answers every open report about 0.9. Detail in
 ### Changed
 
 - HKDF takes only generic secret and HKDF keys that are as long as the hash.
-- Templates: `CKA_KEY_TYPE` is needed for every key, `CKA_VALUE` is refused when a key is
-  generated or unwrapped, and attributes for the use of a key only belong to keys.
+- Templates: `CKA_KEY_TYPE` is needed for every key, `CKA_VALUE`, `CKA_MODULUS` and other
+  parts of its value are refused when a key is generated or unwrapped, and attributes for the use of a key only belong to keys.
 - HOTP signatures are a `CK_OTP_SIGNATURE_INFO`.
 - The IV counters of AEAD messages belong to the key and stay over a restart.
 - Several return values, see the notes.

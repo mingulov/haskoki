@@ -77,8 +77,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   [hybrid example](../examples/hybrid-kex/hybrid-kex.c) shows how.
 - **HKDF** takes a salt and an info string over 64 KiB. They were refused.
 - **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
-- **`CKA_VALUE` in a template** of `C_GenerateKey` or `C_UnwrapKey` is refused with
-  `CKR_TEMPLATE_INCONSISTENT`. 0.9 ignored it.
+- **The value of a new key in its template**, such as `CKA_VALUE`, `CKA_MODULUS`,
+  `CKA_PRIVATE_EXPONENT` or `CKA_EC_POINT`, is refused with `CKR_TEMPLATE_INCONSISTENT` when
+  the key is generated, unwrapped or derived. 0.9 ignored it.
 - **Attributes for the use of a key** (`CKA_SIGN`, `CKA_ENCRYPT`, ...) on data,
   certificates and domain parameters answer `CKR_TEMPLATE_INCONSISTENT` in
   `C_CreateObject` and `CKR_ATTRIBUTE_READ_ONLY` in a change or a copy.

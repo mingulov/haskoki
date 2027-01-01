@@ -34,6 +34,7 @@
 #   consumer_processes  several processes on one SQLite store: objects,
 #                       PINs, C_InitToken, detached jobs, first creation,
 #                       and a load in which one process is killed
+#   consumer_key_templates  templates that name what the token makes
 #   consumer_otp_keys   OTP keys with HOTP: attributes, parameters, and the
 #                       counter of the key across threads and processes
 #   consumer_rts_caps   how the built module starts the runtime:

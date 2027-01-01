@@ -37,6 +37,8 @@ import Control.Monad (when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Bifunctor (first)
+import Data.Foldable (for_)
+import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -47,6 +49,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , encodeValue
   , isSecretClass
+  , sealedAttrs
   )
 import Haskoki.Attribute.Generated
   ( classNameById
@@ -84,7 +87,7 @@ import Haskoki.Types (ReturnCode (..))
 
 
 -- | Check the template of a key whose mechanism fixes both its class and
--- its key type: what 'readTemplate' checks, no value, the class, the
+-- its key type: what 'readNew' checks, the class, the
 -- attributes that the rule for this kind of key requires or forbids, and
 -- the key type, which the template may leave out.
 checkKeyTemplate
@@ -95,8 +98,6 @@ checkKeyTemplate theClass wantKey tmpl
       inconsistent "asymmetric key type on a secret template"
   | otherwise = do
       attrs <- readNew wantClass tmpl
-      when (Map.member AttrValue attrs) $
-        inconsistent "a generated key takes no CKA_VALUE"
       ofClass CKR_TEMPLATE_INCONSISTENT wantClass attrs
       applyRules wantClass wantKey attrs
       (k, typed) <- keyTypeOr wantKey attrs
@@ -140,10 +141,22 @@ checkDataTemplate wantData tmpl = do
     inconsistent "data template must not carry CKA_KEY_TYPE"
   Right attrs
 
+-- | 'readTemplate' for an object that a mechanism makes. Its template may
+-- not name what the mechanism makes (footnotes 4 and 6 of table 13 in
+-- PKCS#11 v3.2): the caller would get another key than it asked for.
+-- Parameters that a private key shares with its public key may be there;
+-- the planners compare them.
 readNew
   :: Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
-readNew cls = first (uncurry KeyDeny) . readTemplate (Just cls)
+readNew cls tmpl = do
+  attrs <- first (uncurry KeyDeny) (readTemplate (Just cls) tmpl)
+  for_ (find (`Map.member` attrs) made) $ \t ->
+    inconsistent ("the token makes this attribute of a new object: " ++ show t)
+  Right attrs
+  where
+    made = sealedAttrs ++ [AttrModulus, AttrEcPoint]
+      ++ [t | cls == ckoDomainParameters, t <- [AttrPrime, AttrSubprime, AttrBase]]
 
 ofClass :: ReturnCode -> Word64 -> Map AttributeType AttributeValue -> Either KeyDeny ()
 ofClass code want attrs = when (Map.lookup AttrClass attrs /= Just (ValULong want)) $
@@ -168,9 +181,6 @@ checkUnwrapTemplate
   :: [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
 checkUnwrapTemplate tmpl
-  | any ((== AttrValue) . fst) tmpl =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        "an unwrapped key takes no CKA_VALUE")
   | lookup AttrClass tmpl /= Just (ValULong ckoPrivateKey) =
       checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl
   | otherwise = do

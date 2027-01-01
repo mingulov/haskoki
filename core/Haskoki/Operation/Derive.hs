@@ -1026,8 +1026,6 @@ planDerive model st mech baseH blob
       [tmpl] -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
         Left deny -> KeyDenied deny
         Right attrs
-          | Map.member AttrValue attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "derived template must not supply CKA_VALUE")
           | contradictsKeyLen key attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
               "key-material template CKA_VALUE_LEN is not the write key length")
           -- Key domain: each key output (template type, params
@@ -1121,8 +1119,6 @@ planDerive model st mech baseH blob
     checkOne defLen tmpl = case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
       Left deny -> Left deny
       Right attrs
-        | Map.member AttrValue attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            "derived template must not supply CKA_VALUE")
         | Left deny <- derivedObjectDomain attrs -> Left deny
         -- Constructions with a natural output width (ECDH: the
         -- agreement secret; HKDF: the hash length, mechanism doc:
@@ -1185,12 +1181,9 @@ planDerive model st mech baseH blob
       -> Either KeyDeny (Map.Map AttributeType AttributeValue, Int)
     checkDataOne tmpl = case checkDataTemplate ckoData tmpl of
       Left deny -> Left deny
-      Right attrs
-        | Map.member AttrValue attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            "derived template must not supply CKA_VALUE")
-        | otherwise -> lengthOr attrs
-            (Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "derived data template needs CKA_VALUE_LEN"))
+      Right attrs -> lengthOr attrs
+        (Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+          "derived data template needs CKA_VALUE_LEN"))
     -- | The length that a template asks for, or another answer without one.
     lengthOr attrs missing = case Map.lookup AttrValueLen attrs of
       Nothing -> missing
