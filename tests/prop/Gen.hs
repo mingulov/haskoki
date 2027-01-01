@@ -12,6 +12,7 @@ module Gen
   , lcgBytes
   , genSeq
   , genOpAll
+  , genOpBelow
   , genSeqAll
   , genDeltaSeq
   , shrinkDeltaSeq
@@ -201,11 +202,15 @@ hitSummary hits =
 -- slots 0..1), so the seeded bases park outside them unchanged;
 -- the attribute arm always carries a nonempty overlay.
 genOpAll :: Word64 -> (DeltaOp, Word64)
-genOpAll s0 =
+genOpAll = genOpBelow 14
+
+-- | 'genOpAll' drawing from the first @n@ picks only.
+genOpBelow :: Word64 -> Word64 -> (DeltaOp, Word64)
+genOpBelow n s0 =
   let s1 = lcgNext s0
       s2 = lcgNext s1
       s3 = lcgNext s2
-      pick = fromIntegral (s1 `mod` 14) :: Int
+      pick = fromIntegral (s1 `mod` n) :: Int
       sid = SessionId (1 + fromIntegral (s2 `mod` 3))
       sid2 = SessionId (1 + fromIntegral ((s2 `div` 3) `mod` 3))
       oid = ObjectId (1 + fromIntegral ((s2 `div` 9) `mod` 5))

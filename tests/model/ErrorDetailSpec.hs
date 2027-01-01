@@ -7,18 +7,14 @@ messages are unchanged (see ErrorPinSpec).
 {-# LANGUAGE OverloadedStrings #-}
 module ErrorDetailSpec (spec) where
 
-import qualified Data.ByteString as BS
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
-import Haskoki.Model (SessionState (..), emptyModel, initialOpRevs)
 import Haskoki.Operation
-  ( CipherSpec (..)
-  , CryptoResult (..)
+  ( CryptoResult (..)
   , DenyDetail (..)
   , InitArgs (..)
   , InitOutcome (..)
-  , OpEnv (..)
   , SlotKind (..)
   , StepDeny (..)
   , StepOutcome (..)
@@ -30,16 +26,11 @@ import Haskoki.Operation
   , sdReason
   )
 import Haskoki.Operation.Cipher (finishCipher)
-import Haskoki.Registry (MechanismId (..), Operation (..), curatedRegistry, mkCapabilities)
+import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Session (SessionLogin (..))
-import Haskoki.Types
-  ( Generation (..)
-  , Revision (..)
-  , ReturnCode (..)
-  , SessionId (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ReturnCode (..))
+import PinFixtures (pinEnv, pinSession, encryptArgs)
+import OperationTests.Fixtures (digestArgs)
 
 spec :: TestTree
 spec = testGroup "Typed denials"
@@ -142,47 +133,3 @@ caseDataCarry = do
     Just (DenyOpState _) -> pure ()
     other -> assertFailure ("data-call denial dropped the detail: " ++ show other)
 
-sha256Mech :: MechanismId
-sha256Mech = MechanismId 0x250
-
-aesCbcMech :: MechanismId
-aesCbcMech = MechanismId 0x1082
-
-pinEnv :: OpEnv
-pinEnv = OpEnv
-  { oeRegistry = curatedRegistry
-  , oeCaps = mkCapabilities [(sha256Mech, OpDigest), (aesCbcMech, OpEncrypt)]
-  , oeModel = emptyModel
-  }
-
-pinSession :: SessionState
-pinSession = SessionState
-  { ssId = SessionId 1
-  , ssSlot = SlotId 7
-  , ssRevision = Revision 1
-  , ssGeneration = Generation 1
-  , ssReadOnly = False
-  , ssLogin = LoginPublic
-  , ssOps = emptySessionOps
-  , ssOpRevs = initialOpRevs (Revision 1)
-  }
-
-digestArgs :: InitArgs
-digestArgs = InitArgs
-  { iaOp = OpDigest
-  , iaMech = sha256Mech
-  , iaParams = BS.empty
-  , iaKey = Nothing
-  , iaCipher = Nothing
-  , iaRecover = Nothing
-  }
-
-encryptArgs :: InitArgs
-encryptArgs = InitArgs
-  { iaOp = OpEncrypt
-  , iaMech = aesCbcMech
-  , iaParams = BS.replicate 16 0
-  , iaKey = Nothing
-  , iaCipher = Just (CipherSpec 16 True)
-  , iaRecover = Nothing
-  }

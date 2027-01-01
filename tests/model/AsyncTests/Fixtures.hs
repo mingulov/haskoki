@@ -14,6 +14,8 @@ module AsyncTests.Fixtures
   , mkTable
   , assertWrites
   , openEnvSession
+  , startDigestFinal
+  , startDigestFinalWith
   , keyReservation
   , aesTmpl
   , kemPubTmpl
@@ -34,39 +36,24 @@ import Test.Tasty.HUnit
   , assertFailure
   )
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
-import Haskoki.Model
-  ( Model (..)
-  , SessionState (..)
-  , lookupSession
-  )
 import Haskoki.Operation
   ( CryptoEffect (..)
   , CryptoResult (..)
   )
-import Haskoki.Operation.KeyManagement
-  ( ckkAes
-  , ckkMlKem
-  , ckoPrivateKey
-  , ckoPublicKey
-  , ckoSecretKey
-  )
-import Haskoki.Outcome
-  ( EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Reservation (..)
-  , RevisionDep (..)
-  )
+import Haskoki.Outcome (EffectRequest (..), PlanResult (..), Reservation (..))
 import Haskoki.Registry
   ( MechanismId (..)
   )
+import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Request
   ( FunctionId (..)
+  , OutputIntent (..)
+  , OutputRegion (..)
   , Request (..)
   )
 import Haskoki.Rules (defaultRules)
+import Haskoki.Transition (planCall)
 import Haskoki.Runtime.Async
   ( Delivery (..)
   , JobFunction (..)
@@ -75,23 +62,20 @@ import Haskoki.Runtime.Async
   , AsyncTable
   , enableAsyncSession
   , newAsyncTable
+  , startJob
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
-  , initialize
   , newEnv
-  , publish
-  , seatToken
   , snapshotModel
   )
-import Haskoki.Transition (planCall)
 import Haskoki.Types
-  ( Outcome (..)
+  ( JobId
   , Pkcs11Version (..)
   , SessionId (..)
-  , SlotId (..)
   )
+import SessionEnv
+import KeyTemplates (aesTmpl, kemPubTmpl, kemPrivTmpl, keyReservation)
 
 sid1 :: SessionId
 sid1 = SessionId 1
@@ -153,68 +137,34 @@ assertWrites msg c want = do
   got <- writesOf c
   assertEqual msg want got
 
--- ---------------------------------------------------------------------------
--- Checked call-work submission (H1)
--- ---------------------------------------------------------------------------
+-- | Plan a digest final on a live digest stream and start it as a
+-- job of the given capacity. The finish carries the stream release.
+startDigestFinal :: Env -> AsyncTable -> SessionId -> Word64 -> IO JobId
+startDigestFinal = startDigestFinalWith id
 
-openEnvSession :: IO (Env, Model, SessionState)
-openEnvSession = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      req = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 req of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m1 <- snapshotModel env
-  case lookupSession m1 sid of
-    Just st -> pure (env, m1, st)
-    Nothing -> assertFailure "seed session missing"
-
-keyReservation :: SessionState -> String -> Reservation
-keyReservation st op = Reservation op
-  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing Nothing
-
-aesTmpl :: Int -> [(AttributeType, AttributeValue)]
-aesTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkAes)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool True)
-  , (AttrEncrypt, ValBool True)
-  , (AttrDecrypt, ValBool True)
-  ]
-
-kemPubTmpl :: [(AttributeType, AttributeValue)]
-kemPubTmpl =
-  [ (AttrClass, ValULong ckoPublicKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool False)
-  , (AttrEncapsulate, ValBool True)
-  ]
-
-kemPrivTmpl :: [(AttributeType, AttributeValue)]
-kemPrivTmpl =
-  [ (AttrClass, ValULong ckoPrivateKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool False)
-  , (AttrDecapsulate, ValBool True)
-  ]
+-- | 'startDigestFinal' with the planned reservation adjusted before
+-- the call work is checked.
+startDigestFinalWith
+  :: (Reservation -> Reservation)
+  -> Env -> AsyncTable -> SessionId -> Word64 -> IO JobId
+startDigestFinalWith adjust env table sid cap = do
+  m <- snapshotModel env
+  let finReq = Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing BS.empty
+        [RegionBytes "digest" (IntentBuffer 64)]
+  case planCall defaultRules m finReq of
+    Execute resF eff -> do
+      cw <- case checkedCallWork sid (adjust resF) eff of
+        Right c -> pure c
+        Left mm -> assertFailure ("final pair must check: " ++ show mm)
+      let jr = JobRequest
+            { jrSession = sid
+            , jrFunction = JobDigest
+            , jrWork = WorkCall cw
+            , jrTicks = 1
+            , jrCapacity = cap
+            }
+      started <- startJob table jr
+      case started of
+        Right jid -> pure jid
+        Left deny -> assertFailure ("final start denied: " ++ show deny)
+    other -> assertFailure ("final did not plan execute: " ++ show other)

@@ -43,12 +43,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Gen (lcgBytes)
-import Haskoki.Engine.Backend
-  ( BackendEnv
-  , CryptoBackend (..)
-  , EngineResult (..)
-  , KeyMaterial (..)
-  )
+import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..))
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.Engine.Synthetic (Synthetic)
@@ -60,7 +55,7 @@ import Haskoki.Operation
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_SHA512)
-import Haskoki.Types (ObjectId (..))
+import Backends (keyOid, keyResolver, openSynth, openOssl)
 
 -- ---------------------------------------------------------------------------
 -- Oracle identity + fixtures
@@ -138,28 +133,6 @@ hmacMech = MechanismId 0x251
 
 aesCbcMech :: MechanismId
 aesCbcMech = MechanismId 0x1082
-
-keyOid :: ObjectId
-keyOid = ObjectId 101
-
-keyResolver :: ByteString -> ObjectId -> Maybe KeyMaterial
-keyResolver key oid
-  | oid == keyOid = Just (KeyBytes key)
-  | otherwise = Nothing
-
-openSynth :: IO (BackendEnv Synthetic)
-openSynth = do
-  res <- openBackend "0" :: IO (EngineResult (BackendEnv Synthetic))
-  case res of
-    EngineOk env -> pure env
-    EngineFail err -> assertFailure ("synth open: " ++ show err) >> undefined
-
-openOssl :: IO (BackendEnv OpenSSL4)
-openOssl = do
-  res <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  case res of
-    EngineOk env -> pure env
-    EngineFail err -> assertFailure ("ossl4 open: " ++ show err) >> undefined
 
 -- | ACCEPTANCE vectors, copied from RoutingE2ESpec (cited, not
 -- re-derived): FIPS 180-4 SHA-256("abc"), RFC 4231 HMAC case 1,

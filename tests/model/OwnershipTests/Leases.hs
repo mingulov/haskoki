@@ -84,29 +84,13 @@ import Haskoki.Model
 import Haskoki.Operation
   ( CryptoResult (..)
   )
-import Haskoki.Operation.Codec (encodeInitInput)
-import Haskoki.Outcome
-  ( EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , ResourceRelease (..)
-  )
+import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Operation.Effect (CryptoError (..))
-import Haskoki.Request
-  ( FunctionId (..)
-  , OutputIntent (..)
-  , OutputRegion (..)
-  , Request (..)
-  )
-import Haskoki.Rules (defaultRules)
-import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , CompleteOutcome (..)
+  ( CompleteOutcome (..)
   , Completion (..)
   , Delivery (..)
   , JobFunction (..)
-  , JobRequest (..)
   , JobView (..)
   , PollOutcome (..)
   , cancelJob
@@ -116,18 +100,11 @@ import Haskoki.Runtime.Async
   , newAsyncTable
   , pollJob
   , startFixtureJob
-  , startJob
   )
-import Haskoki.Runtime.Lifecycle
-  ( publish
-  , snapshotModel
-  )
-import Haskoki.Transition (finishEffect, planCall)
-import Haskoki.Types
-  ( EngineResourceId (..)
-  , Pkcs11Version (..)
-  )
+import Haskoki.Types (EngineResourceId (..))
 import OwnershipTests.Fixtures
+import SessionEnv (seatDigest)
+import AsyncTests.Fixtures (startDigestFinal)
 
 isTerminalPoll :: PollOutcome -> Bool
 isTerminalPoll (PollTerminal _) = True
@@ -259,42 +236,10 @@ caseDrainBeforeWrite = do
   let sid = ssId st
       rid = EngineResourceId 21
       digest = BS.replicate 32 0xAB
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  case planCall defaultRules m2 initReq of
-    Execute resI (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (GotResource rid) of
-        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("init publish failed: " ++ show f)
-    other -> assertFailure ("init did not plan execute: " ++ show other)
+  seatDigest env sid sha256Mech rid
   table <- newAsyncTable 8
   enableAsyncSession table sid
-  m4 <- snapshotModel env
-  let finReq = Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing BS.empty
-        [RegionBytes "digest" (IntentBuffer 64)]
-  j0 <- case planCall defaultRules m4 finReq of
-    Execute resF eff -> do
-      cwF <- case checkedCallWork sid resF eff of
-        Right c -> pure c
-        Left mm -> assertFailure ("final pair must check: " ++ show mm)
-      let jr = JobRequest
-            { jrSession = sid
-            , jrFunction = JobDigest
-            , jrWork = WorkCall cwF
-            , jrTicks = 1
-            , jrCapacity = 64
-            }
-      started <- startJob table jr
-      case started of
-        Right jid -> pure jid
-        Left deny -> assertFailure ("final start denied: " ++ show deny)
-    other -> assertFailure ("final did not plan execute: " ++ show other)
+  j0 <- startDigestFinal env table sid 64
   p <- pollJob (\_fx -> pure (GotBytes digest)) env table JobDigest j0
   assertEqual "drive ready" PollReady p
   order <- newIORef ([] :: [String])

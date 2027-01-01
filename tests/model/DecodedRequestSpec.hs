@@ -22,7 +22,6 @@ module DecodedRequestSpec (spec) where
 import Haskoki.Recipe.Gcm (encodeGcmParams)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Control.Exception (bracket)
 import Data.List (isInfixOf)
 import Data.Either (isLeft, isRight)
 import Data.IORef (atomicModifyIORef', newIORef, readIORef)
@@ -32,7 +31,7 @@ import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Array (allocaArray)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
-import Foreign.StablePtr (StablePtr, newStablePtr)
+import Foreign.StablePtr (StablePtr)
 import Foreign.Storable (peek, poke)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -45,29 +44,22 @@ import Haskoki.Model
   , Model (..)
   , ObjectState (..)
   , SessionState (..)
-  , addToken
-  , emptyModel
   , lookupHandle
   , lookupObject
   , lookupSession
   )
-import Haskoki.Object (decodeHandle, encodeTemplate, encodeWanted)
+import Haskoki.Object (encodeTemplate, encodeWanted)
 import Haskoki.Outcome
   ( EffectRequest (..)
-  , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
   , Reservation (..)
   )
-import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
-import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
-import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
   , haskokiStdCheckGetAttr
-  , haskokiStdClose
   , haskokiStdCopyObject
   , haskokiStdCreateObject
   , haskokiStdDestroyObject
@@ -115,7 +107,6 @@ import Haskoki.Request
   , initOperation
   )
 import Haskoki.Rules (Rules (..), defaultRules)
-import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
 import Haskoki.Runtime.Async
   ( AsyncWork (..)
   , JobFunction (..)
@@ -130,24 +121,19 @@ import Haskoki.Runtime.Async
   , startFixtureJob
   , startJob
   )
-import Haskoki.Runtime.Lifecycle
-  ( defaultInitArgs
-  , initialize
-  , newEnv
-  , seatToken
-  )
+import Haskoki.Runtime.Lifecycle (newEnv)
 import Haskoki.Runtime.Storage (decodeReturnCode, encodeReturnCode)
 import Haskoki.Session (AdmitDeny (..), SessionLogin (..), admitCode, admitPrivate, admitWritable)
 import Haskoki.Transition (planCall, planDecoded, publishDelta)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Outcome (..)
-  , Pkcs11Version (..)
   , ReturnCode (..)
   , SessionId (..)
-  , SlotId (..)
   )
+import AdmissionFixtures
+import ObjectTests.Fixtures (commitHandle, mkRequest, seeded, slot0)
+import ManualInstance (withManualInstance)
 
 spec :: TestTree
 spec = testGroup "Decoded requests"
@@ -214,68 +200,6 @@ caseShowRedacts = do
     (not ("SECRET" `isInfixOf` shown))
   assertBool ("shape lost: " ++ shown)
     ("DRCreateObject" `isInfixOf` shown)
-
--- ---------------------------------------------------------------------------
--- Harness (AdmissionSpec-shaped; small bound, test-local rules)
--- ---------------------------------------------------------------------------
-
-rulesB :: Rules
-rulesB = defaultRules { rulesMaxObjects = 8 }
-
-slot0 :: SlotId
-slot0 = SlotId 0
-
-seeded :: Model
-seeded = addToken emptyModel slot0
-
-tmpl :: [(AttributeType, AttributeValue)]
-tmpl = [(AttrClass, ValULong 0), (AttrLabel, ValBytes "a")]
-
-mkRequest :: FunctionId -> Maybe SessionId -> Request
-mkRequest fun mSid = Request
-  { reqVersion = Pkcs11_3_2
-  , reqFunction = fun
-  , reqSession = mSid
-  , reqHandle = Nothing
-  , reqInput = mempty
-  , reqRegions = []
-  }
-
-openSession :: Rules -> Model -> IO (SessionId, Model)
-openSession rules model = do
-  let req = (mkRequest F_OpenSession Nothing) { reqInput = "slot=0,rw" }
-  case planCall rules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("open delta fault: " ++ show fault)
-      Right m' -> pure (SessionId (mNextSession model), m')
-    other -> assertFailure ("open failed: " ++ show other)
-
-createOne :: Rules -> Model -> SessionId -> IO (ExternalHandle, Model)
-createOne rules model sid = do
-  let req = (mkRequest F_CreateObject (Just sid))
-        { reqInput = encodeTemplate tmpl }
-  case planCall rules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("create delta fault: " ++ show fault)
-      Right m' -> do
-        h <- commitHandle pc
-        pure (h, m')
-    Reject rej -> assertFailure
-      ("fill create rejected early: " ++ show (rejCode rej))
-    Execute _ _ -> assertFailure "fill create executed (impossible)"
-
-commitHandle :: PreparedCommit -> IO ExternalHandle
-commitHandle pc = case pcOutputs pc of
-  [NativeOutput _ bs] -> case decodeHandle bs of
-    Just h -> pure h
-    Nothing -> assertFailure "handle output undecodable"
-  outs -> assertFailure ("expected one handle output, got: " ++ show outs)
-
-fillObjects :: Rules -> SessionId -> Int -> Model -> IO Model
-fillObjects _ _ 0 m = pure m
-fillObjects rules sid n m = do
-  (_, m') <- createOne rules m sid
-  fillObjects rules sid (n - 1) m'
 
 -- ---------------------------------------------------------------------------
 -- The Transition create seam admits before it validates.
@@ -1415,47 +1339,6 @@ caseAuthUnwrapDoubleFault = do
 -- ---------------------------------------------------------------------------
 -- C-adapter harness (MultiTokenSpec-shaped manual instance)
 -- ---------------------------------------------------------------------------
-
--- | Open a live instance with exactly the given slots seated (fresh
--- Env, provider init, per-slot 'seatToken', live OpenSSL4 backend,
--- empty find cursors, no store).
-openManualInstance :: [SlotId] -> IO (StablePtr StdInstance)
-openManualInstance slots = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeErr code -> fail ("manual init failed: " ++ show code)
-    OutcomeOk () -> pure ()
-  mapM_ (seatOne env) slots
-  eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  be <- case eBe of
-    EngineFail err -> fail ("manual backend open failed: " ++ show err)
-    EngineOk b -> pure b
-  cursors <- newIORef Map.empty
-  table <- newAsyncTable 8
-  views <- newIORef Map.empty
-  bindings <- newIORef Map.empty
-  detached <- newIORef Map.empty
-  notify <- newIORef Map.empty
-  hub <- newSlotEvents [SlotDefinition slot False | slot <- slots]
-    >>= either (fail . show) pure
-  serving <- newIORef Map.empty
-  dirty <- newIORef []
-  usdtRetain <- newIORef Map.empty
-  ivCounters <- newIORef Map.empty
-  newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
-    serving dirty hub (closeBackend be) table Map.empty views bindings
-    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing ivCounters)
-  where
-    seatOne env slot = do
-      eSeat <- seatToken env slot
-      case eSeat of
-        Left deny -> fail ("manual seat failed: " ++ show deny)
-        Right () -> pure ()
-
--- | Bracket a manually seated instance (closed via the real close).
-withManualInstance :: [SlotId] -> (StablePtr StdInstance -> IO a) -> IO a
-withManualInstance slots = bracket (openManualInstance slots) haskokiStdClose
 
 -- | Open one read/write session on the given slot (fails unless OK).
 openRwSession :: StablePtr StdInstance -> CULong -> IO CULong

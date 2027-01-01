@@ -38,12 +38,7 @@ import Control.Concurrent
   )
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.IORef
-  ( IORef
-  , newIORef
-  , modifyIORef'
-  , readIORef
-  )
+import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Word (Word64)
 import System.Timeout (timeout)
 import Test.Tasty.HUnit
@@ -61,13 +56,8 @@ import Haskoki.Model
   , SessionState (..)
   , lookupSession
   )
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.CallWork (checkedCallWork)
-import Haskoki.Outcome
-  ( EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  )
+import Haskoki.Outcome (PlanResult (..), PreparedCommit (..))
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Registry
   ( MechanismId (..)
@@ -99,15 +89,7 @@ import Haskoki.Runtime.Detached
   , completeJoined
   , openDetached
   )
-import Haskoki.Runtime.Lifecycle
-  ( Env
-  , defaultInitArgs
-  , initialize
-  , newEnv
-  , publish
-  , seatToken
-  , snapshotModel
-  )
+import Haskoki.Runtime.Lifecycle (publish, snapshotModel)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , JobExecState (..)
@@ -118,29 +100,20 @@ import Haskoki.Runtime.Storage
   , emptyDelta
   , jobIdCounterKey
   )
-import Memory
-  ( MemoryWorld
-  , newMemoryWorld
-  , openMemoryStore
-  )
+import Memory (MemoryWorld)
 import Haskoki.Session (tokenAuthNew)
-import Haskoki.Transition (finishEffect, planCall)
+import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
   , Generation (..)
   , JobId (..)
-  , Outcome (..)
   , Pkcs11Version (..)
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
   )
-
-tokHome :: TokenId
-tokHome = TokenId 1
-
-slotHome :: SlotId
-slotHome = SlotId 0
+import DetachedWorld
+import SessionEnv
 
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
@@ -153,54 +126,15 @@ countingRunner ref _fx = do
   modifyIORef' ref (+ 1)
   pure (GotBytes cannedDigest)
 
--- | A live provider generation: initialized env, seated token, one open
--- session with digest initialized, one async-enabled table.
-data LiveGen = LiveGen
-  { lgEnv :: !Env
-  , lgTable :: !AsyncTable
-  , lgSession :: !SessionState
-  }
-
 openLiveGen :: IO LiveGen
 openLiveGen = openLiveGenCap 8
 
+-- | A live generation whose session has a digest initialized.
 openLiveGenCap :: Int -> IO LiveGen
 openLiveGenCap cap = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env slotHome >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 openReq of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m1 <- snapshotModel env
-  st <- case lookupSession m1 sid of
-    Just s -> pure s
-    Nothing -> assertFailure "seed session missing"
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  m2 <- snapshotModel env
-  case planCall defaultRules m2 initReq of
-    Execute res (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 res
-          (GotResource (EngineResourceId 21)) of
-        Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest-init publish failed: " ++ show f)
-    other -> assertFailure ("digest-init did not plan execute: " ++ show other)
+  (env, _, st) <- openEnvSession
+  let sid = ssId st
+  seatDigest env sid sha256Mech (EngineResourceId 21)
   table <- newAsyncTable cap
   enableAsyncSession table sid
   isAsync <- isAsyncSession table sid
@@ -238,39 +172,8 @@ startDigestJob gen input cap ticks = do
     Right jid -> pure jid
     Left deny -> assertFailure ("digest start denied: " ++ show deny)
 
--- | A memory world with the home token record seated (generation 0).
 mkWorld :: IO (MemoryWorld, Store)
-mkWorld = do
-  world <- newMemoryWorld
-  eStore <- openMemoryStore world
-  store <- case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world open failed: " ++ show err)
-  let tok = TokenRecord
-        { trId = tokHome
-        , trSlot = slotHome
-        , trGeneration = Generation 0
-        , trLabel = "detach-test"
-        , trAuth = tokenAuthNew
-        }
-  res <- storeCommit store emptyDelta { sdPutTokens = [tok] }
-  case res of
-    Committed -> pure (world, store)
-    other -> assertFailure ("token seat failed: " ++ show other)
-
-mkDetached :: Store -> IO DetachCtx
-mkDetached store = do
-  eDc <- openDetached store tokHome
-  case eDc of
-    Right dc -> pure dc
-    Left err -> assertFailure ("openDetached failed: " ++ show err)
-
-loadJobs :: Store -> IO [JobRecord]
-loadJobs store = do
-  eJobs <- storeLoadJobs store
-  case eJobs of
-    Right jobs -> pure jobs
-    Left err -> assertFailure ("loadJobs failed: " ++ show err)
+mkWorld = mkTokenWorld "detach-test"
 
 -- | Open a second session on a live generation's env WITHOUT a
 -- digest init, async-enabled on the generation's table: a fresh
@@ -305,22 +208,7 @@ openSecondSession = openSecondSessionMech sha256Mech
 openSecondSessionMech :: MechanismId -> LiveGen -> IO SessionState
 openSecondSessionMech mech gen = do
   st <- openColdSession gen
-  let sid = ssId st
-      initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput mech [] False BS.empty) []
-  m3 <- snapshotModel (lgEnv gen)
-  case planCall defaultRules m3 initReq of
-    Execute res (EffectCrypto _) -> do
-      m4 <- snapshotModel (lgEnv gen)
-      case finishEffect defaultRules m4 res
-          (GotResource (EngineResourceId 22)) of
-        Left rej -> assertFailure ("second digest-init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish (lgEnv gen) (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("second digest-init publish failed: " ++ show f)
-    other -> assertFailure ("second digest-init did not plan execute: " ++ show other)
+  seatDigest (lgEnv gen) (ssId st) mech (EngineResourceId 22)
   pure st
 
 -- | No-wedge join for race workers: a lock inversion would hang the
@@ -344,25 +232,9 @@ assertBool :: String -> Bool -> IO ()
 assertBool _ True = pure ()
 assertBool msg False = assertFailure msg
 
--- | Reopen a memory world: close the old handle, open a fresh one
--- over the same durable state (the in-process restart).
-reopenWorld :: MemoryWorld -> Store -> IO Store
-reopenWorld world old = do
-  storeClose old
-  eStore <- openMemoryStore world
-  case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world reopen failed: " ++ show err)
-
 -- | Captured delivery writes.
 newCapture :: IO (Delivery, IORef [ByteString])
-newCapture = do
-  ref <- newIORef []
-  pure (Delivery
-    { dCapacity = 32
-    , dWrite = \bs -> modifyIORef' ref (++ [bs])
-    , dReportNeeded = \_ -> pure ()
-    }, ref)
+newCapture = captureWrites 32
 
 -- | Open a detach context homed to an arbitrary token.
 mkDetachedFor :: Store -> TokenId -> IO DetachCtx

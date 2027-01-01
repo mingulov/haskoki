@@ -78,6 +78,7 @@ import Haskoki.Types
   )
 import TestSession (testSession)
 import MessageTests.Fixtures
+import OperationTests.Fixtures (digestArgs)
 
 caseTwoMessages :: IO ()
 caseTwoMessages = do
@@ -176,16 +177,6 @@ caseNullRecallReReports = do
 -- ---------------------------------------------------------------------------
 -- Init conflicts and argument shape
 -- ---------------------------------------------------------------------------
-
-digestArgs :: InitArgs
-digestArgs = InitArgs
-  { iaOp = OpDigest
-  , iaMech = sha256Mech
-  , iaParams = BS.empty
-  , iaKey = Nothing
-  , iaCipher = Nothing
-  , iaRecover = Nothing
-  }
 
 caseMessageInitConflicts :: IO ()
 caseMessageInitConflicts = do
@@ -575,7 +566,3 @@ caseClassicMessageMixing = do
       assertEqual "message retry still ok" CKR_OK (soCode retry)
       assertEqual "slot kept" [SlotEncrypt] (activeSlots ops5)
     other -> assertFailure ("expected one effect, got " ++ show other)
-
--- ---------------------------------------------------------------------------
--- Part B: decrypt vertical with pad checks
--- ---------------------------------------------------------------------------

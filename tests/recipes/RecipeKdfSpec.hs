@@ -33,12 +33,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Pbkd2Params (..), kdfShaFor, kdfXofFor, pbkd2ParamsFor)
 import Haskoki.FFI.NativeParams (pbkd2ToCanonical)
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (Model (..))
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -48,7 +43,6 @@ import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
   , ckkAes
-  , ckkGenericSecret
   , ckoSecretKey
   )
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
@@ -83,15 +77,9 @@ import Haskoki.Registry.Generated
   , ckm_TLS12_KDF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
-import qualified Data.Map.Strict as Map
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, secretModel, defaultTmpl)
 
 spec :: TestTree
 spec = testGroup "KDF recipe"
@@ -356,32 +344,7 @@ baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 403
 
 mkBaseModel :: BS.ByteString -> Bool -> Model
-mkBaseModel mat canDerive = emptyModel
-  { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
-  }
-  where
-    ost = ObjectState
-      { osId = baseOid
-      , osRevision = Revision 1
-      , osAttrs = Map.fromList
-          [ (AttrClass, ValULong ckoSecretKey)
-          , (AttrKeyType, ValULong ckkGenericSecret)
-          , (AttrPrivate, ValBool False)
-          , (AttrDerive, ValBool canDerive)
-          , (AttrValue, ValBytes mat)
-          ]
-      , osOwner = Nothing
-      , osSlot = SlotId 7
-      }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
+mkBaseModel = secretModel baseOid baseHandle
 
 sha256Mech, sha1Mech, pbkd2Mech :: MechanismId
 sha256Mech = MechanismId ckm_SHA256_KEY_DERIVATION
@@ -393,15 +356,6 @@ blake2b160Mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_160_KEY_DERIVE")
 blake2b256Mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_256_KEY_DERIVE")
 blake2b384Mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_384_KEY_DERIVE")
 blake2b512Mech = MechanismId (mustGeneratedId "CKM_BLAKE2B_512_KEY_DERIVE")
-
--- | A default derive template: booleans only, no class, key type, or
--- length (the lane's test_blake2 default-template shape).
-defaultTmpl :: [(AttributeType, AttributeValue)]
-defaultTmpl =
-  [ (AttrToken, ValBool False)
-  , (AttrSensitive, ValBool False)
-  , (AttrExtractable, ValBool True)
-  ]
 
 -- | A length-only template: VALUE_LEN plus booleans, no key type.
 lengthOnlyTmpl :: Int -> [(AttributeType, AttributeValue)]

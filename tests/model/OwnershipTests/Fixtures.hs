@@ -88,49 +88,10 @@ import Haskoki.Engine.OpenSSL4
   ( OpenSSL4 (..)
   , TestGate
   )
-import Haskoki.Model (Model (..), SessionState (..), lookupSession)
-import Haskoki.Operation
-  ( CryptoEffect (..)
-  , CryptoResult (..)
-  )
-import Haskoki.Outcome
-  ( EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Reservation (..)
-  )
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Request
-  ( FunctionId (..)
-  , Request (..)
-  )
-import Haskoki.Rules (defaultRules)
-import Haskoki.CallWork (mkFixtureCallWork)
-import Haskoki.Runtime.Async
-  ( AsyncTable
-  , AsyncWork (..)
-  , Delivery (..)
-  , JobFunction (..)
-  , JobRequest (..)
-  , enableAsyncSession
-  , newAsyncTable
-  )
-import Haskoki.Runtime.Lifecycle
-  ( Env
-  , defaultInitArgs
-  , initialize
-  , newEnv
-  , publish
-  , seatToken
-  , snapshotModel
-  )
-import Haskoki.Transition (planCall)
-import Haskoki.Types
-  ( Outcome (..)
-  , Pkcs11Version (..)
-  , SessionId (..)
-  , SlotId (..)
-  )
+import Haskoki.Runtime.Async (Delivery (..))
+import SessionEnv
+import AsyncTests.Fixtures (cannedSig, countingRunner, mkTable, sid1, signRequest)
 
 -- | No-wedge guard: every probe body runs under the storm-scale
 -- 'stormScaleBudget' 'timeout'.
@@ -140,29 +101,6 @@ guarded name body = do
   case r of
     Nothing -> assertFailure ("wedged (>300s): " ++ name)
     Just () -> pure ()
-
-sid1 :: SessionId
-sid1 = SessionId 1
-
-cannedSig :: ByteString
-cannedSig = BS.replicate 64 0x51
-
-signRequest :: SessionId -> Int -> JobRequest
-signRequest sid ticks = JobRequest
-  { jrSession = sid
-  , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-sign-test" [] Nothing Nothing)
-      (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
-  , jrTicks = ticks
-  , jrCapacity = 64
-  }
-
-mkTable :: IO (AsyncTable, Env)
-mkTable = do
-  table <- newAsyncTable 8
-  env <- newEnv defaultRules
-  enableAsyncSession table sid1
-  pure (table, env)
 
 newCapture :: IO (IORef [ByteString], IORef [Word64])
 newCapture = (,) <$> newIORef [] <*> newIORef []
@@ -174,36 +112,8 @@ captureDelivery cap writes needed = Delivery
   , dReportNeeded = \n -> modifyIORef' needed (++ [n])
   }
 
-countingRunner :: IORef Int -> CryptoEffect -> IO CryptoResult
-countingRunner ref _fx = do
-  modifyIORef' ref (+ 1)
-  pure (GotBytes cannedSig)
-
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
-
-openEnvSession :: IO (Env, Model, SessionState)
-openEnvSession = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      req = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 req of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m1 <- snapshotModel env
-  case lookupSession m1 sid of
-    Just st -> pure (env, m1, st)
-    Nothing -> assertFailure "seed session missing"
 
 -- ---------------------------------------------------------------------------
 -- Native ownership transfers

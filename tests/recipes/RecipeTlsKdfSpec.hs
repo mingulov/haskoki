@@ -24,12 +24,10 @@ covers the row; DH legs are own vectors):
 module RecipeTlsKdfSpec (spec) where
 
 import qualified Data.ByteString as BS
-import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (TlsKdfExec (..), tlsKdfParamsFor)
 import Haskoki.FFI.NativeParams
@@ -38,23 +36,13 @@ import Haskoki.FFI.NativeParams
   , tlsMaster10ToCanonical
   , tlsMaster12ToCanonical
   )
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (Model (..))
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
   )
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
-  , KeyPlan (..)
-  , ckkGenericSecret
-  , ckoSecretKey
-  )
+import Haskoki.Operation.KeyManagement (KeyDeny (..), KeyPlan (..))
 import Haskoki.Recipe.TlsKdf
 import Haskoki.Registry.Generated
   ( ckm_TLS_MASTER_KEY_DERIVE
@@ -72,14 +60,9 @@ import Haskoki.Registry.Generated
   , ckm_MD2_HMAC
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, secretModel)
 
 spec :: TestTree
 spec = testGroup "TLS-KDF recipe"
@@ -207,32 +190,7 @@ baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 404
 
 mkBaseModel :: BS.ByteString -> Bool -> Model
-mkBaseModel mat canDerive = emptyModel
-  { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
-  }
-  where
-    ost = ObjectState
-      { osId = baseOid
-      , osRevision = Revision 1
-      , osAttrs = Map.fromList
-          [ (AttrClass, ValULong ckoSecretKey)
-          , (AttrKeyType, ValULong ckkGenericSecret)
-          , (AttrPrivate, ValBool False)
-          , (AttrDerive, ValBool canDerive)
-          , (AttrValue, ValBytes mat)
-          ]
-      , osOwner = Nothing
-      , osSlot = SlotId 7
-      }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
+mkBaseModel = secretModel baseOid baseHandle
 
 masterMech :: MechanismId
 masterMech = MechanismId ckm_TLS_MASTER_KEY_DERIVE

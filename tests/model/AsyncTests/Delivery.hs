@@ -57,7 +57,7 @@ import System.Mem.Weak (Weak, deRefWeak, mkWeak)
 
 import OwnershipCounters (assertZero)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.CallWork (checkedCallWork, mkFixtureCallWork)
+import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
@@ -71,7 +71,6 @@ import Haskoki.Operation
   , StepOutcome (..)
   )
 import Haskoki.Operation.Cipher (finishCipherUpdate, planCipherUpdate)
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Operation.KeyManagement
   ( KeyPlan (..)
   , PendingObject (..)
@@ -163,10 +162,7 @@ import Haskoki.Runtime.Lifecycle
   , seatToken
   , snapshotModel
   )
-import Haskoki.Transition
-  ( finishEffect
-  , planCall
-  )
+import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
@@ -180,6 +176,7 @@ import Haskoki.Types
   , SlotId (..)
   )
 import AsyncTests.Fixtures
+import SessionEnv (seatDigest)
 
 -- | Barrier for a contender blocked on the delivery lease: accepts
 -- ONLY 'BlockedOnMVar' - a contender that never started (or one
@@ -262,46 +259,12 @@ caseDrainAfterPublish = do
   let sid = ssId st
       rid = EngineResourceId 21
       digest = BS.replicate 32 0xAB
-  -- Live digest stream: init plans Execute, the hand Resource
-  -- answer records the stream, publish seats it.
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  case planCall defaultRules m2 initReq of
-    Execute resI (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (GotResource rid) of
-        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("init publish failed: " ++ show f)
-    other -> assertFailure ("init did not plan execute: " ++ show other)
+  seatDigest env sid sha256Mech rid
   -- Digest-final job: the finish carries the stream release on the
   -- success commit.
   table <- newAsyncTable 8
   enableAsyncSession table sid
-  m4 <- snapshotModel env
-  let finReq = Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing BS.empty
-        [RegionBytes "digest" (IntentBuffer 64)]
-  j0 <- case planCall defaultRules m4 finReq of
-    Execute resF eff -> do
-      cwF <- case checkedCallWork sid resF eff of
-        Right c -> pure c
-        Left mm -> assertFailure ("final pair must check: " ++ show mm)
-      let jr = JobRequest
-            { jrSession = sid
-            , jrFunction = JobDigest
-            , jrWork = WorkCall cwF
-            , jrTicks = 1
-            , jrCapacity = 64
-            }
-      started <- startJob table jr
-      case started of
-        Right jid -> pure jid
-        Left deny -> assertFailure ("final start denied: " ++ show deny)
-    other -> assertFailure ("final did not plan execute: " ++ show other)
+  j0 <- startDigestFinal env table sid 64
   PollReady <- pollJob (\_fx -> pure (GotBytes digest)) env table JobDigest j0
   cap <- newCapture
   let tiny = captureDelivery 8 cap
@@ -480,22 +443,8 @@ openTwoSessions = do
     _ -> assertFailure "sessions missing after open"
 
 initSyncDigest :: Env -> SessionId -> IO ()
-initSyncDigest env sid = do
-  m <- snapshotModel env
-  let req = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput (MechanismId 0x250) [] False BS.empty) []
-  case planCall defaultRules m req of
-    Execute res (EffectCrypto _) -> do
-      m2 <- snapshotModel env
-      case finishEffect defaultRules m2 res
-          (GotResource (EngineResourceId 23)) of
-        Left rej -> assertFailure ("digest init rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest init publish failed: " ++ show f)
-    other -> assertFailure ("digest init did not plan: " ++ show other)
+initSyncDigest env sid =
+  seatDigest env sid (MechanismId 0x250) (EngineResourceId 23)
 
 syncDigestPlan :: Env -> SessionId -> IO PlanResult
 syncDigestPlan env sid = do
@@ -621,42 +570,8 @@ caseDriveStale = do
   let run = countingRunner runs
       sid = ssId st
       rid = EngineResourceId 21
-  -- Checked-path setup: a live digest stream, planned and seated
-  -- through the real legs, so the final below submits checked.
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  case planCall defaultRules m2 initReq of
-    Execute resI (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (GotResource rid) of
-        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("init publish failed: " ++ show f)
-    other -> assertFailure ("init did not plan execute: " ++ show other)
-  m4 <- snapshotModel env
-  let finReq = Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing BS.empty
-        [RegionBytes "digest" (IntentBuffer 64)]
-  j0 <- case planCall defaultRules m4 finReq of
-    Execute resF eff -> do
-      cwF <- case checkedCallWork sid resF eff of
-        Right c -> pure c
-        Left mm -> assertFailure ("final pair must check: " ++ show mm)
-      let jr = JobRequest
-            { jrSession = sid
-            , jrFunction = JobDigest
-            , jrWork = WorkCall cwF
-            , jrTicks = 1
-            , jrCapacity = 69
-            }
-      started <- startJob table jr
-      case started of
-        Right jid -> pure jid
-        Left deny -> assertFailure ("final start denied: " ++ show deny)
-    other -> assertFailure ("final did not plan execute: " ++ show other)
+  seatDigest env sid sha256Mech rid
+  j0 <- startDigestFinal env table sid 69
   -- Invalidate the pinned revision before the drive.
   invalidateSession env (ssId st)
   p <- pollJob run env table JobDigest j0

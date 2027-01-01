@@ -30,21 +30,10 @@ module MessageTests.Fixtures
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import qualified Data.Map.Strict as Map
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
 import Haskoki.Operation
-  ( CipherSpec (..)
-  , CryptoEffect (..)
+  ( CryptoEffect (..)
   , CryptoResult (..)
-  , InitArgs (..)
-  , KeyPolicy (..)
   , MsgInner (..)
   , MsgState (..)
   , OpEnv (..)
@@ -58,42 +47,20 @@ import Haskoki.Registry
   , mkCapabilities
   )
 import Haskoki.Registry.Generated (mustGeneratedId)
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , Revision (..)
-  , SlotId (..)
+import OperationTests.Fixtures
+  ( modelWithKey
+  , aesKey
+  , encryptArgs
+  , decryptArgs
+  , signKey
+  , signArgs
+  , sha256Mech
+  , hmacMech
+  , aesCbcMech
+  , pkcsMech
+  , pkcsEncArgs
+  , pkcsDecArgs
   )
-
-aesCbcMech :: MechanismId
-aesCbcMech = MechanismId 0x1082
-
-sha256Mech :: MechanismId
-sha256Mech = MechanismId 0x250
-
-hmacMech :: MechanismId
-hmacMech = MechanismId 0x251
-
-testSlot :: SlotId
-testSlot = SlotId 7
-
-modelWithKey :: Model
-modelWithKey =
-  let ost = ObjectState
-        { osId = ObjectId 9
-        , osRevision = Revision 1
-        , osAttrs = Map.fromList
-            [ (AttrClass, ValULong 4)
-            , (AttrPrivate, ValBool False)
-            ]
-        , osOwner = Nothing
-        , osSlot = testSlot
-        }
-  in emptyModel
-    { mObjects = Map.singleton (ObjectId 9) ost
-    , mHandles = Map.singleton (ExternalHandle 3)
-        (HandleBinding (ObjectId 9))
-    }
 
 testEnv :: OpEnv
 testEnv = OpEnv
@@ -108,23 +75,6 @@ testEnv = OpEnv
       , (x931Mech, OpVerify)
       ]
   , oeModel = modelWithKey
-  }
-
-aesKey :: KeyPolicy
-aesKey = KeyPolicy
-  { kpHandle = ExternalHandle 3
-  , kpPermits = [OpEncrypt, OpDecrypt]
-  , kpAlwaysAuth = False
-  }
-
-encryptArgs :: InitArgs
-encryptArgs = InitArgs
-  { iaOp = OpEncrypt
-  , iaMech = aesCbcMech
-  , iaParams = BS.replicate 16 0
-  , iaKey = Just aesKey
-  , iaCipher = Just (CipherSpec 16 True)
-  , iaRecover = Nothing
   }
 
 -- | Toy cipher executor: byte reversal (an involution, so encrypt
@@ -146,22 +96,6 @@ runMessageSignEffect fx = case fx of
   FxMessageSign _ _ _ input -> GotBytes (toyTag input)
   _ -> GotBytes BS.empty
 
-decryptArgs :: InitArgs
-decryptArgs = InitArgs
-  { iaOp = OpDecrypt
-  , iaMech = aesCbcMech
-  , iaParams = BS.replicate 16 0
-  , iaKey = Just aesKey
-  , iaCipher = Just (CipherSpec 16 True)
-  , iaRecover = Nothing
-  }
-
-signKey :: KeyPolicy
-signKey = aesKey { kpPermits = [OpSign, OpVerify] }
-
-signArgs :: InitArgs
-signArgs = InitArgs OpSign hmacMech BS.empty (Just signKey) Nothing Nothing
-
 deliveredCount :: Maybe MsgState -> Maybe Int
 deliveredCount = fmap msMessages
 
@@ -177,27 +111,8 @@ stagedPayload out = case soPlan out of
     _ -> Nothing
   Nothing -> Nothing
 
-pkcsKey :: KeyPolicy
-pkcsKey = KeyPolicy
-  { kpHandle = ExternalHandle 3
-  , kpPermits = [OpEncrypt, OpDecrypt]
-  , kpAlwaysAuth = False
-  }
-
-pkcsEncArgs, pkcsDecArgs :: InitArgs
-pkcsEncArgs = InitArgs
-  { iaOp = OpEncrypt
-  , iaMech = pkcsMech
-  , iaParams = BS.empty
-  , iaKey = Just pkcsKey
-  , iaCipher = Just (CipherSpec 16 False)
-  , iaRecover = Nothing
-  }
-pkcsDecArgs = pkcsEncArgs { iaOp = OpDecrypt }
-
 x931Mech :: MechanismId
 x931Mech = MechanismId 0x0B
-
 
 -- ---------------------------------------------------------------------------
 -- Part B: pre-hash message paths run on the init parameters
@@ -208,7 +123,3 @@ prehashMlGenMech = MechanismId (mustGeneratedId "CKM_HASH_ML_DSA")
 prehashMlVarMech = MechanismId (mustGeneratedId "CKM_HASH_ML_DSA_SHA256")
 prehashSlhGenMech = MechanismId (mustGeneratedId "CKM_HASH_SLH_DSA")
 prehashSlhVarMech = MechanismId (mustGeneratedId "CKM_HASH_SLH_DSA_SHA256")
-
-
-pkcsMech :: MechanismId
-pkcsMech = MechanismId 0x1

@@ -702,6 +702,7 @@ test-suite haskoki-prop-tests
     OracleProps
     ULongProps
     WrapProps
+    Backends
   build-depends:
     base            >= 4.14 && < 5,
     bytestring      >= 0.10 && < 0.13,
@@ -729,6 +730,8 @@ test-suite haskoki-model-tests
   hs-source-dirs:   tests/model tests/recipes tests/support tests/synthetic
   other-modules:
     Memory
+    SessionEnv
+    DetachedWorld
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -741,6 +744,7 @@ test-suite haskoki-model-tests
     TestSession
     CertImportBattery
     HexBytes
+    AdmissionFixtures
     AdmissionSpec
     AsyncSpec
     AsyncTests.Admission
@@ -882,6 +886,13 @@ test-suite haskoki-model-tests
     TraceSpec
     ULongSpec
     UsdtMapSpec
+    MechanismBattery
+    PinFixtures
+    RecipeFixtures
+    ManualInstance
+    SourceWalk
+    SeededModel
+    KeyTemplates
   build-depends:
     base        >= 4.14 && < 5,
     bytestring  >= 0.10 && < 0.13,
@@ -907,6 +918,8 @@ test-suite haskoki-engine-tests
   include-dirs:     spec/vendor cbits
   other-modules:
     Memory
+    SessionEnv
+    DetachedWorld
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -966,6 +979,8 @@ test-suite haskoki-engine-tests
     SyntheticTests.Families
     SyntheticTests.Fixtures
     SyntheticTests.Resources
+    SeededModel
+    KeyTemplates
   build-depends:
     base        >= 4.14 && < 5,
     bytestring  >= 0.10 && < 0.13,

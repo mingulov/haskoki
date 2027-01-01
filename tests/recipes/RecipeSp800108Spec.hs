@@ -37,23 +37,13 @@ import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Sp800Exec (..), Sp800Prf (..), sp800ParamsFor)
 import Haskoki.FFI.NativeParams (sp800ToCanonical)
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (Model (..), ObjectState (..))
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
   )
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
-  , KeyPlan (..)
-  , ckkGenericSecret
-  , ckoSecretKey
-  )
+import Haskoki.Operation.KeyManagement (KeyDeny (..), KeyPlan (..))
 import Haskoki.Recipe.Sp800108
   ( Sp800Int (..)
   , Sp800LengthOf (..)
@@ -89,15 +79,10 @@ import Haskoki.Registry.Generated
   , ckm_SP800_108_FEEDBACK_KDF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import Sp800Frame (sp800Frame, sp800FrameInput)
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, secretModel)
 
 spec :: TestTree
 spec = testGroup "SP800-108 recipe"
@@ -252,24 +237,7 @@ baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 403
 
 mkBaseModel :: BS.ByteString -> Bool -> Model
-mkBaseModel mat canDerive = emptyModel
-  { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
-  }
-  where
-    ost = ObjectState
-      { osId = baseOid
-      , osRevision = Revision 1
-      , osAttrs = Map.fromList
-          [ (AttrClass, ValULong ckoSecretKey)
-          , (AttrKeyType, ValULong ckkGenericSecret)
-          , (AttrPrivate, ValBool False)
-          , (AttrDerive, ValBool canDerive)
-          , (AttrValue, ValBytes mat)
-          ]
-      , osOwner = Nothing
-      , osSlot = SlotId 7
-      }
+mkBaseModel = secretModel baseOid baseHandle
 
 -- | The base model with its key type replaced.
 mkTypedModel :: T.Text -> Model
@@ -278,14 +246,6 @@ mkTypedModel kty =
       retype o = o { osAttrs = Map.insert AttrKeyType
                        (ValULong (mustKeyTypeId kty)) (osAttrs o) }
   in m { mObjects = Map.map retype (mObjects m) }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
 
 counterMech :: MechanismId
 counterMech = MechanismId ckm_SP800_108_COUNTER_KDF

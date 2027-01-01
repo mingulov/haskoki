@@ -17,12 +17,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (SshExec (..), sshParamsFor)
 import Haskoki.FFI.NativeParams (sshKdfToCanonical)
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -48,14 +43,9 @@ import Haskoki.Registry.Generated
   , ckm_SHA_1
   )
 import Haskoki.Registry.Types (MechanismId (..), ParameterCodec (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (mkSecret)
 
 spec :: TestTree
 spec = testGroup "SSH-KDF recipe"
@@ -184,21 +174,6 @@ baseOid = ObjectId 44
 
 baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 404
-
-mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
-mkSecret oid kty mat canDerive = ObjectState
-  { osId = oid
-  , osRevision = Revision 1
-  , osAttrs = Map.fromList
-      [ (AttrClass, ValULong ckoSecretKey)
-      , (AttrKeyType, ValULong kty)
-      , (AttrPrivate, ValBool False)
-      , (AttrDerive, ValBool canDerive)
-      , (AttrValue, ValBytes mat)
-      ]
-  , osOwner = Nothing
-  , osSlot = SlotId 7
-  }
 
 mkSshModel :: Word64 -> Bool -> Model
 mkSshModel baseType canDerive = emptyModel

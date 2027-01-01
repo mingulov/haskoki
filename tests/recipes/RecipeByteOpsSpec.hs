@@ -38,7 +38,6 @@ import Haskoki.Operation.KeyManagement
   , KeyPlan (..)
   , ckkEc
   , ckkGenericSecret
-  , ckoSecretKey
   )
 import Haskoki.Recipe.ByteOps
 import Haskoki.Registry.Generated
@@ -49,14 +48,9 @@ import Haskoki.Registry.Generated
   , ckm_XOR_BASE_AND_DATA
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (mkUnsealedSecret, derivedTmpl, derivedTmplNoLen)
 
 spec :: TestTree
 spec = testGroup "ByteOps recipe"
@@ -158,52 +152,17 @@ auxOid = ObjectId 45
 auxHandle :: ExternalHandle
 auxHandle = ExternalHandle 405
 
-mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
-mkSecret oid kty mat canDerive = ObjectState
-  { osId = oid
-  , osRevision = Revision 1
-  , osAttrs = Map.fromList
-      [ (AttrClass, ValULong ckoSecretKey)
-      , (AttrKeyType, ValULong kty)
-      , (AttrPrivate, ValBool False)
-      , (AttrDerive, ValBool canDerive)
-      -- Explicitly unsealed: this spec pins the recipe
-      -- accept/deny shapes (including shortening rows), and
-      -- sealed inputs refuse shortening derives.
-      , (AttrSensitive, ValBool False)
-      , (AttrExtractable, ValBool True)
-      , (AttrValue, ValBytes mat)
-      ]
-  , osOwner = Nothing
-  , osSlot = SlotId 7
-  }
-
 mkByteOpsModel :: Word64 -> Bool -> Model
 mkByteOpsModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
-      [ (baseOid, mkSecret baseOid baseType (BS.pack [0 .. 31]) canDerive)
-      , (auxOid, mkSecret auxOid ckkGenericSecret (BS.pack [32 .. 63]) True)
+      [ (baseOid, mkUnsealedSecret baseOid baseType (BS.pack [0 .. 31]) canDerive)
+      , (auxOid, mkUnsealedSecret auxOid ckkGenericSecret (BS.pack [32 .. 63]) True)
       ]
   , mHandles = Map.fromList
       [ (baseHandle, HandleBinding baseOid)
       , (auxHandle, HandleBinding auxOid)
       ]
   }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
-
-derivedTmplNoLen :: [(AttributeType, AttributeValue)]
-derivedTmplNoLen =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrToken, ValBool False)
-  ]
 
 concatKeyMech :: MechanismId
 concatKeyMech = MechanismId ckm_CONCATENATE_BASE_AND_KEY

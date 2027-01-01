@@ -590,8 +590,13 @@ casePubPrivEc = withSynth $ \answer -> do
     KeyDenied d -> assertEqual "sec1 scalar code" CKR_TEMPLATE_INCOMPLETE (kdCode d)
     other -> assertFailure ("sec1 scalar-only accepted, got: " ++ show other)
 
-casePubPrivEcSpkiStamp :: IO ()
-casePubPrivEcSpkiStamp = do
+-- | Derive the public key of a planted P-256 private key, the engine
+-- answering with its SPKI. The action gets the curve OID, the point,
+-- the session, the model with the derived key and its handle.
+withDerivedEcPublic
+  :: (ByteString -> ByteString -> SessionState -> Model -> ExternalHandle -> IO ())
+  -> IO ()
+withDerivedEcPublic action = do
   m0 <- seedModel >>= loginUser
   st <- getSession m0
   let oid = hex "06082a8648ce3d030107"
@@ -616,68 +621,49 @@ casePubPrivEcSpkiStamp = do
       c <- finishCommit m1 st pw (GotBytes spki) 1
       h <- handleOf (pcOutputs c !! 0)
       m2 <- expectRight (publishDelta m1 (pcDelta c))
-      case resolveHandle m2 h of
-        Nothing -> assertFailure "derived handle unpublished"
-        Just ost -> do
-          assertEqual "point stamped"
-            (Just (ValBytes ("\x04\x41" <> point)))
-            (Map.lookup AttrEcPoint (osAttrs ost))
-          assertEqual "params stamped from SPKI" (Just (ValBytes oid))
-            (Map.lookup AttrEcParams (osAttrs ost))
+      action oid point st m2 h
     other -> assertFailure ("pubpriv plan is not an effect: " ++ show other)
 
+casePubPrivEcSpkiStamp :: IO ()
+casePubPrivEcSpkiStamp = withDerivedEcPublic $ \oid point _st m2 h ->
+  case resolveHandle m2 h of
+    Nothing -> assertFailure "derived handle unpublished"
+    Just ost -> do
+      assertEqual "point stamped"
+        (Just (ValBytes ("\x04\x41" <> point)))
+        (Map.lookup AttrEcPoint (osAttrs ost))
+      assertEqual "params stamped from SPKI" (Just (ValBytes oid))
+        (Map.lookup AttrEcParams (osAttrs ost))
+
 casePubPrivEcFindByReadback :: IO ()
-casePubPrivEcFindByReadback = do
-  m0 <- seedModel >>= loginUser
-  st <- getSession m0
-  let oid = hex "06082a8648ce3d030107"
-      point = BS.pack (0x04 : [1 .. 64])
-      spki = ecPublicDer oid point
-      privT =
-        [ (AttrClass, ValULong ckoPrivateKey)
-        , (AttrKeyType, ValULong ckkEc)
-        , (AttrToken, ValBool False)
-        ]
-      tmpl =
-        [ (AttrClass, ValULong ckoPublicKey)
-        , (AttrKeyType, ValULong ckkEc)
-        , (AttrToken, ValBool False)
-        ]
-      blob = encodeDeriveParams BS.empty [tmpl]
-  (m1, privH) <- plantKey m0 st privT pubPrivSec1P256
-  case planDerive m1 st pubPrivMech privH blob of
-    KeyEffect pw _fx -> do
-      c <- finishCommit m1 st pw (GotBytes spki) 1
-      h <- handleOf (pcOutputs c !! 0)
-      m2 <- expectRight (publishDelta m1 (pcDelta c))
-      Just ost <- pure (resolveHandle m2 h)
-      assertEqual "stored params stay OID"
-        (Just (ValBytes oid)) (Map.lookup AttrEcParams (osAttrs ost))
-      canon <- case planGetAttributes m2 st h [AttrEcParams] of
-        Immediate pc -> case pcOutputs pc of
-          [o] -> pure (outBytes o)
-          _ -> assertFailure "params read outputs arity" >> undefined
-        Reject rej -> assertFailure ("params read rejected: " ++ show (rejCode rej)) >> undefined
-        Execute _ _ -> assertFailure "params read must not execute" >> undefined
-      wire <- case nativeFromCanonical AttrEcParams canon of
-        Just w -> pure w
-        Nothing -> assertFailure "params wire undecodable" >> undefined
-      assertEqual "wire stays the OID" oid wire
-      assertEqual "wire mapping emits the OID" oid (ecParamsToWire "P-256")
-      tmplVal <- case decodeNativeValue AttrEcParams wire of
-        Just v -> pure v
-        Nothing -> assertFailure "params template undecodable" >> undefined
-      assertEqual "template decodes to the curve name" (ValBytes "P-256") tmplVal
-      hits <- case planFindObjects defaultRules m2 st
-        [ (AttrClass, ValULong ckoPublicKey)
-        , (AttrKeyType, ValULong ckkEc)
-        , (AttrEcParams, tmplVal)
-        ] of
-        Immediate fc -> mapM handleOf (pcOutputs fc)
-        Reject rej -> assertFailure ("find rejected: " ++ show (rejCode rej)) >> undefined
-        Execute _ _ -> assertFailure "find must not execute" >> undefined
-      assertEqual "find by read-back params hits" [h] hits
-    other -> assertFailure ("pubpriv plan is not an effect: " ++ show other)
+casePubPrivEcFindByReadback = withDerivedEcPublic $ \oid _point st m2 h -> do
+  Just ost <- pure (resolveHandle m2 h)
+  assertEqual "stored params stay OID"
+    (Just (ValBytes oid)) (Map.lookup AttrEcParams (osAttrs ost))
+  canon <- case planGetAttributes m2 st h [AttrEcParams] of
+    Immediate pc -> case pcOutputs pc of
+      [o] -> pure (outBytes o)
+      _ -> assertFailure "params read outputs arity" >> undefined
+    Reject rej -> assertFailure ("params read rejected: " ++ show (rejCode rej)) >> undefined
+    Execute _ _ -> assertFailure "params read must not execute" >> undefined
+  wire <- case nativeFromCanonical AttrEcParams canon of
+    Just w -> pure w
+    Nothing -> assertFailure "params wire undecodable" >> undefined
+  assertEqual "wire stays the OID" oid wire
+  assertEqual "wire mapping emits the OID" oid (ecParamsToWire "P-256")
+  tmplVal <- case decodeNativeValue AttrEcParams wire of
+    Just v -> pure v
+    Nothing -> assertFailure "params template undecodable" >> undefined
+  assertEqual "template decodes to the curve name" (ValBytes "P-256") tmplVal
+  hits <- case planFindObjects defaultRules m2 st
+    [ (AttrClass, ValULong ckoPublicKey)
+    , (AttrKeyType, ValULong ckkEc)
+    , (AttrEcParams, tmplVal)
+    ] of
+    Immediate fc -> mapM handleOf (pcOutputs fc)
+    Reject rej -> assertFailure ("find rejected: " ++ show (rejCode rej)) >> undefined
+    Execute _ _ -> assertFailure "find must not execute" >> undefined
+  assertEqual "find by read-back params hits" [h] hits
 
 casePubPrivEcParamsCopy :: IO ()
 casePubPrivEcParamsCopy = withSynth $ \answer -> do

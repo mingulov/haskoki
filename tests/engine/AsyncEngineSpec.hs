@@ -51,7 +51,7 @@ import Haskoki.FFI.Async
   , submitAsync
   )
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
-import Haskoki.Model (Model (..), SessionState (..), lookupSession)
+import Haskoki.Model (SessionState (..), lookupSession)
 import Haskoki.Operation
   ( CryptoCause (..)
   , CryptoEffect (..)
@@ -60,11 +60,9 @@ import Haskoki.Operation
   , SlotKind (..)
   , lookupSingle
   )
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Outcome
   ( EffectRequest (..)
   , PlanResult (..)
-  , PreparedCommit (..)
   , Rejection (..)
   , Reservation (..)
   , ResourceRelease (..)
@@ -107,29 +105,23 @@ import Haskoki.Runtime.Detached
 import Haskoki.Runtime.Storage (Store (..))
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
   , emitEnvRejectionCause
-  , initialize
   , invalidateSession
-  , newEnv
-  , publish
-  , seatToken
   , setEnvTracer
   , snapshotModel
   )
 import Haskoki.Runtime.Trace (newTracer)
-import Haskoki.Transition (finishEffect, planCall)
+import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
   , JobId
   , SessionId (..)
   , ObjectId (..)
-  , Outcome (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
-  , SlotId (..)
   )
+import SessionEnv
 
 spec :: TestTree
 spec = testGroup "Async engine"
@@ -170,44 +162,12 @@ withBackend action = do
 
 openSessionEnv :: IO (Env, SessionState)
 openSessionEnv = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      req = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 req of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan: " ++ show other)
-  m1 <- snapshotModel env
-  case lookupSession m1 sid of
-    Just st -> pure (env, st)
-    Nothing -> assertFailure "session missing after open"
+  (env, _, st) <- openEnvSession
+  pure (env, st)
 
 initDigest :: Env -> SessionId -> IO ()
-initDigest env sid = do
-  m <- snapshotModel env
-  let req = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput (MechanismId 0x250) [] False BS.empty) []
-  case planCall defaultRules m req of
-    Execute res (EffectCrypto _) -> do
-      m2 <- snapshotModel env
-      case finishEffect defaultRules m2 res
-          (GotResource (EngineResourceId 31)) of
-        Left rej -> assertFailure ("digest init rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest init publish failed: " ++ show f)
-    other -> assertFailure ("digest init did not plan: " ++ show other)
+initDigest env sid =
+  seatDigest env sid (MechanismId 0x250) (EngineResourceId 31)
 
 -- | Drain one committed release through a backend.
 drainOne :: CryptoBackend b => BackendEnv b -> ResourceRelease -> IO ()

@@ -69,19 +69,9 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.CallWork (mkFixtureCallWork)
-import Haskoki.Model (Model (..))
 import Haskoki.Operation (CryptoEffect (..))
-import Haskoki.Operation.Codec (encodeInitInput)
-import Haskoki.Outcome
-  ( EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Reservation (..)
-  )
-import Haskoki.Operation.Effect (CryptoResult (..))
+import Haskoki.Outcome (EffectRequest (..), Reservation (..))
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Request (FunctionId (..), Request (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , AsyncWork (..)
@@ -114,39 +104,11 @@ import Haskoki.Runtime.Detached
   , inspectAttachment
   , joinJob
   , joinPolicyName
-  , openDetached
   )
-import Haskoki.Runtime.Lifecycle
-  ( Env
-  , defaultInitArgs
-  , initialize
-  , newEnv
-  , publish
-  , seatToken
-  , snapshotModel
-  )
-import Haskoki.Runtime.Storage
-  ( CommitResult (..)
-  , JobExecState (..)
-  , JobRecord (..)
-  , Store (..)
-  , StoreDelta (..)
-  , TokenRecord (..)
-  , emptyDelta
-  )
-import Memory (newMemoryWorld, openMemoryStore)
-import Haskoki.Session (tokenAuthNew)
-import Haskoki.Transition (finishEffect, planCall)
-import Haskoki.Types
-  ( EngineResourceId (..)
-  , Generation (..)
-  , JobId (..)
-  , Outcome (..)
-  , Pkcs11Version (..)
-  , SessionId (..)
-  , SlotId (..)
-  , TokenId (..)
-  )
+import Haskoki.Runtime.Lifecycle (Env)
+import Haskoki.Runtime.Storage (JobExecState (..), JobRecord (..), Store (..))
+import Haskoki.Types (JobId (..), SessionId (..))
+import DetachedWorld (openDigestWorld)
 
 spec :: TestTree
 spec = testGroup "Scoped detach leases"
@@ -352,59 +314,7 @@ caseKillDuringCommitNeverWedges = do
 -- with a seated token and one digest-initialized session. Tables
 -- stay with the caller - several tables share this world.
 mkLeaseWorld :: IO (Store, DetachCtx, Env, SessionId)
-mkLeaseWorld = do
-  world <- newMemoryWorld
-  eStore <- openMemoryStore world
-  store <- case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world open failed: " ++ show err)
-  let tok = TokenRecord
-        { trId = TokenId 1
-        , trSlot = SlotId 0
-        , trGeneration = Generation 0
-        , trLabel = "lease-test"
-        , trAuth = tokenAuthNew
-        }
-  res <- storeCommit store emptyDelta { sdPutTokens = [tok] }
-  case res of
-    Committed -> pure ()
-    other -> assertFailure ("token seat failed: " ++ show other)
-  eDc <- openDetached store (TokenId 1)
-  dc <- case eDc of
-    Right c -> pure c
-    Left err -> assertFailure ("openDetached failed: " ++ show err)
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 openReq of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput (MechanismId 0x250) [] False "") []
-  case planCall defaultRules m2 initReq of
-    Execute eff (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 eff
-          (GotResource (EngineResourceId 31)) of
-        Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest-init publish failed: " ++ show f)
-    other -> assertFailure ("digest-init did not plan execute: " ++ show other)
-  pure (store, dc, env, sid)
+mkLeaseWorld = openDigestWorld "lease-test"
 
 -- | Rival-table join refusal: table A holds the live
 -- attachment under a held detach lease while table B holds a

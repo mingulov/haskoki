@@ -131,6 +131,7 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+import qualified Haskoki.Operation as Op (CipherSpec)
 
 spec :: TestTree
 spec = testGroup "operations over the real backend"
@@ -709,38 +710,9 @@ caseAesKatSlot = withBackend $ \env -> do
     other -> assertFailure ("expected one cipher effect, got " ++ show other)
 
 caseAesCtrSlot :: IO ()
-caseAesCtrSlot = withBackend $ \env -> do
-  let stream = Just (CipherSpec 1 False)
-      params = encodeCtrParams 128 aes256Iv
-      msg = "ctr stream takes unaligned input" :: ByteString
-      eArgs = InitArgs OpEncrypt aesCtrMech params (Just aesKeyP) stream Nothing
-      (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
-      (ops1, _, o1) = planCipherOneShot ops0 smokeSession
-        SlotEncrypt "cipher" msg
-  ct <- case soEffects o1 of
-    [fx@(FxCipher DirEncrypt _ _ _ _)] -> do
-      out <- expectBytes env fx
-      let (_, fin) = finishCipher F_Encrypt ops1 SlotEncrypt "cipher"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "encrypt ok" CKR_OK (soCode fin)
-      case stagedBytes fin of
-        Just c -> pure c
-        Nothing -> assertFailure "expected ciphertext"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "stream length preserved" (BS.length msg) (BS.length ct)
-  let dArgs = InitArgs OpDecrypt aesCtrMech params (Just aesKeyP) stream Nothing
-      (ops2, _) = initOperation smokeEnv emptySessionOps smokeSession dArgs
-      (ops3, _, o2) = planCipherOneShot ops2 smokeSession
-        SlotDecrypt "plain" ct
-  case soEffects o2 of
-    [fx] -> do
-      out <- expectBytes env fx
-      let (ops4, fin) = finishCipher F_Decrypt ops3 SlotDecrypt "plain"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "decrypt ok" CKR_OK (soCode fin)
-      assertEqual "roundtrip recovers" (Just msg) (stagedBytes fin)
-      assertEqual "slot freed" [] (activeSlots ops4)
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
+caseAesCtrSlot = roundtripSlot aesCtrMech (encodeCtrParams 128 aes256Iv)
+  (Just (CipherSpec 1 False))
+  "ctr stream takes unaligned input"
 
 -- | CTR at the counter maximum, multipart: the first 16-byte
 -- update consumes the last counter value and succeeds through the
@@ -900,37 +872,8 @@ caseAesCtrMidRange = withBackend $ \env -> do
 -- decrypt recovers. (A roundtrip, not a KAT: no ACVP vector
 -- covers the fixed smoke key; the KATs live in OpenSSLSpec.)
 caseAesCtsSlot :: IO ()
-caseAesCtsSlot = withBackend $ \env -> do
-  let noPad = Just (CipherSpec 16 False)
-      msg = "cts steals over ragged input" :: ByteString
-      eArgs = InitArgs OpEncrypt aesCtsMech aes256Iv (Just aesKeyP) noPad Nothing
-      (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
-      (ops1, _, o1) = planCipherOneShot ops0 smokeSession
-        SlotEncrypt "cipher" msg
-  ct <- case soEffects o1 of
-    [fx@(FxCipher DirEncrypt _ _ _ _)] -> do
-      out <- expectBytes env fx
-      let (_, fin) = finishCipher F_Encrypt ops1 SlotEncrypt "cipher"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "encrypt ok" CKR_OK (soCode fin)
-      case stagedBytes fin of
-        Just c -> pure c
-        Nothing -> assertFailure "expected ciphertext"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "stealing length preserved" (BS.length msg) (BS.length ct)
-  let dArgs = InitArgs OpDecrypt aesCtsMech aes256Iv (Just aesKeyP) noPad Nothing
-      (ops2, _) = initOperation smokeEnv emptySessionOps smokeSession dArgs
-      (ops3, _, o2) = planCipherOneShot ops2 smokeSession
-        SlotDecrypt "plain" ct
-  case soEffects o2 of
-    [fx] -> do
-      out <- expectBytes env fx
-      let (ops4, fin) = finishCipher F_Decrypt ops3 SlotDecrypt "plain"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "decrypt ok" CKR_OK (soCode fin)
-      assertEqual "roundtrip recovers" (Just msg) (stagedBytes fin)
-      assertEqual "slot freed" [] (activeSlots ops4)
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
+caseAesCtsSlot = roundtripSlot aesCtsMech aes256Iv (Just (CipherSpec 16 False))
+  "cts steals over ragged input"
 
 -- | CFB128/OFB through the slots: ragged input plans (no alignment
 -- denial), the real backend streams over provider modes, decrypt
@@ -943,9 +886,13 @@ caseAesOfbSlot :: IO ()
 caseAesOfbSlot = streamSlot aesOfbMech "ofb streams over ragged input!!"
 
 streamSlot :: MechanismId -> ByteString -> IO ()
-streamSlot mech msg = withBackend $ \env -> do
-  let noPad = Just (CipherSpec 16 False)
-      eArgs = InitArgs OpEncrypt mech aes256Iv (Just aesKeyP) noPad Nothing
+streamSlot mech = roundtripSlot mech aes256Iv (Just (CipherSpec 16 False))
+
+-- | Encrypt through the slots, then decrypt: the length stays, the
+-- message comes back and the slot is free.
+roundtripSlot :: MechanismId -> ByteString -> Maybe Op.CipherSpec -> ByteString -> IO ()
+roundtripSlot mech params cspec msg = withBackend $ \env -> do
+  let eArgs = InitArgs OpEncrypt mech params (Just aesKeyP) cspec Nothing
       (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
       (ops1, _, o1) = planCipherOneShot ops0 smokeSession
         SlotEncrypt "cipher" msg
@@ -959,8 +906,8 @@ streamSlot mech msg = withBackend $ \env -> do
         Just c -> pure c
         Nothing -> assertFailure "expected ciphertext"
     other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "stream length preserved" (BS.length msg) (BS.length ct)
-  let dArgs = InitArgs OpDecrypt mech aes256Iv (Just aesKeyP) noPad Nothing
+  assertEqual "length preserved" (BS.length msg) (BS.length ct)
+  let dArgs = InitArgs OpDecrypt mech params (Just aesKeyP) cspec Nothing
       (ops2, _) = initOperation smokeEnv emptySessionOps smokeSession dArgs
       (ops3, _, o2) = planCipherOneShot ops2 smokeSession
         SlotDecrypt "plain" ct
@@ -986,37 +933,8 @@ caseAesKwpSlot = wrapSlot aesKwpMech "kwp ragged msg, 23 byte" 32
 -- no ACVP vector covers the fixed smoke key; the KATs live in
 -- OpenSSLSpec.)
 caseAesXtsSlot :: IO ()
-caseAesXtsSlot = withBackend $ \env -> do
-  let noPad = Just (CipherSpec 16 False)
-      msg = "xts data unit, 23 bytes" :: ByteString
-      eArgs = InitArgs OpEncrypt aesXtsMech aes256Iv (Just aesKeyP) noPad Nothing
-      (ops0, _) = initOperation smokeEnv emptySessionOps smokeSession eArgs
-      (ops1, _, o1) = planCipherOneShot ops0 smokeSession
-        SlotEncrypt "cipher" msg
-  ct <- case soEffects o1 of
-    [fx@(FxCipher DirEncrypt _ _ _ _)] -> do
-      out <- expectBytes env fx
-      let (_, fin) = finishCipher F_Encrypt ops1 SlotEncrypt "cipher"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "encrypt ok" CKR_OK (soCode fin)
-      case stagedBytes fin of
-        Just c -> pure c
-        Nothing -> assertFailure "expected ciphertext"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "xts length preserved" (BS.length msg) (BS.length ct)
-  let dArgs = InitArgs OpDecrypt aesXtsMech aes256Iv (Just aesKeyP) noPad Nothing
-      (ops2, _) = initOperation smokeEnv emptySessionOps smokeSession dArgs
-      (ops3, _, o2) = planCipherOneShot ops2 smokeSession
-        SlotDecrypt "plain" ct
-  case soEffects o2 of
-    [fx] -> do
-      out <- expectBytes env fx
-      let (ops4, fin) = finishCipher F_Decrypt ops3 SlotDecrypt "plain"
-            (GotBytes out) (IntentBuffer 64)
-      assertEqual "decrypt ok" CKR_OK (soCode fin)
-      assertEqual "roundtrip recovers" (Just msg) (stagedBytes fin)
-      assertEqual "slot freed" [] (activeSlots ops4)
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
+caseAesXtsSlot = roundtripSlot aesXtsMech aes256Iv (Just (CipherSpec 16 False))
+  "xts data unit, 23 bytes"
 
 -- | Wrap roundtrip through the cipher slots: wraps take empty
 -- mechanism parameters (no IV), expand the output by the wrap

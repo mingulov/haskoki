@@ -1,8 +1,8 @@
 /* tests/c/consumer_memory.c - large calls keep the host small.
  *
  * The peak of the process (VmHWM) may grow by a few copies of the
- * input, not by a multiple of it, and not with the iteration count of
- * a key derivation. Peak memory only: no time is measured.
+ * input, not by a multiple of it, and not with the number of parts or
+ * the iteration count of a key derivation. Peak memory only: no time is measured.
  *
  * Compile with -Ispec/vendor. Part of scripts/test-consumers.sh.
  * Usage: consumer_memory <path-to-libhaskoki.so>
@@ -43,6 +43,46 @@ static void digest_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s,
   CHECK(f->C_Digest(s, input, 16 * MIB, out, &len) == CKR_OK,
         "digest of 16 MiB in one call");
   CHECK(peak_mib() - before < 64, "the digest needs less than 64 MiB");
+}
+
+/* AES-GCM keeps the parts until the end: 16 MiB in parts of 1 KiB give
+ * the same bytes as one call. */
+static void gcm_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s,
+                    CK_BYTE *input) {
+  CK_BYTE iv[12] = {1, 2, 3}, part[2048];
+  CK_GCM_PARAMS p = {iv, sizeof iv, 8 * sizeof iv, NULL_PTR, 0, 128};
+  CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+  CK_MECHANISM m = {CKM_AES_GCM, &p, sizeof p};
+  CK_ULONG width = 32, room = 16 * MIB + 16, whole = room, rest = room, i;
+  CK_ATTRIBUTE tmpl[] = {{CKA_VALUE_LEN, &width, sizeof width}};
+  CK_BYTE *one = malloc(room), *parts = malloc(room);
+  CK_OBJECT_HANDLE key = 0;
+  CK_RV rv = CKR_OK;
+  long before;
+  CHECK(one && parts, "room for the answers");
+  if (!one || !parts)
+    return;
+  memset(one, 0, room);
+  memset(parts, 0, room);
+  CHECK(f->C_GenerateKey(s, &gen, tmpl, 1, &key) == CKR_OK, "AES key");
+  CHECK(f->C_EncryptInit(s, &m, key) == CKR_OK &&
+            f->C_Encrypt(s, input, 16 * MIB, one, &whole) == CKR_OK,
+        "AES-GCM of 16 MiB in one call");
+  before = peak_mib();
+  CHECK(f->C_EncryptInit(s, &m, key) == CKR_OK, "encrypt init");
+  for (i = 0; i < 16 * 1024 && rv == CKR_OK; i++) {
+    CK_ULONG n = sizeof part;
+    rv = f->C_EncryptUpdate(s, input + i * 1024, 1024, part, &n);
+    if (n != 0)
+      rv = CKR_GENERAL_ERROR;
+  }
+  CHECK(rv == CKR_OK, "16384 parts are kept");
+  CHECK(f->C_EncryptFinal(s, parts, &rest) == CKR_OK, "encrypt final");
+  CHECK(rest == whole && memcmp(one, parts, room) == 0,
+        "the parts give the bytes of one call");
+  CHECK(peak_mib() - before < 96, "the parts need less than 96 MiB more");
+  free(one);
+  free(parts);
 }
 
 static void pbkdf2_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s) {
@@ -109,6 +149,7 @@ int main(int argc, char **argv) {
         "session opens");
   pbkdf2_leg(f, s);
   digest_leg(f, s, input);
+  gcm_leg(f, s, input);
   CHECK(f->C_Finalize(NULL_PTR) == CKR_OK, "C_Finalize");
   unlink(cfg);
   free(input);

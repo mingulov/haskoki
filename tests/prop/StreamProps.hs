@@ -5,10 +5,12 @@ resource-gone failure. HMAC streams under the same laws, with the
 stream starting lazily at the first update.
 -}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
 module StreamProps (spec) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.Kind (Type)
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
@@ -32,6 +34,7 @@ import Haskoki.Operation
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Types (EngineResourceId (..), ObjectId (..))
+import Backends (withBackends)
 
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
@@ -46,28 +49,6 @@ noKeys _ = Nothing
 -- | HMAC binds a raw key: the resolver answers it for any handle.
 hmacKeys :: ByteString -> ObjectId -> Maybe KeyMaterial
 hmacKeys kb _ = Just (KeyBytes kb)
-
-openSynth :: IO (BackendEnv Synthetic)
-openSynth = do
-  res <- openBackend "0" :: IO (EngineResult (BackendEnv Synthetic))
-  case res of
-    EngineOk env -> pure env
-    EngineFail err -> assertFailure ("synth open: " ++ show err) >> undefined
-
-openOssl :: IO (BackendEnv OpenSSL4)
-openOssl = do
-  res <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  case res of
-    EngineOk env -> pure env
-    EngineFail err -> assertFailure ("ossl4 open: " ++ show err) >> undefined
-
-withBackends :: (BackendEnv Synthetic -> BackendEnv OpenSSL4 -> IO ()) -> IO ()
-withBackends action = do
-  synth <- openSynth
-  ossl <- openOssl
-  action synth ossl
-  closeBackend synth
-  closeBackend ossl
 
 spec :: Int -> TestTree
 spec count =
@@ -116,9 +97,13 @@ streamEqualsOneShot be input chunks = do
       pure ()
 
 -- | Generated inputs (sizes 0..128 cycling) plus explicit empty and
--- single-byte edges, each over every chunk count 1..maxChunks.
-caseStreamed :: Int -> IO ()
-caseStreamed count = withBackends $ \synth ossl ->
+-- single-byte edges, each over every chunk count 1..maxChunks, on
+-- both backends.
+overChunkings
+  :: Int
+  -> (forall (b :: Type). CryptoBackend b => BackendEnv b -> ByteString -> [ByteString] -> IO ())
+  -> IO ()
+overChunkings count law = withBackends $ \synth ossl ->
   mapM_ (checkInput synth ossl) (edgeInputs ++ genInputs)
   where
     genInputs :: [(Word64, ByteString)]
@@ -141,8 +126,11 @@ caseStreamed count = withBackends $ \synth ossl ->
       -> IO ()
     checkCount synth ossl seed input j = do
       let chunks = chunking seed j input
-      streamEqualsOneShot synth input chunks
-      streamEqualsOneShot ossl input chunks
+      law synth input chunks
+      law ossl input chunks
+
+caseStreamed :: Int -> IO ()
+caseStreamed count = overChunkings count streamEqualsOneShot
 
 ghostRid :: EngineResourceId
 ghostRid = EngineResourceId 9999
@@ -240,31 +228,7 @@ hmacStreamEqualsOneShot be input (first : rest) = do
 -- | HMAC streamed equals one-shot over the same generated inputs
 -- and chunkings as the digest law, on both backends.
 caseHmacStreamed :: Int -> IO ()
-caseHmacStreamed count = withBackends $ \synth ossl ->
-  mapM_ (checkInput synth ossl) (edgeInputs ++ genInputs)
-  where
-    genInputs :: [(Word64, ByteString)]
-    genInputs =
-      [ (s, lcgBytes s (fromIntegral (s `mod` 129)))
-      | s <- [1 .. fromIntegral count]
-      ]
-    edgeInputs :: [(Word64, ByteString)]
-    edgeInputs = [(100001, BS.empty), (100002, BS.singleton 0x00)]
-    checkInput
-      :: BackendEnv Synthetic -> BackendEnv OpenSSL4 -> (Word64, ByteString) -> IO ()
-    checkInput synth ossl (seed, input) =
-      mapM_ (checkCount synth ossl seed input) [1 .. maxChunks]
-    checkCount
-      :: BackendEnv Synthetic
-      -> BackendEnv OpenSSL4
-      -> Word64
-      -> ByteString
-      -> Int
-      -> IO ()
-    checkCount synth ossl seed input j = do
-      let chunks = chunking seed j input
-      hmacStreamEqualsOneShot synth input chunks
-      hmacStreamEqualsOneShot ossl input chunks
+caseHmacStreamed count = overChunkings count hmacStreamEqualsOneShot
 
 -- | Feed/final/verify on a never-allocated HMAC context reject on
 -- both backends.

@@ -82,6 +82,7 @@ import Haskoki.Types
   , SlotId (..)
   )
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, defaultTmpl)
 
 spec :: TestTree
 spec = testGroup "Encrypt-data recipe"
@@ -281,23 +282,6 @@ mkBaseModel keyType mat canDerive = emptyModel
       , osOwner = Nothing
       , osSlot = SlotId 7
       }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
-
--- | A default derive template: booleans only, no class, key type, or
--- length (the lane's default-template shape).
-defaultTmpl :: [(AttributeType, AttributeValue)]
-defaultTmpl =
-  [ (AttrToken, ValBool False)
-  , (AttrSensitive, ValBool False)
-  , (AttrExtractable, ValBool True)
-  ]
 
 -- | A length-only template: VALUE_LEN plus booleans, no key type.
 lengthOnlyTmpl :: Int -> [(AttributeType, AttributeValue)]

@@ -36,12 +36,7 @@ import Haskoki.FFI.NativeParams
   ( tlsKeyMat12ToCanonical
   , tlsKeyMat10ToCanonical
   )
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -62,14 +57,9 @@ import Haskoki.Registry.Generated
   , ckm_TLS_KEY_AND_MAC_DERIVE
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (mkUnsealedSecret)
 
 spec :: TestTree
 spec = testGroup "TlsKeyMat recipe"
@@ -181,27 +171,10 @@ baseOid = ObjectId 44
 baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 404
 
-mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
-mkSecret oid kty mat canDerive = ObjectState
-  { osId = oid
-  , osRevision = Revision 1
-  , osAttrs = Map.fromList
-      [ (AttrClass, ValULong ckoSecretKey)
-      , (AttrKeyType, ValULong kty)
-      , (AttrPrivate, ValBool False)
-      , (AttrDerive, ValBool canDerive)
-      , (AttrSensitive, ValBool False)
-      , (AttrExtractable, ValBool True)
-      , (AttrValue, ValBytes mat)
-      ]
-  , osOwner = Nothing
-  , osSlot = SlotId 7
-  }
-
 mkKeyMatModel :: Word64 -> Bool -> Model
 mkKeyMatModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
-      [(baseOid, mkSecret baseOid baseType (BS.pack [0 .. 47]) canDerive)]
+      [(baseOid, mkUnsealedSecret baseOid baseType (BS.pack [0 .. 47]) canDerive)]
   , mHandles = Map.fromList
       [(baseHandle, HandleBinding baseOid)]
   }

@@ -15,7 +15,6 @@ scoped certificate copy-immutable set, and setter/copy precedence.
 module CertificateSpec (spec) where
 
 import qualified Data.ByteString as BS
-import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
@@ -33,13 +32,11 @@ import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
   , SessionState (..)
-  , addToken
   , emptyModel
   )
 import Haskoki.Object
   ( decodeHandle
   , encodeTemplate
-  , encodeWanted
   , planCopyObject
   , planCreateObject
   , planSetAttributes
@@ -52,18 +49,26 @@ import Haskoki.Outcome
   , Rejection (..)
   , StateDelta (..)
   )
-import Haskoki.Request (FunctionId (..), Request (..))
-import Haskoki.Rules (defaultRules)
+import Haskoki.Request (Request (..))
 import Haskoki.Session (SessionLogin (..))
-import Haskoki.Transition (planCall, publishDelta)
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , Pkcs11Version (..)
-  , ReturnCode (..)
-  , SessionId (..)
-  , SlotId (..)
-  )
+import Haskoki.Transition (publishDelta)
+import Haskoki.Types (ExternalHandle (..), ReturnCode (..), SessionId (..))
 import TestSession (testSession)
+import ObjectTests.Fixtures
+  ( commitHandle
+  , copyReq
+  , createReq
+  , findReq
+  , getReq
+  , loginAs
+  , openSession
+  , runCommit
+  , runReject
+  , runRejectFull
+  , seeded
+  , setReq
+  , soLoginReq
+  )
 
 spec :: TestTree
 spec = testGroup "Certificates"
@@ -1000,110 +1005,8 @@ caseValidationGenericPinned = do
         (Just (ValBytes "validation-id")) (Map.lookup AttrId (osAttrs ost))
 
 -- ---------------------------------------------------------------------------
--- Fixture block copied verbatim from tests/model/ObjectSpec.hs:218-320
--- (ObjectSpec exports only spec, so the helpers are copied, not imported).
+-- T-C03 helpers
 -- ---------------------------------------------------------------------------
-
-slot0 :: SlotId
-slot0 = SlotId 0
-
-seeded :: Model
-seeded = addToken emptyModel slot0
-
-mkRequest :: FunctionId -> Maybe SessionId -> Request
-mkRequest fun mSid = Request
-  { reqVersion = Pkcs11_3_2
-  , reqFunction = fun
-  , reqSession = mSid
-  , reqHandle = Nothing
-  , reqInput = mempty
-  , reqRegions = []
-  }
-
-openSession :: Model -> IO (SessionId, Model)
-openSession = openSessionOn slot0
-
-openSessionOn :: SlotId -> Model -> IO (SessionId, Model)
-openSessionOn (SlotId n) model = do
-  let req = (mkRequest F_OpenSession Nothing)
-        { reqInput = BC8.pack ("slot=" ++ show n ++ ",rw") }
-  case planCall defaultRules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("open delta fault: " ++ show fault)
-      Right m' ->
-        let sid = SessionId (mNextSession model)
-        in pure (sid, m')
-    other -> assertFailure ("open failed: " ++ show other)
-
-createReq :: SessionId -> [(AttributeType, AttributeValue)] -> Request
-createReq sid tmpl =
-  (mkRequest F_CreateObject (Just sid)) { reqInput = encodeTemplate tmpl }
-
-copyReq :: SessionId -> ExternalHandle -> [(AttributeType, AttributeValue)] -> Request
-copyReq sid h tmpl =
-  (mkRequest F_CopyObject (Just sid))
-    { reqHandle = Just h, reqInput = encodeTemplate tmpl }
-
-findReq :: SessionId -> [(AttributeType, AttributeValue)] -> Request
-findReq sid tmpl =
-  (mkRequest F_FindObjects (Just sid)) { reqInput = encodeTemplate tmpl }
-
-getReq :: SessionId -> ExternalHandle -> [AttributeType] -> Request
-getReq sid h wanted =
-  (mkRequest F_GetAttributeValue (Just sid))
-    { reqHandle = Just h, reqInput = encodeWanted wanted }
-
-setReq :: SessionId -> ExternalHandle -> [(AttributeType, AttributeValue)] -> Request
-setReq sid h tmpl =
-  (mkRequest F_SetAttributeValue (Just sid))
-    { reqHandle = Just h, reqInput = encodeTemplate tmpl }
-
-loginReq :: SessionId -> Request
-loginReq sid = (mkRequest F_Login (Just sid)) { reqInput = "user:ok" }
-
-loginAs :: Model -> SessionId -> IO Model
-loginAs model sid = snd <$> runCommit model (loginReq sid)
-
--- | Plan and publish an Immediate commit; fail otherwise.
-runCommit :: Model -> Request -> IO (PreparedCommit, Model)
-runCommit model req =
-  case planCall defaultRules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("delta fault: " ++ show fault)
-      Right m' -> pure (pc, m')
-    Reject rej -> assertFailure ("expected commit, rejected: " ++ show (rejCode rej))
-    Execute _ _ -> assertFailure "expected commit, got Execute"
-
--- | Plan a rejection; publish its delta and return code + model.
-runReject :: Model -> Request -> IO (ReturnCode, Model)
-runReject model req = do
-  (rej, m') <- runRejectFull model req
-  pure (rejCode rej, m')
-
--- | Plan a rejection; publish its delta and return the full outcome.
-runRejectFull :: Model -> Request -> IO (Rejection, Model)
-runRejectFull model req =
-  case planCall defaultRules model req of
-    Reject rej -> case publishDelta model (rejDelta rej) of
-      Left fault -> assertFailure ("rejection delta fault: " ++ show fault)
-      Right m' -> pure (rej, m')
-    Immediate pc -> assertFailure ("expected reject, committed: " ++ show (pcCode pc))
-    Execute _ _ -> assertFailure "expected reject, got Execute"
-
--- | The single handle carried by a create/copy commit's outputs.
-commitHandle :: PreparedCommit -> IO ExternalHandle
-commitHandle pc = case pcOutputs pc of
-  [NativeOutput _ bs] -> case decodeHandle bs of
-    Just h -> pure h
-    Nothing -> assertFailure "handle output undecodable"
-  outs -> assertFailure ("expected one handle output, got: " ++ show outs)
-
--- ---------------------------------------------------------------------------
--- T-C03 helpers (not part of the verbatim fixture block above)
--- ---------------------------------------------------------------------------
-
-soLoginReq :: SessionId -> Request
-soLoginReq sid = (mkRequest F_Login (Just sid)) { reqInput = "so:ok" }
 
 loginAsSO :: Model -> SessionId -> IO Model
 loginAsSO model sid = snd <$> runCommit model (soLoginReq sid)

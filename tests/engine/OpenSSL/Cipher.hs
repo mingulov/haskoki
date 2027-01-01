@@ -27,6 +27,7 @@ import Haskoki.Recipe.Cipher (encodeCtrParams)
 import Haskoki.Registry (MechanismId (..))
 import EngineVectors (aes256Ct, aes256Key)
 import OpenSSL.Fixtures
+import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 
 aes192Key :: ByteString
 aes192Key = hex "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b"
@@ -46,6 +47,25 @@ des3Key16 = hex "0123456789abcdeffedcba9876543210"
 -- backend's fetch path.
 camCtrPt :: ByteString
 camCtrPt = hex "53696e676c6520626c6f636b206d7367"
+
+-- | Encrypt gives the expected bytes, and decrypting those gives the
+-- plaintext back.
+katIv
+  :: BackendEnv OpenSSL4 -> String -> CipherSpec -> ByteString
+  -> ByteString -> ByteString -> ByteString -> IO ()
+katIv env label cipher key iv pt want = do
+  ct <- expectOk (label ++ " encrypt")
+    =<< cipherEncrypt env cipher (KeyBytes key) iv pt
+  assertEqual (label ++ " kat") want ct
+  pt' <- expectOk (label ++ " decrypt")
+    =<< cipherDecrypt env cipher (KeyBytes key) iv want
+  assertEqual (label ++ " inverts") pt pt'
+
+-- | 'katIv' for the modes that take no IV.
+katEcb
+  :: BackendEnv OpenSSL4 -> String -> CipherSpec -> ByteString
+  -> ByteString -> ByteString -> IO ()
+katEcb env label cipher key = katIv env label cipher key BS.empty
 
 caseAesKat :: IO ()
 caseAesKat = withBackend $ \env -> do
@@ -77,15 +97,15 @@ rc4RsaCt = hex "BBF316E8D940AF0AD3"
 caseCipherKats :: IO ()
 caseCipherKats = withBackend $ \env -> do
   -- AES widths: NIST rows (CBC shares the F.2 IV/PT; ECB is empty-IV).
-  katCbc env "aes-128-cbc" C_AES128_CBC aes128Key aes256Iv aes256Pt aes128CbcCt
+  katIv env "aes-128-cbc" C_AES128_CBC aes128Key aes256Iv aes256Pt aes128CbcCt
   katEcb env "aes-128-ecb" C_AES128_ECB aes128Key aes256Pt aes128EcbCt
-  katCbc env "aes-192-cbc" C_AES192_CBC aes192Key aes256Iv aes256Pt aes192CbcCt
+  katIv env "aes-192-cbc" C_AES192_CBC aes192Key aes256Iv aes256Pt aes192CbcCt
   katEcb env "aes-192-ecb" C_AES192_ECB aes192Key aes256Pt aes192EcbCt
   katEcb env "aes-256-ecb" C_AES256_ECB aes256Key aes256Pt aes256EcbCt
   -- AES-CTR: the F.5 rows at all widths, plus unaligned stream input.
-  katCtr env "aes-128-ctr" C_AES128_CTR aes128Key ctrIcb ctrPt aes128CtrCt
-  katCtr env "aes-192-ctr" C_AES192_CTR aes192Key ctrIcb ctrPt aes192CtrCt
-  katCtr env "aes-256-ctr" C_AES256_CTR aes256Key ctrIcb ctrPt aes256CtrCt
+  katIv env "aes-128-ctr" C_AES128_CTR aes128Key ctrIcb ctrPt aes128CtrCt
+  katIv env "aes-192-ctr" C_AES192_CTR aes192Key ctrIcb ctrPt aes192CtrCt
+  katIv env "aes-256-ctr" C_AES256_CTR aes256Key ctrIcb ctrPt aes256CtrCt
   ragged <- expectOk "ctr unaligned encrypt" =<<
     cipherEncrypt env C_AES128_CTR (KeyBytes aes128Key) ctrIcb "twenty bytes exactly!!"
   assertEqual "ctr length preserved" 22 (BS.length ragged)
@@ -93,23 +113,23 @@ caseCipherKats = withBackend $ \env -> do
     cipherDecrypt env C_AES128_CTR (KeyBytes aes128Key) ctrIcb ragged
   assertEqual "ctr unaligned inverts" "twenty bytes exactly!!" raggedPt
   -- Triple-DES: three-key and two-key (K1 = K3, so both agree).
-  katCbc env "des3-cbc" C_DES3_CBC des3Key24 des3Iv des3Pt des3Ct
+  katIv env "des3-cbc" C_DES3_CBC des3Key24 des3Iv des3Pt des3Ct
   katEcb env "des3-ecb" C_DES3_ECB des3Key24 des3Pt des3Ct
   ct16 <- expectOk "des3-cbc two-key encrypt"
     =<< cipherEncrypt env C_DES3_CBC (KeyBytes des3Key16) des3Iv des3Pt
   assertEqual "des3 two-key expands to K1||K2||K1" des3Ct ct16
   -- ARIA/CAMELLIA widths share the key/PT/IV fixtures.
-  katCbc env "aria-128-cbc" C_ARIA128_CBC ariaKey128 ariaIv ariaPt aria128CbcCt
+  katIv env "aria-128-cbc" C_ARIA128_CBC ariaKey128 ariaIv ariaPt aria128CbcCt
   katEcb env "aria-128-ecb" C_ARIA128_ECB ariaKey128 ariaPt aria128EcbCt
-  katCbc env "aria-192-cbc" C_ARIA192_CBC ariaKey192 ariaIv ariaPt aria192CbcCt
+  katIv env "aria-192-cbc" C_ARIA192_CBC ariaKey192 ariaIv ariaPt aria192CbcCt
   katEcb env "aria-192-ecb" C_ARIA192_ECB ariaKey192 ariaPt aria192EcbCt
-  katCbc env "aria-256-cbc" C_ARIA256_CBC ariaKey256 ariaIv ariaPt aria256CbcCt
+  katIv env "aria-256-cbc" C_ARIA256_CBC ariaKey256 ariaIv ariaPt aria256CbcCt
   katEcb env "aria-256-ecb" C_ARIA256_ECB ariaKey256 ariaPt aria256EcbCt
-  katCbc env "camellia-128-cbc" C_CAMELLIA128_CBC ariaKey128 ariaIv ariaPt cam128CbcCt
+  katIv env "camellia-128-cbc" C_CAMELLIA128_CBC ariaKey128 ariaIv ariaPt cam128CbcCt
   katEcb env "camellia-128-ecb" C_CAMELLIA128_ECB ariaKey128 ariaPt cam128EcbCt
-  katCbc env "camellia-192-cbc" C_CAMELLIA192_CBC ariaKey192 ariaIv ariaPt cam192CbcCt
+  katIv env "camellia-192-cbc" C_CAMELLIA192_CBC ariaKey192 ariaIv ariaPt cam192CbcCt
   katEcb env "camellia-192-ecb" C_CAMELLIA192_ECB ariaKey192 ariaPt cam192EcbCt
-  katCbc env "camellia-256-cbc" C_CAMELLIA256_CBC ariaKey256 ariaIv ariaPt cam256CbcCt
+  katIv env "camellia-256-cbc" C_CAMELLIA256_CBC ariaKey256 ariaIv ariaPt cam256CbcCt
   katEcb env "camellia-256-ecb" C_CAMELLIA256_ECB ariaKey256 ariaPt cam256EcbCt
   -- CAMELLIA-CTR: the RFC 5528 rows at all widths, resolved through
   -- the driver map (the spec constructors land with the backend
@@ -125,31 +145,10 @@ caseCipherKats = withBackend $ \env -> do
   expectBadParam "des3 rejects 8-byte key" =<<
     cipherEncrypt env C_DES3_CBC (KeyBytes "12345678") des3Iv des3Pt
   where
-    katCbc env label cipher key iv pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) iv pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) iv want
-      assertEqual (label ++ " inverts") pt pt'
-    katEcb env label cipher key pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) BS.empty pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) BS.empty want
-      assertEqual (label ++ " inverts") pt pt'
-    katCtr env label cipher key icb pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) icb pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) icb want
-      assertEqual (label ++ " inverts") pt pt'
     katCtrMapped env label keyLen key icb pt want =
       case cipherSpecFor (MechanismId 0x558) keyLen (encodeCtrParams 128 icb) of
         Nothing -> assertFailure (label ++ " unmapped")
-        Just cipher -> katCtr env label cipher key icb pt want
+        Just cipher -> katIv env label cipher key icb pt want
 
 -- Legacy ciphers (DES/RC2/RC4/CAST-128/IDEA/SEED/Blowfish):
 -- pinned-oracle KATs plus FIPS/RFC anchors, variable-keylen and
@@ -160,14 +159,14 @@ caseLegacyKats :: IO ()
 caseLegacyKats = withBackend $ \env -> do
   -- DES: oracle two-block rows plus the FIPS anchors.
   katEcb env "des-ecb" C_DES_ECB desEcbKey desEcbPt desEcbCt
-  katCbc env "des-cbc" C_DES_CBC desCbcKey desCbcIv desCbcPt desCbcCt
+  katIv env "des-cbc" C_DES_CBC desCbcKey desCbcIv desCbcPt desCbcCt
   katEcb env "des-ecb-fips" C_DES_ECB desFipsKey desFipsPt desFipsCt
-  katCbc env "des-cbc-fips81" C_DES_CBC desCbc1Key desCbc1Iv desNow desCbc1Ct
+  katIv env "des-cbc-fips81" C_DES_CBC desCbc1Key desCbc1Iv desNow desCbc1Ct
   -- DES stream modes: exact pins plus unaligned legs (the
   -- provider reports block size 1, so any length encrypts).
-  katStream env "des-cfb64" C_DES_CFB64 desCbc1Key desCbc1Iv desNow desCfb64Ct
-  katStream env "des-cfb8" C_DES_CFB8 desCbc1Key desCbc1Iv desNow desCfb8Ct
-  katStream env "des-ofb64" C_DES_OFB64 desCbc1Key desCbc1Iv desNow desOfbCt
+  katIv env "des-cfb64" C_DES_CFB64 desCbc1Key desCbc1Iv desNow desCfb64Ct
+  katIv env "des-cfb8" C_DES_CFB8 desCbc1Key desCbc1Iv desNow desCfb8Ct
+  katIv env "des-ofb64" C_DES_OFB64 desCbc1Key desCbc1Iv desNow desOfbCt
   raggedCfb <- expectOk "cfb64 unaligned encrypt" =<<
     cipherEncrypt env C_DES_CFB64 (KeyBytes desCbc1Key) desCbc1Iv "eleven bytes"
   assertEqual "cfb64 length preserved" 12 (BS.length raggedCfb)
@@ -209,9 +208,9 @@ caseLegacyKats = withBackend $ \env -> do
   expectBadParam "rc2 bits 1025 refused" =<<
     cipherEncrypt env (C_RC2_CBC 1025) (KeyBytes rc2Key) rc2Iv rc2CbcPt
   -- RC4: RFC 6229 rows plus the RSA anchor; any length streams.
-  katStream env "rc4-128" C_RC4 rc4Key128 BS.empty rc4Zero32 rc4Ct128
-  katStream env "rc4-256" C_RC4 rc4Key256 BS.empty rc4Zero32 rc4Ct256
-  katStream env "rc4-rsa" C_RC4 "Key" BS.empty "Plaintext" rc4RsaCt
+  katIv env "rc4-128" C_RC4 rc4Key128 BS.empty rc4Zero32 rc4Ct128
+  katIv env "rc4-256" C_RC4 rc4Key256 BS.empty rc4Zero32 rc4Ct256
+  katIv env "rc4-rsa" C_RC4 "Key" BS.empty "Plaintext" rc4RsaCt
   rtRc4 <- expectOk "rc4 1-byte key encrypt" =<<
     cipherEncrypt env C_RC4 (KeyBytes "K") BS.empty "seven!!"
   ptRc4 <- expectOk "rc4 1-byte key decrypt" =<<
@@ -225,7 +224,7 @@ caseLegacyKats = withBackend $ \env -> do
   assertEqual "rc4 255-byte key inverts" "sixteen bytes xx" pt255
   -- CAST-128: RFC 2144 row, oracle CBC row, short-key pin.
   katEcb env "cast128-ecb" C_CAST128_ECB castKey castEcbPt castEcbCt
-  katCbc env "cast128-cbc" C_CAST128_CBC castKey castIv castCbcPt castCbcCt
+  katIv env "cast128-cbc" C_CAST128_CBC castKey castIv castCbcPt castCbcCt
   katEcb env "cast128-ecb-8byte-key" C_CAST128_ECB castKey8 bfPt8z castEcb8Ct
   rtCast1 <- expectOk "cast128 1-byte key encrypt" =<<
     cipherEncrypt env C_CAST128_ECB (KeyBytes "K") BS.empty castEcbPt
@@ -248,7 +247,7 @@ caseLegacyKats = withBackend $ \env -> do
   expectBadParam "cast3 rejects a 10-byte key" =<<
     cipherEncrypt env C_CAST3_CBC (KeyBytes castKey80) castIv castCbcPt
   -- Blowfish: oracle zero row; all-zero keys share one schedule.
-  katCbc env "blowfish-cbc" C_BLOWFISH_CBC bfKey8z bfIv8z bfPt8z bfCt8z
+  katIv env "blowfish-cbc" C_BLOWFISH_CBC bfKey8z bfIv8z bfPt8z bfCt8z
   ct16z <- expectOk "blowfish 16-byte zero key" =<<
     cipherEncrypt env C_BLOWFISH_CBC (KeyBytes (BS.replicate 16 0)) bfIv8z bfPt8z
   assertEqual "blowfish zero keys agree" bfCt8z ct16z
@@ -262,10 +261,10 @@ caseLegacyKats = withBackend $ \env -> do
   assertEqual "blowfish floor key inverts" bfPt8z ptBf
   -- IDEA: NESSIE row and oracle CBC row.
   katEcb env "idea-ecb-nessie" C_IDEA_ECB ideaNessieKey bfPt8z ideaNessieCt
-  katCbc env "idea-cbc" C_IDEA_CBC ideaCbcKey ideaCbcIv ideaCbcPt ideaCbcCt
+  katIv env "idea-cbc" C_IDEA_CBC ideaCbcKey ideaCbcIv ideaCbcPt ideaCbcCt
   -- SEED: oracle rows (16-byte blocks).
   katEcb env "seed-ecb" C_SEED_ECB seedEcbKey seedEcbPt seedEcbCt
-  katCbc env "seed-cbc" C_SEED_CBC seedCbcKey seedCbcIv seedCbcPt seedCbcCt
+  katIv env "seed-cbc" C_SEED_CBC seedCbcKey seedCbcIv seedCbcPt seedCbcCt
   -- Geometry refusals stay typed on the legacy specs.
   expectBadParam "des rejects 7-byte key" =<<
     cipherEncrypt env C_DES_CBC (KeyBytes "1234567") desCbcIv desCbcPt
@@ -298,42 +297,21 @@ caseLegacyKats = withBackend $ \env -> do
   expectBadParam "rc4 rejects 256-byte key" =<<
     cipherEncrypt env C_RC4 (KeyBytes (BS.replicate 256 0)) BS.empty "seven!!"
   where
-    katCbc env label cipher key iv pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) iv pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) iv want
-      assertEqual (label ++ " inverts") pt pt'
-    katEcb env label cipher key pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) BS.empty pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) BS.empty want
-      assertEqual (label ++ " inverts") pt pt'
-    katStream env label cipher key iv pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) iv pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) iv want
-      assertEqual (label ++ " inverts") pt pt'
     katEcbBits env label bits key pt want =
       katEcb env label (C_RC2_ECB bits) key pt want
     katCbcBits env label bits key iv pt want =
-      katCbc env label (C_RC2_CBC bits) key iv pt want
+      katIv env label (C_RC2_CBC bits) key iv pt want
 
 -- AES-CTS (CBC-CS1): ACVP encrypt vectors plus geometry/KAT-edge negatives.
 caseAesCts :: IO ()
 caseAesCts = withBackend $ \env -> do
   -- 6 legs: 128/192/256 x (exactly-2-blocks, multi-block, ragged, short).
-  katCts env "aes-128-cts-64" C_AES128_CTS cts128Key64 cts128Iv64 cts128Pt64 cts128Ct64
-  katCts env "aes-128-cts-156" C_AES128_CTS cts128Key156 cts128Iv156 cts128Pt156 cts128Ct156
-  katCts env "aes-192-cts-32" C_AES192_CTS cts192Key32 cts192Iv32 cts192Pt32 cts192Ct32
-  katCts env "aes-192-cts-57" C_AES192_CTS cts192Key57 cts192Iv57 cts192Pt57 cts192Ct57
-  katCts env "aes-256-cts-66" C_AES256_CTS cts256Key66 cts256Iv66 cts256Pt66 cts256Ct66
-  katCts env "aes-256-cts-19" C_AES256_CTS cts256Key19 cts256Iv19 cts256Pt19 cts256Ct19
+  katIv env "aes-128-cts-64" C_AES128_CTS cts128Key64 cts128Iv64 cts128Pt64 cts128Ct64
+  katIv env "aes-128-cts-156" C_AES128_CTS cts128Key156 cts128Iv156 cts128Pt156 cts128Ct156
+  katIv env "aes-192-cts-32" C_AES192_CTS cts192Key32 cts192Iv32 cts192Pt32 cts192Ct32
+  katIv env "aes-192-cts-57" C_AES192_CTS cts192Key57 cts192Iv57 cts192Pt57 cts192Ct57
+  katIv env "aes-256-cts-66" C_AES256_CTS cts256Key66 cts256Iv66 cts256Pt66 cts256Ct66
+  katIv env "aes-256-cts-19" C_AES256_CTS cts256Key19 cts256Iv19 cts256Pt19 cts256Ct19
   -- CTS needs >= 1 full block; sub-block input is a typed refusal.
   expectBadParam "cts encrypt sub-block" =<<
     cipherEncrypt env C_AES128_CTS (KeyBytes cts128Key64) cts128Iv64 "short"
@@ -349,14 +327,6 @@ caseAesCts = withBackend $ \env -> do
   oneBlockCbc <- expectOk "cbc 1-block encrypt" =<<
     cipherEncrypt env C_AES256_CBC (KeyBytes aes256Key) aes256Iv aes256Pt
   assertEqual "cts==cbc at 16 bytes" oneBlockCbc oneBlock
-  where
-    katCts env label cipher key iv pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) iv pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) iv want
-      assertEqual (label ++ " inverts") pt pt'
 
 -- AES CFB128/CFB8/CFB1/OFB: ACVP encrypt vectors (enc+dec) plus
 -- ragged roundtrips (length-preserving, self-inverse) and geometry
@@ -364,21 +334,21 @@ caseAesCts = withBackend $ \env -> do
 -- oracle's _cfb1_mask rule (top payloadLen bits compared).
 caseAesCfbOfb :: IO ()
 caseAesCfbOfb = withBackend $ \env -> do
-  kat env "aes-128-cfb128-48" C_AES128_CFB128 cfb128_128_key cfb128_128_iv cfb128_128_pt cfb128_128_ct
-  kat env "aes-192-cfb128-48" C_AES192_CFB128 cfb128_192_key cfb128_192_iv cfb128_192_pt cfb128_192_ct
-  kat env "aes-256-cfb128-48" C_AES256_CFB128 cfb128_256_key cfb128_256_iv cfb128_256_pt cfb128_256_ct
-  kat env "aes-128-cfb8-32" C_AES128_CFB8 cfb8_128_key cfb8_128_iv cfb8_128_pt cfb8_128_ct
-  kat env "aes-192-cfb8-32" C_AES192_CFB8 cfb8_192_key cfb8_192_iv cfb8_192_pt cfb8_192_ct
-  kat env "aes-256-cfb8-32" C_AES256_CFB8 cfb8_256_key cfb8_256_iv cfb8_256_pt cfb8_256_ct
-  kat env "aes-128-cfb1-8b" C_AES128_CFB1 cfb1_128_key cfb1_128_iv (hex "93") (hex "75")
-  kat env "aes-192-cfb1-8b" C_AES192_CFB1 cfb1_192_key cfb1_192_iv (hex "5C") (hex "76")
-  kat env "aes-256-cfb1-8b" C_AES256_CFB1 cfb1_256_key cfb1_256_iv (hex "51") (hex "D2")
+  katIv env "aes-128-cfb128-48" C_AES128_CFB128 cfb128_128_key cfb128_128_iv cfb128_128_pt cfb128_128_ct
+  katIv env "aes-192-cfb128-48" C_AES192_CFB128 cfb128_192_key cfb128_192_iv cfb128_192_pt cfb128_192_ct
+  katIv env "aes-256-cfb128-48" C_AES256_CFB128 cfb128_256_key cfb128_256_iv cfb128_256_pt cfb128_256_ct
+  katIv env "aes-128-cfb8-32" C_AES128_CFB8 cfb8_128_key cfb8_128_iv cfb8_128_pt cfb8_128_ct
+  katIv env "aes-192-cfb8-32" C_AES192_CFB8 cfb8_192_key cfb8_192_iv cfb8_192_pt cfb8_192_ct
+  katIv env "aes-256-cfb8-32" C_AES256_CFB8 cfb8_256_key cfb8_256_iv cfb8_256_pt cfb8_256_ct
+  katIv env "aes-128-cfb1-8b" C_AES128_CFB1 cfb1_128_key cfb1_128_iv (hex "93") (hex "75")
+  katIv env "aes-192-cfb1-8b" C_AES192_CFB1 cfb1_192_key cfb1_192_iv (hex "5C") (hex "76")
+  katIv env "aes-256-cfb1-8b" C_AES256_CFB1 cfb1_256_key cfb1_256_iv (hex "51") (hex "D2")
   katMasked env "aes-128-cfb1-10b" C_AES128_CFB1 cfb1_128b_key cfb1_128b_iv (hex "CDC0") (hex "6B00") 10
   katMasked env "aes-192-cfb1-10b" C_AES192_CFB1 cfb1_192b_key cfb1_192b_iv (hex "3480") (hex "F740") 10
   katMasked env "aes-256-cfb1-10b" C_AES256_CFB1 cfb1_256b_key cfb1_256b_iv (hex "1280") (hex "2F00") 10
-  kat env "aes-128-ofb-64" C_AES128_OFB ofb_128_key ofb_128_iv ofb_128_pt ofb_128_ct
-  kat env "aes-192-ofb-64" C_AES192_OFB ofb_192_key ofb_192_iv ofb_192_pt ofb_192_ct
-  kat env "aes-256-ofb-64" C_AES256_OFB ofb_256_key ofb_256_iv ofb_256_pt ofb_256_ct
+  katIv env "aes-128-ofb-64" C_AES128_OFB ofb_128_key ofb_128_iv ofb_128_pt ofb_128_ct
+  katIv env "aes-192-ofb-64" C_AES192_OFB ofb_192_key ofb_192_iv ofb_192_pt ofb_192_ct
+  katIv env "aes-256-ofb-64" C_AES256_OFB ofb_256_key ofb_256_iv ofb_256_pt ofb_256_ct
   -- Ragged roundtrips (no ACVP ragged vectors exist; these pin
   -- length preservation + inversion, not oracle bytes).
   roundtrip env "cfb128 ragged 20" C_AES128_CFB128 cfb128_128_key cfb128_128_iv 20
@@ -403,13 +373,6 @@ caseAesCfbOfb = withBackend $ \env -> do
   expectBadParam "ofb bad iv" =<<
     cipherEncrypt env C_AES128_OFB (KeyBytes ofb_128_key) "short" ofb_128_pt
   where
-    kat env label cipher key iv pt want = do
-      ct <- expectOk (label ++ " encrypt")
-        =<< cipherEncrypt env cipher (KeyBytes key) iv pt
-      assertEqual (label ++ " kat") want ct
-      pt' <- expectOk (label ++ " decrypt")
-        =<< cipherDecrypt env cipher (KeyBytes key) iv want
-      assertEqual (label ++ " inverts") pt pt'
     katMasked env label cipher key iv pt want bits = do
       ct <- expectOk (label ++ " encrypt")
         =<< cipherEncrypt env cipher (KeyBytes key) iv pt

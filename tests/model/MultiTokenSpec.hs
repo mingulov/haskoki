@@ -14,7 +14,6 @@ import Control.Exception (IOException, bracket, try)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.Char (chr, ord)
-import Data.IORef (newIORef)
 import Data.List (isPrefixOf, nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -23,7 +22,7 @@ import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Array (advancePtr, allocaArray, peekArray)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
-import Foreign.StablePtr (StablePtr, castStablePtrToPtr, newStablePtr)
+import Foreign.StablePtr (StablePtr, castStablePtrToPtr)
 import Foreign.Storable (peek, poke)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.Directory
@@ -36,13 +35,6 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), runCtl)
-import Haskoki.Engine.Backend
-  ( BackendEnv
-  , CryptoBackend (..)
-  , EngineResult (..)
-  )
-import Haskoki.Engine.OpenSSL4 (OpenSSL4)
-import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
   , haskokiStdAsyncGetId
@@ -73,8 +65,6 @@ import Haskoki.FFI.Standard
   )
 import Haskoki.Model (HandleBinding (..), Model (..), addToken, emptyModel)
 import Haskoki.Rules (defaultRules)
-import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
-import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
@@ -84,17 +74,17 @@ import Haskoki.Runtime.Config
   , loadConfigFile
   , parseConfig
   )
-import Haskoki.Runtime.Lifecycle
-  ( defaultInitArgs
-  , initialize
-  , newEnv
-  , restoreStoreState
-  , seatToken
-  , snapshotModel
-  )
+import Haskoki.Runtime.Lifecycle (newEnv, restoreStoreState, snapshotModel)
 import Haskoki.Runtime.Storage (StoreNews (..), TokenRecord (..), applyNews)
 import Haskoki.Session (TokenAuth (..), tokenAuthNew)
-import Haskoki.Types (ExternalHandle (..), Generation (..), ObjectId (..), Outcome (..), SlotId (..), TokenId (..))
+import Haskoki.Types
+  ( ExternalHandle (..)
+  , Generation (..)
+  , ObjectId (..)
+  , SlotId (..)
+  , TokenId (..)
+  )
+import ManualInstance (withManualInstance)
 
 spec :: TestTree
 spec = testGroup "Multi-token"
@@ -147,49 +137,6 @@ caseForeignDestroyDropsHandle = do
 
 fixturePath :: FilePath
 fixturePath = "tests/ops/fixtures/multi-token.toml"
-
--- | Open a live instance with exactly the given slots seated (fresh
--- Env, provider init, per-slot 'seatToken', live OpenSSL4 backend,
--- empty find cursors, no store). Catalog lookups fall back to the
--- home entry (no catalog data): manual instances test slot
--- mechanics, catalog-driven opens test catalog data.
-openManualInstance :: [SlotId] -> IO (StablePtr StdInstance)
-openManualInstance slots = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeErr code -> fail ("manual init failed: " ++ show code)
-    OutcomeOk () -> pure ()
-  mapM_ (seatOne env) slots
-  eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  be <- case eBe of
-    EngineFail err -> fail ("manual backend open failed: " ++ show err)
-    EngineOk b -> pure b
-  cursors <- newIORef Map.empty
-  table <- newAsyncTable 8
-  views <- newIORef Map.empty
-  bindings <- newIORef Map.empty
-  detached <- newIORef Map.empty
-  notify <- newIORef Map.empty
-  hub <- newSlotEvents [SlotDefinition slot False | slot <- slots]
-    >>= either (fail . show) pure
-  serving <- newIORef Map.empty
-  dirty <- newIORef []
-  usdtRetain <- newIORef Map.empty
-  ivCounters <- newIORef Map.empty
-  newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
-    serving dirty hub (closeBackend be) table Map.empty views bindings
-    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing ivCounters)
-  where
-    seatOne env slot = do
-      eSeat <- seatToken env slot
-      case eSeat of
-        Left deny -> fail ("manual seat failed: " ++ show deny)
-        Right () -> pure ()
-
--- | Bracket a manually seated instance (closed via the real close).
-withManualInstance :: [SlotId] -> (StablePtr StdInstance -> IO a) -> IO a
-withManualInstance slots = bracket (openManualInstance slots) haskokiStdClose
 
 -- | Load the multi-token fixture (fails the test on any error).
 loadFixtureConfig :: IO Config

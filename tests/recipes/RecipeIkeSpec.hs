@@ -20,7 +20,6 @@ import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (IkeExec (..), ikeParamsFor)
 import Haskoki.FFI.NativeParams
@@ -29,12 +28,7 @@ import Haskoki.FFI.NativeParams
   , ikePrfPlusToCanonical
   , ikePrfToCanonical
   )
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (HandleBinding (..), Model (..), emptyModel)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
@@ -46,7 +40,6 @@ import Haskoki.Operation.KeyManagement
   , ckkEc
   , ckkGenericSecret
   , ckkSha256Hmac
-  , ckoSecretKey
   )
 import Haskoki.Recipe.Ike
 import Haskoki.Registry.Generated
@@ -55,20 +48,13 @@ import Haskoki.Registry.Generated
   , ckm_IKE1_PRF_DERIVE
   , ckm_IKE2_PRF_PLUS_DERIVE
   , ckm_IKE_PRF_DERIVE
-  , ckm_MD2_HMAC
   , ckm_SHA256
   , ckm_SHA256_HMAC
-  , ckm_SHA384_HMAC
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, mkSecret, casePrfCodes, caseBaseTypes)
 
 spec :: TestTree
 spec = testGroup "IKE recipe"
@@ -181,20 +167,6 @@ caseParams = do
   assertBool "ceiling refused"
     (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 (BS.replicate 70000 1) BS.empty 0)))
 
-casePrfCodes :: IO ()
-casePrfCodes = do
-  assertEqual "SHA256_HMAC code" (Just 4) (ikePrfCodeFor (MechanismId ckm_SHA256_HMAC))
-  assertEqual "SHA384_HMAC code" (Just 5) (ikePrfCodeFor (MechanismId ckm_SHA384_HMAC))
-  assertEqual "bare digest refused" Nothing (ikePrfCodeFor (MechanismId ckm_SHA256))
-  assertEqual "AES is no PRF" Nothing (ikePrfCodeFor (MechanismId ckm_AES_ECB))
-  assertEqual "unserved HMAC is no PRF" Nothing (ikePrfCodeFor (MechanismId ckm_MD2_HMAC))
-
-caseBaseTypes :: IO ()
-caseBaseTypes = do
-  assertBool "generic secret ok" (ikeBaseKeyOk ckkGenericSecret)
-  assertBool "hmac ok" (ikeBaseKeyOk ckkSha256Hmac)
-  assertBool "ec refused" (not (ikeBaseKeyOk ckkEc))
-
 -- planDerive pins (light model harness: base + aux secret keys)
 -- ---------------------------------------------------------------------------
 
@@ -210,21 +182,6 @@ auxOid = ObjectId 45
 auxHandle :: ExternalHandle
 auxHandle = ExternalHandle 405
 
-mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
-mkSecret oid kty mat canDerive = ObjectState
-  { osId = oid
-  , osRevision = Revision 1
-  , osAttrs = Map.fromList
-      [ (AttrClass, ValULong ckoSecretKey)
-      , (AttrKeyType, ValULong kty)
-      , (AttrPrivate, ValBool False)
-      , (AttrDerive, ValBool canDerive)
-      , (AttrValue, ValBytes mat)
-      ]
-  , osOwner = Nothing
-  , osSlot = SlotId 7
-  }
-
 mkIkeModel :: Word64 -> Bool -> Model
 mkIkeModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
@@ -236,14 +193,6 @@ mkIkeModel baseType canDerive = emptyModel
       , (auxHandle, HandleBinding auxOid)
       ]
   }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
 
 plusMech :: MechanismId
 plusMech = MechanismId ckm_IKE2_PRF_PLUS_DERIVE

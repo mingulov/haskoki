@@ -169,6 +169,13 @@ realSignPlan = do
 
 realDigestPlan :: IO (SessionId, Reservation, CryptoEffect)
 realDigestPlan = do
+  (_, sid, res, fx) <- plannedDigest
+  pure (sid, res, fx)
+
+-- | A model with one session, a digest initialized and its one-shot
+-- planned but not yet answered.
+plannedDigest :: IO (Model, SessionId, Reservation, CryptoEffect)
+plannedDigest = do
   let m0 = addToken emptyModel (SlotId 0)
       sid = SessionId 1
       rid = EngineResourceId 41
@@ -195,7 +202,7 @@ realDigestPlan = do
   case planCall defaultRules m2
       (Request Pkcs11_3_2 F_Digest (Just sid) Nothing "abc"
         [RegionBytes "digest" (IntentBuffer 64)]) of
-    Execute res (EffectCrypto fx) -> pure (sid, res, fx)
+    Execute res (EffectCrypto fx) -> pure (m2, sid, res, fx)
     other -> assertFailure ("digest one-shot did not execute: " ++ show other)
 
 -- | Re-pin a stepped reservation's function/slot pair.
@@ -207,30 +214,7 @@ repin f res = res { resStep = fmap f (resStep res) }
 -- racing an async completion) survives the publish.
 caseCompletionKeepsUnrelatedSlot :: IO ()
 caseCompletionKeepsUnrelatedSlot = do
-  let m0 = addToken emptyModel (SlotId 0)
-      sid = SessionId 1
-      rid = EngineResourceId 41
-  m1 <- case planCall defaultRules m0
-      (Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []) of
-    Immediate pc -> case publishDelta m0 (pcDelta pc) of
-      Left fault -> assertFailure ("open delta fault: " ++ show fault)
-      Right m' -> pure m'
-    other -> assertFailure ("open failed: " ++ show other)
-  m2 <- case planCall defaultRules m1
-      (Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput (MechanismId 0x250) [] False BS.empty) []) of
-    Execute resI (EffectCrypto _) ->
-      case finishEffect defaultRules m1 resI (GotResource rid) of
-        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
-        Right pc -> case publishDelta m1 (pcDelta pc) of
-          Left fault -> assertFailure ("init delta fault: " ++ show fault)
-          Right m' -> pure m'
-    other -> assertFailure ("init did not plan execute: " ++ show other)
-  res <- case planCall defaultRules m2
-      (Request Pkcs11_3_2 F_Digest (Just sid) Nothing "abc"
-        [RegionBytes "digest" (IntentBuffer 64)]) of
-    Execute r (EffectCrypto _) -> pure r
-    other -> assertFailure ("digest one-shot did not execute: " ++ show other)
+  (m2, sid, res, _) <- plannedDigest
   -- Meanwhile the same session installs an unrelated sign slot.
   st2 <- case lookupSession m2 sid of
     Just st -> pure st

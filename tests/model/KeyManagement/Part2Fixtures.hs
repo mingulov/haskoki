@@ -82,6 +82,7 @@ import Haskoki.Types
   ( ExternalHandle (..)
   )
 import KeyManagement.Fixtures
+import KeyTemplates (aesTmpl)
 
 -- ---------------------------------------------------------------------------
 -- Part 2 fixtures
@@ -102,19 +103,6 @@ genAesKey answer m st tmpl = case planGenerateKey st aesKeyGenMech BS.empty tmpl
     m' <- expectRight (publishDelta m (pcDelta c))
     pure (m', h)
   other -> assertFailure ("keygen plan is not an effect: " ++ show other) >> undefined
-
-aesTmpl :: Int -> [(AttributeType, AttributeValue)]
-aesTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkAes)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool True)
-  , (AttrEncrypt, ValBool True)
-  , (AttrDecrypt, ValBool True)
-  ]
 
 -- | Generate one 3DES key through the planner + synthetic backend.
 genDes3Key :: (Model -> CryptoEffect -> IO CryptoResult)

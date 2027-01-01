@@ -45,10 +45,8 @@ import Haskoki.Operation.KeyManagement
   , PendingWork (..)
   , ckkDh
   , ckkEc
-  , ckkGenericSecret
   , ckkX9_42Dh
   , ckoPrivateKey
-  , ckoSecretKey
   )
 import Haskoki.Recipe.Dh
   ( DhRecipe (..)
@@ -78,6 +76,7 @@ import Haskoki.Types
   , SlotId (..)
   )
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, derivedTmplNoLen)
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (OpenSSL 4.0.2 output, ffdhe2048)
@@ -215,22 +214,6 @@ mkBaseModel keyType mat canDerive = emptyModel
       , osOwner = Nothing
       , osSlot = SlotId 7
       }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
-
--- | Derive template without CKA_VALUE_LEN (defaults to the full secret).
-derivedTmplNoLen :: [(AttributeType, AttributeValue)]
-derivedTmplNoLen =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrToken, ValBool False)
-  ]
 
 expectDeny :: String -> ReturnCode -> KeyPlan -> IO ()
 expectDeny label code plan = case plan of

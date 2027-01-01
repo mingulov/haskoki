@@ -28,25 +28,18 @@ import Haskoki.Model
   , lookupSession
   )
 import Haskoki.Operation
-  ( CipherSpec (..)
-  , DigestStream (..)
-  , InitArgs (..)
+  ( InitArgs (..)
   , InitOutcome (..)
-  , KeyPolicy (..)
   , MsgFamily (..)
   , OpEnv (..)
   , SessionOps
   , SlotKind (..)
-  , activeDigest
   , activeSlots
   , commonOf
   , emptySessionOps
   , initMessageOperation
   , initOperation
-  , insertOp
   , lookupSingle
-  , mkActiveDigest
-  , setLive
   , signatureOf
   )
 import Haskoki.Operation.Codec (decodeCancelInput, encodeCancelInput)
@@ -57,12 +50,7 @@ import Haskoki.Outcome
   , ResourceRelease (..)
   , StateDelta (..)
   )
-import Haskoki.Registry
-  ( MechanismId (..)
-  , Operation (..)
-  , curatedRegistry
-  , mkCapabilities
-  )
+import Haskoki.Registry (Operation (..), curatedRegistry, mkCapabilities)
 import Haskoki.Request
   ( DecodedRequest (..)
   , FunctionId (..)
@@ -71,8 +59,7 @@ import Haskoki.Request
 import Haskoki.Rules (defaultRules)
 import Haskoki.Transition (planCall, planDecoded, planTerminate, publishDelta)
 import Haskoki.Types
-  ( EngineResourceId (..)
-  , ExternalHandle (..)
+  ( ExternalHandle (..)
   , ObjectId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
@@ -81,6 +68,18 @@ import Haskoki.Types
   , SlotId (..)
   )
 import TestSession (testSessionOn)
+import OperationTests.Fixtures
+  ( digestArgs
+  , encryptArgs
+  , decryptArgs
+  , signArgs
+  , verifyArgs
+  , streamRid
+  , withDigestStream
+  , sha256Mech
+  , hmacMech
+  , aesCbcMech
+  )
 
 spec :: TestTree
 spec = testGroup "session cancel"
@@ -114,53 +113,6 @@ ckfVerifyRecover = 0x4000
 allOpFlags :: Word32
 allOpFlags = ckfEncrypt + ckfDecrypt + ckfDigest + ckfSign
   + ckfSignRecover + ckfVerify + ckfVerifyRecover
-
-sha256Mech, hmacMech, aesCbcMech :: MechanismId
-sha256Mech = MechanismId 0x250
-hmacMech = MechanismId 0x251
-aesCbcMech = MechanismId 0x1082
-
-aesKey :: KeyPolicy
-aesKey = KeyPolicy
-  { kpHandle = ExternalHandle 3
-  , kpPermits = [OpEncrypt, OpDecrypt]
-  , kpAlwaysAuth = False
-  }
-
-signKey :: KeyPolicy
-signKey = aesKey { kpPermits = [OpSign, OpVerify] }
-
-digestArgs :: InitArgs
-digestArgs = InitArgs
-  { iaOp = OpDigest
-  , iaMech = sha256Mech
-  , iaParams = BS.empty
-  , iaKey = Nothing
-  , iaCipher = Nothing
-  , iaRecover = Nothing
-  }
-
-encryptArgs :: InitArgs
-encryptArgs = InitArgs
-  { iaOp = OpEncrypt
-  , iaMech = aesCbcMech
-  , iaParams = BS.replicate 16 0
-  , iaKey = Just aesKey
-  , iaCipher = Just (CipherSpec 16 True)
-  , iaRecover = Nothing
-  }
-
-decryptArgs :: InitArgs
-decryptArgs = encryptArgs
-  { iaOp = OpDecrypt
-  , iaCipher = Just (CipherSpec 16 True)
-  }
-
-signArgs :: InitArgs
-signArgs = InitArgs OpSign hmacMech BS.empty (Just signKey) Nothing Nothing
-
-verifyArgs :: InitArgs
-verifyArgs = InitArgs OpVerify hmacMech BS.empty (Just signKey) Nothing Nothing
 
 cancelEnv :: Model -> OpEnv
 cancelEnv model = OpEnv
@@ -209,20 +161,6 @@ mustInit ops args =
           CKR_OK -> go acc' rest
           code -> error ("mustInit: init failed: " ++ show code)
   in go ops args
-
--- | Fake stream resource, as in OperationSpec: planner-level tests
--- bypass the init-alloc finish that records the real one.
-streamRid :: EngineResourceId
-streamRid = EngineResourceId 7
-
--- | Install a fake live (unfed) stream on the digest slot.
-withDigestStream :: SessionOps -> SessionOps
-withDigestStream ops = case lookupSingle ops SlotDigest of
-  Just active -> case activeDigest active of
-    Just sc -> insertOp
-      (mkActiveDigest (setLive (DigestStream streamRid False) sc)) ops
-    Nothing -> ops
-  Nothing -> ops
 
 cancelRequest :: Maybe SessionId -> ByteString -> Request
 cancelRequest mSid input = Request

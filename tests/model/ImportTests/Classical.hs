@@ -116,9 +116,22 @@ import Haskoki.Object
 import Haskoki.Operation.Derive (encodeDeriveParams, planDerive, pubPrivMech)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement
-  (KeyPlan (..), PendingObject (..), PendingWork (..), ckoPrivateKey, ckoPublicKey, ckoSecretKey, ckkAes, ckkDh, ckkDsa, ckkEc, ckkEcEdwards, ckkEcMontgomery, ckkMlDsa, ckkMlKem, ckkRsa, ckkSlhDsa, ckkX9_42Dh, finishWork, pendingFromAttrs, publishPending)
-import Haskoki.Rules (defaultRules)
-import Haskoki.Session (SessionLogin (..))
+  ( KeyPlan (..)
+  , ckoPrivateKey
+  , ckoPublicKey
+  , ckoSecretKey
+  , ckkAes
+  , ckkDh
+  , ckkDsa
+  , ckkEc
+  , ckkEcEdwards
+  , ckkEcMontgomery
+  , ckkMlDsa
+  , ckkMlKem
+  , ckkRsa
+  , ckkSlhDsa
+  , ckkX9_42Dh
+  )
 import Haskoki.Outcome
   (DeltaOp (..), NativeOutput (..), PlanResult (..),
    PreparedCommit (..), Rejection (..), StateDelta (..))
@@ -127,39 +140,15 @@ import Haskoki.Types
   ( ExternalHandle
   , ReturnCode (..)
   )
-import CertImportBattery (rsaD, rsaDp, rsaDq, rsaE, rsaN, rsaP, rsaQ, rsaQinv)
+import CertImportBattery (rsaD, rsaN, rsaP, rsaQinv)
 import ImportTests.Common
-
--- | Log the seed session in as a normal user (derive bases are
--- only visible past a login).
-loginUser :: Model -> IO Model
-loginUser m =
-  expectRight (publishDelta m (StateDelta [DeltaSetSessionLogin sid1 LoginUser]))
-
--- | Plant one key object with fixed material.
-plantKey :: Model -> SessionState -> [(AttributeType, AttributeValue)] -> ByteString
-  -> IO (Model, ExternalHandle)
-plantKey m st tmpl mat = do
-  let attrs = Map.fromList tmpl
-      base = pendingFromAttrs st attrs
-      po = base { poAttrs = Map.insert AttrValue (ValBytes mat) (poAttrs base) }
-  case publishPending m st [po] of
-    Left deny -> assertFailure ("plant must publish: " ++ show deny) >> undefined
-    Right (delta, [h]) -> do
-      m' <- expectRight (publishDelta m delta)
-      pure (m', h)
-    Right _ -> assertFailure "plant arity" >> undefined
-
--- | Finish planned work and demand an Immediate commit publishing
--- exactly @n@ objects.
-finishCommit :: Model -> SessionState -> PendingWork -> CryptoResult -> Int -> IO PreparedCommit
-finishCommit m st pw res n = case finishWork defaultRules m st pw res of
-  Immediate c -> do
-    let StateDelta ops = pcDelta c
-        created = length [() | DeltaCreateObjectFull {} <- ops]
-    assertEqual "published object count" n created
-    pure c
-  other -> assertFailure ("finish is not Immediate: " ++ show other) >> undefined
+import SeededModel
+  ( rsaPrivTmpl
+  , rsaPubTmpl
+  , loginUser
+  , plantKey
+  , finishCommit
+  )
 
 -- | Raw SEC1 P-256 private half (version, scalar, params, public point).
 pubPrivSec1P256 :: ByteString
@@ -179,30 +168,6 @@ doCopy m st h tmpl = case planCopyObject m st h tmpl of
     pure (m', h2)
   Reject rej -> assertFailure ("copy must succeed, got: " ++ show (rejCode rej)) >> undefined
   Execute _ _ -> assertFailure "copy must not execute" >> undefined
-
-rsaPrivTmpl :: [(AttributeType, AttributeValue)]
-rsaPrivTmpl =
-  [ (AttrClass, ValULong ckoPrivateKey)
-  , (AttrKeyType, ValULong ckkRsa)
-  , (AttrToken, ValBool False)
-  , (AttrModulus, ValBytes rsaN)
-  , (AttrPublicExponent, ValBytes rsaE)
-  , (AttrPrivateExponent, ValBytes rsaD)
-  , (AttrPrime1, ValBytes rsaP)
-  , (AttrPrime2, ValBytes rsaQ)
-  , (AttrExponent1, ValBytes rsaDp)
-  , (AttrExponent2, ValBytes rsaDq)
-  , (AttrCoefficient, ValBytes rsaQinv)
-  ]
-
-rsaPubTmpl :: [(AttributeType, AttributeValue)]
-rsaPubTmpl =
-  [ (AttrClass, ValULong ckoPublicKey)
-  , (AttrKeyType, ValULong ckkRsa)
-  , (AttrToken, ValBool False)
-  , (AttrModulus, ValBytes rsaN)
-  , (AttrPublicExponent, ValBytes rsaE)
-  ]
 
 ecParamsP256 :: ByteString
 ecParamsP256 = hex "06082a8648ce3d030107"

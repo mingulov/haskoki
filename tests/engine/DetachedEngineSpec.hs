@@ -68,36 +68,20 @@ import Haskoki.Model
   , ObjectState (..)
   , SessionState (..)
   , lookupObject
-  , lookupSession
   , lookupTokenAuth
   )
 import Haskoki.Object (encodeHandle)
 import Haskoki.Operation (CryptoEffect (..), CryptoResult (..))
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Operation.KeyManagement
   ( KeyPlan (..)
   , aesKeyGenMech
-  , ckkAes
-  , ckkMlKem
-  , ckoPrivateKey
-  , ckoPublicKey
-  , ckoSecretKey
   , planGenerateKey
   , planGenerateKeyPair
   )
 import Haskoki.Operation.Kem (mlKemKeyPairGenMech)
-import Haskoki.Outcome
-  ( DeltaOp (..)
-  , EffectRequest (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Reservation (..)
-  , ResourceRelease (..)
-  , RevisionDep (..)
-  , StateDelta (..)
-  )
+import Haskoki.Outcome (PlanResult (..), ResourceRelease (..))
 import Haskoki.Output (maxOutputBytes)
-import Haskoki.Registry (MechanismId (..), Operation (..))
+import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request
   ( FunctionId (..)
   , OutputIntent (..)
@@ -106,19 +90,15 @@ import Haskoki.Request
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
-  ( AsyncTable
-  , AsyncWork (..)
+  ( AsyncWork (..)
   , CompleteOutcome (..)
   , Completion (..)
-  , Delivery (..)
   , JobFunction (..)
   , JobRequest (..)
   , PollOutcome (..)
-  , enableAsyncSession
   , deliveredCount
   , sessionJobs
   , tableStats
-  , newAsyncTable
   , completeJob
   , pollJob
   , startJob
@@ -138,17 +118,13 @@ import Haskoki.Runtime.Detached
   , inspectAttachment
   , joinJob
   , markJobOpaque
-  , openDetached
   )
 import Haskoki.Runtime.Lifecycle
-  ( Env
-  , defaultInitArgs
+  ( defaultInitArgs
   , initialize
   , invalidateSession
   , newEnv
-  , publish
   , restoreStoreState
-  , seatToken
   , snapshotModel
   )
 import Haskoki.Runtime.Storage
@@ -165,14 +141,10 @@ import Haskoki.Runtime.Storage
   , docTopKeys
   , emptyDelta
   )
-import Memory
-  ( MemoryWorld
-  , newMemoryWorld
-  , openMemoryStore
-  )
+import Memory (MemoryWorld)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
-import Haskoki.Transition (finishEffect, planCall)
+import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
@@ -184,9 +156,10 @@ import Haskoki.Types
   , ReturnCode (..)
   , Revision (..)
   , SessionId (..)
-  , SlotId (..)
-  , TokenId (..)
   )
+import DetachedWorld
+import SessionEnv (seatDigest)
+import KeyTemplates (aesTmpl, kemPubTmpl, kemPrivTmpl, keyReservation)
 
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Detached engine"
@@ -212,23 +185,8 @@ spec envLock = testGroup "Detached engine"
   , testCase "restoreStoreState reloads tokens and objects" caseRestoreStoreState
   ]
 
-tokHome :: TokenId
-tokHome = TokenId 1
-
-slotHome :: SlotId
-slotHome = SlotId 0
-
 sha256Mech :: MechanismId
 sha256Mech = MechanismId 0x250
-
-hmacMech :: MechanismId
-hmacMech = MechanismId 0x251
-
-hmacOid :: ObjectId
-hmacOid = ObjectId 21
-
-hmacHandle :: ExternalHandle
-hmacHandle = ExternalHandle 201
 
 keyResolver :: KeyResolver
 keyResolver oid
@@ -249,94 +207,19 @@ withNative action = do
     EngineOk be -> action be >> closeBackend be
     EngineFail err -> assertFailure ("native open failed: " ++ show err)
 
--- | One live provider generation: initialized env, seated token, one
--- open session, one async-enabled table.
-data LiveGen = LiveGen
-  { lgEnv :: !Env
-  , lgTable :: !AsyncTable
-  , lgSession :: !SessionState
-  }
-
 openLiveGen :: IO LiveGen
-openLiveGen = do
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env slotHome >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 openReq of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m1 <- snapshotModel env
-  st <- case lookupSession m1 sid of
-    Just s -> pure s
-    Nothing -> assertFailure "seed session missing"
-  table <- newAsyncTable 8
-  enableAsyncSession table sid
-  pure LiveGen { lgEnv = env, lgTable = table, lgSession = st }
+openLiveGen = openLiveGenPlain 8
 
-runImmediate :: Env -> Request -> String -> IO ()
-runImmediate env req what = do
-  m <- snapshotModel env
-  case planCall defaultRules m req of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure (what ++ " publish failed: " ++ show f)
-    other -> assertFailure (what ++ " did not plan immediate: " ++ show other)
+mkWorld :: IO (MemoryWorld, Store)
+mkWorld = mkTokenWorld "detach-engine"
 
 digestInit :: LiveGen -> IO ()
-digestInit gen = do
-  let sid = ssId (lgSession gen)
-      req = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  m <- snapshotModel (lgEnv gen)
-  case planCall defaultRules m req of
-    Execute res (EffectCrypto _) -> do
-      m2 <- snapshotModel (lgEnv gen)
-      case finishEffect defaultRules m2 res
-          (GotResource (EngineResourceId 29)) of
-        Left rej -> assertFailure ("digest-init rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish (lgEnv gen) (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest-init publish failed: " ++ show f)
-    other -> assertFailure ("digest-init did not plan execute: " ++ show other)
+digestInit gen =
+  seatDigest (lgEnv gen) (ssId (lgSession gen)) sha256Mech (EngineResourceId 29)
 
 -- | Drain one committed release through a backend.
 drainOne :: CryptoBackend b => BackendEnv b -> ResourceRelease -> IO ()
 drainOne be (ReleaseEngineResource rid) = releaseResource be rid
-
--- | Seed the HMAC key object + handle (mirrors the E2E seed shape).
-seedHmacKey :: LiveGen -> IO ()
-seedHmacKey gen = do
-  let attrs = Map.fromList
-        [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
-      delta = StateDelta
-        [ DeltaCreateObjectFull hmacOid attrs Nothing slotHome
-        , DeltaBindHandle hmacHandle hmacOid
-        ]
-  pr <- publish (lgEnv gen) delta
-  case pr of
-    Right () -> pure ()
-    Left f -> assertFailure ("hmac seed failed: " ++ show f)
-
-signInit :: LiveGen -> IO ()
-signInit gen = do
-  let sid = ssId (lgSession gen)
-      req = Request Pkcs11_3_2 F_SignInit (Just sid) (Just hmacHandle)
-        (encodeInitInput hmacMech [OpSign] False BS.empty) []
-  runImmediate (lgEnv gen) req "sign-init"
 
 startPlannedCall :: LiveGen -> JobFunction -> FunctionId -> ByteString -> Word64 -> Int -> IO JobId
 startPlannedCall gen jfunc fid input cap ticks = do
@@ -361,56 +244,6 @@ startPlannedCall gen jfunc fid input cap ticks = do
         Right jid -> pure jid
         Left deny -> assertFailure ("start denied: " ++ show deny)
     other -> assertFailure ("call did not plan execute: " ++ show other)
-
-mkWorld :: IO (MemoryWorld, Store)
-mkWorld = do
-  world <- newMemoryWorld
-  eStore <- openMemoryStore world
-  store <- case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world open failed: " ++ show err)
-  let tok = TokenRecord
-        { trId = tokHome
-        , trSlot = slotHome
-        , trGeneration = Generation 0
-        , trLabel = "detach-engine"
-        , trAuth = tokenAuthNew
-        }
-  res <- storeCommit store emptyDelta { sdPutTokens = [tok] }
-  case res of
-    Committed -> pure (world, store)
-    other -> assertFailure ("token seat failed: " ++ show other)
-
-mkDetached :: Store -> IO DetachCtx
-mkDetached store = do
-  eDc <- openDetached store tokHome
-  case eDc of
-    Right dc -> pure dc
-    Left err -> assertFailure ("openDetached failed: " ++ show err)
-
-reopenWorld :: MemoryWorld -> Store -> IO Store
-reopenWorld world old = do
-  storeClose old
-  eStore <- openMemoryStore world
-  case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world reopen failed: " ++ show err)
-
-loadJobs :: Store -> IO [JobRecord]
-loadJobs store = do
-  eJobs <- storeLoadJobs store
-  case eJobs of
-    Right jobs -> pure jobs
-    Left err -> assertFailure ("loadJobs failed: " ++ show err)
-
-newCapture :: Word64 -> IO (Delivery, IORef [ByteString])
-newCapture cap = do
-  ref <- newIORef []
-  pure (Delivery
-    { dCapacity = cap
-    , dWrite = \bs -> modifyIORef' ref (++ [bs])
-    , dReportNeeded = \_ -> pure ()
-    }, ref)
 
 detachOk :: DetachCtx -> LiveGen -> JobId -> JobFunction -> IO Word64
 detachOk dc gen jid func = do
@@ -461,7 +294,7 @@ caseSynthDigest = withSynth $ \be -> do
     GotBytes bs -> pure bs
     other -> assertFailure ("synthetic digest failed: " ++ show other)
   driveReady run genB JobDigest j1
-  (del, writes) <- newCapture 32
+  (del, writes) <- captureWrites 32
   jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobDigest j1 del
     (drainOne be)
   assertEqual "mark clean" Nothing (jcMarkError jc)
@@ -496,7 +329,7 @@ caseSynthSign = withSynth $ \be -> do
     GotBytes bs -> pure bs
     other -> assertFailure ("synthetic sign failed: " ++ show other)
   driveReady run gen JobSign j0
-  (del, writes) <- newCapture 32
+  (del, writes) <- captureWrites 32
   cout <- completeJob (lgEnv gen) (lgTable gen) JobSign j0 del
     (drainOne be)
   case cout of
@@ -506,23 +339,6 @@ caseSynthSign = withSynth $ \be -> do
   got <- readIORef writes
   assertEqual "exactly one write" 1 (length got)
   storeClose store
-
-keyReservation :: SessionState -> String -> Reservation
-keyReservation st op = Reservation op
-  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing Nothing
-
-aesTmpl :: Int -> [(AttributeType, AttributeValue)]
-aesTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkAes)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool True)
-  , (AttrEncrypt, ValBool True)
-  , (AttrDecrypt, ValBool True)
-  ]
 
 -- Synthetic AES keygen: detach pending, restart, rejoin (the
 -- session-owned template remaps to the joining session), and deliver
@@ -552,7 +368,7 @@ caseSynthGenKey = withSynth $ \be -> do
   av <- inspectAttachment dcB pid
   assertEqual "attach recorded" (Just (AvActive j1)) av
   driveReady run genB JobGenKey j1
-  (del, writes) <- newCapture 9
+  (del, writes) <- captureWrites 9
   jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobGenKey j1 del
     (drainOne be)
   assertEqual "mark clean" Nothing (jcMarkError jc)
@@ -565,28 +381,6 @@ caseSynthGenKey = withSynth $ \be -> do
   got <- readIORef writes
   assertEqual "one-handle frame" [BS.pack [0x02] <> encodeHandle h] got
   storeClose storeB
-
-kemPubTmpl :: [(AttributeType, AttributeValue)]
-kemPubTmpl =
-  [ (AttrClass, ValULong ckoPublicKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool False)
-  , (AttrEncapsulate, ValBool True)
-  ]
-
-kemPrivTmpl :: [(AttributeType, AttributeValue)]
-kemPrivTmpl =
-  [ (AttrClass, ValULong ckoPrivateKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool False)
-  , (AttrDecapsulate, ValBool True)
-  ]
 
 -- Synthetic ML-KEM pair generation across a detach boundary.
 caseSynthGenKeyPair :: IO ()
@@ -613,7 +407,7 @@ caseSynthGenKeyPair = withSynth $ \be -> do
   dcB <- mkDetached storeB
   j1 <- joinOk dcB genB pid JobGenKeyPair 17
   driveReady run genB JobGenKeyPair j1
-  (del, writes) <- newCapture 17
+  (del, writes) <- captureWrites 17
   jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobGenKeyPair j1 del
     (drainOne be)
   assertEqual "mark clean" Nothing (jcMarkError jc)
@@ -654,7 +448,7 @@ caseNativeUnsaveable = withNative $ \be -> do
   assertEqual "no job documents" 0 (length jobDocs)
   -- The preserved job drives natively and delivers KAT bytes.
   driveReady run gen JobDigest j0
-  (del, writes) <- newCapture 32
+  (del, writes) <- captureWrites 32
   jc <- completeJoined dc (lgEnv gen) (lgTable gen) JobDigest j0 del
     (drainOne be)
   assertEqual "non-joined mark clean" Nothing (jcMarkError jc)
@@ -726,7 +520,7 @@ caseSQLiteReopen = withPrivateDir $ \tmp -> do
   dcB <- mkDetached storeB
   j1 <- joinOk dcB genB pid JobDigest 32
   driveReady stub genB JobDigest j1
-  (del, writes) <- newCapture 32
+  (del, writes) <- captureWrites 32
   jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobDigest j1 del
     (\_ -> pure ())
   assertEqual "mark clean" Nothing (jcMarkError jc)
@@ -1456,7 +1250,7 @@ caseAsyncReadyJoinCapacity envLock = do
         jid <- case ids of [j] -> pure j; _ -> assertFailure "single joined runtime id"
         writeIORef failMark True
         if public then surfaceComplete ctx target out else do
-          (sink, writes) <- newCapture 32
+          (sink, writes) <- captureWrites 32
           jc <- completeJoined dc (siEnv inst) (siAsyncTable inst) JobDigest jid sink (drainOne (siBackend inst))
           assertEqual "jcMarkError recorded" (Just markError) (jcMarkError jc)
           assertEqual "delivery survives failed mark" (CompleteDelivered (CompBytes sha256Abc)) (jcOutcome jc)

@@ -90,30 +90,10 @@ caseByteOpsPlans = do
   -- Explicitly unsealed fixtures: this case pins the row
   -- shapes (including shortening rows), and sealed inputs
   -- refuse shortening derives.
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    , (AttrSensitive, ValBool False)
-    , (AttrExtractable, ValBool True)
-    ] (BS.pack [0 .. 31])
-  (m2, auxH) <- plantKey m1 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    , (AttrSensitive, ValBool False)
-    , (AttrExtractable, ValBool True)
-    ] (BS.pack [32 .. 63])
+  (m2, baseH, auxH) <- plantBaseAux m0 st
+    [(AttrSensitive, ValBool False), (AttrExtractable, ValBool True)]
   let auxN = fromIntegral (unExternalHandle auxH)
-      kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
+      kid = secretKid
       kidNoLen =
         [ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
@@ -480,50 +460,11 @@ caseSealedIkeTruncRefuse = do
   plans "open ike truncation" 16 openH trunc (kid 16)
 
 caseRealByteOpsVector :: IO ()
-caseRealByteOpsVector = withRealEnv $ \env -> do
-  m0 <- seedModel >>= loginUser
-  st <- getSession m0
-  let answer = answerReal env
+caseRealByteOpsVector = withDeriveBase [(AttrSensitive, ValBool False), (AttrExtractable, ValBool True)] $ \auxN derive -> do
   -- Explicitly unsealed fixtures: this case pins the
   -- executed output bytes (including shortening rows), and
   -- sealed inputs refuse shortening derives.
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    , (AttrSensitive, ValBool False)
-    , (AttrExtractable, ValBool True)
-    ] (BS.pack [0 .. 31])
-  (m2, auxH) <- plantKey m1 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    , (AttrSensitive, ValBool False)
-    , (AttrExtractable, ValBool True)
-    ] (BS.pack [32 .. 63])
-  let auxN = fromIntegral (unExternalHandle auxH)
-      kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      derive mech frame n = do
-        (m', [h]) <- case planDerive m2 st mech baseH
-            (encodeDeriveParams frame [kid n]) of
-          KeyEffect pw fx -> do
-            res <- answer m2 fx
-            c <- finishCommit m2 st pw res 1
-            hh <- handleOf (pcOutputs c !! 0)
-            m' <- expectRight (publishDelta m2 (pcDelta c))
-            pure (m', [hh])
-          other -> assertFailure ("derive must plan: " ++ show other) >> undefined
-        Just ost <- pure (resolveHandle m' h)
-        pure (keyBytesOf ost)
-      fKey = encodeByteOpsParams auxN 0 BS.empty
+  let fKey = encodeByteOpsParams auxN 0 BS.empty
       fBD = encodeByteOpsParams 0 0 byteOpsD16
       fXor = encodeByteOpsParams 0 0 (BS.pack (replicate 32 0x0f))
       fExt = encodeByteOpsParams 0 0 BS.empty

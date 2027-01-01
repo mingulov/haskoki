@@ -59,8 +59,6 @@ module ImportTests.Common
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
-import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Test.Tasty.HUnit
   ( assertEqual
@@ -80,20 +78,8 @@ import Haskoki.Der
   , slhdsaPkcs8Fields
   , slhdsaSpkiFields
   )
-import Haskoki.Engine.Backend
-  ( CryptoBackend (..)
-  , EngineResult (..)
-  )
-import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
-import Haskoki.Model
-  (Model, ObjectState (..), SessionState, addToken, emptyModel,
-   lookupSession)
-import Haskoki.Object
-  ( decodeHandle
-  , planCreateObject
-  , planFindObjects
-  , resolveHandle
-  )
+import Haskoki.Model (Model, SessionState)
+import Haskoki.Object (planFindObjects)
 import Haskoki.Operation.KeyManagement
   ( ckoPrivateKey
   , ckoPublicKey
@@ -106,71 +92,19 @@ import Haskoki.Operation.KeyManagement
   , ckkX9_42Dh
   )
 import Haskoki.Rules (defaultRules)
-import Haskoki.Outcome
-  (DeltaOp (..), NativeOutput (..), PlanResult (..),
-   PreparedCommit (..), Rejection (..), StateDelta (..))
-import Haskoki.Transition (publishDelta)
-import Haskoki.Types
-  (ExternalHandle, ReturnCode (..), SessionId (..), SlotId (..))
-
-slot0 :: SlotId
-slot0 = SlotId 0
-
-sid1 :: SessionId
-sid1 = SessionId 1
-
--- | Decode a hex string (whitespace-tolerant).
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
-seedModel :: IO Model
-seedModel = do
-  let m0 = addToken emptyModel slot0
-  expectRight (publishDelta m0 (StateDelta [DeltaOpenSession sid1 slot0 False]))
-
-getSession :: Model -> IO SessionState
-getSession m = case lookupSession m sid1 of
-  Nothing -> assertFailure "seed session missing" >> undefined
-  Just st -> pure st
-
-expectRight :: Show e => Either e a -> IO a
-expectRight (Right a) = pure a
-expectRight (Left e) = assertFailure ("expected Right, got: " ++ show e) >> undefined
-
--- | Answer effects against the real OpenSSL4 backend.
-withRealEnv :: (BackendEnv OpenSSL4 -> IO a) -> IO a
-withRealEnv action = do
-  opened <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  case opened of
-    EngineFail err -> assertFailure ("openssl4 open failed: " ++ show err) >> undefined
-    EngineOk env -> do
-      r <- action env
-      closeBackend env
-      pure r
-
--- | Create one object, publish it, and return the stored attributes.
-doCreate :: Model -> SessionState -> [(AttributeType, AttributeValue)]
-  -> IO (Model, ExternalHandle, Map.Map AttributeType AttributeValue)
-doCreate m st tmpl = case planCreateObject m st tmpl of
-  Immediate c -> do
-    m' <- expectRight (publishDelta m (pcDelta c))
-    h <- case pcOutputs c of
-      [o] -> handleOf o
-      _ -> assertFailure "create outputs arity" >> undefined
-    case resolveHandle m' h of
-      Nothing -> assertFailure "created object unresolvable" >> undefined
-      Just ost -> pure (m', h, osAttrs ost)
-  Reject rej -> assertFailure ("must create, got: " ++ show (rejCode rej)) >> undefined
-  Execute _ _ -> assertFailure "create must not execute" >> undefined
-
-handleOf :: NativeOutput -> IO ExternalHandle
-handleOf o = case decodeHandle (outBytes o) of
-  Just h -> pure h
-  Nothing -> assertFailure "handle output undecodable" >> undefined
+import Haskoki.Outcome (PlanResult (..), PreparedCommit (..), Rejection (..))
+import Haskoki.Types (ExternalHandle, ReturnCode (..))
+import SeededModel
+  ( sid1
+  , seedModel
+  , getSession
+  , expectRight
+  , withRealEnv
+  , doCreate
+  , handleOf
+  , storedValue
+  )
+import HexBytes (hex)
 
 expectReject :: ReturnCode -> PlanResult -> IO ()
 expectReject want res = case res of
@@ -403,11 +337,6 @@ dhX942PubTmpl =
   , (AttrBase, ValBytes dhQG)
   , (AttrValue, ValBytes dhQY)
   ]
-
-storedValue :: Map.Map AttributeType AttributeValue -> IO ByteString
-storedValue attrs = case Map.lookup AttrValue attrs of
-  Just (ValBytes bs) -> pure bs
-  _ -> assertFailure "stored value missing" >> undefined
 
 ed19SpkiGold :: ByteString
 ed19SpkiGold = hex $ concat

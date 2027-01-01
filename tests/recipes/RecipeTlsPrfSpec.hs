@@ -22,29 +22,17 @@ its consumers:
 module RecipeTlsPrfSpec (spec) where
 
 import qualified Data.ByteString as BS
-import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (TlsPrfParams (..), tlsPrfParamsFor)
-import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
-  , ObjectState (..)
-  , emptyModel
-  )
+import Haskoki.Model (Model (..))
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
   , planDerive
   )
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
-  , KeyPlan (..)
-  , ckkGenericSecret
-  , ckoSecretKey
-  )
+import Haskoki.Operation.KeyManagement (KeyDeny (..), KeyPlan (..))
 import Haskoki.Recipe.TlsPrf
   ( TlsPrfRecipe (..)
   , decodeTlsPrfParams
@@ -64,14 +52,9 @@ import Haskoki.Registry.Generated
   , ckm_TLS_PRF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl, secretModel)
 
 spec :: TestTree
 spec = testGroup "TLS-PRF recipe"
@@ -145,32 +128,7 @@ baseHandle :: ExternalHandle
 baseHandle = ExternalHandle 403
 
 mkBaseModel :: BS.ByteString -> Bool -> Model
-mkBaseModel mat canDerive = emptyModel
-  { mObjects = Map.fromList [(baseOid, ost)]
-  , mHandles = Map.fromList [(baseHandle, HandleBinding baseOid)]
-  }
-  where
-    ost = ObjectState
-      { osId = baseOid
-      , osRevision = Revision 1
-      , osAttrs = Map.fromList
-          [ (AttrClass, ValULong ckoSecretKey)
-          , (AttrKeyType, ValULong ckkGenericSecret)
-          , (AttrPrivate, ValBool False)
-          , (AttrDerive, ValBool canDerive)
-          , (AttrValue, ValBytes mat)
-          ]
-      , osOwner = Nothing
-      , osSlot = SlotId 7
-      }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
+mkBaseModel = secretModel baseOid baseHandle
 
 tlsPrfMech :: MechanismId
 tlsPrfMech = MechanismId ckm_TLS_PRF

@@ -34,6 +34,7 @@ module OperationTests.Fixtures
   , pkcsMech
   , pkcsEncArgs
   , pkcsDecArgs
+  , pkcsKey
   ) where
 
 import qualified Data.ByteString as BS

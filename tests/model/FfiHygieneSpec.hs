@@ -18,10 +18,9 @@ module FfiHygieneSpec (spec) where
 import Control.Exception (evaluate)
 import Control.Monad (forM)
 import Data.List (isInfixOf)
-import System.Directory (doesDirectoryExist, listDirectory)
-import System.FilePath ((</>), takeExtension)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertFailure, testCase)
+import SourceWalk (walkHs)
 
 spec :: TestTree
 spec = testGroup "FFI hygiene"
@@ -47,16 +46,3 @@ caseNoUnsafePerformIO = do
   case hits of
     [] -> pure ()
     _ -> assertFailure ("unsafePerformIO uses: " ++ show hits)
-
--- | All @.hs@ files under a root (@[]@ when the root is absent).
-walkHs :: FilePath -> IO [FilePath]
-walkHs root = do
-  ok <- doesDirectoryExist root
-  if not ok then pure [] else go root
-  where
-    go dir = do
-      ents <- listDirectory dir
-      fmap concat $ forM ents $ \e -> do
-        let p = dir </> e
-        isDir <- doesDirectoryExist p
-        if isDir then go p else pure [p | takeExtension p == ".hs"]

@@ -7,9 +7,6 @@ module Commit.Protocol
 
 import Control.Concurrent
   ( MVar
-  , ThreadId
-  , forkFinally
-  , killThread
   , newEmptyMVar
   , putMVar
   , readMVar
@@ -25,7 +22,6 @@ import Control.Exception
   , getMaskingState
   )
 import Data.List (sortOn)
-import System.IO (hPutStrLn, stderr)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -64,6 +60,7 @@ import Haskoki.Types
   )
 import StoreSpec (demoJobPending, demoJobResult, expectJust, expectRight, seedStore)
 import Commit.Fixtures
+import StoreFixtures (rendezvousTimeout, withWorker)
 
 -- | The protocol cases every backend runs.
 protocolCases :: ((OpenWith -> IO ()) -> IO ()) -> [TestTree]
@@ -523,11 +520,6 @@ testCredentialQuarantine openWith = do
   assertEqual "credential write works after reload" Committed admitted
   storeClose sFaulty
 
--- | Bounded rendezvous for every cross-thread wait in the
--- interruption cases: 5 seconds, matching the pre-split guards.
-rendezvousTimeout :: Int
-rendezvousTimeout = 5000000
-
 -- | Whether a worker outcome is an observed async kill -- and not
 -- ordinary completion or some other death.
 isObservedKill :: Either SomeException () -> Bool
@@ -535,42 +527,6 @@ isObservedKill (Left e) = case fromException e of
   Just ThreadKilled -> True
   _ -> False
 isObservedKill (Right ()) = False
-
--- | Run a worker with 'forkFinally' outcome capture. The fork happens
--- BEFORE any masking: forking inside 'bracket' acquisition would run
--- the worker masked (acquisition is masked and 'forkFinally' restores
--- that masked state into the worker), but the post-commit rendezvous
--- must run unmasked, in the caller's state. Every exit path -- pass
--- or failure -- cancels a still-live worker and joins the outcome
--- with bounded waits, so a stuck worker cannot leak past the case.
--- The body observes the outcome with 'readMVar' (leaving it for the
--- bounded join to drain instantly); the join only blocks when the
--- worker never reported. Release is best-effort hygiene with a
--- last-resort stderr breadcrumb: every body wait already fails with
--- its own diagnostic before release can time out, so release never
--- raises (it must not mask the body's report). Join failure is
--- defense-in-depth only: the worker path holds no uninterruptible
--- operations ('mask_'-only commit regions plus interruptible waits;
--- the backend's single 'unsafe' FFI call is a non-blocking open-path
--- flock), so cancellation is always deliverable and the join always
--- succeeds; blocking teardown on confirmed completion instead would
--- turn a bounded failure into a potential suite hang.
-withWorker
-  :: IO ()
-  -> ((ThreadId, MVar (Either SomeException ())) -> IO a)
-  -> IO a
-withWorker action use = do
-  outcomeVar <- newEmptyMVar
-  tid <- forkFinally action (putMVar outcomeVar)
-  use (tid, outcomeVar) `finally` release tid outcomeVar
-  where
-    release tid outcomeVar = do
-      _ <- timeout rendezvousTimeout (killThread tid)
-      mJoined <- timeout rendezvousTimeout (takeMVar outcomeVar)
-      case mJoined of
-        Just _ -> pure ()
-        Nothing -> hPutStrLn stderr
-          "withWorker: worker join timed out after kill (5s guard)"
 
 -- | The store still serves after the interruption: either a fresh
 -- same-identity handle opens cleanly, or the victim itself commits

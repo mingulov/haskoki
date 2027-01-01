@@ -87,6 +87,7 @@ import Haskoki.Types
   , SlotId (..)
   )
 import TestSession (testSession)
+import RecipeFixtures (derivedTmpl)
 
 spec :: TestTree
 spec = testGroup "ECDH recipe"
@@ -293,14 +294,6 @@ mkBaseModel keyType mat canDerive = emptyModel
       , osOwner = Nothing
       , osSlot = SlotId 7
       }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
 
 -- | Derive template without CKA_VALUE_LEN (the oracle's basic-ECDH shape).
 derivedTmplNoLen :: [(AttributeType, AttributeValue)]

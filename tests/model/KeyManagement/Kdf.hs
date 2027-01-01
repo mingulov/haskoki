@@ -1290,26 +1290,9 @@ caseIkePlans :: IO ()
 caseIkePlans = do
   m0 <- seedModel
   st <- getSession m0
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] (BS.pack [0 .. 31])
-  (m2, auxH) <- plantKey m1 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] (BS.pack [32 .. 63])
+  (m2, baseH, auxH) <- plantBaseAux m0 st []
   let auxN = fromIntegral (unExternalHandle auxH)
-      kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
+      kid = secretKid
       fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
       fPrf = encodeIkeParams 4 1 0 0 ikeNi ikeNr 0
       fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr 0
@@ -1353,43 +1336,8 @@ caseIkePlans = do
     other -> assertFailure ("over-ceiling must deny, got: " ++ show other)
 
 caseRealIkeVector :: IO ()
-caseRealIkeVector = withRealEnv $ \env -> do
-  m0 <- seedModel >>= loginUser
-  st <- getSession m0
-  let answer = answerReal env
-  (m1, baseH) <- plantKey m0 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] (BS.pack [0 .. 31])
-  (m2, auxH) <- plantKey m1 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkGenericSecret)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    ] (BS.pack [32 .. 63])
-  let auxN = fromIntegral (unExternalHandle auxH)
-      kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      derive mech frame n = do
-        (m', [h]) <- case planDerive m2 st mech baseH
-            (encodeDeriveParams frame [kid n]) of
-          KeyEffect pw fx -> do
-            res <- answer m2 fx
-            c <- finishCommit m2 st pw res 1
-            hh <- handleOf (pcOutputs c !! 0)
-            m' <- expectRight (publishDelta m2 (pcDelta c))
-            pure (m', [hh])
-          other -> assertFailure ("derive must plan: " ++ show other) >> undefined
-        Just ost <- pure (resolveHandle m' h)
-        pure (keyBytesOf ost)
-      fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
+caseRealIkeVector = withDeriveBase [] $ \auxN derive -> do
+  let fPlus = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
       fPrfDk = encodeIkeParams 4 1 0 0 ikeNi ikeNr 0
       fPrfK = encodeIkeParams 4 0 0 0 ikeNi ikeNr 0
       fIke1 = encodeIkeParams 4 0 7 auxN ikeNi ikeNr 0

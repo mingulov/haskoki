@@ -76,6 +76,7 @@ import Haskoki.Request (OutputRegion (..))
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types (ReturnCode (..))
 import KeyManagement.Fixtures
+import Data.ByteString (ByteString)
 
 pbeDes3Mech, pbeDes2Mech :: MechanismId
 pbeDes3Mech = MechanismId ckm_PBE_SHA1_DES3_EDE_CBC
@@ -174,15 +175,18 @@ casePbePlans = do
     , encodePbeParams (fromIntegral maxPbeIters + 1) pbePw pbeSalt
     ]
 
-caseRealPbeVector :: IO ()
-caseRealPbeVector = withRealEnv $ \env -> do
+-- | PBE keygen against the real backend, 1024 rounds: the action
+-- gets a generator that answers the new model and the IV.
+withPbeGen
+  :: ((MechanismId -> [(AttributeType, AttributeValue)] -> IO (Model, ByteString)) -> IO ())
+  -> IO ()
+withPbeGen action = withRealEnv $ \env -> do
   m0 <- seedModel >>= loginUser
   st <- getSession m0
-  let answer = answerReal env
-      frame = encodePbeParams 1024 pbePw pbeSalt
+  let frame = encodePbeParams 1024 pbePw pbeSalt
       gen mech tmpl = case planGenerateKey st mech frame tmpl of
         KeyEffect pw fx -> do
-          res <- answer m0 fx
+          res <- answerReal env m0 fx
           c <- finishCommit m0 st pw res 1
           let iv = case [bs | NativeOutput (RegionBytes m _) bs <- pcOutputs c, m == "iv"] of
                 [bs] -> bs
@@ -190,6 +194,16 @@ caseRealPbeVector = withRealEnv $ \env -> do
           m' <- expectRight (publishDelta m0 (pcDelta c))
           pure (m', iv)
         other -> assertFailure ("PBE must plan: " ++ show other) >> undefined
+  action gen
+
+-- | The bytes of the only key in the model.
+keyOf :: Model -> String -> IO ByteString
+keyOf m label = case [mat | (_, ost) <- Map.toList (mObjects m), Just mat <- [keyBytesOf ost]] of
+  [mat] -> pure mat
+  _ -> assertFailure (label ++ " must mint exactly one key") >> undefined
+
+caseRealPbeVector :: IO ()
+caseRealPbeVector = withPbeGen $ \gen -> do
   (m1, iv3) <- gen pbeDes3Mech (pbeTmpl ckkDes3)
   assertEqual "des3 iv" (hex "f7eb3b1c7d9ce2a0") iv3
   case [ost | (_, ost) <- Map.toList (mObjects m1), keyBytesOf ost /= Nothing] of
@@ -204,24 +218,7 @@ caseRealPbeVector = withRealEnv $ \env -> do
     _ -> assertFailure "DES2 keygen must mint exactly one key"
 
 caseRealPbeSha1Vector :: IO ()
-caseRealPbeSha1Vector = withRealEnv $ \env -> do
-  m0 <- seedModel >>= loginUser
-  st <- getSession m0
-  let answer = answerReal env
-      frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey st mech frame tmpl of
-        KeyEffect pw fx -> do
-          res <- answer m0 fx
-          c <- finishCommit m0 st pw res 1
-          let iv = case [bs | NativeOutput (RegionBytes m _) bs <- pcOutputs c, m == "iv"] of
-                [bs] -> bs
-                _ -> BS.empty
-          m' <- expectRight (publishDelta m0 (pcDelta c))
-          pure (m', iv)
-        other -> assertFailure ("PBE must plan: " ++ show other) >> undefined
-      keyOf m' label = case [mat | (_, ost) <- Map.toList (mObjects m'), Just mat <- [keyBytesOf ost]] of
-        [mat] -> pure mat
-        _ -> assertFailure (label ++ " must mint exactly one key") >> undefined
+caseRealPbeSha1Vector = withPbeGen $ \gen -> do
   (m5, iv5) <- gen pbeSha1Cast128Mech (pbeTmpl ckkCast128)
   assertEqual "cast128 iv" (hex "f7eb3b1c7d9ce2a0") iv5
   k5 <- keyOf m5 "CAST128"
@@ -244,24 +241,7 @@ caseRealPbeSha1Vector = withRealEnv $ \env -> do
   assertEqual "rc2-40 key" (hex "72b93bb1f7") kb
 
 caseRealPbeMd5Vector :: IO ()
-caseRealPbeMd5Vector = withRealEnv $ \env -> do
-  m0 <- seedModel >>= loginUser
-  st <- getSession m0
-  let answer = answerReal env
-      frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey st mech frame tmpl of
-        KeyEffect pw fx -> do
-          res <- answer m0 fx
-          c <- finishCommit m0 st pw res 1
-          let iv = case [bs | NativeOutput (RegionBytes m _) bs <- pcOutputs c, m == "iv"] of
-                [bs] -> bs
-                _ -> BS.empty
-          m' <- expectRight (publishDelta m0 (pcDelta c))
-          pure (m', iv)
-        other -> assertFailure ("PBE must plan: " ++ show other) >> undefined
-      keyOf m' label = case [mat | (_, ost) <- Map.toList (mObjects m'), Just mat <- [keyBytesOf ost]] of
-        [mat] -> pure mat
-        _ -> assertFailure (label ++ " must mint exactly one key") >> undefined
+caseRealPbeMd5Vector = withPbeGen $ \gen -> do
   (m1, iv1) <- gen pbeMd5DesMech (pbeTmpl ckkDes)
   assertEqual "md5-des iv" (hex "f3a2adee8fa98e67") iv1
   k1 <- keyOf m1 "MD5-DES"

@@ -17,11 +17,15 @@ module StoreFixtures
   , StoreState (..), captureState, assertUnchanged, makeSchemaStore
   , writeStoreConfig, expectStdNeedsMigration, fixtureToken
   , spawnedPid, claimReap, waitBounded, releaseHolder, awaitHolderExit
-  , pragmaInt, waitForFile, slotMoves
+  , slotMoves
+  , pragmaInt, waitForFile
+  , rendezvousTimeout
+  , withWorker
   ) where
 
-import Control.Concurrent (threadDelay)
-import Control.Exception (bracket, bracket_)
+import Control.Concurrent (ThreadId, forkFinally, killThread, threadDelay)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (SomeException, bracket, bracket_, finally)
 import Control.Monad (when)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
@@ -34,6 +38,7 @@ import System.Directory (createDirectory, doesFileExist, getTemporaryDirectory, 
 import System.Environment (getEnvironment, getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
+import System.IO (hPutStrLn, stderr)
 import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError, tryIOError)
 import System.Posix.Files (createSymbolicLink, fileExist, fileMode, getFileStatus, setFileMode)
 import System.Posix.IO (OpenMode (..), closeFd, defaultFileFlags, openFd)
@@ -42,6 +47,7 @@ import System.Posix.Process (exitImmediately, getProcessID)
 import System.Posix.Signals (scheduleAlarm, sigKILL, signalProcess)
 import System.Posix.Types (FileMode, ProcessID)
 import System.Process (ProcessHandle, createProcess, getPid, getProcessExitCode, proc, CreateProcess (..))
+import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import Haskoki.FFI.Standard (StdStore (..), StdStoreError (..), openStdStore)
@@ -541,3 +547,44 @@ pragmaInt db sql = bracket (S.prepare db sql) S.finalize $ \stmt -> do
 slotMoves :: [(TokenId, SlotId)] -> [TokenRecord] -> StoreDelta
 slotMoves moves stored = emptyDelta
   { sdPutTokens = [t { trSlot = slot } | (tid, slot) <- moves, t <- stored, trId t == tid] }
+
+-- | Bounded rendezvous for every cross-thread wait in the
+-- interruption cases: 5 seconds, matching the pre-split guards.
+rendezvousTimeout :: Int
+rendezvousTimeout = 5000000
+
+-- | Run a worker with 'forkFinally' outcome capture. The fork happens
+-- BEFORE any masking: forking inside 'bracket' acquisition would run
+-- the worker masked (acquisition is masked and 'forkFinally' restores
+-- that masked state into the worker), but the post-commit rendezvous
+-- must run unmasked, in the caller's state. Every exit path -- pass
+-- or failure -- cancels a still-live worker and joins the outcome
+-- with bounded waits, so a stuck worker cannot leak past the case.
+-- The body observes the outcome with 'readMVar' (leaving it for the
+-- bounded join to drain instantly); the join only blocks when the
+-- worker never reported. Release is best-effort hygiene with a
+-- last-resort stderr breadcrumb: every body wait already fails with
+-- its own diagnostic before release can time out, so release never
+-- raises (it must not mask the body's report). Join failure is
+-- defense-in-depth only: the worker path holds no uninterruptible
+-- operations ('mask_'-only commit regions plus interruptible waits;
+-- the backend's single 'unsafe' FFI call is a non-blocking open-path
+-- flock), so cancellation is always deliverable and the join always
+-- succeeds; blocking teardown on confirmed completion instead would
+-- turn a bounded failure into a potential suite hang.
+withWorker
+  :: IO ()
+  -> ((ThreadId, MVar (Either SomeException ())) -> IO a)
+  -> IO a
+withWorker action use = do
+  outcomeVar <- newEmptyMVar
+  tid <- forkFinally action (putMVar outcomeVar)
+  use (tid, outcomeVar) `finally` release tid outcomeVar
+  where
+    release tid outcomeVar = do
+      _ <- timeout rendezvousTimeout (killThread tid)
+      mJoined <- timeout rendezvousTimeout (takeMVar outcomeVar)
+      case mJoined of
+        Just _ -> pure ()
+        Nothing -> hPutStrLn stderr
+          "withWorker: worker join timed out after kill (5s guard)"

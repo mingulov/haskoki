@@ -22,8 +22,8 @@ import Gen
   , freshSeeds
   , genSeq
   , genSeqAll
+  , genOpBelow
   , hitSummary
-  , lcgNext
   , propSeedOverride
   )
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -163,53 +163,7 @@ opClass op = case op of
 -- spaces (covers the original 12 constructors; traces frozen -
 -- the full 13-constructor corpus lives in Gen.genSeqAll).
 genOpFull :: Word64 -> (DeltaOp, Word64)
-genOpFull s0 =
-  let s1 = lcgNext s0
-      s2 = lcgNext s1
-      s3 = lcgNext s2
-      pick = fromIntegral (s1 `mod` 12) :: Int
-      sid = SessionId (1 + fromIntegral (s2 `mod` 3))
-      sid2 = SessionId (1 + fromIntegral ((s2 `div` 3) `mod` 3))
-      oid = ObjectId (1 + fromIntegral ((s2 `div` 9) `mod` 5))
-      hdl = ExternalHandle (1 + fromIntegral ((s2 `div` 45) `mod` 5))
-      slotV = SlotId (fromIntegral ((s2 `div` 225) `mod` 2))
-      genV = Generation (1 + fromIntegral ((s2 `div` 450) `mod` 4))
-      readOnly = s3 `mod` 2 == 1
-      attrs =
-        if even (s3 `div` 2)
-          then Map.empty
-          else Map.singleton AttrClass (ValULong (fromIntegral (s3 `mod` 7)))
-      owner =
-        if even (s3 `div` 4)
-          then Nothing
-          else Just sid2
-      loginV = case s3 `div` 8 `mod` 3 of
-        0 -> LoginPublic
-        1 -> LoginUser
-        _ -> LoginSO
-      authV =
-        TokenAuth
-          (if even (s3 `div` 24) then Nothing else Just AuthUser)
-          (if even (s3 `div` 48) then Nothing else Just "test-user")
-          (fromIntegral (s3 `div` 96 `mod` 5))
-          (fromIntegral (s3 `div` 480 `mod` 4))
-          (fromIntegral (s3 `div` 1920 `mod` 4))
-          (s3 `div` 7680 `mod` 2 == 1)
-          (s3 `div` 15360 `mod` 2 == 1)
-          False
-  in case pick of
-    0 -> (DeltaTouchSession sid, s3)
-    1 -> (DeltaCloseSession sid, s3)
-    2 -> (DeltaBumpGeneration sid genV, s3)
-    3 -> (DeltaCreateObject oid, s3)
-    4 -> (DeltaDestroyObject oid, s3)
-    5 -> (DeltaCreateObjectFull oid attrs owner slotV, s3)
-    6 -> (DeltaBindHandle hdl oid, s3)
-    7 -> (DeltaUnbindHandle hdl, s3)
-    8 -> (DeltaOpenSession sid slotV readOnly, s3)
-    9 -> (DeltaSetSessionLogin sid loginV, s3)
-    10 -> (DeltaSetTokenAuth slotV authV, s3)
-    _ -> (DeltaSetSessionOps sid emptySessionOps, s3)
+genOpFull = genOpBelow 12
 
 -- | A deterministic full op sequence of the requested length.
 genSeqFull :: Word64 -> Int -> [DeltaOp]

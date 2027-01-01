@@ -44,25 +44,20 @@ import Haskoki.Operation.KeyManagement
   , ckkSha256Hmac
   , ckoSecretKey
   )
-import Haskoki.Recipe.Ike (ikeBaseKeyOk, ikePrfCodeFor, maxIkeMaterial)
+import Haskoki.Recipe.Ike (maxIkeMaterial)
 import Haskoki.Recipe.Ike2
 import Haskoki.Registry.Experimental.Generated (xckm_IKE2_PRF_MULTI_KEY_DERIVE, xckm_IKE2_PRF_RESUME_DERIVE)
-import Haskoki.Registry.Generated
-  ( ckm_AES_ECB
-  , ckm_MD2_HMAC
-  , ckm_SHA256
-  , ckm_SHA256_HMAC
-  , ckm_SHA384_HMAC
-  )
+import Haskoki.Registry.Generated (ckm_AES_ECB, ckm_SHA256_HMAC)
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ObjectId (..)
-  , ReturnCode (..)
-  , Revision (..)
-  , SlotId (..)
-  )
+import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..))
 import TestSession (testSession)
+import RecipeFixtures
+  ( derivedTmpl
+  , derivedTmplNoLen
+  , mkSecret
+  , casePrfCodes
+  , caseBaseTypes
+  )
 
 spec :: TestTree
 spec = testGroup "IKEv2 multi-key recipe"
@@ -163,22 +158,6 @@ caseParams = do
     (not (ike2MultiParamsValid r
       (encodeIke2MultiParams 4 False [405] (BS.replicate (maxIkeMaterial + 1) 1) BS.empty)))
 
-casePrfCodes :: IO ()
-casePrfCodes = do
-  -- The multi-key row rides the served IKE HMAC space.
-  assertEqual "SHA256_HMAC code" (Just 4) (ikePrfCodeFor (MechanismId ckm_SHA256_HMAC))
-  assertEqual "SHA384_HMAC code" (Just 5) (ikePrfCodeFor (MechanismId ckm_SHA384_HMAC))
-  assertEqual "bare digest refused" Nothing (ikePrfCodeFor (MechanismId ckm_SHA256))
-  assertEqual "AES is no PRF" Nothing (ikePrfCodeFor (MechanismId ckm_AES_ECB))
-  assertEqual "unserved HMAC is no PRF" Nothing (ikePrfCodeFor (MechanismId ckm_MD2_HMAC))
-
-caseBaseTypes :: IO ()
-caseBaseTypes = do
-  -- The explicit token policy: generic-secret or HMAC keys, base and SK alike.
-  assertBool "generic secret ok" (ikeBaseKeyOk ckkGenericSecret)
-  assertBool "hmac ok" (ikeBaseKeyOk ckkSha256Hmac)
-  assertBool "ec refused" (not (ikeBaseKeyOk ckkEc))
-
 -- planDerive pins (light model harness: base + two SK secret keys)
 -- ---------------------------------------------------------------------------
 
@@ -200,21 +179,6 @@ sk2Oid = ObjectId 46
 sk2Handle :: ExternalHandle
 sk2Handle = ExternalHandle 406
 
-mkSecret :: ObjectId -> Word64 -> BS.ByteString -> Bool -> ObjectState
-mkSecret oid kty mat canDerive = ObjectState
-  { osId = oid
-  , osRevision = Revision 1
-  , osAttrs = Map.fromList
-      [ (AttrClass, ValULong ckoSecretKey)
-      , (AttrKeyType, ValULong kty)
-      , (AttrPrivate, ValBool False)
-      , (AttrDerive, ValBool canDerive)
-      , (AttrValue, ValBytes mat)
-      ]
-  , osOwner = Nothing
-  , osSlot = SlotId 7
-  }
-
 mkMultiModel :: Word64 -> Bool -> Model
 mkMultiModel baseType canDerive = emptyModel
   { mObjects = Map.fromList
@@ -228,21 +192,6 @@ mkMultiModel baseType canDerive = emptyModel
       , (sk2Handle, HandleBinding sk2Oid)
       ]
   }
-
-derivedTmpl :: Int -> [(AttributeType, AttributeValue)]
-derivedTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  ]
-
-derivedTmplNoLen :: [(AttributeType, AttributeValue)]
-derivedTmplNoLen =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkGenericSecret)
-  , (AttrToken, ValBool False)
-  ]
 
 derivedTmplNoType :: Int -> [(AttributeType, AttributeValue)]
 derivedTmplNoType n =

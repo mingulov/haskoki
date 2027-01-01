@@ -62,7 +62,6 @@ import Text.Read (readMaybe)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import CertImportBattery (rsaD, rsaDp, rsaDq, rsaE, rsaN, rsaP, rsaQ, rsaQinv)
 import EnvLock (withEnvLock)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -77,7 +76,6 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
-import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.FFI.Standard
   ( LedgerEvent
   , StdAcquisition (..)
@@ -98,27 +96,12 @@ import Haskoki.FFI.Standard
   , stdAcquisition
   , tokenIdForSlot
   )
-import Haskoki.Model
-  ( Model (..)
-  , ObjectState (..)
-  , SessionState
-  , addToken
-  , emptyModel
-  , lookupSession
-  )
-import Haskoki.Object
-  ( decodeHandle
-  , planCreateObject
-  , planFindObjects
-  , planSetAttributes
-  , resolveHandle
-  )
-import Haskoki.Operation.KeyManagement (ckoPrivateKey, ckoPublicKey, ckkRsa)
+import Haskoki.Model (Model (..), ObjectState (..), SessionState)
+import Haskoki.Object (planFindObjects, planSetAttributes, resolveHandle)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , ModelFault (..)
-  , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
@@ -154,8 +137,18 @@ import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)
   , Revision (..)
-  , SessionId (..)
   , SlotId (..)
+  )
+import SeededModel
+  ( seedModel
+  , getSession
+  , expectRight
+  , withRealEnv
+  , doCreate
+  , handleOf
+  , storedValue
+  , rsaPrivTmpl
+  , rsaPubTmpl
   )
 
 spec :: MVar () -> TestTree
@@ -1090,92 +1083,6 @@ caseValidationNumericPinned envLock = do
 -- directory, so the T-C05 cases carry local copies). Each span was
 -- asserted to hold exactly the briefed names before copying. The
 -- shared RSA blobs live in CertImportBattery instead.
-
--- KeyImportSpec.hs:105-131 (slot0, sid1, seedModel, getSession,
--- expectRight). The hex reader and the rsaN/E/D/P/Q/Dp/Dq/Qinv
--- blobs moved to CertImportBattery.
-slot0 :: SlotId
-slot0 = SlotId 0
-
-sid1 :: SessionId
-sid1 = SessionId 1
-
-seedModel :: IO Model
-seedModel = do
-  let m0 = addToken emptyModel slot0
-  expectRight (publishDelta m0 (StateDelta [DeltaOpenSession sid1 slot0 False]))
-
-getSession :: Model -> IO SessionState
-getSession m = case lookupSession m sid1 of
-  Nothing -> assertFailure "seed session missing" >> undefined
-  Just st -> pure st
-
-expectRight :: Show e => Either e a -> IO a
-expectRight (Right a) = pure a
-expectRight (Left e) = assertFailure ("expected Right, got: " ++ show e) >> undefined
-
--- KeyImportSpec.hs:134-168 (withRealEnv, doCreate, handleOf,
--- expectReject with full body).
-withRealEnv :: (BackendEnv OpenSSL4 -> IO a) -> IO a
-withRealEnv action = do
-  opened <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  case opened of
-    EngineFail err -> assertFailure ("openssl4 open failed: " ++ show err) >> undefined
-    EngineOk env -> do
-      r <- action env
-      closeBackend env
-      pure r
-
--- | Create one object, publish it, and return the stored attributes.
-doCreate :: Model -> SessionState -> [(AttributeType, AttributeValue)]
-  -> IO (Model, ExternalHandle, Map.Map AttributeType AttributeValue)
-doCreate m st tmpl = case planCreateObject m st tmpl of
-  Immediate c -> do
-    m' <- expectRight (publishDelta m (pcDelta c))
-    h <- case pcOutputs c of
-      [o] -> handleOf o
-      _ -> assertFailure "create outputs arity" >> undefined
-    case resolveHandle m' h of
-      Nothing -> assertFailure "created object unresolvable" >> undefined
-      Just ost -> pure (m', h, osAttrs ost)
-  Reject rej -> assertFailure ("must create, got: " ++ show (rejCode rej)) >> undefined
-  Execute _ _ -> assertFailure "create must not execute" >> undefined
-
-handleOf :: NativeOutput -> IO ExternalHandle
-handleOf o = case decodeHandle (outBytes o) of
-  Just h -> pure h
-  Nothing -> assertFailure "handle output undecodable" >> undefined
-
--- KeyImportSpec.hs:170-192 (rsaPrivTmpl, rsaPubTmpl).
-rsaPrivTmpl :: [(AttributeType, AttributeValue)]
-rsaPrivTmpl =
-  [ (AttrClass, ValULong ckoPrivateKey)
-  , (AttrKeyType, ValULong ckkRsa)
-  , (AttrToken, ValBool False)
-  , (AttrModulus, ValBytes rsaN)
-  , (AttrPublicExponent, ValBytes rsaE)
-  , (AttrPrivateExponent, ValBytes rsaD)
-  , (AttrPrime1, ValBytes rsaP)
-  , (AttrPrime2, ValBytes rsaQ)
-  , (AttrExponent1, ValBytes rsaDp)
-  , (AttrExponent2, ValBytes rsaDq)
-  , (AttrCoefficient, ValBytes rsaQinv)
-  ]
-
-rsaPubTmpl :: [(AttributeType, AttributeValue)]
-rsaPubTmpl =
-  [ (AttrClass, ValULong ckoPublicKey)
-  , (AttrKeyType, ValULong ckkRsa)
-  , (AttrToken, ValBool False)
-  , (AttrModulus, ValBytes rsaN)
-  , (AttrPublicExponent, ValBytes rsaE)
-  ]
-
--- KeyImportSpec.hs:489-492 (storedValue).
-storedValue :: Map.Map AttributeType AttributeValue -> IO ByteString
-storedValue attrs = case Map.lookup AttrValue attrs of
-  Just (ValBytes bs) -> pure bs
-  _ -> assertFailure "stored value missing" >> undefined
 
 -- ---------------------------------------------------------------------------
 -- DURABILITY reporting

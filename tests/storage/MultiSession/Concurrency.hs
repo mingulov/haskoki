@@ -17,13 +17,19 @@ module MultiSession.Concurrency
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
 import Data.List (isInfixOf, sort, sortOn)
-import System.IO (hPutStrLn, stderr)
 import System.Timeout (timeout)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
-import Control.Concurrent (ThreadId, forkFinally, killThread, threadDelay)
+import Control.Concurrent (killThread, threadDelay)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar, tryReadMVar)
-import Control.Exception (AsyncException (..), SomeException, bracket, finally, fromException, throwIO, try)
+import Control.Exception
+  ( AsyncException (..)
+  , SomeException
+  , bracket
+  , fromException
+  , throwIO
+  , try
+  )
 import Control.Monad (replicateM, when)
 import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Word (Word64)
@@ -76,11 +82,7 @@ import StoreSpec
   , seedStore
   )
 import MultiSession.Fixtures
-
--- | Barrier rendezvous bound: 5 seconds, matching the commit
--- suite's guards.
-rendezvousTimeout :: Int
-rendezvousTimeout = 5000000
+import StoreFixtures (rendezvousTimeout, withWorker)
 
 -- | Shared storm-scale join deadline for the reservation workers:
 -- 300 seconds for all 8 workers together. Partial machine stalls
@@ -95,30 +97,6 @@ reserveJoinBudget = 300000000
 -- surveys.
 joinPollSlice :: Int
 joinPollSlice = 10000
-
--- | Run a worker with 'forkFinally' outcome capture (the commit
--- suite's 'withWorker' idiom, repeated because that helper is
--- private to its module). Every exit path cancels a still-live
--- worker and joins the outcome with bounded waits, so a stuck
--- worker cannot leak past the case. The body observes the outcome
--- with 'readMVar' (leaving it for the bounded join); the join
--- only blocks when the worker never reported.
-withWorker
-  :: IO ()
-  -> ((ThreadId, MVar (Either SomeException ())) -> IO a)
-  -> IO a
-withWorker action use = do
-  outcomeVar <- newEmptyMVar
-  tid <- forkFinally action (putMVar outcomeVar)
-  use (tid, outcomeVar) `finally` release tid outcomeVar
-  where
-    release tid outcomeVar = do
-      _ <- timeout rendezvousTimeout (killThread tid)
-      mJoined <- timeout rendezvousTimeout (takeMVar outcomeVar)
-      case mJoined of
-        Just _ -> pure ()
-        Nothing -> hPutStrLn stderr
-          "withWorker: worker join timed out after kill (5s guard)"
 
 -- | Run several workers with 'withWorker' nesting, collecting
 -- their outcome cells for the body.

@@ -3,6 +3,9 @@
 {-# LANGUAGE OverloadedStrings #-}
 module KeyManagement.Fixtures
   ( slot0
+  , withDeriveBase
+  , plantBaseAux
+  , secretKid
   , gcmMech
   , gcmFrame
   , sid1
@@ -72,9 +75,8 @@ module KeyManagement.Fixtures
 import Haskoki.Recipe.Gcm (encodeGcmParams)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Char (digitToInt, isHexDigit)
 import qualified Data.Map.Strict as Map
-import Test.Tasty.HUnit (assertEqual, assertFailure)
+import Test.Tasty.HUnit (assertFailure)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -88,40 +90,20 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver (KeyResolver, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic (..))
-import Haskoki.Model
-  ( Model (..)
-  , SessionState
-  , addToken
-  , emptyModel
-  , lookupSession
-  )
+import Haskoki.Model (Model (..), SessionState)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.Kem
   ( mlKemKeyPairGenMech
   )
 import Haskoki.Operation.KeyManagement
   ( KeyPlan (..)
-  , PendingObject (..)
-  , PendingWork (..)
   , ckkGenericSecret
-  , ckkMlKem
-  , ckoPrivateKey
-  , ckoPublicKey
   , ckoSecretKey
-  , finishWork
   , keyBytesOf
-  , pendingFromAttrs
   , planGenerateKeyPair
-  , publishPending
   , rsaKeyPairGenMech
   )
-import Haskoki.Outcome
-  ( DeltaOp (..)
-  , NativeOutput (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , StateDelta (..)
-  )
+import Haskoki.Outcome (NativeOutput (..), PreparedCommit (..))
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated
   ( ckm_CONCATENATE_BASE_AND_DATA
@@ -149,87 +131,36 @@ import Haskoki.Registry.Generated
   , ckm_SSL3_KEY_AND_MAC_DERIVE
   )
 import Haskoki.Request (OutputRegion (..))
-import Haskoki.Rules (defaultRules)
-import Haskoki.Session (SessionLogin (..))
 import Haskoki.Transition (publishDelta)
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , SessionId (..)
-  , SlotId (..)
+import Haskoki.Types (ExternalHandle (..))
+import SeededModel
+  ( slot0
+  , sid1
+  , seedModel
+  , getSession
+  , expectRight
+  , withRealEnv
+  , loginUser
+  , plantKey
+  , finishCommit
   )
+import HexBytes (hex)
+import KeyTemplates (kemPubTmpl, kemPrivTmpl)
+import Data.Word (Word64)
+import Haskoki.Object (resolveHandle)
+import Haskoki.Operation.Derive (encodeDeriveParams, planDerive)
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
 -- ---------------------------------------------------------------------------
-
-slot0 :: SlotId
-slot0 = SlotId 0
-
-sid1 :: SessionId
-sid1 = SessionId 1
-
--- | A model with one token and one open session.
-seedModel :: IO Model
-seedModel = do
-  let m0 = addToken emptyModel slot0
-  expectRight (publishDelta m0 (StateDelta [DeltaOpenSession sid1 slot0 False]))
-
-getSession :: Model -> IO SessionState
-getSession m = case lookupSession m sid1 of
-  Nothing -> assertFailure "seed session missing" >> undefined
-  Just st -> pure st
-
--- | Log the seed session in as a normal user (private wrapping and
--- base keys are only visible past a login).
-loginUser :: Model -> IO Model
-loginUser m =
-  expectRight (publishDelta m (StateDelta [DeltaSetSessionLogin sid1 LoginUser]))
-
-expectRight :: Show e => Either e a -> IO a
-expectRight (Right a) = pure a
-expectRight (Left e) = assertFailure ("expected Right, got: " ++ show e) >> undefined
 
 -- | Production-shaped key resolver: material comes from the key
 -- objects' stored value, never from caller fixtures.
 resolverFromModel :: Model -> KeyResolver
 resolverFromModel m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
 
--- | Decode a hex string (whitespace-tolerant).
-hex :: String -> ByteString
-hex s = BS.pack (go (filter isHexDigit s))
-  where
-    go [] = []
-    go (a : b : rest) = fromIntegral (digitToInt a * 16 + digitToInt b) : go rest
-    go [_] = error "hex: odd digit count"
-
--- | Answer effects against the real OpenSSL4 backend.
-withRealEnv :: (BackendEnv OpenSSL4 -> IO a) -> IO a
-withRealEnv action = do
-  opened <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  case opened of
-    EngineFail err -> assertFailure ("openssl4 open failed: " ++ show err) >> undefined
-    EngineOk env -> do
-      r <- action env
-      closeBackend env
-      pure r
-
 answerReal :: BackendEnv OpenSSL4 -> Model -> CryptoEffect -> IO CryptoResult
 answerReal env m fx = runEffect env (resolverFromModel m) fx
-
--- | Plant one key object with fixed material (for real-backend
--- proofs over capabilities the real backend cannot generate).
-plantKey :: Model -> SessionState -> [(AttributeType, AttributeValue)] -> ByteString
-  -> IO (Model, ExternalHandle)
-plantKey m st tmpl mat = do
-  let attrs = Map.fromList tmpl
-      base = pendingFromAttrs st attrs
-      po = base { poAttrs = Map.insert AttrValue (ValBytes mat) (poAttrs base) }
-  case publishPending m st [po] of
-    Left deny -> assertFailure ("plant must publish: " ++ show deny) >> undefined
-    Right (delta, [h]) -> do
-      m' <- expectRight (publishDelta m delta)
-      pure (m', h)
-    Right _ -> assertFailure "plant arity" >> undefined
 
 -- | Answer effects against one seeded synthetic backend per test
 -- case: sequential generations draw distinct keys from the
@@ -243,29 +174,6 @@ withSynth action = do
       r <- action (\m fx -> runEffect env (resolverFromModel m) fx)
       closeBackend env
       pure r
-
--- | ML-KEM-768 keypair templates.
-kemPubTmpl :: [(AttributeType, AttributeValue)]
-kemPubTmpl =
-  [ (AttrClass, ValULong ckoPublicKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool False)
-  , (AttrEncapsulate, ValBool True)
-  ]
-
-kemPrivTmpl :: [(AttributeType, AttributeValue)]
-kemPrivTmpl =
-  [ (AttrClass, ValULong ckoPrivateKey)
-  , (AttrKeyType, ValULong ckkMlKem)
-  , (AttrKemAlg, ValULong 768)
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool False)
-  , (AttrDecapsulate, ValBool True)
-  ]
 
 -- | Shared-secret template for encapsulation.
 secretTmpl :: [(AttributeType, AttributeValue)]
@@ -301,17 +209,6 @@ genKemPair answer m st = case planGenerateKeyPair st mlKemKeyPairGenMech kemPubT
     m' <- expectRight (publishDelta m (pcDelta c))
     pure (m', pubH, privH)
   other -> assertFailure ("keypair plan is not an effect: " ++ show other) >> undefined
-
--- | Finish planned work and demand an Immediate commit publishing
--- exactly @n@ objects.
-finishCommit :: Model -> SessionState -> PendingWork -> CryptoResult -> Int -> IO PreparedCommit
-finishCommit m st pw res n = case finishWork defaultRules m st pw res of
-  Immediate c -> do
-    let StateDelta ops = pcDelta c
-        created = length [() | DeltaCreateObjectFull {} <- ops]
-    assertEqual "published object count" n created
-    pure c
-  other -> assertFailure ("finish is not Immediate: " ++ show other) >> undefined
 
 -- | The oracle-profile fixed input: label, 0x00 separator,
 -- context (the DKM length rides execution, never the frame).
@@ -431,3 +328,54 @@ gcmMech = MechanismId 0x1087
 
 gcmFrame :: ByteString -> ByteString
 gcmFrame iv = encodeGcmParams iv BS.empty 16
+
+-- | Against the real backend: a generic-secret base key (bytes 0..31)
+-- and an aux key (32..63), each with the extra attributes. The action
+-- gets the aux handle and a derive that answers the key bytes of one
+-- derived key of the given length.
+withDeriveBase
+  :: [(AttributeType, AttributeValue)]
+  -> (Word64 -> (MechanismId -> ByteString -> Int -> IO (Maybe ByteString)) -> IO ())
+  -> IO ()
+withDeriveBase extra action = withRealEnv $ \env -> do
+  m0 <- seedModel >>= loginUser
+  st <- getSession m0
+  (m2, baseH, auxH) <- plantBaseAux m0 st extra
+  let derive mech frame n = do
+        (m', [h]) <- case planDerive m2 st mech baseH
+            (encodeDeriveParams frame [secretKid n]) of
+          KeyEffect pw fx -> do
+            res <- answerReal env m2 fx
+            c <- finishCommit m2 st pw res 1
+            hh <- handleOf (pcOutputs c !! 0)
+            m' <- expectRight (publishDelta m2 (pcDelta c))
+            pure (m', [hh])
+          other -> assertFailure ("derive must plan: " ++ show other) >> undefined
+        Just ost <- pure (resolveHandle m' h)
+        pure (keyBytesOf ost)
+  action (fromIntegral (unExternalHandle auxH)) derive
+
+-- | Plant a generic-secret base key (bytes 0..31) and an aux key
+-- (32..63), each with the extra attributes.
+plantBaseAux
+  :: Model -> SessionState -> [(AttributeType, AttributeValue)]
+  -> IO (Model, ExternalHandle, ExternalHandle)
+plantBaseAux m0 st extra = do
+  let attrs =
+        [ (AttrClass, ValULong ckoSecretKey)
+        , (AttrKeyType, ValULong ckkGenericSecret)
+        , (AttrToken, ValBool False)
+        , (AttrDerive, ValBool True)
+        ] ++ extra
+  (m1, baseH) <- plantKey m0 st attrs (BS.pack [0 .. 31])
+  (m2, auxH) <- plantKey m1 st attrs (BS.pack [32 .. 63])
+  pure (m2, baseH, auxH)
+
+-- | The template of a derived generic secret of the given length.
+secretKid :: Int -> [(AttributeType, AttributeValue)]
+secretKid n =
+  [ (AttrClass, ValULong ckoSecretKey)
+  , (AttrKeyType, ValULong ckkGenericSecret)
+  , (AttrValueLen, ValULong (fromIntegral n))
+  , (AttrToken, ValBool False)
+  ]

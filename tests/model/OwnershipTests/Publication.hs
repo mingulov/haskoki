@@ -79,27 +79,19 @@ import Haskoki.Operation.KeyManagement
   , planGenerateKey
   )
 import Haskoki.Operation (CryptoEffect (..), CryptoResult (..))
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , EffectRequest (..)
   , NativeOutput (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
   , Reservation (..)
   , ResourceRelease (..)
   , RevisionDep (..)
   , StateDelta (..)
   )
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Request
-  ( FunctionId (..)
-  , OutputIntent (..)
-  , OutputRegion (..)
-  , Request (..)
-  )
+import Haskoki.Request (OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (defaultRules)
-import Haskoki.CallWork (checkedCallWork, mkFixtureCallWork)
+import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Runtime.Async
   ( AsyncWork (..)
   , CancelOutcome (..)
@@ -143,15 +135,7 @@ import Haskoki.Runtime.Detached
   , retireLiveTable
   )
 import Haskoki.Runtime.Config (Config (..), ControlCfg (..), defaultConfig)
-import Haskoki.Runtime.Lifecycle
-  ( Env
-  , defaultInitArgs
-  , initialize
-  , newEnv
-  , publish
-  , seatToken
-  , snapshotModel
-  )
+import Haskoki.Runtime.Lifecycle (Env, newEnv, publish, snapshotModel)
 import Haskoki.Runtime.SlotEvents
   ( NotificationPoint (..)
   , PresenceChange (..)
@@ -160,30 +144,23 @@ import Haskoki.Runtime.SlotEvents
   , newSlotEventsWith
   )
 import Haskoki.Runtime.Storage
-  ( CommitResult (..)
-  , JobExecState (JobCanceled)
+  ( JobExecState (JobCanceled)
   , JobRecord (..)
   , Store (..)
-  , StoreDelta (..)
-  , TokenRecord (..)
-  , emptyDelta
   )
-import Memory (newMemoryWorld, openMemoryStore)
-import Haskoki.Session (tokenAuthNew)
-import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
   , ExternalHandle (..)
-  , Generation (..)
   , ObjectId (..)
-  , Outcome (..)
-  , Pkcs11Version (..)
   , ReturnCode (..)
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
   )
 import OwnershipTests.Fixtures
+import DetachedWorld (openDigestWorld)
+import SessionEnv (seatDigest)
+import AsyncTests.Fixtures (startDigestFinalWith)
 
 -- | A faulted publish drains the commit's releases exactly
 -- once (an orphaned engine resource must not survive the commit),
@@ -203,43 +180,10 @@ caseFaultedPublishDrains = do
   let sid = ssId st
       rid = EngineResourceId 21
       digest = BS.replicate 32 0xAB
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput sha256Mech [] False BS.empty) []
-  case planCall defaultRules m2 initReq of
-    Execute resI (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (GotResource rid) of
-        Left rej -> assertFailure ("init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("init publish failed: " ++ show f)
-    other -> assertFailure ("init did not plan execute: " ++ show other)
+  seatDigest env sid sha256Mech rid
   table <- newAsyncTable 8
   enableAsyncSession table sid
-  m4 <- snapshotModel env
-  let finReq = Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing BS.empty
-        [RegionBytes "digest" (IntentBuffer 64)]
-  j0 <- case planCall defaultRules m4 finReq of
-    Execute resF eff -> do
-      let resD = resF { resDeps = [] }
-      cwF <- case checkedCallWork sid resD eff of
-        Right c -> pure c
-        Left mm -> assertFailure ("final pair must check: " ++ show mm)
-      let jr = JobRequest
-            { jrSession = sid
-            , jrFunction = JobDigest
-            , jrWork = WorkCall cwF
-            , jrTicks = 1
-            , jrCapacity = 64
-            }
-      started <- startJob table jr
-      case started of
-        Right jid -> pure jid
-        Left deny -> assertFailure ("final start denied: " ++ show deny)
-    other -> assertFailure ("final did not plan execute: " ++ show other)
+  j0 <- startDigestFinalWith (\res -> res { resDeps = [] }) env table sid 64
   p <- pollJob (\_fx -> pure (GotBytes digest)) env table JobDigest j0
   assertEqual "drive ready" PollReady p
   -- Really close the session: the completion's finish succeeds
@@ -456,59 +400,7 @@ digestHandRequest sid ticks = JobRequest
 -- with a seated token and one digest-initialized session. Tables
 -- stay with the caller - several tables share this world.
 mkM5World :: IO (Store, DetachCtx, Env, SessionId)
-mkM5World = do
-  world <- newMemoryWorld
-  eStore <- openMemoryStore world
-  store <- case eStore of
-    Right s -> pure s
-    Left err -> assertFailure ("world open failed: " ++ show err)
-  let tok = TokenRecord
-        { trId = TokenId 1
-        , trSlot = SlotId 0
-        , trGeneration = Generation 0
-        , trLabel = "m5-test"
-        , trAuth = tokenAuthNew
-        }
-  res <- storeCommit store emptyDelta { sdPutTokens = [tok] }
-  case res of
-    Committed -> pure ()
-    other -> assertFailure ("token seat failed: " ++ show other)
-  eDc <- openDetached store (TokenId 1)
-  dc <- case eDc of
-    Right c -> pure c
-    Left err -> assertFailure ("openDetached failed: " ++ show err)
-  env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
-  seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
-  m0 <- snapshotModel env
-  let sid = SessionId (mNextSession m0)
-      openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []
-  case planCall defaultRules m0 openReq of
-    Immediate pc -> do
-      pr <- publish env (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("open publish failed: " ++ show f)
-    other -> assertFailure ("open did not plan immediate: " ++ show other)
-  m2 <- snapshotModel env
-  let initReq = Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
-        (encodeInitInput (MechanismId 0x250) [] False "") []
-  case planCall defaultRules m2 initReq of
-    Execute eff (EffectCrypto _) -> do
-      m3 <- snapshotModel env
-      case finishEffect defaultRules m3 eff
-          (GotResource (EngineResourceId 51)) of
-        Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
-        Right pc -> do
-          pr <- publish env (pcDelta pc)
-          case pr of
-            Right () -> pure ()
-            Left f -> assertFailure ("digest-init publish failed: " ++ show f)
-    other -> assertFailure ("digest-init did not plan execute: " ++ show other)
-  pure (store, dc, env, sid)
+mkM5World = openDigestWorld "m5-test"
 
 loadJobsM5 :: Store -> IO [JobRecord]
 loadJobsM5 store = do

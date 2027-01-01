@@ -16,8 +16,6 @@ import Control.Exception (evaluate)
 import Control.Monad (forM)
 import qualified Data.ByteString as BS
 import Data.List (isInfixOf)
-import System.Directory (doesDirectoryExist, listDirectory)
-import System.FilePath ((</>), takeExtension)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
@@ -49,6 +47,7 @@ import Haskoki.Operation
   , slotOfActive
   )
 import Haskoki.Registry (MechanismId (..), Operation (..))
+import SourceWalk (walkHs)
 
 spec :: TestTree
 spec = testGroup "Validated slot insertion"
@@ -197,16 +196,3 @@ caseNoRawInsertion = do
   case hits of
     [] -> pure ()
     _ -> assertFailure ("raw insertSingle uses: " ++ show hits)
-
--- | All @.hs@ files under a root (@[]@ when the root is absent).
-walkHs :: FilePath -> IO [FilePath]
-walkHs root = do
-  ok <- doesDirectoryExist root
-  if not ok then pure [] else go root
-  where
-    go dir = do
-      ents <- listDirectory dir
-      fmap concat $ forM ents $ \e -> do
-        let p = dir </> e
-        isDir <- doesDirectoryExist p
-        if isDir then go p else pure [p | takeExtension p == ".hs"]

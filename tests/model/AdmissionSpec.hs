@@ -20,12 +20,10 @@ import Haskoki.Model
   ( Model (..)
   , SessionState (..)
   , Switches (..)
-  , addToken
-  , emptyModel
   , lookupSession
   , noSwitches
   )
-import Haskoki.Object (decodeHandle, encodeTemplate)
+import Haskoki.Object (encodeTemplate)
 import Haskoki.Operation.Effect (CryptoResult (GotBytes))
 import Haskoki.Operation.Derive (encodeDeriveParams, encodeHkdfInfo, hkdfDeriveMech, planDerive)
 import Haskoki.Operation.KeyManagement
@@ -50,8 +48,7 @@ import Haskoki.Operation.KeyManagement
   , planUnwrapKey
   )
 import Haskoki.Outcome
-  ( NativeOutput (..)
-  , PlanResult (..)
+  ( PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
   , StateDelta (..)
@@ -80,13 +77,14 @@ import Haskoki.Types
   ( ExternalHandle (..)
   , Generation (..)
   , ObjectId (..)
-  , Pkcs11Version (..)
   , ReturnCode (..)
   , Revision (..)
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
   )
+import AdmissionFixtures
+import ObjectTests.Fixtures (commitHandle, mkRequest, seeded, slot0)
 
 spec :: TestTree
 spec = testGroup "admission bounds"
@@ -117,39 +115,8 @@ spec = testGroup "admission bounds"
 -- Harness (Rules-parameterized; ObjectSpec-shaped)
 -- ---------------------------------------------------------------------------
 
-rulesB :: Rules
-rulesB = defaultRules { rulesMaxObjects = 8 }
-
 rulesT :: Rules
 rulesT = defaultRules { rulesMaxTokens = 2 }
-
-slot0 :: SlotId
-slot0 = SlotId 0
-
-seeded :: Model
-seeded = addToken emptyModel slot0
-
-mkRequest :: FunctionId -> Maybe SessionId -> Request
-mkRequest fun mSid = Request
-  { reqVersion = Pkcs11_3_2
-  , reqFunction = fun
-  , reqSession = mSid
-  , reqHandle = Nothing
-  , reqInput = mempty
-  , reqRegions = []
-  }
-
-tmpl :: [(AttributeType, AttributeValue)]
-tmpl = [(AttrClass, ValULong 0), (AttrLabel, ValBytes "a")]
-
-openSession :: Rules -> Model -> IO (SessionId, Model)
-openSession rules model = do
-  let req = (mkRequest F_OpenSession Nothing) { reqInput = "slot=0,rw" }
-  case planCall rules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("open delta fault: " ++ show fault)
-      Right m' -> pure (SessionId (mNextSession model), m')
-    other -> assertFailure ("open failed: " ++ show other)
 
 loginAsUser :: Rules -> Model -> SessionId -> IO Model
 loginAsUser rules model sid = do
@@ -159,33 +126,6 @@ loginAsUser rules model sid = do
       Left fault -> assertFailure ("login delta fault: " ++ show fault)
       Right m' -> pure m'
     other -> assertFailure ("login failed: " ++ show other)
-
-createOne :: Rules -> Model -> SessionId -> IO (ExternalHandle, Model)
-createOne rules model sid = do
-  let req = (mkRequest F_CreateObject (Just sid))
-        { reqInput = encodeTemplate tmpl }
-  case planCall rules model req of
-    Immediate pc -> case publishDelta model (pcDelta pc) of
-      Left fault -> assertFailure ("create delta fault: " ++ show fault)
-      Right m' -> do
-        h <- commitHandle pc
-        pure (h, m')
-    Reject rej -> assertFailure
-      ("fill create rejected early: " ++ show (rejCode rej))
-    Execute _ _ -> assertFailure "fill create executed (impossible)"
-
-commitHandle :: PreparedCommit -> IO ExternalHandle
-commitHandle pc = case pcOutputs pc of
-  [NativeOutput _ bs] -> case decodeHandle bs of
-    Just h -> pure h
-    Nothing -> assertFailure "handle output undecodable"
-  outs -> assertFailure ("expected one handle output, got: " ++ show outs)
-
-fillObjects :: Rules -> SessionId -> Int -> Model -> IO Model
-fillObjects _ _ 0 m = pure m
-fillObjects rules sid n m = do
-  (_, m') <- createOne rules m sid
-  fillObjects rules sid (n - 1) m'
 
 -- ---------------------------------------------------------------------------
 -- Cases

@@ -50,7 +50,6 @@ import Data.IORef
   , writeIORef
   )
 import Data.List (nub, sort)
-import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import System.Timeout (timeout)
 import Test.Tasty.HUnit
@@ -59,7 +58,6 @@ import Test.Tasty.HUnit
   )
 
 import OwnershipCounters (assertZero)
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Operation (CryptoEffect (..), CryptoError (..), CryptoResult (..))
 import Haskoki.Model
   ( Model (..)
@@ -67,7 +65,6 @@ import Haskoki.Model
   , lookupObject
   , lookupTokenAuth
   )
-import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -76,7 +73,7 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Output (maxOutputBytes)
-import Haskoki.Registry (MechanismId (..), Operation (..))
+import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request
   ( FunctionId (..)
   , OutputIntent (..)
@@ -163,14 +160,13 @@ import Haskoki.Session
   )
 import Haskoki.Transition (planCall)
 import Haskoki.Types
-  ( ExternalHandle (..)
-  , Generation (..)
+  ( Generation (..)
   , JobId (..)
-  , ObjectId (..)
   , Pkcs11Version (..)
   , SessionId (..)
   )
 import Detached.Fixtures
+import DetachedWorld (hmacOid, seedHmacKey, signInit)
 
 sha512Mech :: MechanismId
 sha512Mech = MechanismId 0x270
@@ -1395,44 +1391,8 @@ caseIdExhaustion = do
   assertEqual "second live job preserved" (PollPending 1) p2
   storeClose store
 
-hmacMech :: MechanismId
-hmacMech = MechanismId 0x251
-
-hmacOid :: ObjectId
-hmacOid = ObjectId 21
-
-hmacHandle :: ExternalHandle
-hmacHandle = ExternalHandle 201
-
 cannedSig :: ByteString
 cannedSig = BS.replicate 64 0x51
-
-seedHmacKey :: LiveGen -> IO ()
-seedHmacKey gen = do
-  let attrs = Map.fromList
-        [(AttrClass, ValULong 4), (AttrPrivate, ValBool False)]
-      delta = StateDelta
-        [ DeltaCreateObjectFull hmacOid attrs Nothing slotHome
-        , DeltaBindHandle hmacHandle hmacOid
-        ]
-  pr <- publish (lgEnv gen) delta
-  case pr of
-    Right () -> pure ()
-    Left f -> assertFailure ("hmac seed failed: " ++ show f)
-
-signInit :: LiveGen -> IO ()
-signInit gen = do
-  let sid = ssId (lgSession gen)
-      req = Request Pkcs11_3_2 F_SignInit (Just sid) (Just hmacHandle)
-        (encodeInitInput hmacMech [OpSign] False BS.empty) []
-  m <- snapshotModel (lgEnv gen)
-  case planCall defaultRules m req of
-    Immediate pc -> do
-      pr <- publish (lgEnv gen) (pcDelta pc)
-      case pr of
-        Right () -> pure ()
-        Left f -> assertFailure ("sign-init publish failed: " ++ show f)
-    other -> assertFailure ("sign-init did not plan immediate: " ++ show other)
 
 startSignJob :: LiveGen -> ByteString -> Word64 -> Int -> IO JobId
 startSignJob gen input cap ticks = do

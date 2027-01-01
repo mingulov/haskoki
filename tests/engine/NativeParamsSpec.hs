@@ -132,6 +132,48 @@ import Haskoki.Registry.Types (MechanismId (..))
 paramsValid :: BS.ByteString -> Bool
 paramsValid p = wrapCompEcdhParamsWellFormed p && wrapCompEcdhKdfServed p
 
+-- | Normalize a ChaCha20-Poly1305 struct whose nonce length field
+-- holds the given value.
+normalizedChachaPoly :: MechanismId -> ByteString -> ByteString -> Int -> IO ByteString
+normalizedChachaPoly mid nonce aad nonceField = do
+  let w = sizeOf (undefined :: CULong)
+      pw = sizeOf (undefined :: Ptr Word8)
+  BS.useAsCStringLen nonce $ \(np, _) ->
+    BS.useAsCStringLen aad $ \(ap, alen) ->
+      allocaBytes (structSize chachaPolyStruct) $ \p -> do
+        pokeByteOff p 0 (castPtr np)
+        pokeByteOff p pw (CULong (fromIntegral nonceField))
+        pokeByteOff p (pw + w) (castPtr ap)
+        pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
+        raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
+        normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
+
+-- | A well-formed TLS 1.2 key-material struct (two 128-bit sizes,
+-- no export) with its output struct; the action may spoil either.
+withKeyMat12Image
+  :: Integral n => ByteString -> ByteString -> n -> (Ptr a -> Ptr b -> IO r) -> IO r
+withKeyMat12Image cr sr sha256 action = do
+  let w = sizeOf (undefined :: CULong)
+  BS.useAsCStringLen cr $ \(cp, _) ->
+    BS.useAsCStringLen sr $ \(sp, _) ->
+      allocaBytes 48 $ \out ->
+        allocaBytes 16 $ \ivc ->
+          allocaBytes 16 $ \ivs -> do
+            pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
+            pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
+            allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
+              pokeByteOff p 0 (CULong 0)
+              pokeByteOff p w (CULong 128)
+              pokeByteOff p (2 * w) (CULong 128)
+              pokeByteOff p (3 * w) (0 :: Word8)
+              pokeByteOff p (4 * w) (castPtr cp :: Ptr Word8)
+              pokeByteOff p (5 * w) (CULong 32)
+              pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
+              pokeByteOff p (7 * w) (CULong 32)
+              pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
+              pokeByteOff p (structSize tlsKeyMat10Struct) (CULong (fromIntegral sha256))
+              action p out
+
 spec :: TestTree
 spec = testGroup "native mechanism params"
   [ testCase "pss native struct translates to canonical" $ do
@@ -1002,17 +1044,7 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_CHACHA20_POLY1305")
           nonce = "0123456789ab" :: ByteString
           aad = "AD" :: ByteString
-          w = sizeOf (undefined :: CULong)
-          pw = sizeOf (undefined :: Ptr Word8)
-      out <- BS.useAsCStringLen nonce $ \(np, nlen) ->
-        BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes (structSize chachaPolyStruct) $ \p -> do
-            pokeByteOff p 0 (castPtr np)
-            pokeByteOff p pw (CULong (fromIntegral nlen))
-            pokeByteOff p (pw + w) (castPtr ap)
-            pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
-            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
+      out <- normalizedChachaPoly mid nonce aad (BS.length nonce)
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
       case chachaRecipeFor mid of
@@ -1022,34 +1054,14 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_CHACHA20_POLY1305")
           nonce = "0123456789ab" :: ByteString
           aad = "AD" :: ByteString
-          w = sizeOf (undefined :: CULong)
-          pw = sizeOf (undefined :: Ptr Word8)
-      out <- BS.useAsCStringLen nonce $ \(np, _) ->
-        BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes (structSize chachaPolyStruct) $ \p -> do
-            pokeByteOff p 0 (castPtr np)
-            pokeByteOff p pw (CULong 96)
-            pokeByteOff p (pw + w) (castPtr ap)
-            pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
-            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
+      out <- normalizedChachaPoly mid nonce aad 96
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
   , testCase "chacha poly off-12 nonce translates, recipe refuses" $ do
       let mid = MechanismId (mustGeneratedId "CKM_CHACHA20_POLY1305")
           nonce = "12345678" :: ByteString
           aad = "AD" :: ByteString
-          w = sizeOf (undefined :: CULong)
-          pw = sizeOf (undefined :: Ptr Word8)
-      out <- BS.useAsCStringLen nonce $ \(np, nlen) ->
-        BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes (structSize chachaPolyStruct) $ \p -> do
-            pokeByteOff p 0 (castPtr np)
-            pokeByteOff p pw (CULong (fromIntegral nlen))
-            pokeByteOff p (pw + w) (castPtr ap)
-            pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
-            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
+      out <- normalizedChachaPoly mid nonce aad (BS.length nonce)
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
       case chachaRecipeFor mid of
@@ -1326,26 +1338,7 @@ spec = testGroup "native mechanism params"
           cr = BS.pack [0 .. 31]
           sr = BS.pack [32 .. 63]
           sha256 = mustGeneratedId "CKM_SHA256"
-          build action =
-            BS.useAsCStringLen cr $ \(cp, _) ->
-              BS.useAsCStringLen sr $ \(sp, _) ->
-                allocaBytes 48 $ \out ->
-                  allocaBytes 16 $ \ivc ->
-                    allocaBytes 16 $ \ivs -> do
-                      pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
-                      pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
-                      allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
-                        pokeByteOff p 0 (CULong 0)
-                        pokeByteOff p w (CULong 128)
-                        pokeByteOff p (2 * w) (CULong 128)
-                        pokeByteOff p (3 * w) (0 :: Word8)
-                        pokeByteOff p (4 * w) (castPtr cp :: Ptr Word8)
-                        pokeByteOff p (5 * w) (CULong 32)
-                        pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
-                        pokeByteOff p (7 * w) (CULong 32)
-                        pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-                        pokeByteOff p (structSize tlsKeyMat10Struct) (CULong sha256)
-                        action p out
+          build action = withKeyMat12Image cr sr sha256 action
       short <- build $ \p _ -> readStruct tlsKeyMat12Struct p 40
       assertEqual "short image refused" Nothing short
       nullOut <- build $ \p _ -> do
@@ -1374,26 +1367,7 @@ spec = testGroup "native mechanism params"
           sr = BS.pack [32 .. 63]
           sha256 = mustGeneratedId "CKM_SHA256"
           kSafe = MechanismId (mustGeneratedId "CKM_TLS12_KEY_SAFE_DERIVE")
-          build action =
-            BS.useAsCStringLen cr $ \(cp, _) ->
-              BS.useAsCStringLen sr $ \(sp, _) ->
-                allocaBytes 48 $ \out ->
-                  allocaBytes 16 $ \ivc ->
-                    allocaBytes 16 $ \ivs -> do
-                      pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
-                      pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
-                      allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
-                        pokeByteOff p 0 (CULong 0)
-                        pokeByteOff p w (CULong 128)
-                        pokeByteOff p (2 * w) (CULong 128)
-                        pokeByteOff p (3 * w) (0 :: Word8)
-                        pokeByteOff p (4 * w) (castPtr cp :: Ptr Word8)
-                        pokeByteOff p (5 * w) (CULong 32)
-                        pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
-                        pokeByteOff p (7 * w) (CULong 32)
-                        pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-                        pokeByteOff p (structSize tlsKeyMat10Struct) (CULong sha256)
-                        action p out
+          build action = withKeyMat12Image cr sr sha256 action
           check name got = case got of
             Just (canon, slots) -> do
               assertEqual ("canonical " ++ name)

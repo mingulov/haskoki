@@ -29,7 +29,6 @@ import Haskoki.Operation
   , CipherSpec (..)
   , CryptoEffect (..)
   , CryptoResult (..)
-  , DigestStream (..)
   , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
@@ -40,7 +39,6 @@ import Haskoki.Operation
   , OpEnv (..)
   , RecoverRole (..)
   , RecoverSpec (..)
-  , SessionOps
   , SlotKind (..)
   , StepOutcome (..)
   , activeDigest
@@ -64,7 +62,6 @@ import Haskoki.Operation
   , retryStaged
   , setBuffered
   , setHmacLive
-  , setLive
   , setSignature
   , slotAuth
   )
@@ -107,6 +104,14 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+import OperationTests.Fixtures
+  ( digestArgs
+  , streamRid
+  , withDigestStream
+  , testSlot
+  , sha256Mech
+  , aesCbcMech
+  )
 
 -- | Stands in for the instance's keyed MAC.
 testMac :: BS.ByteString -> Maybe Word64
@@ -143,27 +148,11 @@ spec = testGroup "operation snapshots"
   , testCase "restored buffers preflight the next update" casePreflightRestoredBuffer
   ]
 
-sha256Mech :: MechanismId
-sha256Mech = MechanismId 0x250
-
-testSlot :: SlotId
-testSlot = SlotId 7
-
 testEnv :: OpEnv
 testEnv = OpEnv
   { oeRegistry = curatedRegistry
   , oeCaps = mkCapabilities [(sha256Mech, OpDigest)]
   , oeModel = emptyModel
-  }
-
-digestArgs :: InitArgs
-digestArgs = InitArgs
-  { iaOp = OpDigest
-  , iaMech = sha256Mech
-  , iaParams = BS.empty
-  , iaKey = Nothing
-  , iaCipher = Nothing
-  , iaRecover = Nothing
   }
 
 mkSession :: SessionId -> SessionState
@@ -177,20 +166,6 @@ mkSession sid = SessionState
   , ssOps = emptySessionOps
   , ssOpRevs = initialOpRevs (Revision 1)
   }
-
--- | Fake stream resource for planner-level tests, which bypass the
--- init-alloc finish that records the real one.
-streamRid :: EngineResourceId
-streamRid = EngineResourceId 7
-
--- | Install a fake live (unfed) stream on the digest slot.
-withDigestStream :: SessionOps -> SessionOps
-withDigestStream ops = case lookupSingle ops SlotDigest of
-  Just active -> case activeDigest active of
-    Just sc -> insertOp
-      (mkActiveDigest (setLive (DigestStream streamRid False) sc)) ops
-    Nothing -> ops
-  Nothing -> ops
 
 -- | Init a digest and feed one part through its stream; fails the
 -- test on any denial. The slot holds a live stream and refuses to
@@ -279,9 +254,6 @@ caseFinalizeEquals = do
   where
     cannedDigest :: BS.ByteString
     cannedDigest = BS.replicate 32 0xAB
-
-aesCbcMech :: MechanismId
-aesCbcMech = MechanismId 0x1082
 
 aesCtrMech :: MechanismId
 aesCtrMech = MechanismId 0x1086
