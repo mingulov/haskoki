@@ -230,9 +230,8 @@ reassigned (see `reconcileIdentities` in
 `tests/storage/StoreSpec.hs`).
 
 Slot 0 is the home token `TokenId 1`, unconditionally: the
-configuration parser, the reconciler, and the move planner each
-refuse anything else there (see `parseTokenIds`,
-`RefuseHomeAnchor`, and `MoveHomeAnchored`). The anchor is the identity,
+configuration parser and the reconciler refuse anything else there (see
+`parseTokenIds` and `RefuseHomeAnchor`). The anchor is the identity,
 not the label: slot 0 takes any label from the catalog (default
 `haskoki-demo`).
 
@@ -1331,17 +1330,8 @@ handle.
 | FFI entries (`Haskoki.FFI.Standard`) | Entries borrow the instance; callers own native buffers per the entry contract | Session close, close-all, removal, and finalize retire associations without callbacks | State lock, except blocking waits which park in STM without it; callbacks hold the lock as their lease |
 | Async jobs of a session (`Haskoki.FFI.Async`) | The instance owns table, backend and detach state; each open session has one `AsyncCtx` with the set of its live jobs | Session close abandons the live jobs and drops the context; finalize cancels them | State lock |
 
-## Stubs and contracts
+## Functions without an implementation
 
-Measured at `f4a967a`:
-
-| Set | Count | Detail |
-|---|---|---:|
-| Genuine C-table stubs (`CKR_FUNCTION_NOT_SUPPORTED` live) | 11 | 3 legacy `stub_probe` + 8 post-2.40 `x_live_check` (provisioning routed since its lifecycle lane landed) |
-| Legacy parallel pair (`CKR_FUNCTION_NOT_PARALLEL` live) | 2 | `C_GetFunctionStatus`, `C_CancelFunction` |
-| Catalog rows reworded for routing context | 10 | R1-R10 (B12 reword; R11 fixed reason-side) |
-
-The 11 genuine stubs keep accurate catalog reasons. R4-R10 no longer deny
-C-table routes (B12 reworded them to planner-scope-only claims), R1-R3
-carry serving-context wording, and R11 names the live
-`CKR_FUNCTION_NOT_PARALLEL` return.
+None: every function of the 2.40 and the 3.x tables does its work, except
+the two of the parallel model. `C_GetFunctionStatus` and `C_CancelFunction`
+answer `CKR_FUNCTION_NOT_PARALLEL`, as the standard says.

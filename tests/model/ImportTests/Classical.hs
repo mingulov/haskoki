@@ -76,8 +76,8 @@ import Haskoki.Der
   , ecPrivateDer
   , ecPublicDer
   , eddsaPkcs8Fields
-  , eddsaPrivateDer
-  , eddsaPublicDer
+  , octetPkcs8Der
+  , bareSpkiDer
   , eddsaSpkiFields
   , edwardsNameOfOid
   , edwardsOidOfParams
@@ -87,7 +87,7 @@ import Haskoki.Der
   , montgomeryTable
   , spkiPoint
   , unwrapEcPoint
-  , unwrapEdwardsPoint
+  , unwrapRawPoint
   )
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
@@ -662,7 +662,7 @@ caseOffCurvePoints = withRealEnv $ \env -> do
         tmpl p = set AttrEcParams oid (set AttrEcPoint p eddsaPubTmpl)
     -- Public keys of several seeds cover both signs of x.
     mapM_ (\b -> do
-      r <- pubFromPriv env (KeyDer (eddsaPrivateDer oid (BS.replicate w b)))
+      r <- pubFromPriv env (KeyDer (octetPkcs8Der oid (BS.replicate w b)))
       case r of
         EngineOk spki | Just (_, p) <- eddsaSpkiFields spki -> onCurve label =<< create (tmpl p)
         other -> assertFailure (label ++ ": no public key: " ++ show other)) [1 .. 8]
@@ -925,13 +925,13 @@ eddsaPubTmpl =
 caseEddsaDerGoldens :: IO ()
 caseEddsaDerGoldens = do
   assertEqual "Ed25519 SPKI golden" ed19SpkiGold
-    (eddsaPublicDer ed19Oid ed19Point)
+    (bareSpkiDer ed19Oid ed19Point)
   assertEqual "Ed448 SPKI golden" ed48SpkiGold
-    (eddsaPublicDer ed48Oid ed48Point)
+    (bareSpkiDer ed48Oid ed48Point)
   assertEqual "Ed25519 PKCS#8 golden" ed19P8Gold
-    (eddsaPrivateDer ed19Oid ed19Seed)
+    (octetPkcs8Der ed19Oid ed19Seed)
   assertEqual "Ed448 PKCS#8 golden" ed48P8Gold
-    (eddsaPrivateDer ed48Oid ed48Seed)
+    (octetPkcs8Der ed48Oid ed48Seed)
   assertEqual "table rows" [("Ed25519", ed19Oid, 32, 64), ("Ed448", ed48Oid, 57, 114)]
     edwardsTable
   assertEqual "Ed25519 widths" (Just (32, 64)) (edwardsWidthsOfParams ed19Oid)
@@ -943,21 +943,21 @@ caseEddsaDerGoldens = do
   -- Point unwrap: raw RFC 8032 bytes pass through; a DER OCTET
   -- STRING wrapper unwraps; widths are enforced either way.
   assertEqual "raw point passes" (Just ed19Point)
-    (unwrapEdwardsPoint 32 ed19Point)
+    (unwrapRawPoint 32 ed19Point)
   assertEqual "wrapped point unwraps" (Just ed19Point)
-    (unwrapEdwardsPoint 32 (BS.pack [0x04, 0x20] <> ed19Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x20] <> ed19Point))
   assertEqual "wrapped Ed448 unwraps" (Just ed48Point)
-    (unwrapEdwardsPoint 57 (BS.pack [0x04, 0x39] <> ed48Point))
+    (unwrapRawPoint 57 (BS.pack [0x04, 0x39] <> ed48Point))
   assertEqual "short raw refuses" Nothing
-    (unwrapEdwardsPoint 32 (BS.take 31 ed19Point))
+    (unwrapRawPoint 32 (BS.take 31 ed19Point))
   assertEqual "long raw refuses" Nothing
-    (unwrapEdwardsPoint 32 (ed19Point <> BS.singleton 0x00))
+    (unwrapRawPoint 32 (ed19Point <> BS.singleton 0x00))
   assertEqual "wrong-width wrap refuses" Nothing
-    (unwrapEdwardsPoint 32 (BS.pack [0x04, 0x39] <> ed48Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x39] <> ed48Point))
   assertEqual "truncated wrap refuses" Nothing
-    (unwrapEdwardsPoint 32 (BS.pack [0x04, 0x20] <> BS.take 31 ed19Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x20] <> BS.take 31 ed19Point))
   assertEqual "garbage refuses" Nothing
-    (unwrapEdwardsPoint 32 "nope")
+    (unwrapRawPoint 32 "nope")
 
 caseEddsaDerReaders :: IO ()
 caseEddsaDerReaders = do

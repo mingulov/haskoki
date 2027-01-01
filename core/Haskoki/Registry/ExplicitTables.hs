@@ -46,7 +46,8 @@ module Haskoki.Registry.ExplicitTables
   , dMlKem
   ) where
 
-import Haskoki.Registry.KeySizes (rsaMaxBits, rsaMinBits)
+import Haskoki.Der.Pqc (mldsaTable, mlkemTable, pqcPublicBounds, slhdsaTable)
+import Haskoki.Registry.KeySizes (dhMaxBits, dsaMaxBits, dsaMinBits, rsaMaxBits, rsaMinBits)
 import Haskoki.Recipe.Digest (digestCodec)
 import Haskoki.Registry.TableBuilders
 import Haskoki.Registry.Types
@@ -136,22 +137,22 @@ dRsaPkcsKeyPairGen = promotedDesc "CKM_RSA_PKCS_KEY_PAIR_GEN" allBaselines Famil
 dMlKemKeyPairGen :: Descriptor
 dMlKemKeyPairGen = promotedDesc "CKM_ML_KEM_KEY_PAIR_GEN" [Pkcs11_3_2] FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_ML_KEM_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBytes 800 1568
+  KeyBytes (fst (pqcPublicBounds mlkemTable)) (snd (pqcPublicBounds mlkemTable))
 
 dDsaKeyPairGen :: Descriptor
 dDsaKeyPairGen = promotedDesc "CKM_DSA_KEY_PAIR_GEN" allBaselines FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_DSA_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBits 1024 3072
+  KeyBits dsaMinBits dsaMaxBits
 
 dDhKeyPairGen :: Descriptor
 dDhKeyPairGen = promotedDesc "CKM_DH_PKCS_KEY_PAIR_GEN" allBaselines FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_DH_PKCS_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBits 1024 4096
+  KeyBits dsaMinBits dhMaxBits
 
 dX9_42DhKeyPairGen :: Descriptor
 dX9_42DhKeyPairGen = promotedDesc "CKM_X9_42_DH_KEY_PAIR_GEN" allBaselines FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_X9_42_DH_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBits 1024 4096
+  KeyBits dsaMinBits dhMaxBits
 
 dEdwardsKeyPairGen :: Descriptor
 dEdwardsKeyPairGen = promotedDesc "CKM_EC_EDWARDS_KEY_PAIR_GEN" [Pkcs11_3_0, Pkcs11_3_1, Pkcs11_3_2] FamilyKeyPair
@@ -166,27 +167,27 @@ dMontgomeryKeyPairGen = promotedDesc "CKM_EC_MONTGOMERY_KEY_PAIR_GEN" [Pkcs11_3_
 dMlDsaKeyPairGen :: Descriptor
 dMlDsaKeyPairGen = promotedDesc "CKM_ML_DSA_KEY_PAIR_GEN" [Pkcs11_3_2] FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_ML_DSA_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBytes 1312 2592
+  KeyBytes (fst (pqcPublicBounds mldsaTable)) (snd (pqcPublicBounds mldsaTable))
 
 dSlhDsaKeyPairGen :: Descriptor
 dSlhDsaKeyPairGen = promotedDesc "CKM_SLH_DSA_KEY_PAIR_GEN" [Pkcs11_3_2] FamilyKeyPair
   noParams [mechRoute OpGenerateKeyPair "CKM_SLH_DSA_KEY_PAIR_GEN" ["A20", "A37"]]
-  KeyBytes 32 64
+  KeyBytes (fst (pqcPublicBounds slhdsaTable)) (snd (pqcPublicBounds slhdsaTable))
 
 dDsaParameterGen :: Descriptor
 dDsaParameterGen = promotedDesc "CKM_DSA_PARAMETER_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_DSA_PARAMETER_GEN"]
-  KeyBits 1024 3072
+  KeyBits dsaMinBits dsaMaxBits
 
 dX9_42DhParameterGen :: Descriptor
 dX9_42DhParameterGen = promotedDesc "CKM_X9_42_DH_PARAMETER_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_X9_42_DH_PARAMETER_GEN"]
-  KeyBits 1024 3072
+  KeyBits dsaMinBits dsaMaxBits
 
 dDhPkcsParameterGen :: Descriptor
 dDhPkcsParameterGen = promotedDesc "CKM_DH_PKCS_PARAMETER_GEN" allBaselines FamilyKeyGen
   noParams [synthRoute OpGenerateKey "CKM_DH_PKCS_PARAMETER_GEN"]
-  KeyBits 1024 3072
+  KeyBits dsaMinBits dsaMaxBits
 
 dHkdfDerive :: Descriptor
 dHkdfDerive = promotedDesc "CKM_HKDF_DERIVE"
@@ -208,4 +209,4 @@ dMlKem = promotedDesc "CKM_ML_KEM" [Pkcs11_3_2] FamilyKem
   [ mechRoute OpEncapsulate "CKM_ML_KEM" ["A22", "A37"]
   , mechRoute OpDecapsulate "CKM_ML_KEM" ["A22", "A37"]
   ]
-  KeyBytes 800 1568
+  KeyBytes (fst (pqcPublicBounds mlkemTable)) (snd (pqcPublicBounds mlkemTable))

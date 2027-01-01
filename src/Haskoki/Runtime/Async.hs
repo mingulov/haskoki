@@ -83,34 +83,6 @@ Publication\/Delivery Contract (reconciles Standard
   the retry re-finishes; op-state retries re-land and deliver,
   keygen retries mint fresh handles (first-published set
   orphaned - documented caveat).
-
-Covered public entry paths (66 FFI exports surveyed 2026-09-23;
-funnels: Standard\/Async\/Exports 'publishCommit' \/
-'publishRejection' + job ops below):
-
-* Async job ops (rules R1\/R5\/R6): 'haskoki_hs_async_start\/poll\/
-  complete\/cancel', 'async_close' (cancels live jobs), 'async_join'
-  (rejoin) and 'async_get_id' (detach) via the composed
-  'joinJob'\/'detachJob' leases.
-* Sync commit funnels (drain-always-once + fault rules): every
-  plan+publish path - all 'haskoki_std_*' session\/object\/find\/
-  login\/crypto\/keygen\/wrap\/derive entries (via
-  'runCryptoPlan\/Silent\/Buffered\/Query\/Update',
-  'runKeyPlan', 'runWrapPlan', 'runKeyedInit', or direct funnel
-  sites), 'haskoki_hs_async_open\/open_on\/digest_init\/start'
-  (Async funnel: proof sessions, init plan, start leg), and
-  'haskoki_hs_crypto_open\/digest_init\/digest' (Exports funnel).
-* OUT - read-only snapshots: 'std_get_slot_list\/get_session_info\/
-  token_live\/token_label\/slot_present' (no mutation).
-* OUT - cursor-local: 'std_find\/find_final' (instance 'IORef' only).
-* OUT - backend-direct: 'std_generate_random\/seed_random'
-  (backend RNG, no model commit).
-* OUT - lifecycle alloc\/free: 'std_open\/close',
-  'haskoki_hs_crypto_close' (instance + 'closeBackend', no commit).
-* OUT - storage: 'async_store_open\/close' (file IO; storage contract).
-* OUT - separate contracts: 'instance_open/close' (lifecycle driver),
-  'haskoki_wait_for_slot_event' (control-events driver).
-
 -}
 module Haskoki.Runtime.Async
   ( -- * Jobs and functions

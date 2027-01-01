@@ -232,6 +232,7 @@ import Haskoki.Recipe.Poly1305
   , poly1305CodecFor
   , poly1305Recipes
   )
+import Haskoki.Registry.KeySizes (dsaMaxBits, dsaMinBits)
 import Haskoki.Registry.TableBuilders
 import Haskoki.Registry.Types
 import Haskoki.Types (Pkcs11Version (..))
@@ -433,7 +434,7 @@ dsaDescs =
       , mechRoute OpMessageSign (rdName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (rdName r) ["A37", "A39"]
       ]
-      KeyBits 1024 3072
+      KeyBits dsaMinBits dsaMaxBits
   | r <- dsaRecipes
   ]
 

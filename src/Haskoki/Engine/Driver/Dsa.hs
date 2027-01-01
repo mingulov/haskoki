@@ -14,9 +14,9 @@ import qualified Data.Text as T
 import Haskoki.Engine.Backend (SigSpec (..))
 import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
 import Haskoki.Recipe.Dsa
   ( DsaRecipe (..)
-  , dsaEncodingOf
   , dsaParamsValid
   , dsaRecipeFor
   )
@@ -34,7 +34,7 @@ dsaSpecFor :: MechanismId -> ByteString -> Maybe SigSpec
 dsaSpecFor mech params = do
   r <- dsaRecipeFor mech
   guard (dsaParamsValid r params)
-  enc <- dsaEncodingOf params
+  enc <- signatureEncodingOf params
   alg <- case rdDigestStem r of
     Nothing -> pure Nothing
     Just stem -> Just <$> digestOfStem stem

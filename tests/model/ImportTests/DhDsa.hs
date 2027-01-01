@@ -45,13 +45,13 @@ import Haskoki.Der
   , montgomeryNameOfOid
   , montgomeryOidOfParams
   , montgomeryPkcs8Fields
-  , montgomeryPrivateDer
-  , montgomeryPublicDer
+  , octetPkcs8Der
+  , bareSpkiDer
   , montgomerySpkiFields
   , montgomeryTable
   , montgomeryWidthOfParams
   , parseDsaParams
-  , unwrapMontgomeryPoint
+  , unwrapRawPoint
   )
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
@@ -421,13 +421,13 @@ caseBadXdhValue = do
 caseMontgomeryDerGoldens :: IO ()
 caseMontgomeryDerGoldens = do
   assertEqual "X25519 SPKI golden" x19SpkiGold
-    (montgomeryPublicDer x19Oid x19Point)
+    (bareSpkiDer x19Oid x19Point)
   assertEqual "X448 SPKI golden" x48SpkiGold
-    (montgomeryPublicDer x48Oid x48Point)
+    (bareSpkiDer x48Oid x48Point)
   assertEqual "X25519 PKCS#8 golden" x19P8Gold
-    (montgomeryPrivateDer x19Oid x19Scalar)
+    (octetPkcs8Der x19Oid x19Scalar)
   assertEqual "X448 PKCS#8 golden" x48P8Gold
-    (montgomeryPrivateDer x48Oid x48Scalar)
+    (octetPkcs8Der x48Oid x48Scalar)
   assertEqual "table rows" [("X25519", x19Oid, 32), ("X448", x48Oid, 56)]
     montgomeryTable
   assertEqual "X25519 width" (Just 32) (montgomeryWidthOfParams x19Oid)
@@ -441,21 +441,21 @@ caseMontgomeryDerGoldens = do
   -- Point unwrap: raw RFC 7748 bytes pass through; a DER OCTET
   -- STRING wrapper unwraps; widths are enforced either way.
   assertEqual "raw point passes" (Just x19Point)
-    (unwrapMontgomeryPoint 32 x19Point)
+    (unwrapRawPoint 32 x19Point)
   assertEqual "wrapped point unwraps" (Just x19Point)
-    (unwrapMontgomeryPoint 32 (BS.pack [0x04, 0x20] <> x19Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x20] <> x19Point))
   assertEqual "wrapped X448 unwraps" (Just x48Point)
-    (unwrapMontgomeryPoint 56 (BS.pack [0x04, 0x38] <> x48Point))
+    (unwrapRawPoint 56 (BS.pack [0x04, 0x38] <> x48Point))
   assertEqual "short raw refuses" Nothing
-    (unwrapMontgomeryPoint 32 (BS.take 31 x19Point))
+    (unwrapRawPoint 32 (BS.take 31 x19Point))
   assertEqual "long raw refuses" Nothing
-    (unwrapMontgomeryPoint 32 (x19Point <> BS.singleton 0x00))
+    (unwrapRawPoint 32 (x19Point <> BS.singleton 0x00))
   assertEqual "wrong-width wrap refuses" Nothing
-    (unwrapMontgomeryPoint 32 (BS.pack [0x04, 0x38] <> x48Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x38] <> x48Point))
   assertEqual "truncated wrap refuses" Nothing
-    (unwrapMontgomeryPoint 32 (BS.pack [0x04, 0x20] <> BS.take 31 x19Point))
+    (unwrapRawPoint 32 (BS.pack [0x04, 0x20] <> BS.take 31 x19Point))
   assertEqual "garbage refuses" Nothing
-    (unwrapMontgomeryPoint 32 "nope")
+    (unwrapRawPoint 32 "nope")
 
 caseMontgomeryDerReaders :: IO ()
 caseMontgomeryDerReaders = do

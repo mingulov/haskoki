@@ -42,7 +42,7 @@ import Data.ByteString (ByteString)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 
-import Haskoki.Der (coveredCurveNames, mldsaPublicDer)
+import Haskoki.Der (coveredCurveNames, bareSpkiDer)
 import Haskoki.Engine.Backend
   ( CryptoError (..)
   , CryptoBackend (..)
@@ -1348,8 +1348,8 @@ caseMuGen = withSynth "11" $ \env -> do
       pubOid = ObjectId 74
       -- Well-formed ML-DSA-44 SPKIs with distinct raw keys.
       oid44 = BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11]
-      spkiA = mldsaPublicDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 1)
-      spkiB = mldsaPublicDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 2)
+      spkiA = bareSpkiDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 1)
+      spkiB = bareSpkiDer oid44 (BS.pack [0 .. 255] <> BS.replicate (1312 - 256) 2)
       res oid
         | oid == pubOid = Just (KeyBytes spkiA)
         | otherwise = Nothing

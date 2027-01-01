@@ -53,12 +53,6 @@ CK_RV terminate_operation(CK_SESSION_HANDLE hSession, uint64_t op) {
   STD_RETURN(haskoki_std_terminate_operation(inst, (uint64_t)hSession, op));
 }
 
-CK_RV std_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList, CK_ULONG_PTR pulCount) {
-  STD_ENTER();
-  STD_RETURN(haskoki_std_get_slot_list(inst, (uint8_t)tokenPresent, (uint64_t *)pSlotList,
-                                       (uint64_t *)pulCount));
-}
-
 /* Configured slot record: static strings and one captured serving snapshot,
  * including known-empty slots. Publish the complete record under the lock. */
 CK_RV std_GetSlotInfo(CK_SLOT_ID slotID, CK_SLOT_INFO_PTR pInfo) {
@@ -375,11 +369,7 @@ CK_RV std_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplicatio
   STD_RETURN(haskoki_std_open_session(
       inst, (unsigned long)slotID, (flags & CKF_RW_SESSION) != 0 ? 0UL : 1UL,
       (unsigned long)((flags & CKF_ASYNC_SESSION) != 0), pApplication,
-#ifdef HASKOKI_HAVE_STD_STUB_H
       (HsFunPtr)Notify,
-#else
-      Notify,
-#endif
       phSession));
 }
 

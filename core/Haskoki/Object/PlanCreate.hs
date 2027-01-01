@@ -13,7 +13,6 @@ import Control.Monad (foldM, guard)
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (find)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
@@ -23,23 +22,21 @@ import Haskoki.Attribute
   , AttributeValue (..)
   )
 import Haskoki.Bytes (bitsOf)
-import Haskoki.Der.Primitives (derSeq, derSmallInt, seqTop, whole)
-import Haskoki.Der (RsaCrt (..), curveNameOf, derOctet, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
+import Haskoki.Der.Primitives (seqTop, whole)
+import Haskoki.Der (RsaCrt (..), curveNameOf, dhPkcs8Fields, dsaPkcs8Fields, ecParamsNameOfOid, ecPkcs8Fields, eddsaPkcs8Fields, mldsaPkcs8Fields, mlkemPkcs8Fields, montgomeryPkcs8Fields, parseRsaPrivate, pkcs8Bare, sec1Scalar, slhdsaPkcs8Fields)
 import Haskoki.Der
-  ( curveCoordLen, curveOidOfParams, curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer, dhPublicDerQ, dsaPrivateDer, dsaPublicDer,
-   ecPrivateDer, ecPublicDer, eddsaPrivateDer, eddsaPublicDer,
-   edwardsOidOfParams, edwardsPointOnCurve, edwardsWidthsOfParams, mldsaOidOfCkp,
-   montgomeryOidOfParams, montgomeryPrivateDer, montgomeryPublicDer,
-   montgomeryWidthOfParams, unwrapMontgomeryPoint,
-   mldsaPrivateDer, mldsaPublicDer, mldsaWidthsOfOid,
-   slhdsaOidOfCkp, slhdsaPrivateDer, slhdsaPublicDer,
-   slhdsaWidthsOfOid,
-   mlkemEkWellFormed, mlkemOidOfCkp,
-   mlkemPrivateDer, mlkemPublicDer, mlkemWidthsOfOid,
-   pkcs8KeyOctets, pqcExpandedKey, pqcSeedDer,
-   rsaPrivateDer, rsaPublicDer,
-   namesCurve, otherEcPointForm, unwrapEcPoint, unwrapEdwardsPoint)
+  ( barePkcs8Der, bareSpkiDer, curveCoordLen, curveOidOfParams,
+    curveOrderOfOid, dhPrivateDer, dhPrivateDerQ, dhPublicDer,
+    dhPublicDerQ, dsaPrivateDer, dsaPublicDer, ecPrivateDer, ecPublicDer,
+    edwardsOidOfParams, edwardsPointOnCurve, edwardsWidthsOfParams,
+    mldsaTable, mlkemEkWellFormed, mlkemNumberOfCkp, mlkemPrivateDer,
+    mlkemTable, montgomeryOidOfParams, montgomeryWidthOfParams, namesCurve,
+    octetPkcs8Der, otherEcPointForm, pkcs8KeyOctets, pqcCkpOfOid,
+    pqcExpandedKey, pqcOidOfCkp, pqcSeedDer, pqcWidthsOfOid, rsaPrivateDer,
+    rsaPublicDer, slhdsaTable, unwrapEcPoint, unwrapRawPoint
+  )
 import Haskoki.Attribute.Generated (mustClassId)
+import Haskoki.Registry.KeySizes (aesKeyLens)
 import Haskoki.Model
   ( Model (..)
   , nextObjectId
@@ -146,8 +143,8 @@ importCheck tmpl = case validateTemplate tmpl of
   Left _ -> Nothing
   Right attrs -> case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
     (Just (ValULong c), Just (ValULong k))
-      | c == ckoPrivateKey && k == ckkMlDsa -> seeded attrs mldsaOidOfCkp mldsaSeedLen
-      | c == ckoPrivateKey && k == ckkMlKem -> seeded attrs mlkemOidOfCkp mlkemSeedLen
+      | c == ckoPrivateKey && k == ckkMlDsa -> seeded attrs mldsaTable mldsaSeedLen
+      | c == ckoPrivateKey && k == ckkMlKem -> seeded attrs mlkemTable mlkemSeedLen
       | c == ckoPublicKey && k == ckkEc -> publicPoint attrs
     _ -> Nothing
   where
@@ -159,10 +156,10 @@ importCheck tmpl = case validateTemplate tmpl of
             "CKA_EC_POINT is not a point on the curve")) (const (Right tmpl))
         }
       _ -> Nothing
-    seeded attrs oidOf seedLen = case
+    seeded attrs table seedLen = case
       (Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs) of
       (Just (ValULong set), Just (ValBytes seed)) -> do
-        oid <- oidOf (fromIntegral set)
+        oid <- pqcOidOfCkp table (fromIntegral set)
         guard (BS.length seed == seedLen)
         Just ImportCheck
           { icPrivate = True
@@ -192,19 +189,17 @@ exportPrivateKeyInfo attrs mat = fromMaybe mat $
       | k == ckkEc, Just (ValBytes params) <- Map.lookup AttrEcParams attrs ->
           ecPrivateDer <$> curveOidOfParams params <*> sec1Scalar mat
       | k == ckkMlDsa, Just (ValULong n) <- Map.lookup AttrParameterSet attrs -> do
-          oid <- mldsaOidOfCkp (fromIntegral n)
-          (_, privW, _) <- mldsaWidthsOfOid oid
+          oid <- pqcOidOfCkp mldsaTable (fromIntegral n)
+          (_, privW, _) <- pqcWidthsOfOid mldsaTable oid
           expanded <- pkcs8KeyOctets mat
           guard (BS.length expanded == privW)
-          pure (expandedOnly oid expanded)
+          pure (octetPkcs8Der oid expanded)
       | k == ckkMlKem, Just (ValULong n) <- Map.lookup AttrParameterSet attrs -> do
-          oid <- mlkemOidOfCkp (fromIntegral n)
-          (_, dkW, _) <- mlkemWidthsOfOid oid
+          oid <- pqcOidOfCkp mlkemTable (fromIntegral n)
+          (_, dkW, _) <- pqcWidthsOfOid mlkemTable oid
           guard (BS.length mat == dkW)
-          pure (expandedOnly oid mat)
+          pure (octetPkcs8Der oid mat)
     _ -> Nothing
-  where
-    expandedOnly oid key = derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet key)]
 
 -- | Complete the attributes of an unwrapped private key from its
 -- PKCS#8 @PrivateKeyInfo@: the key parts join the template (a part
@@ -254,11 +249,11 @@ privateKeyParts k der
       (p, g, q, x) <- dhPkcs8Fields der
       pure ([(AttrPrime, ValBytes p), (AttrBase, ValBytes g), (AttrValue, ValBytes x)]
         ++ [(AttrSubprime, ValBytes b) | Just b <- [q]])
-  | k == ckkMlDsa = pqc mldsaOidOfCkp [1 .. 3] mldsaPkcs8Fields
-  | k == ckkMlKem = pqc mlkemOidOfCkp [1 .. 3] mlkemPkcs8Fields
+  | k == ckkMlDsa = pqc mldsaTable mldsaPkcs8Fields
+  | k == ckkMlKem = pqc mlkemTable mlkemPkcs8Fields
   | k == ckkSlhDsa = do
       (oid, raw) <- slhdsaPkcs8Fields der
-      set <- find ((== Just oid) . slhdsaOidOfCkp) [1 .. 12]
+      set <- pqcCkpOfOid slhdsaTable oid
       pure [(AttrParameterSet, ValULong (fromIntegral set)), (AttrValue, ValBytes raw)]
   | otherwise = Nothing
   where
@@ -267,10 +262,10 @@ privateKeyParts k der
       , (AttrValue, ValBytes d) ]
     -- With the seed when the wrapped key carries both forms, else
     -- the expanded key alone.
-    pqc oidOf sets fields = do
+    pqc table fields = do
       [_ver, algId, _oct] <- whole 0x30 der >>= seqTop
       [oid] <- whole 0x30 algId >>= seqTop
-      set <- find ((== Just oid) . oidOf) sets
+      set <- pqcCkpOfOid table oid
       expanded <- pkcs8KeyOctets der >>= pqcExpandedKey
       pure ([ (AttrParameterSet, ValULong (fromIntegral set)), (AttrValue, ValBytes expanded) ]
         ++ [ (AttrSeed, ValBytes seed) | Just (_, seed, _) <- [fields der] ])
@@ -333,9 +328,9 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     | c == ckoPrivateKey && k == ckkEcMontgomery -> xdhPrivate
     | c == ckoPublicKey && k == ckkEcMontgomery -> xdhPublic
     | c == ckoPrivateKey && k == ckkMlDsa -> mldsaPrivate
-    | c == ckoPublicKey && k == ckkMlDsa -> mldsaPublic
+    | c == ckoPublicKey && k == ckkMlDsa -> signaturePublic "ML-DSA" mldsaTable
     | c == ckoPrivateKey && k == ckkSlhDsa -> slhdsaPrivate
-    | c == ckoPublicKey && k == ckkSlhDsa -> slhdsaPublic
+    | c == ckoPublicKey && k == ckkSlhDsa -> signaturePublic "SLH-DSA" slhdsaTable
     | c == ckoPrivateKey && k == ckkMlKem -> mlkemPrivate
     | c == ckoPublicKey && k == ckkMlKem -> mlkemPublic
     | c == ckoSecretKey -> secretKey k
@@ -461,7 +456,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
           "EdDSA seed length does not match the curve")
         (checkExact seedW seed)
       pure (Map.insert AttrValue
-        (ValBytes (eddsaPrivateDer oid seed')) attrs)
+        (ValBytes (octetPkcs8Der oid seed')) attrs)
     eddsaPublic = do
       params <- need AttrEcParams
       point <- need AttrEcPoint
@@ -470,14 +465,14 @@ importMaterial attrs = case (classOf, keyTypeOf) of
         (resolveEdwards params)
       raw <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EC_POINT is not a raw or wrapped Edwards point")
-        (unwrapEdwardsPoint seedW point)
+        (unwrapRawPoint seedW point)
       forbidValue
       if edwardsPointOnCurve oid raw
         then Right ()
         else Left (CKR_ATTRIBUTE_VALUE_INVALID,
           "CKA_EC_POINT is not a point on the curve")
       pure (Map.insert AttrValue
-        (ValBytes (eddsaPublicDer oid raw)) attrs)
+        (ValBytes (bareSpkiDer oid raw)) attrs)
     resolveEdwards params = do
       oid <- edwardsOidOfParams params
       (seedW, sigW) <- edwardsWidthsOfParams oid
@@ -492,7 +487,7 @@ importMaterial attrs = case (classOf, keyTypeOf) of
           "XDH scalar length does not match the curve")
         (checkExact w scalar)
       pure (Map.insert AttrValue
-        (ValBytes (montgomeryPrivateDer oid scalar')) attrs)
+        (ValBytes (octetPkcs8Der oid scalar')) attrs)
     xdhPublic = do
       params <- need AttrEcParams
       point <- need AttrEcPoint
@@ -501,135 +496,74 @@ importMaterial attrs = case (classOf, keyTypeOf) of
         (resolveMontgomery params)
       raw <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
           "EC_POINT is not a raw or wrapped Montgomery point")
-        (unwrapMontgomeryPoint w point)
+        (unwrapRawPoint w point)
       forbidValue
       pure (Map.insert AttrValue
-        (ValBytes (montgomeryPublicDer oid raw)) attrs)
+        (ValBytes (bareSpkiDer oid raw)) attrs)
     resolveMontgomery params = do
       oid <- montgomeryOidOfParams params
       w <- montgomeryWidthOfParams oid
       pure (oid, w)
     mldsaPrivate = do
-      (oid, _, privW, _) <- needMldsaSet
+      (oid, _, privW) <- needSet "ML-DSA" mldsaTable
       _ <- checkSeed mldsaSeedLen
-      value <- need AttrValue
-      expanded <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-          "ML-DSA private value length does not match the parameter set")
-        (checkExact privW value)
-      pure (Map.insert AttrValue
-        (ValBytes (mldsaPrivateDer oid expanded)) attrs)
-    mldsaPublic = do
-      (oid, pubW, _, _) <- needMldsaSet
-      raw <- need AttrValue
-      raw' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-          "ML-DSA public value length does not match the parameter set")
-        (checkExact pubW raw)
-      pure (Map.insert AttrValue
-        (ValBytes (mldsaPublicDer oid raw')) attrs)
-    needMldsaSet = case Map.lookup AttrParameterSet attrs of
-      Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
-          "unknown ML-DSA parameter set: " ++ show n)
-        (resolveMldsaSet n)
-      Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-        "wrong shape for component: AttrParameterSet")
-      Nothing -> Left (CKR_TEMPLATE_INCOMPLETE,
-        "missing component: AttrParameterSet")
-    resolveMldsaSet n = do
-      oid <- mldsaOidOfCkp (fromIntegral n)
-      (pubW, privW, sigW) <- mldsaWidthsOfOid oid
-      pure (oid, pubW, privW, sigW)
+      expanded <- exactValue "ML-DSA private" privW
+      pure (Map.insert AttrValue (ValBytes (barePkcs8Der oid expanded)) attrs)
+    signaturePublic family table = do
+      (oid, pubW, _) <- needSet family table
+      raw <- exactValue (family ++ " public") pubW
+      pure (Map.insert AttrValue (ValBytes (bareSpkiDer oid raw)) attrs)
     slhdsaPrivate = do
-      (oid, _, privW, _) <- needSlhdsaSet
-      raw <- case Map.lookup AttrValue attrs of
-        Just (ValBytes bs)
-          | not (BS.null bs) -> orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-              "SLH-DSA private value length does not match the parameter set")
-              (checkExact privW bs)
-          | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
-              "empty component: AttrValue")
-        Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-          "wrong shape for component: AttrValue")
-        Nothing
-          | Map.member AttrSeed attrs -> Left (CKR_TEMPLATE_INCONSISTENT,
-              "seed-only SLH-DSA import is unsupported: supply CKA_VALUE (the 4n secret)")
-          | otherwise -> Left (CKR_TEMPLATE_INCOMPLETE,
-              "missing component: AttrValue")
-      pure (Map.insert AttrValue
-        (ValBytes (slhdsaPrivateDer oid raw)) attrs)
-    slhdsaPublic = do
-      (oid, pubW, _, _) <- needSlhdsaSet
-      raw <- need AttrValue
-      raw' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-          "SLH-DSA public value length does not match the parameter set")
-        (checkExact pubW raw)
-      pure (Map.insert AttrValue
-        (ValBytes (slhdsaPublicDer oid raw')) attrs)
-    needSlhdsaSet = case Map.lookup AttrParameterSet attrs of
-      Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
-          "unknown SLH-DSA parameter set: " ++ show n)
-        (resolveSlhdsaSet n)
-      Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-        "wrong shape for component: AttrParameterSet")
-      Nothing -> Left (CKR_TEMPLATE_INCOMPLETE,
-        "missing component: AttrParameterSet")
-    resolveSlhdsaSet n = do
-      oid <- slhdsaOidOfCkp (fromIntegral n)
-      (pubW, privW, sigW) <- slhdsaWidthsOfOid oid
-      pure (oid, pubW, privW, sigW)
+      (oid, _, privW) <- needSet "SLH-DSA" slhdsaTable
+      if Map.member AttrSeed attrs && not (Map.member AttrValue attrs)
+        then Left (CKR_TEMPLATE_INCONSISTENT,
+          "seed-only SLH-DSA import is unsupported: supply CKA_VALUE (the 4n secret)")
+        else Right ()
+      raw <- exactValue "SLH-DSA private" privW
+      pure (Map.insert AttrValue (ValBytes (barePkcs8Der oid raw)) attrs)
     mlkemPrivate = do
-      (oid, _, dkW, _, alg) <- needMlkemSet
+      (oid, _, dkW) <- needSet "ML-KEM" mlkemTable
       seed <- checkSeed mlkemSeedLen
-      dk <- case Map.lookup AttrValue attrs of
-        Just (ValBytes bs)
-          | not (BS.null bs) -> orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-              "ML-KEM private value length does not match the parameter set")
-              (checkExact dkW bs)
-          | otherwise -> Left (CKR_ATTRIBUTE_VALUE_INVALID,
-              "empty component: AttrValue")
-        Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
-          "wrong shape for component: AttrValue")
-        Nothing -> Left (CKR_TEMPLATE_INCOMPLETE,
-          "missing component: AttrValue")
+      dk <- exactValue "ML-KEM private" dkW
       -- The provider accepts seed+dk (its own SEQ form) but
       -- refuses flat-dk PKCS#8, so dk-only import stores the
       -- raw dk verbatim (the backend loads it via fromdata)
       -- while seed+dk assembles the provider form.
-      let stored = maybe dk (\s -> mlkemPrivateDer oid s dk) seed
-      pure (Map.insert AttrKemAlg (ValULong (fromIntegral alg))
-        (Map.insert AttrValue (ValBytes stored) attrs))
+      pure (kemValue (maybe dk (\s -> mlkemPrivateDer oid s dk) seed))
     mlkemPublic = do
-      (oid, ekW, _, _, alg) <- needMlkemSet
-      ek <- need AttrValue
-      ek' <- orReject (CKR_ATTRIBUTE_VALUE_INVALID,
-          "ML-KEM public value length does not match the parameter set")
-        (checkExact ekW ek)
+      (oid, ekW, _) <- needSet "ML-KEM" mlkemTable
+      ek <- exactValue "ML-KEM public" ekW
       -- FIPS 203 section 7.2 modulus check at import time: a
       -- non-canonical ek is a malformed CKA_VALUE
       -- (CKR_ATTRIBUTE_VALUE_INVALID, the spec-correct code),
       -- never a key the backend would touch.
-      if mlkemEkWellFormed oid ek'
-        then pure (Map.insert AttrKemAlg (ValULong (fromIntegral alg))
-          (Map.insert AttrValue
-            (ValBytes (mlkemPublicDer oid ek')) attrs))
+      if mlkemEkWellFormed oid ek
+        then pure (kemValue (bareSpkiDer oid ek))
         else Left (CKR_ATTRIBUTE_VALUE_INVALID,
           "ML-KEM public value is not a canonical encapsulation key")
-    needMlkemSet = case Map.lookup AttrParameterSet attrs of
+    -- The value of an ML-KEM key, with the number that the KEM planners
+    -- read.
+    kemValue stored = Map.insert AttrValue (ValBytes stored)
+      (maybe id (Map.insert AttrKemAlg . ValULong . fromIntegral) number attrs)
+      where
+        number = case Map.lookup AttrParameterSet attrs of
+          Just (ValULong n) -> mlkemNumberOfCkp (fromIntegral n)
+          _ -> Nothing
+    -- The OID and the widths of the public and the private key.
+    needSet family table = case Map.lookup AttrParameterSet attrs of
       Just (ValULong n) -> orReject (CKR_PARAMETER_SET_NOT_SUPPORTED,
-          "unknown ML-KEM parameter set: " ++ show n)
-        (resolveMlkemSet n)
+          "unknown " ++ family ++ " parameter set: " ++ show n) $ do
+        oid <- pqcOidOfCkp table (fromIntegral n)
+        (pubW, privW, _) <- pqcWidthsOfOid table oid
+        pure (oid, pubW, privW)
       Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
         "wrong shape for component: AttrParameterSet")
       Nothing -> Left (CKR_TEMPLATE_INCOMPLETE,
         "missing component: AttrParameterSet")
-    resolveMlkemSet n = do
-      oid <- mlkemOidOfCkp (fromIntegral n)
-      (ekW, dkW, ctW) <- mlkemWidthsOfOid oid
-      alg <- (case (fromIntegral n :: Int) of
-        1 -> Just 512
-        2 -> Just 768
-        3 -> Just 1024
-        _ -> Nothing) :: Maybe Int
-      pure (oid, ekW, dkW, ctW, alg)
+    exactValue what width = need AttrValue
+      >>= orReject (CKR_ATTRIBUTE_VALUE_INVALID,
+            what ++ " value length does not match the parameter set")
+          . checkExact width
     -- An optional seed; a wrong length is a bad value on its own,
     -- whatever the rest of the template says.
     checkSeed w = case Map.lookup AttrSeed attrs of
@@ -680,13 +614,9 @@ importMaterial attrs = case (classOf, keyTypeOf) of
           | otherwise -> checkAes k n
         Just _ -> Left (CKR_TEMPLATE_INCONSISTENT,
           "wrong shape for attribute: AttrValueLen")
-        Nothing
-          | k == ckkAes && n `notElem` [16, 24, 32] ->
-              Left (CKR_ATTRIBUTE_VALUE_INVALID,
-                "AES key value must be 16, 24, or 32 bytes")
-          | otherwise -> Right (Map.insert AttrValueLen (ValULong n) attrs)
+        Nothing -> Map.insert AttrValueLen (ValULong n) <$> checkAes k n
     checkAes k n
-      | k == ckkAes && n `notElem` [16, 24, 32] =
+      | k == ckkAes && n `notElem` aesKeyLens =
           Left (CKR_ATTRIBUTE_VALUE_INVALID,
             "AES key value must be 16, 24, or 32 bytes")
       | otherwise = Right attrs

@@ -28,6 +28,7 @@ module Haskoki.Bytes
   , pkcs7Pad
   , pkcs7Unpad
   , bitsOf
+  , sameBytes
   , takeU16be
   , takeU32be
   , takeU64be
@@ -40,7 +41,7 @@ module Haskoki.Bytes
   ) where
 
 import Control.Monad (guard)
-import Data.Bits (countLeadingZeros, shiftL, shiftR, (.|.))
+import Data.Bits (countLeadingZeros, shiftL, shiftR, xor, (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word (Word64)
@@ -125,37 +126,27 @@ bitsOf bs = case BS.dropWhile (== 0) bs of
     | BS.null stripped -> 0
     | otherwise -> BS.length stripped * 8 - countLeadingZeros (BS.head stripped)
 
--- | Take a 2-byte big-endian frame, 'Nothing' on truncation.
-takeU16be :: ByteString -> Maybe (Int, ByteString)
-takeU16be bs
-  | BS.length bs < 2 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 2 bs
-      in Just (fromInteger (foldBE w), rest)
+-- | Equality that reads every byte pair, for PINs and MAC tags: where two
+-- values of one length differ does not show in the time.
+sameBytes :: ByteString -> ByteString -> Bool
+sameBytes a b =
+  BS.length a == BS.length b
+    && foldl' (\acc (x, y) -> acc .|. (x `xor` y)) 0 (BS.zip a b) == 0
 
--- | Take a 4-byte big-endian frame, 'Nothing' on truncation.
-takeU32be :: ByteString -> Maybe (Int, ByteString)
-takeU32be bs
-  | BS.length bs < 4 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 4 bs
-      in Just (fromInteger (foldBE w), rest)
+-- | Take a big-endian number of this many bytes, 'Nothing' on
+-- truncation.
+takeBE :: Num a => Int -> ByteString -> Maybe (a, ByteString)
+takeBE n bs
+  | BS.length bs < n = Nothing
+  | otherwise = let (w, rest) = BS.splitAt n bs in Just (fromInteger (foldBE w), rest)
 
--- | Take an 8-byte big-endian frame, 'Nothing' on truncation.
-takeU64be :: ByteString -> Maybe (Int, ByteString)
-takeU64be bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 8 bs
-      in Just (fromInteger (foldBE w), rest)
+takeU16be, takeU32be, takeU64be :: ByteString -> Maybe (Int, ByteString)
+takeU16be = takeBE 2
+takeU32be = takeBE 4
+takeU64be = takeBE 8
 
--- | Take an 8-byte big-endian 'Word64', 'Nothing' on truncation.
 takeW64be :: ByteString -> Maybe (Word64, ByteString)
-takeW64be bs
-  | BS.length bs < 8 = Nothing
-  | otherwise =
-      let (w, rest) = BS.splitAt 8 bs
-      in Just (fromInteger (foldBE w), rest)
+takeW64be = takeBE 8
 
 -- | Take one caller-native @CK_ULONG@, 'Nothing' on truncation.
 takeW64le :: ByteString -> Maybe (Word64, ByteString)

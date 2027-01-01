@@ -22,15 +22,15 @@ module Haskoki.Der.Classical
   , parseDhParams
   , dhSpkiFields
   , dhPkcs8Fields
-  , eddsaPrivateDer
-  , eddsaPublicDer
+  , octetPkcs8Der
+  , bareSpkiDer
+  , barePkcs8Der
   , eddsaSpkiFields
   , eddsaPkcs8Fields
   , unwrapEcPoint
   , otherEcPointForm
-  , unwrapEdwardsPoint
+  , unwrapRawPoint
   , edwardsPointOnCurve
-  , unwrapMontgomeryPoint
   , curveOidOfParams
   , curveCoordLen
   , curveOrderLen
@@ -48,8 +48,6 @@ module Haskoki.Der.Classical
   , ecParamsNameOfOid
   , curveNameOf
   , montgomeryWidthOfParams
-  , montgomeryPrivateDer
-  , montgomeryPublicDer
   , montgomerySpkiFields
   , montgomeryPkcs8Fields
   , coveredCurveNames
@@ -394,18 +392,15 @@ otherEcPointForm coordLen bs = case whole 0x04 bs >>= BS.uncons of
     | form == 0x06 || form == 0x07 -> BS.length rest == 2 * coordLen
   _ -> False
 
--- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_EDWARDS@ key
--- against the expected seed width. Raw RFC 8032 bytes
--- (width-exact) pass through; a DER OCTET STRING wrapper
--- unwraps (some providers emit it). The length decides -
--- unambiguous, since a wrapped point is always longer than the
--- seed width.
-unwrapEdwardsPoint :: Int -> ByteString -> Maybe ByteString
-unwrapEdwardsPoint seedW bs
-  | BS.length bs == seedW = Just bs
+-- | The raw bytes of a @CKA_EC_POINT@ on an Edwards or a Montgomery
+-- curve of this width, given raw (RFC 8032, RFC 7748) or in a DER OCTET
+-- STRING, as some providers write it. The length tells them apart.
+unwrapRawPoint :: Int -> ByteString -> Maybe ByteString
+unwrapRawPoint w bs
+  | BS.length bs == w = Just bs
   | otherwise = do
       body <- whole 0x04 bs
-      if BS.length body == seedW then Just body else Nothing
+      if BS.length body == w then Just body else Nothing
 
 -- | Whether raw point bytes decode to a point on the Edwards curve
 -- of the given DER OID (RFC 8032 sections 5.1.3 and 5.2.3): the
@@ -432,19 +427,6 @@ edwardsPointOnCurve oid bs = case edwardsNameOfOid oid of
         go acc _ 0 = acc
         go acc b e =
           go (if odd e then acc * b `mod` m else acc) (b * b `mod` m) (e `div` 2)
-
--- | Unwrap a @CKA_EC_POINT@ value for a @CKK_EC_MONTGOMERY@ key
--- against the expected coordinate width. Raw RFC 7748 bytes
--- (width-exact) pass through; a DER OCTET STRING wrapper
--- unwraps (the Edwards precedent). The length decides -
--- unambiguous, since a wrapped point is always longer than the
--- coordinate width.
-unwrapMontgomeryPoint :: Int -> ByteString -> Maybe ByteString
-unwrapMontgomeryPoint w bs
-  | BS.length bs == w = Just bs
-  | otherwise = do
-      body <- whole 0x04 bs
-      if BS.length body == w then Just body else Nothing
 
 -- | RSA CRT components in 'rsaPrivateDer' order.
 data RsaCrt = RsaCrt
@@ -509,6 +491,14 @@ ecPublicDer :: ByteString -> ByteString -> ByteString
 ecPublicDer curveOid point =
   derSeq [derSeq [oidEcPublicKey, curveOid], derBitString point]
 
+-- | PKCS#8 and SPKI of a key that is one INTEGER beside its domain
+-- parameters: DSA and both kinds of DH.
+integerPkcs8Der, integerSpkiDer :: ByteString -> ByteString -> ByteString -> ByteString
+integerPkcs8Der oid params x =
+  derSeq [derSmallInt 0, derSeq [oid, params], derOctet (derInteger x)]
+integerSpkiDer oid params y =
+  derSeq [derSeq [oid, params], derBitString (derInteger y)]
+
 -- | DER DSS-Parms: the SEQUENCE of p, q, g INTEGERs (minimal
 -- encoding, leading zeros stripped, sign pad when the top bit is
 -- set). Shared by SPKI/PKCS#8 assembly, keypair-gen input
@@ -519,14 +509,12 @@ dsaParamsDer p q g = derSeq [derInteger p, derInteger q, derInteger g]
 -- | PKCS#8 (version 0, dsaEncryption OID 1.2.840.10040.4.1) for a
 -- DSA private key: parameters plus the OCTET-wrapped INTEGER x.
 dsaPrivateDer :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
-dsaPrivateDer p q g x =
-  derSeq [derSmallInt 0, derSeq [oidDsa, dsaParamsDer p q g], derOctet (derInteger x)]
+dsaPrivateDer p q g x = integerPkcs8Der oidDsa (dsaParamsDer p q g) x
 
 -- | SPKI for a DSA public key: parameters plus the BIT-wrapped
 -- INTEGER y.
 dsaPublicDer :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
-dsaPublicDer p q g y =
-  derSeq [derSeq [oidDsa, dsaParamsDer p q g], derBitString (derInteger y)]
+dsaPublicDer p q g y = integerSpkiDer oidDsa (dsaParamsDer p q g) y
 
 -- | DER PKCS#3 DH parameters: the SEQUENCE of p, g INTEGERs
 -- (minimal encoding). Shared by keypair-gen input assembly and
@@ -544,55 +532,38 @@ dhParamsDerQ p g q = derSeq [derInteger p, derInteger g, derInteger q]
 -- for a PKCS#3 DH private key: parameters plus the OCTET-wrapped
 -- INTEGER x.
 dhPrivateDer :: ByteString -> ByteString -> ByteString -> ByteString
-dhPrivateDer p g x =
-  derSeq [derSmallInt 0, derSeq [oidDhKeyAgreement, dhParamsDer p g], derOctet (derInteger x)]
+dhPrivateDer p g x = integerPkcs8Der oidDhKeyAgreement (dhParamsDer p g) x
 
 -- | SPKI for a PKCS#3 DH public key: parameters plus the
 -- BIT-wrapped INTEGER y.
 dhPublicDer :: ByteString -> ByteString -> ByteString -> ByteString
-dhPublicDer p g y =
-  derSeq [derSeq [oidDhKeyAgreement, dhParamsDer p g], derBitString (derInteger y)]
+dhPublicDer p g y = integerSpkiDer oidDhKeyAgreement (dhParamsDer p g) y
 
 -- | PKCS#8 (version 0, dhpublicnumber OID 1.2.840.10046.2.1) for
 -- an X9.42 DH private key: parameters plus the OCTET-wrapped
 -- INTEGER x.
 dhPrivateDerQ :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
-dhPrivateDerQ p g q x =
-  derSeq [derSmallInt 0, derSeq [oidDhPublicNumber, dhParamsDerQ p g q], derOctet (derInteger x)]
+dhPrivateDerQ p g q x = integerPkcs8Der oidDhPublicNumber (dhParamsDerQ p g q) x
 
 -- | SPKI for an X9.42 DH public key: parameters plus the
 -- BIT-wrapped INTEGER y.
 dhPublicDerQ :: ByteString -> ByteString -> ByteString -> ByteString -> ByteString
-dhPublicDerQ p g q y =
-  derSeq [derSeq [oidDhPublicNumber, dhParamsDerQ p g q], derBitString (derInteger y)]
+dhPublicDerQ p g q y = integerSpkiDer oidDhPublicNumber (dhParamsDerQ p g q) y
 
--- | PKCS#8 for an Edwards private key from the DER curve OID and
--- the seed (RFC 8410 @OneAsymmetricKey@: the inner OCTET STRING
--- carries the seed directly).
-eddsaPrivateDer :: ByteString -> ByteString -> ByteString
-eddsaPrivateDer oid seed =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet seed)]
+-- | SPKI whose algorithm has an OID and no parameters: Edwards,
+-- Montgomery (RFC 8410) and the post-quantum keys.
+bareSpkiDer :: ByteString -> ByteString -> ByteString
+bareSpkiDer oid key = derSeq [derSeq [oid], derBitString key]
 
--- | SPKI for an Edwards public key from the DER curve OID and the
--- raw point (the algorithm identifier is the bare OID - Edwards
--- SPKIs carry no parameters).
-eddsaPublicDer :: ByteString -> ByteString -> ByteString
-eddsaPublicDer oid point =
-  derSeq [derSeq [oid], derBitString point]
+-- | PKCS#8 with a bare OID and these key octets: the ML-DSA key without
+-- a seed and the SLH-DSA key.
+barePkcs8Der :: ByteString -> ByteString -> ByteString
+barePkcs8Der oid key = derSeq [derSmallInt 0, derSeq [oid], derOctet key]
 
--- | PKCS#8 for a Montgomery private key from the DER curve OID and
--- the scalar (RFC 8410 @OneAsymmetricKey@: the inner OCTET STRING
--- carries the scalar directly - the Edwards shape).
-montgomeryPrivateDer :: ByteString -> ByteString -> ByteString
-montgomeryPrivateDer oid scalar =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet (derOctet scalar)]
-
--- | SPKI for a Montgomery public key from the DER curve OID and
--- the raw u-coordinate (the algorithm identifier is the bare OID -
--- Montgomery SPKIs carry no parameters).
-montgomeryPublicDer :: ByteString -> ByteString -> ByteString
-montgomeryPublicDer oid point =
-  derSeq [derSeq [oid], derBitString point]
+-- | The same with the key in an OCTET STRING of its own: Edwards and
+-- Montgomery keys (RFC 8410).
+octetPkcs8Der :: ByteString -> ByteString -> ByteString
+octetPkcs8Der oid = barePkcs8Der oid . derOctet
 
 -- | The CRT components of an RSA PKCS#8. The version and the algorithm are
 -- not looked at.

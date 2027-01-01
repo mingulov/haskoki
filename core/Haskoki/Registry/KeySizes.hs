@@ -6,6 +6,11 @@ module Haskoki.Registry.KeySizes
   , rsaMaxBits
   , rsaModulusOk
   , fips186Sizes
+  , dsaMinBits
+  , dsaMaxBits
+  , dhMaxBits
+  , dhModulusSizes
+  , aesKeyLens
   ) where
 
 -- | The bounds of an RSA modulus in bits.
@@ -22,3 +27,18 @@ rsaModulusOk n = n >= rsaMinBits && n <= rsaMaxBits && even n
 -- one for a size of P is its default.
 fips186Sizes :: [(Int, Int)]
 fips186Sizes = [(1024, 160), (2048, 224), (2048, 256), (3072, 256)]
+
+-- | The bounds of P for DSA, and for DH, which also takes a prime of
+-- 4096 bits from the caller.
+dsaMinBits, dsaMaxBits, dhMaxBits :: Num a => a
+dsaMinBits = fromIntegral (minimum (map fst fips186Sizes))
+dsaMaxBits = fromIntegral (maximum (map fst fips186Sizes))
+dhMaxBits = 4096
+
+-- | The sizes of P in bits for which a DH key pair is generated.
+dhModulusSizes :: [Int]
+dhModulusSizes = dhMaxBits : map fst fips186Sizes
+
+-- | The key lengths of AES in bytes; ARIA and Camellia have the same.
+aesKeyLens :: Num a => [a]
+aesKeyLens = [16, 24, 32]

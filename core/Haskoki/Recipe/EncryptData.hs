@@ -42,6 +42,7 @@ module Haskoki.Recipe.EncryptData
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
+import Haskoki.Registry.KeySizes (aesKeyLens)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -80,12 +81,12 @@ encryptDataCodecFor r
 -- keys on 16-byte blocks.
 encryptDataRecipes :: [EncryptDataRecipe]
 encryptDataRecipes =
-  [ EncryptDataRecipe "CKM_AES_CBC_ENCRYPT_DATA" 16 [16, 24, 32] 16 "CKK_AES"
-  , EncryptDataRecipe "CKM_AES_ECB_ENCRYPT_DATA" 16 [16, 24, 32] 0 "CKK_AES"
-  , EncryptDataRecipe "CKM_ARIA_CBC_ENCRYPT_DATA" 16 [16, 24, 32] 16 "CKK_ARIA"
-  , EncryptDataRecipe "CKM_ARIA_ECB_ENCRYPT_DATA" 16 [16, 24, 32] 0 "CKK_ARIA"
-  , EncryptDataRecipe "CKM_CAMELLIA_CBC_ENCRYPT_DATA" 16 [16, 24, 32] 16 "CKK_CAMELLIA"
-  , EncryptDataRecipe "CKM_CAMELLIA_ECB_ENCRYPT_DATA" 16 [16, 24, 32] 0 "CKK_CAMELLIA"
+  [ EncryptDataRecipe "CKM_AES_CBC_ENCRYPT_DATA" 16 aesKeyLens 16 "CKK_AES"
+  , EncryptDataRecipe "CKM_AES_ECB_ENCRYPT_DATA" 16 aesKeyLens 0 "CKK_AES"
+  , EncryptDataRecipe "CKM_ARIA_CBC_ENCRYPT_DATA" 16 aesKeyLens 16 "CKK_ARIA"
+  , EncryptDataRecipe "CKM_ARIA_ECB_ENCRYPT_DATA" 16 aesKeyLens 0 "CKK_ARIA"
+  , EncryptDataRecipe "CKM_CAMELLIA_CBC_ENCRYPT_DATA" 16 aesKeyLens 16 "CKK_CAMELLIA"
+  , EncryptDataRecipe "CKM_CAMELLIA_ECB_ENCRYPT_DATA" 16 aesKeyLens 0 "CKK_CAMELLIA"
   , EncryptDataRecipe "CKM_DES3_CBC_ENCRYPT_DATA" 8 [16, 24] 8 "CKK_DES3"
   , EncryptDataRecipe "CKM_DES3_ECB_ENCRYPT_DATA" 8 [16, 24] 0 "CKK_DES3"
   , EncryptDataRecipe "CKM_DES_CBC_ENCRYPT_DATA" 8 [8] 8 "CKK_DES"

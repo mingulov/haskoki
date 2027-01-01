@@ -18,13 +18,13 @@ import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
-import Haskoki.Registry.KeySizes (fips186Sizes, rsaModulusOk)
+import Haskoki.Registry.KeySizes (dhModulusSizes, fips186Sizes, rsaModulusOk)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   )
 import Haskoki.Der
-  (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsNameOfOid, edwardsOidOfParams, montgomeryNameOfOid, montgomeryOidOfParams, namesCurve)
+  (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsNameOfOid, edwardsOidOfParams, mldsaTable, mlkemCkpOfNumber, mlkemNumberOfCkp, montgomeryNameOfOid, montgomeryOidOfParams, namesCurve, PqcTable, pqcOidOfCkp, slhdsaTable)
 import Haskoki.Model (SessionState (..))
 import Haskoki.Object.NewKey (Origin (..), stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -112,9 +112,8 @@ kemAlgOf pubA privA = do
   where
     resolveOne who attrs = case Map.lookup AttrParameterSet attrs of
       Just (ValULong ckp)
-        | ckp `elem` [1, 2, 3] ->
-            let alg = [512, 768, 1024] !! fromIntegral (ckp - 1)
-            in case Map.lookup AttrKemAlg attrs of
+        | Just alg <- mlkemNumberOfCkp (fromIntegral ckp) ->
+            case Map.lookup AttrKemAlg attrs of
               Nothing -> Right (Just alg)
               Just (ValULong alg')
                 | fromIntegral alg' == alg -> Right (Just alg)
@@ -129,75 +128,50 @@ kemAlgOf pubA privA = do
       Nothing -> case Map.lookup AttrKemAlg attrs of
         Nothing -> Right Nothing
         Just (ValULong alg)
-          | alg `elem` [512, 768, 1024] -> Right (Just (fromIntegral alg))
+          | isJust (mlkemCkpOfNumber (fromIntegral alg)) -> Right (Just (fromIntegral alg))
           | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
               ("unknown KEM parameter set: " ++ show alg))
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           (who ++ " KEM parameter set is malformed"))
 
--- | The ML-DSA parameter-set id for a pair: the public
--- template's @AttrParameterSet@ (@CKP_ML_DSA_44\/65\/87@ =
--- 1\/2\/3, the spec keygen input), which the private template
--- inherits when absent and must agree with when present.
--- Absent everywhere defaults to 65 (the 'kemAlgOf' precedent:
--- the middle set, as KEM defaults 768).
-mldsaSetOf
-  :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+-- | The parameter set of an ML-DSA or SLH-DSA pair: the public
+-- template's @CKA_PARAMETER_SET@, which the private template inherits
+-- when absent and must agree with when present. Absent in both, it is the
+-- default of the family.
+signatureSetOf
+  :: String -> PqcTable -> Int
+  -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny Int
-mldsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
-  Just (ValULong ckp)
-    | ckp `elem` [1, 2, 3] -> case Map.lookup AttrParameterSet privA of
-        Nothing -> Right (fromIntegral ckp)
+signatureSetOf family table whenAbsent pubA privA =
+  case (Map.lookup AttrParameterSet pubA, Map.lookup AttrParameterSet privA) of
+    (Just (ValULong ckp), private) -> do
+      set <- served ckp
+      case private of
+        Nothing -> Right set
         Just (ValULong ckp')
-          | ckp' == ckp -> Right (fromIntegral ckp)
+          | ckp' == ckp -> Right set
           | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "keypair templates disagree on the ML-DSA parameter set")
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "private ML-DSA parameter set is malformed")
-    | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
-        ("unknown ML-DSA parameter set: " ++ show ckp))
-  Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    "public ML-DSA parameter set is malformed")
-  Nothing -> case Map.lookup AttrParameterSet privA of
-    Nothing -> Right 2
-    Just (ValULong ckp)
-      | ckp `elem` [1, 2, 3] -> Right (fromIntegral ckp)
-      | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
-          ("unknown ML-DSA parameter set: " ++ show ckp))
-    Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-      "private ML-DSA parameter set is malformed")
+              ("keypair templates disagree on the " ++ family ++ " parameter set"))
+        Just _ -> malformed "private"
+    (Just _, _) -> malformed "public"
+    (Nothing, Nothing) -> Right whenAbsent
+    (Nothing, Just (ValULong ckp)) -> served ckp
+    (Nothing, Just _) -> malformed "private"
+  where
+    served ckp
+      | isJust (pqcOidOfCkp table (fromIntegral ckp)) = Right (fromIntegral ckp)
+      | otherwise = Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
+          ("unknown " ++ family ++ " parameter set: " ++ show ckp))
+    malformed half = Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      (half ++ " " ++ family ++ " parameter set is malformed"))
 
--- | The SLH-DSA parameter-set id for a pair: the public
--- template's @AttrParameterSet@ (@CKP_SLH_DSA_*@ = 1..12, the
--- spec keygen input), which the private template inherits
--- when absent and must agree with when present. Absent
--- everywhere defaults to 1 (SLH-DSA-SHA2-128s, the first set
--- and the driver's unscannable-key default).
-slhdsaSetOf
+-- | ML-DSA-65 is the default, the middle set, as it is for ML-KEM. For
+-- SLH-DSA it is the first set, SHA2-128s.
+mldsaSetOf, slhdsaSetOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny Int
-slhdsaSetOf pubA privA = case Map.lookup AttrParameterSet pubA of
-  Just (ValULong ckp)
-    | ckp `elem` [1 .. 12] -> case Map.lookup AttrParameterSet privA of
-        Nothing -> Right (fromIntegral ckp)
-        Just (ValULong ckp')
-          | ckp' == ckp -> Right (fromIntegral ckp)
-          | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "keypair templates disagree on the SLH-DSA parameter set")
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "private SLH-DSA parameter set is malformed")
-    | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
-        ("unknown SLH-DSA parameter set: " ++ show ckp))
-  Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    "public SLH-DSA parameter set is malformed")
-  Nothing -> case Map.lookup AttrParameterSet privA of
-    Nothing -> Right 1
-    Just (ValULong ckp)
-      | ckp `elem` [1 .. 12] -> Right (fromIntegral ckp)
-      | otherwise -> Left (KeyDeny CKR_PARAMETER_SET_NOT_SUPPORTED
-          ("unknown SLH-DSA parameter set: " ++ show ckp))
-    Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-      "private SLH-DSA parameter set is malformed")
+mldsaSetOf = signatureSetOf "ML-DSA" mldsaTable 2
+slhdsaSetOf = signatureSetOf "SLH-DSA" slhdsaTable 1
 
 -- | The refusal for parameters outside a mechanism's curve table: a
 -- curve this mechanism does not serve against bytes that name none.
@@ -439,7 +413,7 @@ dhDomainOf
   -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
 dhDomainOf wantQ pubA privA = do
-  sizeHints "DH" (4096 : map fst fips186Sizes) pubA privA
+  sizeHints "DH" dhModulusSizes pubA privA
   p <- domainPart "DH" AttrPrime pubA privA
   g <- domainPart "DH" AttrBase pubA privA
   case dhStructural p g of
@@ -661,12 +635,8 @@ planGenerateKeyPair st mech pubT privT =
             alg <- kemAlgOf pubA privA
             pubA' <- kemNoDerive pubT pubA
             privA' <- kemNoDerive privT privA
-            let ckp = case alg of
-                  512 -> 1 :: Int
-                  768 -> 2
-                  _ -> 3
-                tag = Map.insert AttrKemAlg (ValULong (fromIntegral alg))
-                  . Map.insert AttrParameterSet (ValULong (fromIntegral ckp))
+            let tag = Map.insert AttrKemAlg (ValULong (fromIntegral alg))
+                  . maybe id (Map.insert AttrParameterSet . ValULong . fromIntegral) (mlkemCkpOfNumber alg)
             pure (GenMlKem alg, tag pubA', tag privA')
       | mech == ecKeyPairGenMech || mech == ecExtraBitsKeyPairGenMech =
           withPair st mech ckkEc pubT privT $ \pubA privA -> do

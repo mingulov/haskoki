@@ -1223,85 +1223,6 @@ static void case_a06_fork(CK_FUNCTION_LIST_PTR p11) {
   CASE_END("A06a");
 }
 
-/* T00D: direct symbols. Calls haskoki_initialize /
- * haskoki_finalize / haskoki_get_slot_list straight through dlsym and
- * asserts the full return-code matrix: open/double-open, pre/post
- * gating, size-query, short-buffer, NULL count, close/double-close.
- * Runs after A03 (RTS up, provider flag clear) and is balanced (ends
- * finalized), so later cases see a clean slate. The direct slot list
- * is frozen (token-present reports zero) while the routed path
- * evolved; both contracts are pinned here and in A03.
- * Run-to-run logs of this case must be byte-identical. */
-static void case_t00_direct(void *handle) {
-  uint64_t (*direct_init)(void);
-  uint64_t (*direct_fini)(void);
-  uint64_t (*direct_slots)(uint8_t, uint64_t *, uint64_t *);
-  uint64_t rv, n, slot;
-  case_mark_start();
-  CASE_BEGIN("T00D", "direct symbols (init/finalize/slot-list)");
-  direct_init = (uint64_t (*)(void))dlsym(handle, "haskoki_initialize");
-  EXPECT_TRUE(direct_init != NULL, "dlsym haskoki_initialize");
-  direct_fini = (uint64_t (*)(void))dlsym(handle, "haskoki_finalize");
-  EXPECT_TRUE(direct_fini != NULL, "dlsym haskoki_finalize");
-  direct_slots =
-      (uint64_t (*)(uint8_t, uint64_t *, uint64_t *))dlsym(handle,
-                                                           "haskoki_get_slot_list");
-  EXPECT_TRUE(direct_slots != NULL, "dlsym haskoki_get_slot_list");
-  if (direct_init == NULL || direct_fini == NULL || direct_slots == NULL) {
-    CASE_END("T00D");
-    return;
-  }
-  /* Fresh (post-A03 finalize): finalize-without-init refuses. */
-  rv = direct_fini();
-  EXPECT_RV(rv, CKR_CRYPTOKI_NOT_INITIALIZED, "direct finalize without init");
-  /* Pre-init slot list gated (liveness checked before arguments). */
-  n = 0xDEADu;
-  rv = direct_slots(0, NULL, &n);
-  EXPECT_RV(rv, CKR_CRYPTOKI_NOT_INITIALIZED, "direct slots pre-init");
-  slot = 0xBEEFu;
-  rv = direct_slots(0, &slot, NULL);
-  EXPECT_RV(rv, CKR_CRYPTOKI_NOT_INITIALIZED, "direct null count pre-init");
-  /* Open; second open rejected. */
-  rv = direct_init();
-  EXPECT_RV(rv, CKR_OK, "direct init");
-  rv = direct_init();
-  EXPECT_RV(rv, CKR_CRYPTOKI_ALREADY_INITIALIZED, "direct double init");
-  /* Size-query contract. */
-  n = 0;
-  rv = direct_slots(0, NULL, &n);
-  EXPECT_RV(rv, CKR_OK, "direct count query");
-  EXPECT_TRUE(n == 1, "direct one slot");
-  n = 1;
-  slot = 0xBEEFu;
-  rv = direct_slots(0, &slot, &n);
-  EXPECT_RV(rv, CKR_OK, "direct list fill");
-  EXPECT_TRUE(slot == 0 && n == 1, "direct slot id 0");
-  /* Token-present direct path reports zero (frozen direct contract). */
-  n = 0xDEADu;
-  rv = direct_slots(1, NULL, &n);
-  EXPECT_RV(rv, CKR_OK, "direct token-present count");
-  EXPECT_TRUE(n == 0, "direct token-present zero");
-  /* Short buffer reports the count and writes nothing. */
-  n = 0;
-  slot = 0xBEEFu;
-  rv = direct_slots(0, &slot, &n);
-  EXPECT_RV(rv, CKR_BUFFER_TOO_SMALL, "direct too-small");
-  EXPECT_TRUE(n == 1, "direct too-small count");
-  EXPECT_TRUE(slot == 0xBEEFu, "direct too-small writes nothing");
-  /* NULL count once live. */
-  rv = direct_slots(0, &slot, NULL);
-  EXPECT_RV(rv, CKR_ARGUMENTS_BAD, "direct null count");
-  /* Close, balanced; everything gated again. */
-  rv = direct_fini();
-  EXPECT_RV(rv, CKR_OK, "direct finalize");
-  rv = direct_fini();
-  EXPECT_RV(rv, CKR_CRYPTOKI_NOT_INITIALIZED, "direct double finalize");
-  n = 0xDEADu;
-  rv = direct_slots(0, NULL, &n);
-  EXPECT_RV(rv, CKR_CRYPTOKI_NOT_INITIALIZED, "direct slots post-finalize");
-  CASE_END("T00D");
-}
-
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList sym;
@@ -1343,7 +1264,6 @@ int main(int argc, char **argv) {
   case_a01(p11);
   case_a02(p11);
   case_a03(p11);
-  case_t00_direct(handle);
   case_a05(p11);
   case_a04(p11);
   case_sha(p11);

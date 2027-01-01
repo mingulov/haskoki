@@ -60,17 +60,18 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 
 ## What to change when you come from 0.9
 
-- **HKDF** takes a base key of type generic secret or HKDF that is at least as long as the
-  hash, as the standard says. Shorter keys answer `CKR_KEY_SIZE_RANGE`, HMAC keys
-  `CKR_KEY_TYPE_INCONSISTENT`. Hash or extract your secret first; the
+- **HKDF** takes a base key of type generic secret or HKDF that is exactly as long as the
+  hash, as the standard says. Other lengths answer `CKR_KEY_SIZE_RANGE`, HMAC keys
+  `CKR_KEY_TYPE_INCONSISTENT`. Hash a secret of another length first; the
   [hybrid example](../examples/hybrid-kex/hybrid-kex.c) shows how.
 - **HKDF with a salt over 64 KiB** gave a wrong key in 0.9. Keys made that way differ now.
 - **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
 - **`CKA_VALUE` in a template** of `C_GenerateKey` or `C_UnwrapKey` is refused with
   `CKR_TEMPLATE_INCONSISTENT`. 0.9 ignored it.
 - **Attributes for the use of a key** (`CKA_SIGN`, `CKA_ENCRYPT`, ...) on data,
-  certificates and domain parameters answer `CKR_TEMPLATE_INCONSISTENT`.
-- **Dates of keys** must be real dates, also when a key is generated, derived or unwrapped:
+  certificates and domain parameters answer `CKR_TEMPLATE_INCONSISTENT` in
+  `C_CreateObject` and `CKR_ATTRIBUTE_READ_ONLY` in a change or a copy.
+- **Dates of keys** must be empty or have 8 digits, also when a key is generated, derived or unwrapped:
   `CKR_ATTRIBUTE_VALUE_INVALID`.
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
@@ -103,8 +104,8 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **`haskoki-ctl`** refuses what it took by mistake: a cut-off PEM file, two labels that are
   the same at 32 bytes, a control file over 64 KiB, `token reset` without a usable saved
   copy.
-- **The private functions** `haskoki_crypto_*` and `haskoki_async_*` are not in the module
-  any more. Use the calls of PKCS#11.
+- **The private functions** `haskoki_crypto_*`, `haskoki_async_*`, `haskoki_initialize`,
+  `haskoki_finalize` and `haskoki_get_slot_list` are not in the module any more. Use the calls of PKCS#11.
 
 ## Fixed
 
@@ -132,4 +133,4 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   higher `max_objects` opens again.
 - `config init` writes every setting.
 - The cause of a `CKR_GENERAL_ERROR` is in the trace at once, also when the program ends
-  after it. When memory runs out the answer is `CKR_HOST_MEMORY`.
+  after it. When memory runs out the answer is `CKR_HOST_MEMORY` in most calls.

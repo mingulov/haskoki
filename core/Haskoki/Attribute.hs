@@ -28,6 +28,8 @@ module Haskoki.Attribute
   , shapeOf
   , shapeMatches
   , templateAttrs
+  , encodeULong
+  , decodeULong
   ) where
 
 import Data.ByteString (ByteString)

@@ -44,39 +44,35 @@ module Haskoki.Der
   , parseDhParams
   , dhSpkiFields
   , dhPkcs8Fields
-  , eddsaPrivateDer
-  , eddsaPublicDer
+  , octetPkcs8Der
+  , bareSpkiDer
   , eddsaSpkiFields
   , eddsaPkcs8Fields
   , mldsaTable
-  , mldsaPublicDer
-  , mldsaPrivateDer
+  , barePkcs8Der
   , mldsaSpkiFields
   , mldsaPkcs8Fields
   , mldsaPrivateExpanded
-  , mldsaWidthsOfOid
-  , mldsaOidOfCkp
+  , pqcWidthsOfOid
+  , pqcSetLabel
+  , pqcPublicBounds
+  , mlkemNumberOfCkp
+  , mlkemCkpOfNumber
+  , PqcTable
+  , pqcOidOfCkp
   , mlkemTable
-  , mlkemPublicDer
   , mlkemPrivateDer
   , mlkemSpkiFields
   , mlkemPkcs8Fields
-  , mlkemWidthsOfOid
-  , mlkemOidOfCkp
   , mlkemEkWellFormed
   , slhdsaTable
-  , slhdsaPublicDer
-  , slhdsaPrivateDer
   , slhdsaSpkiFields
   , slhdsaPkcs8Fields
-  , slhdsaWidthsOfOid
-  , slhdsaCkpOfOid
-  , slhdsaOidOfCkp
+  , pqcCkpOfOid
   , unwrapEcPoint
   , otherEcPointForm
-  , unwrapEdwardsPoint
+  , unwrapRawPoint
   , edwardsPointOnCurve
-  , unwrapMontgomeryPoint
   , curveOidOfParams
   , curveCoordLen
   , curveOrderLen
@@ -94,8 +90,6 @@ module Haskoki.Der
   , ecParamsNameOfOid
   , curveNameOf
   , montgomeryWidthOfParams
-  , montgomeryPrivateDer
-  , montgomeryPublicDer
   , montgomerySpkiFields
   , montgomeryPkcs8Fields
   , coveredCurveNames

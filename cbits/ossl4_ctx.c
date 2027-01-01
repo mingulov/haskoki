@@ -5,11 +5,6 @@
 
 #define HSK_OSSL4_MAX_PROV 4
 
-/* Largest EC coordinate width over the covered curves (sect571, 72
- * bytes; P-521's 66 no longer the max). Uncompressed-point scratch
- * buffers derive from this. */
-#define HSK_OSSL4_EC_MAX_COORD 72
-
 struct hsk_ossl4_md {
     EVP_MD_CTX *mctx;
     EVP_MD *md;

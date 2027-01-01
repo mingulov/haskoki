@@ -37,22 +37,19 @@ import Haskoki.Attribute
   , encodeValue
   )
 import Haskoki.Der
-  ( mldsaOidOfCkp
-  , mldsaPkcs8Fields
-  , mldsaPrivateDer
-  , mldsaPrivateExpanded
-  , mldsaPublicDer
-  , mldsaSpkiFields
+  ( pqcOidOfCkp
   , mldsaTable
-  , mldsaWidthsOfOid
+  , mldsaPkcs8Fields
+  , barePkcs8Der
+  , mldsaPrivateExpanded
+  , bareSpkiDer
+  , mldsaSpkiFields
+  , pqcWidthsOfOid
   , mlkemEkWellFormed
-  , mlkemOidOfCkp
+  , mlkemTable
   , mlkemPkcs8Fields
   , mlkemPrivateDer
-  , mlkemPublicDer
   , mlkemSpkiFields
-  , mlkemTable
-  , mlkemWidthsOfOid
   )
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
@@ -125,18 +122,18 @@ caseMldsaDerGoldens = do
     ]
     mldsaTable
   mapM_ (\(tag, ckp, oid) ->
-    assertEqual ("OID " ++ tag) (Just oid) (mldsaOidOfCkp ckp)) mldsaOids
-  assertEqual "unknown CKP" Nothing (mldsaOidOfCkp 7)
+    assertEqual ("OID " ++ tag) (Just oid) (pqcOidOfCkp mldsaTable ckp)) mldsaOids
+  assertEqual "unknown CKP" Nothing (pqcOidOfCkp mldsaTable 7)
   assertEqual "44 widths" (Just (1312, 2560, 2420))
-    (mldsaWidthsOfOid (hex "0609608648016503040311"))
+    (pqcWidthsOfOid mldsaTable (hex "0609608648016503040311"))
   assertEqual "P-256 has no ML-DSA widths" Nothing
-    (mldsaWidthsOfOid (hex "06082a8648ce3d030107"))
+    (pqcWidthsOfOid mldsaTable (hex "06082a8648ce3d030107"))
   assertEqual "garbage has no ML-DSA widths" Nothing
-    (mldsaWidthsOfOid "nope")
+    (pqcWidthsOfOid mldsaTable "nope")
   where
     golden tag = do
       (oid, raw, _, _, pubDer) <- loadMldsaHalves tag
-      assertEqual ("SPKI golden " ++ tag) pubDer (mldsaPublicDer oid raw)
+      assertEqual ("SPKI golden " ++ tag) pubDer (bareSpkiDer oid raw)
 
 caseMldsaDerReaders :: IO ()
 caseMldsaDerReaders = do
@@ -158,13 +155,13 @@ caseMldsaDerReaders = do
   -- provider reader refuses it (import and keygen shapes differ
   -- by design).
   assertEqual "provider reader refuses flat" Nothing
-    (mldsaPkcs8Fields (mldsaPrivateDer oid44 exp44))
+    (mldsaPkcs8Fields (barePkcs8Der oid44 exp44))
   -- The expanded-key reader takes both private shapes (the mu
   -- handle leg needs the private half too).
   assertEqual "expanded from nested" (Just exp44)
     (mldsaPrivateExpanded priv44)
   assertEqual "expanded from flat" (Just exp44)
-    (mldsaPrivateExpanded (mldsaPrivateDer oid44 exp44))
+    (mldsaPrivateExpanded (barePkcs8Der oid44 exp44))
   assertEqual "expanded refuses public" Nothing
     (mldsaPrivateExpanded pub44)
   assertEqual "expanded refuses truncated" Nothing
@@ -179,7 +176,7 @@ caseMldsaPrivate = do
   (oid, _, _, expanded, _) <- loadMldsaHalves "44"
   (_, _, attrs) <- doCreate m0 st (mldsaPrivTmpl oid expanded)
   der <- storedValue attrs
-  assertEqual "flat PKCS#8 golden" (mldsaPrivateDer oid expanded) der
+  assertEqual "flat PKCS#8 golden" (barePkcs8Der oid expanded) der
   assertBool "flat framing" (BS.isPrefixOf (hex "30820a14020100300b060960864801650304031104820a00") der)
   assertEqual "flat carries expanded" expanded (BS.drop (BS.length der - 2560) der)
   assertEqual "set kept" (Just (ValULong 1)) (Map.lookup AttrParameterSet attrs)
@@ -267,18 +264,18 @@ caseMlkemDerGoldens = do
     ]
     mlkemTable
   mapM_ (\(tag, ckp, oid) ->
-    assertEqual ("OID " ++ tag) (Just oid) (mlkemOidOfCkp ckp)) mlkemOids
-  assertEqual "unknown CKP" Nothing (mlkemOidOfCkp 7)
+    assertEqual ("OID " ++ tag) (Just oid) (pqcOidOfCkp mlkemTable ckp)) mlkemOids
+  assertEqual "unknown CKP" Nothing (pqcOidOfCkp mlkemTable 7)
   assertEqual "768 widths" (Just (1184, 2400, 1088))
-    (mlkemWidthsOfOid (hex "0609608648016503040402"))
+    (pqcWidthsOfOid mlkemTable (hex "0609608648016503040402"))
   assertEqual "ML-DSA OID has no ML-KEM widths" Nothing
-    (mlkemWidthsOfOid (hex "0609608648016503040311"))
+    (pqcWidthsOfOid mlkemTable (hex "0609608648016503040311"))
   assertEqual "garbage has no ML-KEM widths" Nothing
-    (mlkemWidthsOfOid "nope")
+    (pqcWidthsOfOid mlkemTable "nope")
   where
     golden tag = do
       (oid, ek, _, _, pubDer) <- loadMlkemHalves tag
-      assertEqual ("SPKI golden " ++ tag) pubDer (mlkemPublicDer oid ek)
+      assertEqual ("SPKI golden " ++ tag) pubDer (bareSpkiDer oid ek)
 
 caseMlkemDerReaders :: IO ()
 caseMlkemDerReaders = do
@@ -298,7 +295,7 @@ caseMlkemDerReaders = do
   -- Foreign algorithms refuse (OID membership, not shape).
   assertEqual "EC SPKI refuses" Nothing (mlkemSpkiFields ecSpkiGold)
   assertEqual "ML-DSA SPKI refuses" Nothing
-    (mlkemSpkiFields (mldsaPublicDer (hex "0609608648016503040311") (BS.replicate 1312 0)))
+    (mlkemSpkiFields (bareSpkiDer (hex "0609608648016503040311") (BS.replicate 1312 0)))
   -- The provider reader refuses a flat-dk PKCS#8 (import and
   -- keygen shapes differ by design: the provider's own form is
   -- SEQ{seed64, dk}, while dk-only import stores raw bytes).

@@ -12,6 +12,7 @@ imports keep working.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.Common
   ( KeyResolver
+  , modelKeys
   , withKey
   , withSecret
   , deriveUpTo
@@ -29,10 +30,11 @@ module Haskoki.Engine.Driver.Common
   , macVerdict
   ) where
 
-import Data.Bits ((.|.), xor)
+import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (find)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
@@ -46,7 +48,9 @@ import Haskoki.Engine.Backend
   , PqcSigAlg (..)
   , parameterSetName
   )
-import Haskoki.Bytes (u32be)
+import Haskoki.Bytes (sameBytes, u32be)
+import Haskoki.Model (Model (..))
+import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Operation.Effect (CryptoEffect, CryptoResult (..))
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe, wceCofactor)
 import Haskoki.Types (ObjectId)
@@ -59,6 +63,11 @@ levelOfName name = find ((== T.unpack name) . parameterSetName) [minBound .. max
 -- means the object is unknown to the caller (reported as
 -- 'CryptoBadKey', never fabricated).
 type KeyResolver = ObjectId -> Maybe KeyMaterial
+
+-- | The keys of a model snapshot, as raw bytes; the driver reads them as
+-- the recipe says.
+modelKeys :: Model -> KeyResolver
+modelKeys m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
 
 withKey :: KeyResolver -> Maybe ObjectId -> (KeyMaterial -> IO CryptoResult) -> IO CryptoResult
 withKey _ Nothing _ = pure (GotCryptoError (CryptoBadKey "driver" "effect binds no key"))
@@ -144,17 +153,10 @@ tagWithKeyBytes name needs tag key input = case key of
   _ -> refuse (CryptoBadKey "driver" (name ++ " needs raw symmetric key bytes"))
   where refuse = pure . Left
 
--- | Constant-time byte equality for driver-level MAC verification
--- (mirrors the backend-local compares).
-driverCtEq :: ByteString -> ByteString -> Bool
-driverCtEq a b =
-  BS.length a == BS.length b
-    && foldl' (\acc (x, y) -> acc .|. (x `xor` y)) 0 (BS.zip a b) == 0
-
 -- | The answer of a MAC verification: a tag of another length than the
 -- expected one is a length error (PKCS#11 v3.2 section 5.1.6), any
 -- other mismatch the 'False' verdict.
 macVerdict :: ByteString -> ByteString -> CryptoResult
 macVerdict want tag
   | BS.length want /= BS.length tag = GotCryptoError (CryptoSigLenRange "mac")
-  | otherwise = GotValid (driverCtEq want tag)
+  | otherwise = GotValid (sameBytes want tag)

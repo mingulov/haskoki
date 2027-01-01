@@ -33,7 +33,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById)
 import Haskoki.Ctl.Args
 import Haskoki.Ctl.Json (Json (..), renderJson)
-import Haskoki.Der (curveNameOf)
+import Haskoki.Der (curveNameOf, mldsaTable, mlkemTable, pqcSetLabel, slhdsaTable)
 import Haskoki.Runtime.Storage.FixedHex (hexBytes)
 import Haskoki.Runtime.Config (Config (..), StorageCfg (..), StorageKind (..))
 import Haskoki.Runtime.Storage.Preflight (renderStoreRefusal)
@@ -317,10 +317,9 @@ seen o = Seen
       | Just v <- bytes AttrValue, orClass o == 4 = Just (Left (BS.length v * 8))
       | otherwise = Nothing
     parameterSet :: String -> Word64 -> String
-    parameterSet kt n = case (kt, n) of
-      ("ML_KEM", 1) -> "512"; ("ML_KEM", 2) -> "768"; ("ML_KEM", 3) -> "1024"
-      ("ML_DSA", 1) -> "44"; ("ML_DSA", 2) -> "65"; ("ML_DSA", 3) -> "87"
-      _ -> "parameter set " ++ show n
+    parameterSet kt n = fromMaybe ("parameter set " ++ show n) $ do
+      table <- lookup kt [("ML_KEM", mlkemTable), ("ML_DSA", mldsaTable), ("SLH_DSA", slhdsaTable)]
+      pqcSetLabel table (fromIntegral n)
     bitLength b = case BS.unpack (BS.dropWhile (== 0) b) of
       [] -> 0
       (top : rest) -> 8 * length rest + length (takeWhile (> 0) (iterate (`div` 2) top))

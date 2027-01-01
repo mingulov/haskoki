@@ -54,7 +54,7 @@ isEddsaMech mech = isJust (eddsaRecipeFor mech)
 
 -- | The Edwards curve named by a key's curve OID, via the
 -- recipe's 'eddsaCurveOfDer'. Both constructors sniff: production
--- resolves every stored key as 'KeyBytes' ('stdResolver'), so a
+-- resolves every stored key as 'KeyBytes' ('modelKeys'), so a
 -- 'KeyDer'-only sniff would miss every production Ed448 key and
 -- misdispatch it as Ed25519 (the shim's base-id check then
 -- refuses with BADKEY). 'Nothing' for references, symmetric

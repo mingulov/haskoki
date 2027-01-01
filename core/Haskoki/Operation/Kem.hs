@@ -15,6 +15,7 @@ module Haskoki.Operation.Kem
   , kemCtLen
   , kemSsLen
   , kemAlgNum
+  , kemAlgFromNum
   , parameterSetName
   , kemAlgName
   , kemAlgFromName
@@ -29,11 +30,12 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.List (find)
+import Data.Maybe (fromMaybe)
 import Data.Word (Word64)
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Der.Pqc (mlkemTable)
+import Haskoki.Der.Pqc (mlkemNumberOfCkp, mlkemTable)
 import Haskoki.Model (Model, ObjectState (..), SessionState)
 import Haskoki.Object (objectVisible, Origin (..), resolveHandle, stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -76,10 +78,11 @@ kemSsLen _ = 32
 
 -- | The parameter-set number carried on key objects ('AttrKemAlg').
 kemAlgNum :: KemAlg -> Int
-kemAlgNum alg = case alg of
-  ML_KEM_512 -> 512
-  ML_KEM_768 -> 768
-  ML_KEM_1024 -> 1024
+kemAlgNum alg = sum
+  [n | (name, _, _, _, _, ckp) <- mlkemTable, name == kemAlgName alg, Just n <- [mlkemNumberOfCkp ckp]]
+
+kemAlgFromNum :: Int -> Maybe KemAlg
+kemAlgFromNum n = find ((== n) . kemAlgNum) [minBound .. maxBound]
 
 -- | The mechanism-parameter name carried on 'FxKemEncaps'.
 kemAlgName :: KemAlg -> ByteString
@@ -103,12 +106,10 @@ mlKemKeyPairGenMech = MechanismId ckm_ML_KEM_KEY_PAIR_GEN
 -- the planners deny unknown handles, mistyped keys, and
 -- mistagged keys before planning one.
 kemAlgOfKey :: Model -> ExternalHandle -> KemAlg
-kemAlgOfKey model h = case resolveHandle model h of
-  Just ost -> case Map.lookup AttrKemAlg (osAttrs ost) of
-    Just (ValULong 512) -> ML_KEM_512
-    Just (ValULong 1024) -> ML_KEM_1024
-    _ -> ML_KEM_768
-  Nothing -> ML_KEM_768
+kemAlgOfKey model h = fromMaybe ML_KEM_768 $ do
+  ost <- resolveHandle model h
+  ValULong n <- Map.lookup AttrKemAlg (osAttrs ost)
+  kemAlgFromNum (fromIntegral n)
 
 -- | Plan one encapsulation against a peer public key: the mechanism
 -- must be ML-KEM, the handle must resolve to a visible ML-KEM key

@@ -63,10 +63,8 @@ import Haskoki.Der
   , dsaParamsDer
   , dsaPrivateDer
   , dsaPublicDer
-  , eddsaPrivateDer
-  , eddsaPublicDer
-  , montgomeryPrivateDer
-  , montgomeryPublicDer
+  , octetPkcs8Der
+  , bareSpkiDer
   , parseDhParams
   , parseDsaParams
   , rsaPrivateDer
@@ -1290,9 +1288,9 @@ caseEdwardsStamp :: IO ()
 caseEdwardsStamp = do
   m0 <- seedModel
   st <- getSession m0
-  let pubM = eddsaPublicDer ed19OidBytes edPoint19
-      privM = eddsaPrivateDer ed19OidBytes edSeed19
-      privM48 = eddsaPrivateDer ed48OidBytes (BS.replicate 57 9)
+  let pubM = bareSpkiDer ed19OidBytes edPoint19
+      privM = octetPkcs8Der ed19OidBytes edSeed19
+      privM48 = octetPkcs8Der ed48OidBytes (BS.replicate 57 9)
       pub = pendingFromAttrs st (Map.fromList edPubTmpl)
       priv = pendingFromAttrs st (Map.fromList edPrivTmpl)
   case stampPairComponents pub priv pubM privM of
@@ -1392,9 +1390,9 @@ caseMontgomeryStamp :: IO ()
 caseMontgomeryStamp = do
   m0 <- seedModel
   st <- getSession m0
-  let pubM = montgomeryPublicDer x19OidBytes xPoint19
-      privM = montgomeryPrivateDer x19OidBytes xScalar19
-      privM48 = montgomeryPrivateDer x48OidBytes (BS.replicate 56 9)
+  let pubM = bareSpkiDer x19OidBytes xPoint19
+      privM = octetPkcs8Der x19OidBytes xScalar19
+      privM48 = octetPkcs8Der x48OidBytes (BS.replicate 56 9)
       pub = pendingFromAttrs st (Map.fromList xdPubTmpl)
       priv = pendingFromAttrs st (Map.fromList xdPrivTmpl)
   case stampPairComponents pub priv pubM privM of

@@ -30,7 +30,6 @@ module Haskoki.FFI.Standard.Pure
   , withFrame
   ) where
 
-import Data.Bits (xor, (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -40,7 +39,7 @@ import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr)
 
-import Haskoki.Bytes (exactW64le, takeW64le)
+import Haskoki.Bytes (exactW64le, sameBytes, takeW64le)
 import Haskoki.FFI.CShared (maxTemplateAttrs)
 import Haskoki.FFI.Decode (decodeInputBytes)
 import Haskoki.FFI.Guards (rvOf)
@@ -303,9 +302,7 @@ policyScalars rules =
 -- constant-time (laziness/GC). The old "Constant-time" label
 -- overstated this; the code is unchanged.
 pinsMatch :: ByteString -> ByteString -> Bool
-pinsMatch a b =
-  BS.length a == BS.length b
-    && foldl' (\acc (x, y) -> acc .|. (x `xor` y)) 0 (BS.zip a b) == 0
+pinsMatch = sameBytes
 
 
 -- | A size query mints nothing durable: value 0 with the caller's

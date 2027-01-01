@@ -1,17 +1,8 @@
 {- | FFI hygiene structural pins.
 
-'caseNoUnsafePerformIO': provider liveness is C-owned surface
-state (the former Haskell global 'gProviderLive' built on
-'unsafePerformIO' is gone with its import). Tree-wide walk over
-@src/@, @ffi/@, @tests/@ (and @app/@ when present): any
-'unsafePerformIO' line that is not a legitimate
-'unsafeUseAsCString' use fails with file:line evidence.
-
-Behavior pins live in C (@tests/c/loader.c@, case @T00D@
-plus the routed @A03@ cycles): the direct symbols are C ABI with
-no Haskell callers, so Haskell cannot pin their behavior - the
-loader asserts the full return-code matrix and the proof diffs
-the two logs byte-identically.
+No global made with 'unsafePerformIO': the state of the library lives in
+C or in the instance. A walk over @src/@, @ffi/@, @tests/@ and @app/@:
+any 'unsafePerformIO' line fails with file and line.
 -}
 module FfiHygieneSpec (spec) where
 

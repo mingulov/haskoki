@@ -41,7 +41,6 @@ module Haskoki.Recipe.Dsa
   , dsaRecipeFor
   , dsaCodec
   , dsaCodecFor
-  , dsaEncodingOf
   , dsaParamsValid
   , dsaRawDigestFloor
   , dsaRawFloorFor
@@ -50,6 +49,7 @@ module Haskoki.Recipe.Dsa
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
+import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -70,19 +70,9 @@ dsaCodec = ParameterCodec "sig-encoding" 1
 dsaCodecFor :: DsaRecipe -> ParameterCodec
 dsaCodecFor _ = dsaCodec
 
--- | Decode the encoding selection (empty defaults to @RAW@: PKCS#11
--- DSA mechanisms take no parameters, and the standard signature
--- shape is the raw r||s concatenation).
-dsaEncodingOf :: ByteString -> Maybe Text
-dsaEncodingOf params
-  | params == "RAW" = Just "RAW"
-  | params == "DER" = Just "DER"
-  | params == "" = Just "RAW"
-  | otherwise = Nothing
-
 -- | DSA parameter validation: @RAW@, @DER@, or empty (RAW) only.
 dsaParamsValid :: DsaRecipe -> ByteString -> Bool
-dsaParamsValid _ params = case dsaEncodingOf params of
+dsaParamsValid _ params = case signatureEncodingOf params of
   Just _ -> True
   Nothing -> False
 

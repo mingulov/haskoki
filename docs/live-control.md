@@ -18,7 +18,7 @@ Without `control.file` nothing is looked at.
 | Setting | Effect |
 |---|---|
 | `fail = ["C_Sign:3:CKR_DEVICE_ERROR"]` | The third `C_Sign` after the file was read fails. The call does no work and ends the active operation, as any error does: the client starts again with `C_SignInit`. See [good to know](#good-to-know). |
-| `report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]` | The call does its work and then answers this code: here the object is there, but the client is told that it failed. `C_Verify:*:CKR_OK` accepts every signature. Over a mechanism that `mechanisms` refuses only the code is answered: the call does no work and ends the active operation, as the refusal would. |
+| `report = ["C_CreateObject:1:CKR_DEVICE_ERROR"]` | The call does its work and then answers this code: here the object is there, but the client is told that it failed. `C_Verify:*:CKR_OK` accepts every signature. Over a mechanism that `mechanisms` refuses only the code is answered: the call does no work, and an operation that was active goes on, as after the refusal. |
 | `output = ["C_Sign:flip"]` | The call gives out something wrong, see [wrong answers](#wrong-answers). |
 | `crash = ["C_Sign:3"]` | The process that loaded the module ends at the third `C_Sign`, with `SIGABRT`. |
 | `delay_ms = ["C_Sign:500"]` | Every `C_Sign` starts 500 ms later. Other threads go on. |

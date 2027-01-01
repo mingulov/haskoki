@@ -21,7 +21,7 @@ identities; each decoder checks its own lengths, tags, and ranges.
 | F6 | snapshot/portable bytes | save → bytes → restore (sessions, `haskoki-ctl` observable) | §4 + `Snapshot.hs` header grammar | `SnapshotSpec` golden + truncation/flip/no-pointer cases |
 | F7 | SQLite store bytes (schema + JSON docs + blobs) | store file ↔ SQLite backend; memory backend shares the JSON docs | §5 + `spec/storage-schema.sql` | `StoreSpec` schema-shape pin + `BytesSpec` doc goldens + reload cases |
 | F8 | proxy wire framing | none in-repo (external) | §6 ruling | n/a (C ABI crossing pinned by `layout_*` + `test-c-abi.sh`) |
-| F9 | FFI template frame (C→Haskell) | every template-taking C entry (`std_CreateObject`, `std_CopyObject`, `std_FindObjectsInit`, `std_GenerateKey`, `std_GenerateKeyPair` ×2, `std_UnwrapKey`, `std_UnwrapKeyAuthenticated`, `std_DeriveKey`) via `haskoki_std_pack_template` → `parseTemplateFrame` | §7 + `ffi/Haskoki/FFI/Standard.hs` + `cbits/standard_surface.h` | `StandardSurfaceSpec` frame cases (RV/empty/values/malformed/typed-faults) + native-encode + EC-params |
+| F9 | FFI template frame (C→Haskell) | every template-taking C entry (`std_CreateObject`, `std_CopyObject`, `std_FindObjectsInit`, `std_GenerateKey`, `std_GenerateKeyPair` ×2, `std_UnwrapKey`, `std_UnwrapKeyAuthenticated`, `std_DeriveKey`) via `haskoki_std_pack_template` → `parseTemplateFrame` | §7 + `ffi/Haskoki/FFI/Standard/Pure.hs` + `cbits/stdsurf_template.c` | `StandardSurfaceSpec` frame cases (RV/empty/values/malformed/typed-faults) + native-encode + EC-params |
 
 ## 1. Request frames (`core/Haskoki/Operation/Codec.hs`)
 
@@ -236,7 +236,7 @@ length, more than 64 attributes, values past 16 MiB, and oversized frames
 (the Haskell decoder re-bounds values to 4 MiB; see below).
 
 `parseTemplateFrame` and `readFrame` in
-[Standard.hs](../../ffi/Haskoki/FFI/Standard.hs) recheck the frame. They require
+[Pure.hs](../../ffi/Haskoki/FFI/Standard/Pure.hs) recheck the frame. They require
 complete headers/records, exact consumption, at most 64 entries, known
 attribute IDs, and valid typed values. Booleans use one byte (0 or 1);
 native unsigned longs use eight little-endian bytes on this ABI; raw byte

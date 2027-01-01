@@ -81,6 +81,7 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.OpenSSL4.Capabilities
 import Haskoki.Engine.OpenSSL4.Pqc (prehashSignMessage, prehashVerifyMessage)
 import Haskoki.Operation.Kem (kemCtLen, kemSsLen)
+import Haskoki.Registry.KeySizes (aesKeyLens)
 import Haskoki.Recipe.Dh (dhPrimeWidthOfDer)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhBarePoint, ecdhPeerWidth, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
@@ -906,7 +907,7 @@ aeadRefusal spec keyLen nonceLen = case lookup (aeadAlg spec) aeadFacts of
 aeadFacts :: [(String, (Int, (Int, Int), [Int]))]
 aeadFacts =
   [ ("AES-" ++ show (8 * n) ++ "-" ++ mode, (n, nonce, tags))
-  | n <- [16, 24, 32]
+  | n <- aesKeyLens
   , (mode, nonce, tags) <-
       [ ("GCM", (1, 128), [4, 8, 12, 13, 14, 15, 16])
       , ("CCM", (7, 13), [4, 6, 8, 10, 12, 14, 16]) ] ]

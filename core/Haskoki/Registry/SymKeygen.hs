@@ -21,6 +21,7 @@ import qualified Data.Map.Strict as Map
 import Data.Text (Text)
 import Data.Word (Word64)
 
+import Haskoki.Registry.KeySizes (aesKeyLens)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -56,7 +57,7 @@ skKeyType = mustKeyTypeId . skKeyTypeName
 
 symKeygens :: [SymKeygen]
 symKeygens =
-  [ SymKeygen "CKM_AES_KEY_GEN" allBaselines KeyBytes "AES" "CKK_AES" (KeygenOneOf Nothing [16, 24, 32]) False
+  [ SymKeygen "CKM_AES_KEY_GEN" allBaselines KeyBytes "AES" "CKK_AES" (KeygenOneOf Nothing aesKeyLens) False
   , SymKeygen "CKM_DES3_KEY_GEN" allBaselines KeyBytes "DES3" "CKK_DES3" (KeygenOneOf (Just 24) [16, 24]) False
   , SymKeygen "CKM_CHACHA20_KEY_GEN" v3 KeyBytes "ChaCha20" "CKK_CHACHA20" (KeygenOneOf Nothing [32]) False
   , SymKeygen "CKM_GENERIC_SECRET_KEY_GEN" allBaselines KeyBits "GENERIC" "CKK_GENERIC_SECRET" (KeygenRange 1 1024) False
@@ -66,8 +67,8 @@ symKeygens =
   , SymKeygen "CKM_IDEA_KEY_GEN" allBaselines KeyBytes "IDEA" "CKK_IDEA" (KeygenFixed 16) False
   , SymKeygen "CKM_SEED_KEY_GEN" allBaselines KeyBytes "SEED" "CKK_SEED" (KeygenFixed 16) False
   , SymKeygen "CKM_POLY1305_KEY_GEN" v3 KeyBytes "POLY1305" "CKK_POLY1305" (KeygenFixed 32) False
-  , SymKeygen "CKM_ARIA_KEY_GEN" allBaselines KeyBytes "ARIA" "CKK_ARIA" (KeygenOneOf Nothing [16, 24, 32]) False
-  , SymKeygen "CKM_CAMELLIA_KEY_GEN" allBaselines KeyBytes "CAMELLIA" "CKK_CAMELLIA" (KeygenOneOf Nothing [16, 24, 32]) False
+  , SymKeygen "CKM_ARIA_KEY_GEN" allBaselines KeyBytes "ARIA" "CKK_ARIA" (KeygenOneOf Nothing aesKeyLens) False
+  , SymKeygen "CKM_CAMELLIA_KEY_GEN" allBaselines KeyBytes "CAMELLIA" "CKK_CAMELLIA" (KeygenOneOf Nothing aesKeyLens) False
   , SymKeygen "CKM_AES_XTS_KEY_GEN" allBaselines KeyBytes "AES-XTS" "CKK_AES_XTS" (KeygenOneOf Nothing [32, 64]) False
   , SymKeygen "CKM_CAST_KEY_GEN" allBaselines KeyBytes "CAST" "CKK_CAST" (KeygenRange 1 8) False
   , SymKeygen "CKM_CAST3_KEY_GEN" allBaselines KeyBytes "CAST3" "CKK_CAST3" (KeygenRange 1 8) False

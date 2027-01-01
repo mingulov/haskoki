@@ -41,7 +41,7 @@ module Haskoki.Recipe.Ecdsa
   , ecdsaRecipeFor
   , ecdsaCodec
   , ecdsaCodecFor
-  , ecdsaEncodingOf
+  , signatureEncodingOf
   , ecdsaParamsValid
   , ecdsaCurveOfDer
   ) where
@@ -74,10 +74,10 @@ ecdsaCodecFor :: EcdsaRecipe -> ParameterCodec
 ecdsaCodecFor _ = ecdsaCodec
 
 -- | Decode the encoding selection (empty defaults to @RAW@: PKCS#11
--- ECDSA mechanisms take no parameters, and the standard signature
+-- ECDSA and DSA mechanisms take no parameters, and the standard signature
 -- shape is the raw r||s concatenation).
-ecdsaEncodingOf :: ByteString -> Maybe Text
-ecdsaEncodingOf params
+signatureEncodingOf :: ByteString -> Maybe Text
+signatureEncodingOf params
   | params == "RAW" = Just "RAW"
   | params == "DER" = Just "DER"
   | params == "" = Just "RAW"
@@ -85,7 +85,7 @@ ecdsaEncodingOf params
 
 -- | ECDSA parameter validation: @RAW@, @DER@, or empty (RAW) only.
 ecdsaParamsValid :: EcdsaRecipe -> ByteString -> Bool
-ecdsaParamsValid _ params = case ecdsaEncodingOf params of
+ecdsaParamsValid _ params = case signatureEncodingOf params of
   Just _ -> True
   Nothing -> False
 

@@ -21,7 +21,7 @@ import Haskoki.Engine.Backend
   , isXofAlg
   , prehashDigestAlg
   )
-import Haskoki.Der (mldsaPkcs8Fields, mldsaPrivateDer, mldsaSpkiFields)
+import Haskoki.Der (mldsaPkcs8Fields, barePkcs8Der, mldsaSpkiFields)
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashOutLen)
@@ -302,7 +302,7 @@ caseMldsa = withBackend $ \env -> do
       -- provider PKCS#8's expanded key as flat PKCS#8 and sign.
       case mldsaPkcs8Fields privDer of
         Just (oid, _seed, expanded) -> do
-          let flat = KeyDer (mldsaPrivateDer oid expanded)
+          let flat = KeyDer (barePkcs8Der oid expanded)
           sigF <- expectOk ("sign flat " ++ label) =<< sign env hedged flat mldsaWyMsg
           expectOk ("verify flat " ++ label) =<< verify env hedged pub mldsaWyMsg sigF
         Nothing -> assertFailure ("fixture priv does not parse: " ++ label)

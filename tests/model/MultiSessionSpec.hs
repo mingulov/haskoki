@@ -6,7 +6,7 @@ nothing (reservations are recorded narrowly).
 
 Key-mutation contract (H1 decision, pinned below): an effect runner
 observes key material as of effect START - the snapshot its resolver
-closes over ('stdResolver') or the owned bytes the job already holds.
+closes over ('modelKeys') or the owned bytes the job already holds.
 A key destroyed or revoked mid-flight does not fail the in-flight
 effect; later calls (fresh plans) observe the destruction or
 revocation. The four blocked-runner cases prove both halves: the

@@ -130,6 +130,7 @@ ones stay verdicts.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver
   ( KeyResolver
+  , modelKeys
   , runEffect
   , drainReleases
   , digestAlgFor
@@ -234,6 +235,7 @@ import Haskoki.Engine.Driver.Cipher
   )
 import Haskoki.Engine.Driver.Common
   ( KeyResolver
+  , modelKeys
   , digestOfStem
   , runPubFromPriv
   , unsupported

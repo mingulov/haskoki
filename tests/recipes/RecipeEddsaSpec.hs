@@ -264,7 +264,7 @@ caseDriverMap = do
     (Just (SigEdDSA (EcSpec "Ed25519" "RAW") False ""))
     (eddsaSpecFor eddsa pureImage (KeyBytes (BS.replicate 32 0)))
   -- Production shape: stored keys resolve as KeyBytes carrying
-  -- DER (stdResolver); the sniff must still find Ed448, or the
+  -- DER (modelKeys); the sniff must still find Ed448, or the
   -- shim's base-id check refuses every production Ed448 op.
   case ed48Pub of
     KeyDer der -> assertEqual "Ed448 KeyBytes sniffs Ed448"

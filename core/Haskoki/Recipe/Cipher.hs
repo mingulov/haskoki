@@ -89,6 +89,7 @@ import Data.Bits (shiftR)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
+import Haskoki.Registry.KeySizes (aesKeyLens)
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -346,34 +347,34 @@ cipherKeyLenValid r n = n `elem` crKeyLens r
 -- 'Haskoki.Operation.Codec.cipherShapeFor').
 cipherRecipes :: [BlockCipherRecipe]
 cipherRecipes =
-  [ BlockCipherRecipe "CKM_AES_CBC" 16 [16, 24, 32] 16 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_CBC_PAD" 16 [16, 24, 32] 16 True "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_ECB" 16 [16, 24, 32] 0 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_CTR" 16 [16, 24, 32] 16 False "CKK_AES"
+  [ BlockCipherRecipe "CKM_AES_CBC" 16 aesKeyLens 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CBC_PAD" 16 aesKeyLens 16 True "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_ECB" 16 aesKeyLens 0 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CTR" 16 aesKeyLens 16 False "CKK_AES"
   -- CTS takes the raw IV like CBC (the stealing construction needs
   -- >= 1 block of input; the planners enforce the length floor, not
   -- block alignment, via 'Haskoki.Operation.isCtsMech').
-  , BlockCipherRecipe "CKM_AES_CTS" 16 [16, 24, 32] 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CTS" 16 aesKeyLens 16 False "CKK_AES"
   -- CFB128/CFB8/CFB1/OFB take the raw IV like CBC and accept any
   -- input length (length-preserving streams; the planners allow
   -- unaligned input via 'Haskoki.Operation.isAesStreamMech').
-  , BlockCipherRecipe "CKM_AES_CFB128" 16 [16, 24, 32] 16 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_CFB8" 16 [16, 24, 32] 16 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_CFB1" 16 [16, 24, 32] 16 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_OFB" 16 [16, 24, 32] 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CFB128" 16 aesKeyLens 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CFB8" 16 aesKeyLens 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_CFB1" 16 aesKeyLens 16 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_OFB" 16 aesKeyLens 16 False "CKK_AES"
   -- KW/KWP take empty parameters like ECB on the 8-byte wrap
   -- quantum; the planners enforce the length rules (KW:
   -- multiple-of-8 >= 16; KWP: any length >= 1) and never stream
   -- multipart updates (see 'Haskoki.Operation.isAesWrapMech').
-  , BlockCipherRecipe "CKM_AES_KEY_WRAP" 8 [16, 24, 32] 0 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_KEY_WRAP_PAD" 8 [16, 24, 32] 0 False "CKK_AES"
-  , BlockCipherRecipe "CKM_AES_KEY_WRAP_KWP" 8 [16, 24, 32] 0 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_KEY_WRAP" 8 aesKeyLens 0 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_KEY_WRAP_PAD" 8 aesKeyLens 0 False "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_KEY_WRAP_KWP" 8 aesKeyLens 0 False "CKK_AES"
   -- KW-PKCS7 pads in the pure layer like a CBC_PAD row (crPad, 8-byte
   -- quantum) but executes over the plain KW specs with an optional
   -- caller IV (empty = default AIV); the planners enforce the >= 8
   -- raw floor (padded input must reach the 16-byte KW minimum) and
   -- never stream (see 'Haskoki.Operation.isKwPkcs7Mech').
-  , BlockCipherRecipe "CKM_AES_KEY_WRAP_PKCS7" 8 [16, 24, 32] 0 True "CKK_AES"
+  , BlockCipherRecipe "CKM_AES_KEY_WRAP_PKCS7" 8 aesKeyLens 0 True "CKK_AES"
   -- XTS takes the 16-byte tweak as the raw parameter like a CBC IV
   -- on double-width keys (no 192 width: the provider has no
   -- AES-192-XTS); the planners enforce the >= 16 floor and never
@@ -382,13 +383,13 @@ cipherRecipes =
   , BlockCipherRecipe "CKM_DES3_CBC" 8 [16, 24] 8 False "CKK_DES3"
   , BlockCipherRecipe "CKM_DES3_ECB" 8 [16, 24] 0 False "CKK_DES3"
   , BlockCipherRecipe "CKM_DES3_CBC_PAD" 8 [16, 24] 8 True "CKK_DES3"
-  , BlockCipherRecipe "CKM_ARIA_CBC" 16 [16, 24, 32] 16 False "CKK_ARIA"
-  , BlockCipherRecipe "CKM_ARIA_ECB" 16 [16, 24, 32] 0 False "CKK_ARIA"
-  , BlockCipherRecipe "CKM_ARIA_CBC_PAD" 16 [16, 24, 32] 16 True "CKK_ARIA"
-  , BlockCipherRecipe "CKM_CAMELLIA_CBC" 16 [16, 24, 32] 16 False "CKK_CAMELLIA"
-  , BlockCipherRecipe "CKM_CAMELLIA_ECB" 16 [16, 24, 32] 0 False "CKK_CAMELLIA"
-  , BlockCipherRecipe "CKM_CAMELLIA_CBC_PAD" 16 [16, 24, 32] 16 True "CKK_CAMELLIA"
-  , BlockCipherRecipe "CKM_CAMELLIA_CTR" 16 [16, 24, 32] 16 False "CKK_CAMELLIA"
+  , BlockCipherRecipe "CKM_ARIA_CBC" 16 aesKeyLens 16 False "CKK_ARIA"
+  , BlockCipherRecipe "CKM_ARIA_ECB" 16 aesKeyLens 0 False "CKK_ARIA"
+  , BlockCipherRecipe "CKM_ARIA_CBC_PAD" 16 aesKeyLens 16 True "CKK_ARIA"
+  , BlockCipherRecipe "CKM_CAMELLIA_CBC" 16 aesKeyLens 16 False "CKK_CAMELLIA"
+  , BlockCipherRecipe "CKM_CAMELLIA_ECB" 16 aesKeyLens 0 False "CKK_CAMELLIA"
+  , BlockCipherRecipe "CKM_CAMELLIA_CBC_PAD" 16 aesKeyLens 16 True "CKK_CAMELLIA"
+  , BlockCipherRecipe "CKM_CAMELLIA_CTR" 16 aesKeyLens 16 False "CKK_CAMELLIA"
   -- Single DES: fixed 8-byte keys (parity-adjusted at keygen);
   -- CFB/OFB take the raw 8-byte IV and accept any input length
   -- (length-preserving; planners allow unaligned input via

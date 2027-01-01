@@ -17,7 +17,6 @@
 /* ---------- 1. Shared probe helpers ---------- */
 
 /* Guard bytes placed around caller buffers by probes. */
-#define HASKOKI_CANARY_LEN 16
 #define HASKOKI_CANARY_BYTE 0xA5
 
 void haskoki_canary_fill(unsigned char *buf, size_t len);
@@ -27,8 +26,6 @@ int haskoki_canary_check(const unsigned char *buf, size_t len);
 /* Compare (major, minor) version pairs. Returns 1 when equal. */
 int haskoki_version_eq(unsigned major_a, unsigned minor_a, unsigned major_b,
                        unsigned minor_b);
-/* Returns 1 for exactly the four shipped interfaces. */
-int haskoki_version_supported(unsigned major, unsigned minor);
 
 /* Bounded NUL-terminated string match: returns 1 when s (scanned at most
  * max bytes, NUL required) equals want. Returns 0 on mismatch or when no

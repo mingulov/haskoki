@@ -15,20 +15,13 @@
  *    threaded RTS cannot honor a no-thread host (03 section 7 limitation).
  *  - Stateful calls check lifecycle/state first (fork-child and
  *    not-initialized dominate argument errors), then arguments.
- *  - Non-slice entries are real functions (never NULL) returning
- *    CKR_CRYPTOKI_NOT_INITIALIZED pre-init, CKR_FUNCTION_NOT_SUPPORTED
- *    once live - except legacy C_GetFunctionStatus/C_CancelFunction,
- *    which report CKR_FUNCTION_NOT_PARALLEL, and C_WaitForSlotEvent,
- *    which is real (waitable slot events, no state lock
- *    held across the blocking call).
+ *  - No entry of a table is NULL. C_GetFunctionStatus and
+ *    C_CancelFunction only report CKR_FUNCTION_NOT_PARALLEL, and
+ *    C_WaitForSlotEvent holds no state lock while it waits.
  *  - Fork children (PID != boot PID after the RTS started) fail safe:
  *    stateful calls see CKR_CRYPTOKI_NOT_INITIALIZED and C_Initialize
  *    sees CKR_GENERAL_ERROR, all without entering Haskell. Pure
  *    discovery (C_GetFunctionList/C_GetInfo) stays available.
- *  - Session handles were ignored by the original digest slice
- *    (session scoping arrived later). The direct surface exposes
- *    one slot (id 0) and no token model (token-present queries
- *    report zero slots).
  *  - Finalization waits out state-lock holders, then closes/unbinds the
  *    shared slot service before releasing Standard resources. Lock-free
  *    waits retain an interval cell/service and arbitrate against close in
@@ -60,36 +53,7 @@
 extern int haskoki_rts_ensure(void);
 extern int haskoki_c_entry_ok(void);
 
-/* Direct surface (C-owned, defined in standard_surface.c).
- * Same symbols and signatures the Haskell exports had; declared
- * unconditionally (no stub header: there is no Haskell side left). */
-#include <stdint.h>
-extern uint64_t haskoki_initialize(void);
-extern uint64_t haskoki_finalize(void);
-extern uint64_t haskoki_get_slot_list(uint8_t token_present,
-                                      uint64_t *p_slot_list,
-                                      uint64_t *p_count);
-
-/* Standard-surface exports (ffi/Haskoki/FFI/Standard.hs): the
- * generated Standard_stub.h when available, else manual
- * declarations (HsWord64/HsWord8/HsPtr). */
-#if defined(__has_include)
-#if __has_include("Haskoki/FFI/Standard_stub.h")
-#include "Haskoki/FFI/Standard_stub.h"
-#define HASKOKI_HAVE_STD_STUB_H 1
-#elif __has_include("Haskoki_FFI_Standard_stub.h")
-#include "Haskoki_FFI_Standard_stub.h"
-#define HASKOKI_HAVE_STD_STUB_H 1
-#endif
-#endif
-#ifndef HASKOKI_HAVE_STD_STUB_H
-#include <stdint.h>
-extern void haskoki_std_close(void *instance);
-extern uint64_t haskoki_std_get_slot_list(void *instance,
-                                          uint8_t token_present,
-                                          uint64_t *p_slot_list,
-                                          uint64_t *p_count);
-#endif
+#include "standard_exports.h"
 
 /* Instance root (cbits/control_entry.c): one owned ops instance per init
  * interval, behind C_WaitForSlotEvent. */
@@ -468,8 +432,8 @@ struct CK_FUNCTION_LIST {
 
 /* ---------- provider interval state ---------- */
 
-/* C-side mirror of the Haskell interval flag; set only on
- * Haskell-confirmed transitions (checked before every stateful call). */
+/* Whether the library is between C_Initialize and C_Finalize. Written
+ * under g_init_lock, read before every stateful call. */
 static atomic_int g_initialized = ATOMIC_VAR_INIT(0);
 
 /* Serializes C_Initialize/C_Finalize bodies (never held across
@@ -560,10 +524,9 @@ CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
     pthread_mutex_unlock(&g_init_lock);
     return CKR_GENERAL_ERROR;
   }
-  hv = (CK_RV)haskoki_initialize();
-  if (hv != CKR_OK) {
+  if (atomic_load(&g_initialized)) {
     pthread_mutex_unlock(&g_init_lock);
-    return hv;
+    return CKR_CRYPTOKI_ALREADY_INITIALIZED;
   }
   /* Build both owners unpublished. Standard borrows this cell's resolved
    * config/hub and binds its Haskell owner before returning. Only after mutex
@@ -612,7 +575,6 @@ CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
     if (inst != NULL) {
       haskoki_instance_close(inst);
     }
-    (void)haskoki_finalize();
     pthread_mutex_unlock(&g_init_lock);
     return failure;
   }
@@ -625,7 +587,6 @@ acquisition_ready:
 
 CK_RV on_Finalize(CK_VOID_PTR pReserved) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
-  CK_RV hv;
   CK_RV lr;
   if (pReserved != NULL) {
     return CKR_ARGUMENTS_BAD;
@@ -679,8 +640,6 @@ CK_RV on_Finalize(CK_VOID_PTR pReserved) {
   /* Standard cleanup may cancel workers and release native resources only
    * after the shared service is closed and its control owner unbound. */
   haskoki_std_shutdown();
-  /* End the Haskell interval (never stops the RTS). */
-  hv = (CK_RV)haskoki_finalize();
   /* Tear down interval locking while still holding the state lock:
    * no entrant can be inside (they all serialize through it). */
   if (g_have_negotiated) {
@@ -694,7 +653,7 @@ CK_RV on_Finalize(CK_VOID_PTR pReserved) {
     (void)state_unlock();
   }
   pthread_mutex_unlock(&g_init_lock);
-  return hv;
+  return CKR_OK;
 }
 
 CK_RV on_GetInfo(CK_INFO_PTR pInfo) {

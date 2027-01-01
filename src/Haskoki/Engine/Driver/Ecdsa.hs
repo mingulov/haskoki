@@ -22,7 +22,7 @@ import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ecdsa
   ( EcdsaRecipe (..)
   , ecdsaCurveOfDer
-  , ecdsaEncodingOf
+  , signatureEncodingOf
   , ecdsaParamsValid
   , ecdsaRecipeFor
   )
@@ -42,7 +42,7 @@ ecdsaSpecFor :: MechanismId -> ByteString -> KeyMaterial -> Maybe SigSpec
 ecdsaSpecFor mech params key = do
   r <- ecdsaRecipeFor mech
   guard (ecdsaParamsValid r params)
-  enc <- ecdsaEncodingOf params
+  enc <- signatureEncodingOf params
   alg <- case reDigestStem r of
     Nothing -> pure Nothing
     Just stem -> Just <$> digestOfStem stem

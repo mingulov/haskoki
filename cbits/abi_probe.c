@@ -36,11 +36,6 @@ int haskoki_version_eq(unsigned major_a, unsigned minor_a, unsigned major_b,
   return major_a == major_b && minor_a == minor_b;
 }
 
-int haskoki_version_supported(unsigned major, unsigned minor) {
-  return (major == 2 && minor == 40) || (major == 3 && minor == 0) ||
-         (major == 3 && minor == 1) || (major == 3 && minor == 2);
-}
-
 int haskoki_str_eq_bounded(const char *s, const char *want, size_t max) {
   size_t i;
   if (s == 0 || want == 0) {

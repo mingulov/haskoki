@@ -32,8 +32,6 @@ module Haskoki.Runtime.Storage.SQLite.Statements
   , encodeBlob8
   , decodeBlob8
   , decodeRevision
-  , encodeBlobW64
-  , decodeBlobW64
   ) where
 
 import Control.Exception (bracket, try)
@@ -47,6 +45,7 @@ import qualified Database.SQLite3 as S
 import qualified Database.SQLite3.Direct as Direct
 import GHC.Exts (noinline)
 
+import Haskoki.Attribute (encodeULong)
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..)
@@ -77,7 +76,7 @@ dropTokenStmt (TokenId n) =
 -- | DELETE one job by persistent id.
 dropJobStmt :: Word64 -> (Text, [S.SQLData])
 dropJobStmt pid =
-  ("DELETE FROM detached_jobs WHERE persistent_id_key = ?", [S.SQLBlob (encodeBlobW64 pid)])
+  ("DELETE FROM detached_jobs WHERE persistent_id_key = ?", [S.SQLBlob (encodeULong pid)])
 
 -- | DELETE one credential by home token.
 dropCredentialStmt :: TokenId -> (Text, [S.SQLData])
@@ -112,7 +111,7 @@ firstByCredential = go []
 putJobStmt :: JobRecord -> (Text, [S.SQLData])
 putJobStmt j =
   ( "INSERT OR REPLACE INTO detached_jobs (persistent_id_key, token_id, token_generation_key, function_name, execution_state, record_json, format_version) VALUES (?, ?, ?, ?, ?, ?, 1)"
-  , [ S.SQLBlob (encodeBlobW64 (jrPersistentId j))
+  , [ S.SQLBlob (encodeULong (jrPersistentId j))
     , S.SQLText (T.pack (encodeHex16 (unTokenId (jrToken j))))
     , S.SQLBlob (encodeBlob8 (unGeneration (jrTokenGeneration j)))
     , S.SQLText (T.pack (jrFunction j))
@@ -191,8 +190,8 @@ putObjectStmt p =
   in ( "INSERT OR REPLACE INTO objects (object_id, token_id, class_key, key_type_key, attributes_json, material_encoding, material_blob, revision, format_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)"
      , [ S.SQLText (T.pack (encodeHex16 (unObjectId (orId o))))
        , S.SQLText (T.pack (encodeHex16 (unTokenId (orToken o))))
-       , S.SQLBlob (encodeBlobW64 (orClass o))
-       , maybe S.SQLNull (S.SQLBlob . encodeBlobW64) (orKeyType o)
+       , S.SQLBlob (encodeULong (orClass o))
+       , maybe S.SQLNull (S.SQLBlob . encodeULong) (orKeyType o)
        , S.SQLText (T.pack (encodeAttrsDoc (orAttrs o)))
        , S.SQLText (T.pack (orMaterialEncoding o))
        , maybe S.SQLNull S.SQLBlob (orMaterial o)
@@ -295,14 +294,3 @@ decodeRevision n
   | n >= 1 && n <= fromIntegral (maxBound :: Int) = Just (fromIntegral n)
   | otherwise = Nothing
 
--- | Encode a 'Word64' persistent id as an 8-byte big-endian blob
--- (the whole domain, no narrowing).
-encodeBlobW64 :: Word64 -> ByteString
-encodeBlobW64 w = u64be (fromIntegral w)
-
--- | Decode an 8-byte big-endian blob into a 'Word64'; wrong
--- lengths fail.
-decodeBlobW64 :: ByteString -> Maybe Word64
-decodeBlobW64 bs = case takeU64be bs of
-  Just (n, rest) | BS.null rest -> Just (fromIntegral n)
-  _ -> Nothing

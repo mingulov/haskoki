@@ -12,7 +12,7 @@ module OpenSSL.Dsa
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
-import Haskoki.Der (edwardsOidOfParams, eddsaPrivateDer, eddsaPublicDer)
+import Haskoki.Der (edwardsOidOfParams, octetPkcs8Der, bareSpkiDer)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
   ( CryptoBackend (..)
@@ -450,8 +450,8 @@ caseEddsaRfc8032 = withBackend $ \env -> do
       oid <- maybe (assertFailure "curve") pure (edwardsOidOfParams (BC8.pack (rvCurve v)))
       let scheme = SigEdDSA (EcSpec (rvCurve v) "RAW")
           spec = scheme (rvPrehash v) (rvContext v)
-          priv = KeyDer (eddsaPrivateDer oid (rvSeed v))
-          pub = KeyDer (eddsaPublicDer oid (rvPoint v))
+          priv = KeyDer (octetPkcs8Der oid (rvSeed v))
+          pub = KeyDer (bareSpkiDer oid (rvPoint v))
           refuse why s = expectAuthFailed (rvName v ++ ": " ++ why) =<<
             verify env s pub (rvMsg v) (rvSig v)
       sig <- expectOk (rvName v ++ " signs") =<< sign env spec priv (rvMsg v)

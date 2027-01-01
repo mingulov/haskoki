@@ -2,30 +2,26 @@
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Der.Pqc
-  ( mldsaTable
-  , mldsaPublicDer
-  , mldsaPrivateDer
+  ( PqcTable
+  , mldsaTable
+  , mlkemTable
+  , slhdsaTable
+  , pqcWidthsOfOid
+  , pqcOidOfCkp
+  , pqcCkpOfOid
+  , pqcSetLabel
+  , pqcPublicBounds
+  , mlkemNumberOfCkp
+  , mlkemCkpOfNumber
   , mldsaSpkiFields
   , mldsaPkcs8Fields
   , mldsaPrivateExpanded
-  , mldsaWidthsOfOid
-  , mldsaOidOfCkp
-  , mlkemTable
-  , mlkemPublicDer
   , mlkemPrivateDer
   , mlkemSpkiFields
   , mlkemPkcs8Fields
-  , mlkemWidthsOfOid
-  , mlkemOidOfCkp
   , mlkemEkWellFormed
-  , slhdsaTable
-  , slhdsaPublicDer
-  , slhdsaPrivateDer
   , slhdsaSpkiFields
   , slhdsaPkcs8Fields
-  , slhdsaWidthsOfOid
-  , slhdsaCkpOfOid
-  , slhdsaOidOfCkp
   , pqcExpandedKey
   , pqcSeedDer
   ) where
@@ -34,9 +30,17 @@ module Haskoki.Der.Pqc
 import Control.Monad (guard)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.List (find)
+import qualified Data.ByteString.Char8 as BC8
+import Data.Maybe (listToMaybe)
+import Text.Read (readMaybe)
 
+import Haskoki.Der.Classical (barePkcs8Der)
 import Haskoki.Der.Primitives
+
+-- | The parameter sets of one family: name, OID, widths of the public
+-- key, the private key and the output, and the number in
+-- @CKA_PARAMETER_SET@.
+type PqcTable = [(ByteString, ByteString, Int, Int, Int, Int)]
 
 -- | ML-DSA parameter sets: engine name, DER algorithm OID
 -- (2.16.840.1.101.3.4.3.17/18/19), public-key width, private
@@ -44,29 +48,34 @@ import Haskoki.Der.Primitives
 -- carried by @CKA_PARAMETER_SET@. Widths are FIPS 204 (sig
 -- 2420 and the flat private import additionally
 -- provider-witnessed).
-mldsaTable :: [(ByteString, ByteString, Int, Int, Int, Int)]
+mldsaTable :: PqcTable
 mldsaTable =
   [ ("ML-DSA-44", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11], 1312, 2560, 2420, 1)
   , ("ML-DSA-65", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12], 1952, 4032, 3309, 2)
   , ("ML-DSA-87", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13], 2592, 4896, 4627, 3)
   ]
 
--- | Public-key, private (expanded), and signature widths in
--- bytes for a DER ML-DSA OID.
-mldsaWidthsOfOid :: ByteString -> Maybe (Int, Int, Int)
-mldsaWidthsOfOid oid = case find hit mldsaTable of
-  Just (_, _, pubW, privW, sigW, _) -> Just (pubW, privW, sigW)
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
+-- | The widths of a set by its OID, and its OID by the number that
+-- @CKA_PARAMETER_SET@ carries.
+pqcWidthsOfOid :: PqcTable -> ByteString -> Maybe (Int, Int, Int)
+pqcWidthsOfOid table oid = listToMaybe [(pub, priv, out) | (_, o, pub, priv, out, _) <- table, o == oid]
 
--- | The DER ML-DSA OID for a @CKP_ML_DSA_*@ id.
-mldsaOidOfCkp :: Int -> Maybe ByteString
-mldsaOidOfCkp ckp = case find hit mldsaTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (_, _, _, _, _, c) = ckp == c
+pqcOidOfCkp :: PqcTable -> Int -> Maybe ByteString
+pqcOidOfCkp table ckp = listToMaybe [oid | (_, oid, _, _, _, c) <- table, c == ckp]
+
+pqcCkpOfOid :: PqcTable -> ByteString -> Maybe Int
+pqcCkpOfOid table oid = listToMaybe [c | (_, o, _, _, _, c) <- table, o == oid]
+
+-- | The name of a set without its family: @44@, @768@, @SHA2-128s@.
+pqcSetLabel :: PqcTable -> Int -> Maybe String
+pqcSetLabel table ckp = listToMaybe
+  [afterDash (afterDash (BC8.unpack name)) | (name, _, _, _, _, c) <- table, c == ckp]
+  where afterDash = drop 1 . dropWhile (/= '-')
+
+-- | The smallest and the largest public key of a family.
+pqcPublicBounds :: Num a => PqcTable -> (a, a)
+pqcPublicBounds table = (fromIntegral (minimum widths), fromIntegral (maximum widths))
+  where widths = [pub | (_, _, pub, _, _, _) <- table]
 
 -- | SLH-DSA parameter sets: engine name, DER algorithm OID
 -- (2.16.840.1.101.3.4.3.20-31), public-key width (2n),
@@ -74,7 +83,7 @@ mldsaOidOfCkp ckp = case find hit mldsaTable of
 -- width, and the 'CKP_SLH_DSA_*' id carried by
 -- @CKA_PARAMETER_SET@. Widths are FIPS 205 (sig widths and
 -- the flat private shape additionally provider-witnessed).
-slhdsaTable :: [(ByteString, ByteString, Int, Int, Int, Int)]
+slhdsaTable :: PqcTable
 slhdsaTable =
   [ ("SLH-DSA-SHA2-128s", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x14], 32, 64, 7856, 1)
   , ("SLH-DSA-SHA2-128f", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x15], 32, 64, 17088, 3)
@@ -90,60 +99,26 @@ slhdsaTable =
   , ("SLH-DSA-SHAKE-256f", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f], 64, 128, 49856, 12)
   ]
 
--- | Public-key, private (4n secret), and signature widths in
--- bytes for a DER SLH-DSA OID.
-slhdsaWidthsOfOid :: ByteString -> Maybe (Int, Int, Int)
-slhdsaWidthsOfOid oid = case find hit slhdsaTable of
-  Just (_, _, pubW, privW, sigW, _) -> Just (pubW, privW, sigW)
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
--- | The @CKP_SLH_DSA_*@ id for a DER SLH-DSA OID.
-slhdsaCkpOfOid :: ByteString -> Maybe Int
-slhdsaCkpOfOid oid = case find hit slhdsaTable of
-  Just (_, _, _, _, _, ckp) -> Just ckp
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
-
--- | The DER SLH-DSA OID for a @CKP_SLH_DSA_*@ id.
-slhdsaOidOfCkp :: Int -> Maybe ByteString
-slhdsaOidOfCkp ckp = case find hit slhdsaTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (_, _, _, _, _, c) = ckp == c
-
 -- | ML-KEM parameter sets: engine name, DER algorithm OID
 -- (2.16.840.1.101.3.4.4.1\/2\/3), encapsulation-key width,
 -- decapsulation-key width, ciphertext width, and the
 -- 'CKP_ML_KEM_*' id carried by @CKA_PARAMETER_SET@. Widths
 -- are FIPS 203 Table 2 (every shared secret is 32 bytes, so
 -- no column is needed).
-mlkemTable :: [(ByteString, ByteString, Int, Int, Int, Int)]
+mlkemTable :: PqcTable
 mlkemTable =
   [ ("ML-KEM-512", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x01], 800, 1632, 768, 1)
   , ("ML-KEM-768", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x02], 1184, 2400, 1088, 2)
   , ("ML-KEM-1024", BS.pack [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, 0x03], 1568, 3168, 1568, 3)
   ]
 
--- | Encapsulation-key, decapsulation-key, and ciphertext
--- widths in bytes for a DER ML-KEM OID.
-mlkemWidthsOfOid :: ByteString -> Maybe (Int, Int, Int)
-mlkemWidthsOfOid oid = case find hit mlkemTable of
-  Just (_, _, ekW, dkW, ctW, _) -> Just (ekW, dkW, ctW)
-  Nothing -> Nothing
-  where
-    hit (_, o, _, _, _, _) = oid == o
+-- | The number in the name of an ML-KEM set (512, 768, 1024), by which
+-- the key objects and the engine know it, and the way back.
+mlkemNumberOfCkp :: Int -> Maybe Int
+mlkemNumberOfCkp ckp = pqcSetLabel mlkemTable ckp >>= readMaybe
 
--- | The DER ML-KEM OID for a @CKP_ML_KEM_*@ id.
-mlkemOidOfCkp :: Int -> Maybe ByteString
-mlkemOidOfCkp ckp = case find hit mlkemTable of
-  Just (_, oid, _, _, _, _) -> Just oid
-  Nothing -> Nothing
-  where
-    hit (_, _, _, _, _, c) = ckp == c
+mlkemCkpOfNumber :: Int -> Maybe Int
+mlkemCkpOfNumber n = listToMaybe [c | (_, _, _, _, _, c) <- mlkemTable, mlkemNumberOfCkp c == Just n]
 
 -- | An encapsulation key is well-formed when its set OID is
 -- served, its width is exact, and every 12-bit-packed
@@ -154,7 +129,7 @@ mlkemOidOfCkp ckp = case find hit mlkemTable of
 -- refuses them at fromdata - this pure check moves the
 -- refusal to import time with the spec-correct code.
 mlkemEkWellFormed :: ByteString -> ByteString -> Bool
-mlkemEkWellFormed oid ek = case mlkemWidthsOfOid oid of
+mlkemEkWellFormed oid ek = case pqcWidthsOfOid mlkemTable oid of
   Just (ekW, _, _)
     | BS.length ek == ekW -> coeffsOk (BS.take (ekW - 32) ek)
   _ -> False
@@ -170,21 +145,6 @@ mlkemEkWellFormed oid ek = case mlkemWidthsOfOid oid of
               d1 = (b1 `div` 16) + 16 * b2
           in d0 < 3329 && d1 < 3329 && coeffsOk (BS.drop 3 bs)
 
--- | PKCS#8 for an ML-DSA private key from the DER algorithm OID
--- and the raw expanded key (NOT the Edwards nested-seed shape:
--- this is the flat expanded key; expanded-key import proven by
--- probe against a wycheproof vector, sign+verify roundtrip).
-mldsaPrivateDer :: ByteString -> ByteString -> ByteString
-mldsaPrivateDer oid raw =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet raw]
-
--- | SPKI for an ML-DSA public key from the DER algorithm OID and
--- the raw public key (the algorithm identifier is the bare OID -
--- ML-DSA SPKIs carry no parameters).
-mldsaPublicDer :: ByteString -> ByteString -> ByteString
-mldsaPublicDer oid point =
-  derSeq [derSeq [oid], derBitString point]
-
 -- | PKCS#8 for an ML-KEM private key from the DER algorithm OID,
 -- the 64-byte seed (@d || z@), and the raw decapsulation key:
 -- the provider's own @SEQ { seed, dk }@ form, which the pinned
@@ -193,44 +153,21 @@ mldsaPublicDer oid point =
 -- builder serves seed+dk templates only).
 mlkemPrivateDer :: ByteString -> ByteString -> ByteString -> ByteString
 mlkemPrivateDer oid seed dk =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet (derSeq [derOctet seed, derOctet dk])]
-
--- | SPKI for an ML-KEM public key from the DER algorithm OID and
--- the raw encapsulation key (the algorithm identifier is the
--- bare OID - ML-KEM SPKIs carry no parameters).
-mlkemPublicDer :: ByteString -> ByteString -> ByteString
-mlkemPublicDer oid ek =
-  derSeq [derSeq [oid], derBitString ek]
-
--- | PKCS#8 for an SLH-DSA private key from the DER algorithm OID
--- and the raw 4n secret (the provider's own flat shape -
--- asn1parse-witnessed on pinned-CLI genpkey output - so
--- assembly and the keygen-stored form agree; no SEQ{seed,
--- expanded} dual shape like ML-DSA).
-slhdsaPrivateDer :: ByteString -> ByteString -> ByteString
-slhdsaPrivateDer oid raw =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet raw]
-
--- | SPKI for an SLH-DSA public key from the DER algorithm OID and
--- the raw public key (the algorithm identifier is the bare OID -
--- SLH-DSA SPKIs carry no parameters).
-slhdsaPublicDer :: ByteString -> ByteString -> ByteString
-slhdsaPublicDer oid point =
-  derSeq [derSeq [oid], derBitString point]
+  barePkcs8Der oid (derSeq [derOctet seed, derOctet dk])
 
 -- | The OID and the raw public key of an ML-DSA SPKI.
 mldsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-mldsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . mldsaWidthsOfOid)
+mldsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . pqcWidthsOfOid mldsaTable)
 
 -- | The OID, the seed and the expanded key of an ML-DSA PKCS#8 that holds
 -- both, as OpenSSL writes it. An import
--- without a seed has another form ('mldsaPrivateDer'), which this does
+-- without a seed has another form ('barePkcs8Der'), which this does
 -- not read.
 mldsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, ByteString)
 mldsaPkcs8Fields der = do
   (algorithm, key) <- pkcs8Parts der
   (seed, expanded) <- seedAndKey 32 key
-  (oid, _) <- ofWidth (fmap privateWidth . mldsaWidthsOfOid) (algorithm, expanded)
+  (oid, _) <- ofWidth (fmap privateWidth . pqcWidthsOfOid mldsaTable) (algorithm, expanded)
   pure (oid, seed, expanded)
 
 -- | The expanded key of a stored ML-DSA private key, with a seed or
@@ -239,19 +176,19 @@ mldsaPrivateExpanded :: ByteString -> Maybe ByteString
 mldsaPrivateExpanded der = do
   (algorithm, key) <- pkcs8Parts der
   let expanded = maybe key snd (seedAndKey 32 key)
-  snd <$> ofWidth (fmap privateWidth . mldsaWidthsOfOid) (algorithm, expanded)
+  snd <$> ofWidth (fmap privateWidth . pqcWidthsOfOid mldsaTable) (algorithm, expanded)
 
 -- | The OID and the raw public key of an SLH-DSA SPKI.
 slhdsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-slhdsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . slhdsaWidthsOfOid)
+slhdsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . pqcWidthsOfOid slhdsaTable)
 
 -- | The OID and the raw secret of an SLH-DSA PKCS#8.
 slhdsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
-slhdsaPkcs8Fields der = pkcs8Parts der >>= ofWidth (fmap privateWidth . slhdsaWidthsOfOid)
+slhdsaPkcs8Fields der = pkcs8Parts der >>= ofWidth (fmap privateWidth . pqcWidthsOfOid slhdsaTable)
 
 -- | The OID and the raw public key of an ML-KEM SPKI.
 mlkemSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-mlkemSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . mlkemWidthsOfOid)
+mlkemSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . pqcWidthsOfOid mlkemTable)
 
 -- | The OID, the seed and the expanded key of an ML-KEM PKCS#8 that holds
 -- both, as OpenSSL writes it. An
@@ -260,7 +197,7 @@ mlkemPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, ByteString)
 mlkemPkcs8Fields der = do
   (algorithm, key) <- pkcs8Parts der
   (seed, expanded) <- seedAndKey 64 key
-  (oid, _) <- ofWidth (fmap privateWidth . mlkemWidthsOfOid) (algorithm, expanded)
+  (oid, _) <- ofWidth (fmap privateWidth . pqcWidthsOfOid mlkemTable) (algorithm, expanded)
   pure (oid, seed, expanded)
 
 -- | The expanded key inside ML-DSA or ML-KEM PKCS#8 key octets: SEQ
@@ -280,7 +217,7 @@ pqcExpandedKey oct = case whole 0x30 oct >>= seqTop of
 -- engine expands it into the full key.
 pqcSeedDer :: ByteString -> ByteString -> ByteString
 pqcSeedDer oid seed =
-  derSeq [derSmallInt 0, derSeq [oid], derOctet (tagged 0x80 seed)]
+  barePkcs8Der oid (tagged 0x80 seed)
 
 publicWidth, privateWidth :: (Int, Int, Int) -> Int
 publicWidth (w, _, _) = w

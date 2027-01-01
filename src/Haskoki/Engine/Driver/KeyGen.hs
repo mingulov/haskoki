@@ -29,7 +29,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Der (mldsaTable, slhdsaTable)
 import Haskoki.Operation.Effect (CryptoResult (..))
-import Haskoki.Operation.Kem (KemAlg, kemAlgNum, parameterSetName)
+import Haskoki.Operation.Kem (KemAlg, kemAlgFromNum, parameterSetName)
 import Haskoki.Operation.KeyManagement (encodeKeyPair)
 
 -- | Parity keygen answers: the backend mints random bytes and the
@@ -68,7 +68,7 @@ toKeyPair (EngineOk (priv, mPub)) =
 
 -- | The ML-KEM set of a parameter-set number.
 mlKemAlg :: Int -> Maybe KemAlg
-mlKemAlg n = find ((== n) . kemAlgNum) [minBound .. maxBound]
+mlKemAlg = kemAlgFromNum
 
 -- | The ML-DSA and SLH-DSA sets of a @CKA_PARAMETER_SET@ value.
 mlDsaAlg, slhDsaAlg :: Int -> Maybe PqcSigAlg

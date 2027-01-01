@@ -74,7 +74,8 @@ import Haskoki.Der
   , mldsaSpkiFields
   , mlkemPkcs8Fields
   , mlkemSpkiFields
-  , slhdsaCkpOfOid
+  , pqcCkpOfOid
+  , slhdsaTable
   , slhdsaPkcs8Fields
   , slhdsaSpkiFields
   )
@@ -440,7 +441,7 @@ loadSlhdsaHalves tag = do
   privDer <- BS.readFile ("tests/fixtures/slhdsa-" ++ tag ++ "-priv.der")
   case (slhdsaSpkiFields pubDer, slhdsaPkcs8Fields privDer) of
     (Just (pubOid, _), Just (privOid, raw))
-      | pubOid == privOid -> case slhdsaCkpOfOid pubOid of
+      | pubOid == privOid -> case pqcCkpOfOid slhdsaTable pubOid of
           Just ckp -> pure (ckp, pubOid, raw)
           Nothing -> assertFailure ("SLH-DSA fixture set unknown: " ++ tag) >> undefined
     _ -> assertFailure ("SLH-DSA fixture halves disagree: " ++ tag) >> undefined

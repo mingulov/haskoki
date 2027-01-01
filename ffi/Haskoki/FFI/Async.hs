@@ -42,7 +42,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.ByteString.Unsafe (unsafeUseAsCString)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word64)
@@ -52,15 +51,14 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.Storable (peekByteOff, poke)
 
 import Haskoki.CallWork (checkedCallWork)
-import Haskoki.Engine.Backend (BackendEnv, KeyMaterial (..))
-import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
+import Haskoki.Engine.Backend (BackendEnv)
+import Haskoki.Engine.Driver (drainReleases, modelKeys, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.CShared
   (AsyncData, offObject, offObject2, offValue, offValueLen, offVersion)
 import Haskoki.FFI.Guards (guarded, rvOf)
 import Haskoki.FFI.Memory (readableName)
-import Haskoki.Model (Model (..), tokenProtected)
-import Haskoki.Operation.KeyManagement (keyBytesOf)
+import Haskoki.Model (tokenProtected)
 import Haskoki.Outcome (PlanResult (..))
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Request
@@ -428,12 +426,7 @@ joinAsync c jfunc pid cap = case acDetach c of
 runAsyncEffect :: AsyncCtx -> EffectRunner
 runAsyncEffect c fx = do
   m <- snapshotModel (acEnv c)
-  runEffect (acBackend c) (asyncResolver m) fx
-
--- | Resolve key material from a model snapshot (mirrors the
--- Standard surface's 'stdResolver'; this module cannot import it).
-asyncResolver :: Model -> KeyResolver
-asyncResolver m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
+  runEffect (acBackend c) (modelKeys m) fx
 
 -- ---------------------------------------------------------------------------
 -- Detach routing: joined jobs resolve their durable records

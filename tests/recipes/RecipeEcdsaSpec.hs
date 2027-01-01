@@ -53,7 +53,7 @@ import Haskoki.Recipe.Ecdsa
   ( EcdsaRecipe (..)
   , ecdsaCodec
   , ecdsaCodecFor
-  , ecdsaEncodingOf
+  , signatureEncodingOf
   , ecdsaParamsValid
   , ecdsaRecipeFor
   , ecdsaRecipes
@@ -144,11 +144,11 @@ caseCodec = do
       Just r -> assertEqual ("codec " ++ T.unpack name) ecdsaCodec
         (ecdsaCodecFor r)
     ) groupShape
-  assertEqual "RAW encodes" (Just "RAW") (ecdsaEncodingOf "RAW")
-  assertEqual "DER encodes" (Just "DER") (ecdsaEncodingOf "DER")
-  assertEqual "empty defaults RAW" (Just "RAW") (ecdsaEncodingOf BS.empty)
-  assertEqual "PEM refused" Nothing (ecdsaEncodingOf "PEM")
-  assertEqual "lowercase refused" Nothing (ecdsaEncodingOf "der")
+  assertEqual "RAW encodes" (Just "RAW") (signatureEncodingOf "RAW")
+  assertEqual "DER encodes" (Just "DER") (signatureEncodingOf "DER")
+  assertEqual "empty defaults RAW" (Just "RAW") (signatureEncodingOf BS.empty)
+  assertEqual "PEM refused" Nothing (signatureEncodingOf "PEM")
+  assertEqual "lowercase refused" Nothing (signatureEncodingOf "der")
 
 recipeOf :: Text -> EcdsaRecipe
 recipeOf name =
@@ -186,11 +186,11 @@ caseParams = do
       assertBool ("bogus refused " ++ T.unpack suffix ++ "/" ++ show p)
         (not (ecdsaParamsValid rr p))
       assertEqual ("validity agrees " ++ T.unpack suffix ++ "/" ++ show p)
-        (isJust (ecdsaEncodingOf p)) (ecdsaParamsValid rr p)
+        (isJust (signatureEncodingOf p)) (ecdsaParamsValid rr p)
       ) bogus
     mapM_ (\p ->
       assertEqual ("validity agrees " ++ T.unpack suffix ++ "/" ++ show p)
-        (isJust (ecdsaEncodingOf p)) (ecdsaParamsValid rr p)
+        (isJust (signatureEncodingOf p)) (ecdsaParamsValid rr p)
       ) ["RAW", "DER", BS.empty]
     ) groupShape
 

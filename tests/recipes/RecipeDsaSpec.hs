@@ -31,6 +31,7 @@ import qualified Data.Text as T
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   , SigSpec (..)
@@ -49,7 +50,6 @@ import Haskoki.Recipe.Dsa
   ( DsaRecipe (..)
   , dsaCodec
   , dsaCodecFor
-  , dsaEncodingOf
   , dsaParamsValid
   , dsaRawDigestFloor
   , dsaRawFloorFor
@@ -146,11 +146,11 @@ caseCodec = do
       Just r -> assertEqual ("codec " ++ T.unpack name) dsaCodec
         (dsaCodecFor r)
     ) groupShape
-  assertEqual "RAW encodes" (Just "RAW") (dsaEncodingOf "RAW")
-  assertEqual "DER encodes" (Just "DER") (dsaEncodingOf "DER")
-  assertEqual "empty defaults RAW" (Just "RAW") (dsaEncodingOf BS.empty)
-  assertEqual "PEM refused" Nothing (dsaEncodingOf "PEM")
-  assertEqual "lowercase refused" Nothing (dsaEncodingOf "der")
+  assertEqual "RAW encodes" (Just "RAW") (signatureEncodingOf "RAW")
+  assertEqual "DER encodes" (Just "DER") (signatureEncodingOf "DER")
+  assertEqual "empty defaults RAW" (Just "RAW") (signatureEncodingOf BS.empty)
+  assertEqual "PEM refused" Nothing (signatureEncodingOf "PEM")
+  assertEqual "lowercase refused" Nothing (signatureEncodingOf "der")
 
 recipeOf :: Text -> DsaRecipe
 recipeOf name =
@@ -188,11 +188,11 @@ caseParams = do
       assertBool ("bogus refused " ++ T.unpack suffix ++ "/" ++ show p)
         (not (dsaParamsValid rr p))
       assertEqual ("validity agrees " ++ T.unpack suffix ++ "/" ++ show p)
-        (isJust (dsaEncodingOf p)) (dsaParamsValid rr p)
+        (isJust (signatureEncodingOf p)) (dsaParamsValid rr p)
       ) bogus
     mapM_ (\p ->
       assertEqual ("validity agrees " ++ T.unpack suffix ++ "/" ++ show p)
-        (isJust (dsaEncodingOf p)) (dsaParamsValid rr p)
+        (isJust (signatureEncodingOf p)) (dsaParamsValid rr p)
       ) ["RAW", "DER", BS.empty]
     ) groupShape
 

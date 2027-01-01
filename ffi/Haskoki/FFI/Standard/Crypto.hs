@@ -31,7 +31,6 @@ module Haskoki.FFI.Standard.Crypto
   , UsdtEncodeMode (..)
   , publishKeyMat
   , runKeyPlanFull
-  , stdResolver
   , usdtTerminalKey
   , landNewKey
   , withSessionState
@@ -88,10 +87,7 @@ import Haskoki.Attribute
 import Haskoki.Der
   ( rsaDerModulusBytes
   )
-import Haskoki.Engine.Backend
-  ( KeyMaterial (..)
-  )
-import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
+import Haskoki.Engine.Driver (drainReleases, modelKeys, runEffect)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , cancelAsync
@@ -209,11 +205,6 @@ import Haskoki.FFI.Standard.Publish
 -- ---------------------------------------------------------------------------
 -- shared crypto pipeline (the crypto dialogue, generalized over slots)
 -- ---------------------------------------------------------------------------
-
--- | Resolve object key material from a snapshot (keys as raw
--- bytes; the driver interprets per recipe).
-stdResolver :: Model -> KeyResolver
-stdResolver m oid = KeyBytes <$> (keyBytesOf =<< Map.lookup oid (mObjects m))
 
 -- | The staged output length for a classic slot, from live model
 -- state (the recall length when a short buffer keeps the slot).
@@ -479,7 +470,7 @@ runCryptoPlanOn inst m planned = case planned of
       Left fault -> pure (Left (faultRv fault))
       Right () -> pure (Right pc)
   Execute res (EffectCrypto fx) -> do
-    crypto <- runEffect (siBackend inst) (stdResolver m) fx
+    crypto <- runEffect (siBackend inst) (modelKeys m) fx
     m2 <- snapshotModel (siEnv inst)
     case finishEffect (envRules (siEnv inst)) m2 res crypto of
       Left rej -> Left <$> refuseWith inst rej
@@ -1041,7 +1032,7 @@ runPlanWith inst m st kp refuse publish = case kp of
     | not (keyPairCompatible pw fx) -> refused CKR_GENERAL_ERROR
     | Left deny <- admitPending rules m st pw -> refused (kdCode deny)
     | otherwise -> do
-        res <- runEffect (siBackend inst) (stdResolver m) fx
+        res <- runEffect (siBackend inst) (modelKeys m) fx
         withWriteFor pw inst refuse $ do
           m2 <- snapshotModel (siEnv inst)
           publish (finishWork rules m2 st pw res)

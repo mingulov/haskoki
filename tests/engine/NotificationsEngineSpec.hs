@@ -22,8 +22,9 @@ import Foreign.StablePtr (StablePtr, castStablePtrToPtr, deRefStablePtr, newStab
 import Foreign.Storable (peek, poke, peekByteOff, sizeOf)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Conc (threadStatus, ThreadStatus (..), BlockReason (..))
+import Data.List (dropWhileEnd)
 import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
-import System.Environment (lookupEnv, setEnv, unsetEnv)
+import System.Environment (getExecutablePath, lookupEnv, setEnv, unsetEnv)
 import System.IO (hFlush, hClose, openBinaryTempFile, stdout)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
@@ -802,9 +803,15 @@ withFinalizeProbe use = withPrivateDir $ \tmp -> do
         putStrLn ("T-N05 child " ++ label ++ " exit=" ++ show result)
         assertEqual ("native Finalize " ++ label) 0 result
       quote :: String -> String
+      quote s@('$' : '(' : _) = "\"" ++ s ++ "\""
       quote s = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"
+  -- The headers that GHC wrote for the exports lie in the build tree.
+  exe <- getExecutablePath
+  let stubs = dropWhileEnd (/= '/') exe ++ "../../../../l/haskoki-internal/build/haskoki-internal"
   child "compile" ["cc", "-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-Werror",
     "-ffunction-sections", "-fdata-sections", "-Icbits", "-Ispec/vendor",
+    "-isystem", stubs,
+    "-isystem", "$(dirname \"$(find -L \"$(ghc --print-libdir)/..\" -name HsFFI.h | head -n 1)\")",
     src, "cbits/standard_surface.c", "cbits/stdsurf_route_general.c",
     "cbits/stdsurf_route_crypto.c", "cbits/stdsurf_route_message.c",
     "cbits/stdsurf_template.c", "cbits/notify_guard.c", "cbits/caller_memory.c",
@@ -873,12 +880,12 @@ finalizeProbeSource = unlines
   , "  store_live = 0; note('S'); ++released;"
   , "  puts(\"T-N05 native backend/store released\");"
   , "}"
-  , "unsigned long haskoki_wait_for_slot_event(void *cell, unsigned long flags, unsigned long *slot) {"
+  , "HsWord64 haskoki_wait_for_slot_event(HsStablePtr cell, HsWord64 flags, HsPtr slot) {"
   , "  (void)flags;"
   , "  check(cell == &cell_cookie, \"wait uses captured cell\");"
   , "  if (!hub_live) return CKR_CRYPTOKI_NOT_INITIALIZED;"
   , "  if (!pending) return 8;"
-  , "  pending = 0; *slot = 0; return CKR_OK;"
+  , "  pending = 0; *(unsigned long *)slot = 0; return CKR_OK;"
   , "}"
   , "static CK_RV create_mutex(CK_VOID_PTR *out) { *out = &mutex_cookie; return CKR_OK; }"
   , "static CK_RV lock_mutex(CK_VOID_PTR mu) {"

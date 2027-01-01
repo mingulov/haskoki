@@ -35,6 +35,7 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
+import Haskoki.Attribute (decodeULong, encodeULong)
 import Haskoki.Runtime.Storage
   ( CredentialRecord (..)
   , JobRecord (..)
@@ -84,7 +85,7 @@ readMaxJobDb db = do
   case eRows of
     Left err -> pure (Left err)
     Right [] -> pure (Right Nothing)
-    Right [[S.SQLBlob b]] -> case decodeBlobW64 b of
+    Right [[S.SQLBlob b]] -> case decodeULong b of
       Just w -> pure (Right (Just w))
       Nothing -> pure (Left (StoreCorrupt "corrupt persistent_id_key on max job"))
     Right _ -> pure (Left (StoreCorrupt "corrupt max-job row shape"))
@@ -216,7 +217,7 @@ keptObjects db delta = keptTally db delta "objects" size "object_id"
 -- | The tally of the jobs that a delta leaves.
 keptJobs :: S.Database -> StoreDelta -> IO (Either StoreError Tally)
 keptJobs db delta = keptTally db delta "detached_jobs" "octet_length(record_json)" "persistent_id_key"
-  (map (S.SQLBlob . encodeBlobW64) (sdDropJobs delta ++ map jrPersistentId (sdPutJobs delta)))
+  (map (S.SQLBlob . encodeULong) (sdDropJobs delta ++ map jrPersistentId (sdPutJobs delta)))
 
 -- | The tally of a whole table less the rows of dropped tokens and the
 -- rows with the given keys.
@@ -246,10 +247,10 @@ decodeObjectRow :: [S.SQLData] -> Either StoreError ObjectRecord
 decodeObjectRow [S.SQLText oidT, S.SQLText tidT, S.SQLBlob clsB, ktyD, S.SQLText attrT, S.SQLText mencT, matD, S.SQLInteger revN] = do
   oid <- note "object_id" (decodeHex16 (T.unpack oidT))
   tid <- note "token_id" (decodeHex16 (T.unpack tidT))
-  cls <- note "class_key" (decodeBlobW64 clsB)
+  cls <- note "class_key" (decodeULong clsB)
   kty <- case ktyD of
     S.SQLNull -> Right Nothing
-    S.SQLBlob b -> Just <$> note "key_type_key" (decodeBlobW64 b)
+    S.SQLBlob b -> Just <$> note "key_type_key" (decodeULong b)
     _ -> Left (StoreCorrupt "corrupt key_type_key shape")
   attrs <- case readAttrsDoc (T.unpack attrT) of
     AttrsDoc m -> Right m
@@ -294,7 +295,7 @@ loadJobs db = do
 -- key columns must agree with it (any mismatch is corruption).
 decodeJobRow :: [S.SQLData] -> Either StoreError JobRecord
 decodeJobRow [S.SQLBlob pidB, S.SQLText tidT, S.SQLBlob genB, S.SQLText funT, S.SQLText stT, S.SQLText doc] = do
-  pid <- noteJob "persistent_id_key" (decodeBlobW64 pidB)
+  pid <- noteJob "persistent_id_key" (decodeULong pidB)
   tid <- noteJob "token_id" (decodeHex16 (T.unpack tidT))
   gen <- noteJob "token_generation_key" (decodeBlob8 genB)
   rec <- noteJob "record_json" (decodeJobRecord (T.unpack doc))

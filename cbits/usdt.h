@@ -41,7 +41,6 @@ typedef struct hsk_usdt_data_st {
 #define HSK_USDT_MAX_FIELDS 8
 
 #define HSK_USDT_STRING(s) s, (unsigned long)-1
-#define HSK_USDT_WORD(w) (void *)(intptr_t)(w), (unsigned long)-2
 
 /* pk:: context names (0 omits; never emitted without a name). */
 #define HSK_PK_NONE 0

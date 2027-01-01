@@ -25,6 +25,8 @@
 #   dual_routed, recover_routed
 #                       the dual operations and sign/verify-recover on
 #                       every interface version
+#   cfb64_kept          CKM_AES_CFB64 is not offered and refused on every
+#                       interface version
 #   async_multitoken    detached digests of two tokens across processes:
 #                       resume, competing joiners, cancel and reinit
 #   consumer_blank_token  a client that sets up its own token with
@@ -106,19 +108,17 @@ if [ -n "${HASKOKI_WIDTH_LEG:-}" ]; then
   fi
 fi
 
-[ -f tests/c/message_routed.c ] || fail "message consumer missing"
-[ -f tests/c/async_routed.c ] || fail "async consumer missing"
-[ -f tests/c/async_multitoken.c ] || fail "multitoken consumer missing"
-[ -f tests/c/notifications_routed.c ] || fail "notifications consumer missing"
-[ -f tests/c/dual_routed.c ] || fail "dual consumer missing"
-[ -f tests/c/recover_routed.c ] || fail "recover consumer missing"
-[ -f tests/c/consumer_certificates.c ] || fail "certificates consumer missing"
-[ -f tests/c/consumer_notifications_poll.c ] || fail "notifications polling consumer missing"
-[ -f tests/c/consumer_multithread.c ] || fail "multithread consumer missing"
+# The drivers with other names, and three that a rename must not lose.
+NAMED_SCENARIOS="message_routed async_routed async_multitoken notifications_routed dual_routed recover_routed cfb64_kept
+consumer_certificates consumer_notifications_poll consumer_multithread"
+for name in $NAMED_SCENARIOS; do
+  [ -f "tests/c/$name.c" ] || fail "consumer missing: $name"
+done
 SCEN_LIST=$(
-  for scen in tests/c/consumer_*.c tests/c/message_routed.c tests/c/async_routed.c tests/c/notifications_routed.c tests/c/consumer_certificates.c tests/c/dual_routed.c tests/c/recover_routed.c tests/c/async_multitoken.c; do
-    [ -f "$scen" ] && printf '%s\n' "$scen"
-  done | LC_ALL=C sort -u
+  {
+    for scen in tests/c/consumer_*.c; do printf '%s\n' "$scen"; done
+    for name in $NAMED_SCENARIOS; do printf 'tests/c/%s.c\n' "$name"; done
+  } | LC_ALL=C sort -u
 )
 [ -n "$SCEN_LIST" ] || fail "consumer scenario list empty"
 RUN_PROBE=1
@@ -146,25 +146,6 @@ elif [ -n "${HASKOKI_QUAL_ONLY:-}" ]; then
   [ -n "$QUAL_HIT" ] || fail "HASKOKI_QUAL_ONLY matched no scenario: $HASKOKI_QUAL_ONLY"
   SCEN_LIST="$QUAL_HIT"
   echo "scenario filter: $HASKOKI_QUAL_ONLY ($SCEN_LIST)"
-else
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/message_routed.c')" -eq 1 ] \
-    || fail "message consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/async_routed.c')" -eq 1 ] \
-    || fail "async consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/notifications_routed.c')" -eq 1 ] \
-    || fail "notifications consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/async_multitoken.c')" -eq 1 ] \
-    || fail "multitoken consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/dual_routed.c')" -eq 1 ] \
-    || fail "dual consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/recover_routed.c')" -eq 1 ] \
-    || fail "recover consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/consumer_certificates.c')" -eq 1 ] \
-    || fail "certificates consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/consumer_notifications_poll.c')" -eq 1 ] \
-    || fail "notifications polling consumer must occur exactly once"
-  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/consumer_multithread.c')" -eq 1 ] \
-    || fail "multithread consumer must occur exactly once"
 fi
 for scen in $SCEN_LIST; do
   if grep -nE 'abi_generated|abi_stubs|abi-inventory' "$scen"; then

@@ -384,7 +384,7 @@ caseDriverMap f = do
       (Just (fSpec f alg BS.empty False))
       (pqcSignSpecFor mech (encodeSignContext HedgeDeterministic BS.empty) pub)
     -- Production shape: stored keys resolve as KeyBytes carrying
-    -- DER (stdResolver); both constructors must sniff (the
+    -- DER (modelKeys); both constructors must sniff (the
     -- EdDSA lesson).
     case pub of
       KeyDer der -> assertEqual ("KeyBytes sniffs, level " ++ show alg)

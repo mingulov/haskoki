@@ -14,7 +14,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , KemAlg (..)
   )
-import Haskoki.Der (mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPublicDer, mlkemSpkiFields)
+import Haskoki.Der (pqcOidOfCkp, mlkemTable, mlkemPkcs8Fields, bareSpkiDer, mlkemSpkiFields)
 import OpenSSL.Fixtures
 import OpenSSL.MlKemVectors
 
@@ -68,10 +68,10 @@ caseMlkem = withBackend $ \env -> do
     roundtrip env (alg, ckp, ek, dk, ctW) = do
       let label = show alg
           kemSpec = mkKem alg
-      oid <- case mlkemOidOfCkp ckp of
+      oid <- case pqcOidOfCkp mlkemTable ckp of
         Just o -> pure o
         Nothing -> assertFailure ("no OID for CKP: " ++ show ckp)
-      let pubDer = KeyDer (mlkemPublicDer oid ek)
+      let pubDer = KeyDer (bareSpkiDer oid ek)
           pubRaw = KeyBytes ek
           priv = KeyBytes dk
       (ct1, ss1) <- expectOk ("encaps SPKI " ++ label) =<< kemEncapsulate env kemSpec pubDer

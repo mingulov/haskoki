@@ -14,6 +14,7 @@ import qualified Data.Text as T
 import Data.Text (Text)
 import Data.Word (Word64)
 import qualified Database.SQLite3 as S
+import Haskoki.Attribute (decodeULong, encodeULong)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , CredentialRecord (..)
@@ -160,7 +161,7 @@ resetEffectiveDb db tid wantGen replacement = do
   where
     parseOid [S.SQLText oidT] = ObjectId <$> decodeHex16 (T.unpack oidT)
     parseOid _ = Nothing
-    parsePid [S.SQLBlob b] = decodeBlobW64 b
+    parsePid [S.SQLBlob b] = decodeULong b
     parsePid _ = Nothing
 
 -- | The commit flow with the connection guard already held. The
@@ -337,7 +338,7 @@ tokensForDelta db delta = do
     jobOwnerOf :: Word64 -> IO (Either StoreError (Maybe TokenId))
     jobOwnerOf pid = do
       eRows <- queryRows db "SELECT token_id FROM detached_jobs WHERE persistent_id_key = ?"
-        [S.SQLBlob (encodeBlobW64 pid)]
+        [S.SQLBlob (encodeULong pid)]
       case eRows of
         Left err -> pure (Left err)
         Right [] -> pure (Right Nothing)

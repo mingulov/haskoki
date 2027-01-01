@@ -138,10 +138,9 @@ Haskell side, `scripts/check-usdt-codes.py` against `cbits/usdt.h`.
   `CKR_FUNCTION_CANCELED` with the abandoned disposition.)
 - Message calls: multipart `...Next` parts are updates unless
   final (`end == 1` for cipher, signature present for verify),
-  and final parts report terminally like classic finals; a recall
-  on a staged slot reports terminally regardless of the flag
-  (the staged output is always a final's, so the staged state,
-  not the flag, decides); message `...Final` calls close the
+  and final parts report terminally like classic finals. A part
+  without the end flag after a final one that did not fit goes on
+  with the message and is an update again; message `...Final` calls close the
   context without delivering, so they stay silent on success.
 - Refusal context: a failed non-terminal call reports the slot as
   the call found it (entry snapshot), not the terminated husk —

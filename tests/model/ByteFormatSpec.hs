@@ -56,7 +56,7 @@ import Haskoki.Recipe.Cipher
   , cipherParamsValid
   , cipherRecipeFor
   )
-import Haskoki.Recipe.Ecdsa (ecdsaEncodingOf)
+import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
 import Haskoki.Recipe.Gcm
   ( decodeGcmParams
   , encodeGcmParams
@@ -319,10 +319,10 @@ caseParams = guarded "params" $ do
         (gcmParamsValid r (encodeGcmParams "0123456789ab" "AD" 7))
       assertEqual "gcm garbage" False (gcmParamsValid r "nope")
   -- sig-encoding: RAW, DER, or empty (DER default).
-  assertEqual "ecdsa empty" (Just "RAW") (ecdsaEncodingOf "")
-  assertEqual "ecdsa raw" (Just "RAW") (ecdsaEncodingOf "RAW")
-  assertEqual "ecdsa der" (Just "DER") (ecdsaEncodingOf "DER")
-  assertEqual "ecdsa bogus" Nothing (ecdsaEncodingOf "XX")
+  assertEqual "ecdsa empty" (Just "RAW") (signatureEncodingOf "")
+  assertEqual "ecdsa raw" (Just "RAW") (signatureEncodingOf "RAW")
+  assertEqual "ecdsa der" (Just "DER") (signatureEncodingOf "DER")
+  assertEqual "ecdsa bogus" Nothing (signatureEncodingOf "XX")
   -- iv-bytes: exactly the recipe width (AES-CBC: one 16-byte block).
   case cipherRecipeFor (MechanismId ckm_AES_CBC) of
     Nothing -> assertFailure "no AES-CBC cipher recipe"

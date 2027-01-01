@@ -29,7 +29,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
-import Haskoki.Der (dhParamsDer, dhParamsDerQ, dhPkcs8Fields, dhSpkiFields, montgomeryPkcs8Fields, montgomeryPrivateDer, montgomerySpkiFields, spkiPoint)
+import Haskoki.Der (dhParamsDer, dhParamsDerQ, dhPkcs8Fields, dhSpkiFields, montgomeryPkcs8Fields, octetPkcs8Der, montgomerySpkiFields, spkiPoint)
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
@@ -134,10 +134,10 @@ caseXdhVectors = withBackend $ \env -> do
   s48BA <- expectOk "derive X448 B->A" =<< ecdhDerive env EcdhPlain p48B q48A
   assertEqual "commute X448" xdh48SecretAB s48BA
   -- Wycheproof tc1 exchange KATs (external vectors).
-  let priv19w = KeyDer (montgomeryPrivateDer (hex "06032b656e") xdhTc1Priv)
+  let priv19w = KeyDer (octetPkcs8Der (hex "06032b656e") xdhTc1Priv)
   sT19 <- expectOk "derive wycheproof X25519 tc1" =<< ecdhDerive env EcdhPlain priv19w (KeyBytes xdhTc1Pub)
   assertEqual "KAT wycheproof X25519 tc1" xdhTc1Shared sT19
-  let priv48w = KeyDer (montgomeryPrivateDer (hex "06032b656f") xdh48Tc1Priv)
+  let priv48w = KeyDer (octetPkcs8Der (hex "06032b656f") xdh48Tc1Priv)
   sT48 <- expectOk "derive wycheproof X448 tc1" =<< ecdhDerive env EcdhPlain priv48w (KeyBytes xdh48Tc1Pub)
   assertEqual "KAT wycheproof X448 tc1" xdh48Tc1Shared sT48
   -- Low-order peers (u=0, the wycheproof tc32 shape) refuse as
@@ -706,7 +706,7 @@ ecdhSecretCC = hex "6c0636f7c3858a26c97f7215f27f7a5a952ac99513c70ee3ea54386dad9f
 -- genpkey; the A halves are the KeyImportSpec goldens) with
 -- pinned-CLI @pkeyutl -derive@ secrets (A->B and B->A agree),
 -- plus the wycheproof tc1 exchange vectors per curve (external
--- KATs; the tc1 bases assemble through @montgomeryPrivateDer@,
+-- KATs; the tc1 bases assemble through @octetPkcs8Der@,
 -- whose framing the import goldens pin independently).
 xdhPrivA, xdhPrivB, xdhSecretAB :: ByteString
 xdhPrivA = hex "302e020100300506032b656e04220420107c0296168df7ef1da8bf471f5ac2d793788e84eb8b34d86a2605b2424d0847"
