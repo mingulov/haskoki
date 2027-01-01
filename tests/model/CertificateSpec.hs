@@ -534,8 +534,7 @@ caseDateRoundtrip = do
 
 -- | Present dates must be exactly 8 ASCII-digit bytes; violations
 -- refuse VALUE_INVALID at create, before the presence gate (a missing
--- SUBJECT plus a malformed date reports the date). Month/day
--- semantics are not validated.
+-- SUBJECT plus a malformed date reports the date).
 caseDateFormat :: IO ()
 caseDateFormat = do
   (sid, m0) <- openSession seeded
@@ -545,6 +544,11 @@ caseDateFormat = do
         , ("non-digit start", (AttrStartDate, ValBytes "20240X31"))
         , ("7-byte end", (AttrEndDate, ValBytes "2025013"))
         , ("non-digit end", (AttrEndDate, ValBytes "2025-01-3"))
+        , ("month 13", (AttrStartDate, ValBytes "20241301"))
+        , ("month 00", (AttrEndDate, ValBytes "20240001"))
+        , ("day 32", (AttrStartDate, ValBytes "20240132"))
+        , ("day 00", (AttrEndDate, ValBytes "20240100"))
+        , ("year 1899", (AttrStartDate, ValBytes "18991231"))
         ]
       check (label, entry) = do
         (code, _) <- runReject m0 (createReq sid (certAttrs ++ [entry]))
@@ -554,9 +558,11 @@ caseDateFormat = do
     (createReq sid [clsCert, typX509, valDer, (AttrStartDate, ValBytes "short")])
   assertEqual "malformed date precedes missing subject"
     CKR_ATTRIBUTE_VALUE_INVALID codeP
-  (pcM, _) <- runCommit m0
-    (createReq sid (certAttrs ++ [(AttrStartDate, ValBytes "20241331")]))
-  assertEqual "month 13 accepted" CKR_OK (pcCode pcM)
+  -- The bounds of CK_DATE are for each field (v3.2 section 3.3).
+  let accepted d = do
+        (pc, _) <- runCommit m0 (createReq sid (certAttrs ++ [(AttrStartDate, ValBytes d)]))
+        assertEqual (show d) CKR_OK (pcCode pc)
+  mapM_ accepted ["19000101", "99991231", "20240231", ""]
 
 fullCert :: [(AttributeType, AttributeValue)]
 fullCert = certAttrs

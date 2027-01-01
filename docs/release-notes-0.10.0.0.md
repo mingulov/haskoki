@@ -98,8 +98,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **Attributes for the use of a key** (`CKA_SIGN`, `CKA_ENCRYPT`, ...) on data,
   certificates and domain parameters answer `CKR_TEMPLATE_INCONSISTENT` in
   `C_CreateObject` and `CKR_ATTRIBUTE_READ_ONLY` in a change or a copy.
-- **Dates of keys** must be empty or have 8 digits, also when a key is generated, derived or unwrapped:
-  `CKR_ATTRIBUTE_VALUE_INVALID`.
+- **Dates** of keys and certificates must be empty or a `CK_DATE`: 8 digits, a year from 1900, month
+  01 to 12, day 01 to 31. Keys follow this also when they are generated, derived or unwrapped:
+  `CKR_ATTRIBUTE_VALUE_INVALID`. `C_SetAttributeValue` and `C_CopyObject` can give a key other dates.
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
   `CKM_HOTP_KEY_GEN` makes a key of the class `CKO_OTP_KEY` when the template names no class.
 - **A sensitive or unextractable base key** derives with `CKM_EXTRACT_KEY_FROM_KEY`, XOR,

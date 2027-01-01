@@ -726,6 +726,33 @@ static void leg_parameter_set(void) {
   }
 }
 
+/* Dates: a CK_DATE or empty, and a key may get another one (table 26,
+ * footnote 8), in place or in a copy. */
+static void leg_dates(void) {
+  static const struct { const char *date; CK_RV want; } row[] = {
+    {"20240131", CKR_OK}, {"", CKR_OK}, {"99991231", CKR_OK},
+    {"20241301", CKR_ATTRIBUTE_VALUE_INVALID}, {"20240001", CKR_ATTRIBUTE_VALUE_INVALID},
+    {"20240132", CKR_ATTRIBUTE_VALUE_INVALID}, {"20240100", CKR_ATTRIBUTE_VALUE_INVALID},
+    {"2024013", CKR_ATTRIBUTE_VALUE_INVALID}, {"2024o131", CKR_ATTRIBUTE_VALUE_INVALID}};
+  static const CK_ATTRIBUTE_TYPE which[] = {CKA_START_DATE, CKA_END_DATE};
+  CK_BYTE back[8];
+  for (size_t w = 0; w < COUNT(which); w++) {
+    for (size_t i = 0; i < COUNT(row); i++) {
+      const char *d = row[i].date;
+      CK_OBJECT_HANDLE key = secret(aesType, secret32, 32), copy = 0;
+      CK_ATTRIBUTE a = {which[w], (void *)d, strlen(d)};
+      CK_ATTRIBUTE t[] = {ATTR(CKA_CLASS, secretClass), ATTR(CKA_KEY_TYPE, aesType),
+                          {CKA_VALUE, secret32, 32}, a};
+      WANT(f->C_CopyObject(s, key, &a, 1, &copy), row[i].want, "a copy with the date '%s'", d);
+      WANT(f->C_SetAttributeValue(s, key, &a, 1), row[i].want, "another date '%s'", d);
+      if (row[i].want == CKR_OK)
+        CHECK(value_of(key, which[w], back, 8) == strlen(d) && memcmp(back, d, strlen(d)) == 0,
+              "the date '%s' of the key", d);
+      WANT(f->C_CreateObject(s, t, COUNT(t), &key), row[i].want, "a new key with the date '%s'", d);
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   CK_SLOT_ID slot[8];
   CK_ULONG n = COUNT(slot);
@@ -771,6 +798,7 @@ int main(int argc, char **argv) {
   leg_sp800_wrapping_lengths();
   leg_generated_iv();
   leg_parameter_set();
+  leg_dates();
   f->C_Finalize(NULL_PTR);
   if (g_failures != 0) {
     printf("consumer_standard_rules: FAIL (%d)\n", g_failures);

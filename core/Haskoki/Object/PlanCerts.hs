@@ -8,6 +8,7 @@ module Haskoki.Object.PlanCerts
   , ckoData
   , checkCertificateTemplate
   , checkCertificateDates
+  , isDate
   , checkTrustChange
   , certImmutable
   , certModifiable
@@ -144,9 +145,7 @@ certModifiable attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrCertific
 
 -- | Key and certificate date format over an already
 -- shape-validated template: present START_DATE/END_DATE values
--- must be empty (no date, the default) or exactly 8 ASCII-digit
--- bytes (the YYYYMMDD layout; month/day semantics are NOT
--- validated and no validity period is enforced). Violations are
+-- must pass 'isDate'. No validity period is enforced. Violations are
 -- 'TemplateWrongType'; absence is fine. The create path runs
 -- this before 'checkCertificateTemplate' so malformedness
 -- precedes incompleteness; key generation runs it the same way.
@@ -158,11 +157,22 @@ checkCertificateDates attrs = do
   where
     checkOne t = case Map.lookup t attrs of
       Nothing -> Right ()
-      Just (ValBytes bs)
-        | BS.null bs || BS.length bs == 8 && BS.all isDigit bs -> Right ()
+      Just v
+        | isDate v -> Right ()
         | otherwise -> Left (TemplateWrongType t)
-      Just _ -> Left (TemplateWrongType t)
-    isDigit w = w >= 0x30 && w <= 0x39
+
+-- | Empty (no date, the default) or a @CK_DATE@: eight ASCII digits with
+-- the year from 1900, the month from 01 to 12 and the day from 01 to 31
+-- (PKCS#11 v3.2, general data types).
+isDate :: AttributeValue -> Bool
+isDate (ValBytes bs) = BS.null bs
+  || BS.length bs == 8 && BS.all (\w -> w >= 0x30 && w <= 0x39) bs
+    -- Digits of equal length compare as the numbers do.
+    && BS.take 4 bs >= "1900"
+    && within "01" "12" (BS.take 2 (BS.drop 4 bs))
+    && within "01" "31" (BS.drop 6 bs)
+  where within lo hi v = lo <= v && v <= hi
+isDate _ = False
 
 -- | Certificate attributes a copy template may never override: the
 -- identity fields plus the trust, category, and date attributes.

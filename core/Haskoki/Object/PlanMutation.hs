@@ -130,6 +130,9 @@ setAttributePolicy cur t v
   , isKeyClass cur, not (isPublicKeyClass cur) =
       ratchet (flagOr False AttrWrapWithTrusted cur) True
         "CKA_WRAP_WITH_TRUSTED can only change false->true"
+  | t `elem` [AttrStartDate, AttrEndDate], isKeyClass cur =
+      if isDate v then Nothing
+        else Just (CKR_ATTRIBUTE_VALUE_INVALID, "not a date: " ++ show t)
   | t `elem` certModifiable cur = Nothing
   -- A data object is modifiable as a whole (its attribute table has no
   -- footnote against it).
