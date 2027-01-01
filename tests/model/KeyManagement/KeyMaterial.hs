@@ -185,6 +185,7 @@ caseProtectedByteOps = do
       zeros n = encodeByteOpsParams 0 0 (BS.replicate n 0)
       offset n = encodeByteOpsParams 0 n BS.empty
       tmpls = [derivedKid kty len | kty <- kinds, len <- lengths]
+        ++ [derivedKid kty (Just n) | kty <- [ckkAes, ckkDes, ckkDes3, ckkChacha20], n <- [1, 7]]
       kinds = [ckkGenericSecret, ckkAes, ckkSha256Hmac, ckkChacha20, ckkPoly1305, ckkDes, ckkDes3, ckkRc2, ckkRc4]
       lengths = Nothing : map Just [8, 16, 24, 32, 33, 48, 64, 65]
       answerOf mech base frame tmpl =
