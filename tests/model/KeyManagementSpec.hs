@@ -204,8 +204,8 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "IKE plans rows, refuses bad shapes" caseIkePlans
   , testCase "Real IKE derives match the KATs" caseRealIkeVector
   , testCase "Byte-op plans rows, refuses bad shapes" caseByteOpsPlans
-  , testCase "Sealed bases refuse shortening byte derivations" caseSealedByteOpsRefuse
-  , testCase "Sealed bases refuse IKEv1-extended truncation" caseSealedIkeTruncRefuse
+  , testCase "A protected base answers a byte derivation as an open one" caseProtectedByteOps
+  , testCase "A key cut from a protected base stays protected (IKEv1)" caseProtectedIkeTrunc
   , testCase "Real byte-op derives match the KATs" caseRealByteOpsVector
   , testCase "Byte-op derives preserve source protection" caseByteOpsProtection
   , testCase "Generate stamps key attributes at birth" caseGenerateStampsKeyAttrs

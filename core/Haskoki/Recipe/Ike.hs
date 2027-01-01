@@ -19,8 +19,8 @@ base key (generic-secret or HMAC-typed) plus per-row inputs:
 * @CKM_IKE1_EXTENDED_DERIVE@ (0x4031): the prf-like
   iteration @T_i = PRF(K, T_{i-1} | g^xy | extra)@ (no
   counter), the aux keygxy optional, truncating the base
-  when neither input is present (the oracle reference
-  rule; refused on a sealed base).
+  when neither input is present (PKCS#11 v3.2 section
+  6.64.6).
 
 The canonical frame (@ike-params\/2@) is the PRF code byte
 (0 = unmapped selector, structurally valid so the planner

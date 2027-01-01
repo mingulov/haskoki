@@ -105,9 +105,7 @@ static void sealed_child(CK_SESSION_HANDLE s, CK_MECHANISM *m,
 }
 
 /* Downgrade leg: primary expectation is the pinned refusal with no
- * handle (the extract row refuses the sealed base before the
- * template merge, so it pins the permission code); a successful
- * derive is accepted only with inherited sealed flags and an
+ * handle; a successful derive is accepted only with inherited sealed flags and an
  * unreadable value (then destroyed). Returns the derive rv. */
 static CK_RV downgrade_leg(CK_SESSION_HANDLE s, CK_MECHANISM *m,
                            CK_OBJECT_HANDLE base, CK_ATTRIBUTE *dt,
@@ -150,9 +148,6 @@ static CK_RV downgrade_matrix(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE base,
   CK_ULONG off0 = 0;
   CK_MECHANISM m;
   CK_RV rv_extract;
-  /* Downgrade legs run at the natural width (base 32 + data 16
-   * for the concats, min(32, 32) for XOR): below it the sealed
-   * shortening refusal would answer first with the same code. */
   CK_ULONG len48 = 48;
   printf("derive-protection: downgrade matrix for %s\n", tag);
   sd.pData = dat;
@@ -239,7 +234,7 @@ static CK_RV downgrade_matrix(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE base,
     m.pParameter = &off0;
     m.ulParameterLen = sizeof(off0);
     rv_extract =
-      downgrade_leg(s, &m, base, dt, 7, len32, CKR_KEY_FUNCTION_NOT_PERMITTED,
+      downgrade_leg(s, &m, base, dt, 7, len32, CKR_TEMPLATE_INCONSISTENT,
                     tag, "extract downgrade");
   }
   return rv_extract;
@@ -309,8 +304,7 @@ int main(int argc, char **argv) {
           "refused unextr-only derive publishes no object");
   }
 
-  /* Matching and omitted templates resolve sealed (full-width
-   * concat: extract refuses the sealed base). */
+  /* Matching and omitted templates resolve sealed. */
   {
     CK_ULONG len48 = 48;
     CK_KEY_DERIVATION_STRING_DATA sd;
@@ -455,8 +449,7 @@ int main(int argc, char **argv) {
 
   /* Split omitted templates stamp only the required flag: a
    * sensitivity-only source keeps an explicitly readable
-   * extractable flag, and vice versa (full-width concat:
-   * extract refuses the split-flag bases). */
+   * extractable flag, and vice versa. */
   {
     CK_ULONG len48 = 48;
     CK_KEY_DERIVATION_STRING_DATA sd;
@@ -490,8 +483,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* A protected overrun refuses with the permission code: the
-   * sealed-base extract refusal wins before the window check. */
+  /* An extract past the end of a protected base. */
   {
     CK_ULONG len16 = 16;
     CK_ULONG off248 = 248;
@@ -509,12 +501,11 @@ int main(int argc, char **argv) {
     m.pParameter = &off248;
     m.ulParameterLen = sizeof(off248);
     rv = f->C_DeriveKey(sess, &m, pbase, dt, 6, &h);
-    CHECK(rv == CKR_KEY_FUNCTION_NOT_PERMITTED && h == 0,
+    CHECK(rv == CKR_KEY_SIZE_RANGE && h == 0,
           "protected overrun refused typed (rv=0x%lx)", (unsigned long)rv);
   }
 
-  /* A sealed child refuses C_WrapKey with CKR_KEY_UNEXTRACTABLE
-   * (full-width concat: extract refuses the sealed base). */
+  /* A sealed child refuses C_WrapKey with CKR_KEY_UNEXTRACTABLE. */
   {
     CK_ULONG len48 = 48;
     CK_KEY_DERIVATION_STRING_DATA sd;

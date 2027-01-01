@@ -167,7 +167,6 @@ module Haskoki.Operation.KeyManagement
   , DerivedDomain (..)
   , derivedObjectDomain
   , checkDerivedTarget
-  , sealedByteOpChildOk
   , pendingFromAttrs
   , withOutputOf
   , ByteOpsProtection (..)

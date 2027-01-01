@@ -102,6 +102,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   `CKR_ATTRIBUTE_VALUE_INVALID`.
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
   `CKM_HOTP_KEY_GEN` makes a key of the class `CKO_OTP_KEY` when the template names no class.
+- **A sensitive or unextractable base key** derives with `CKM_EXTRACT_KEY_FROM_KEY`, XOR,
+  concatenation and `CKM_IKE1_EXTENDED_DERIVE` as any other key, also a shorter key and of any
+  type. 0.9 refused this. The new key is sensitive or unextractable too, as the standard says.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
 - **More than 16 MiB** in one call, or in the parts of an operation that has to keep them

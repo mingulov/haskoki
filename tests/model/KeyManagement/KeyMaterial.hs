@@ -3,8 +3,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 module KeyManagement.KeyMaterial
   ( caseByteOpsPlans
-  , caseSealedByteOpsRefuse
-  , caseSealedIkeTruncRefuse
+  , caseProtectedByteOps
+  , caseProtectedIkeTrunc
   , caseRealByteOpsVector
   , caseByteOpsProtection
   , caseKeyMatPlans
@@ -12,6 +12,7 @@ module KeyManagement.KeyMaterial
   , caseRealKeyMatVector
   ) where
 
+import Control.Monad (foldM)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
@@ -167,303 +168,117 @@ caseByteOpsPlans = do
       assertEqual "aux code" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("bad aux must deny, got: " ++ show other)
 
--- | A sealed byte-op input (sensitive, or unextractable, on the
--- effective view) cannot mint a shorter child: EXTRACT refuses,
--- short-data XOR refuses, a template length below the natural
--- width refuses, and a child key type outside the allow-list
--- refuses even at full width. Full-width allow-listed derives
--- still plan, and unsealed inputs keep every row.
-caseSealedByteOpsRefuse :: IO ()
-caseSealedByteOpsRefuse = do
+-- | The protection of a source key changes the flags of the new key and
+-- nothing else (PKCS#11 v3.2 section 6.43.3-6.43.7): each request on a
+-- protected key gets the answer that an open key gets.
+caseProtectedByteOps :: IO ()
+caseProtectedByteOps = do
   m0 <- seedModel
   st <- getSession m0
-  let sealedTmpl =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrToken, ValBool False)
-        , (AttrDerive, ValBool True)
-        , (AttrSensitive, ValBool True)
-        , (AttrExtractable, ValBool False)
+  let plant prot (m, hs) n = do
+        (m', h) <- plantKey m st (protectedBase prot) (BS.replicate n 0x5a)
+        pure (m', hs ++ [h])
+  (m1, prots) <- foldM (plant True) (m0, []) [32, 16, 32]
+  (m2, opens) <- foldM (plant False) (m1, []) [32, 16, 32]
+  let auxFrame hs = encodeByteOpsParams (fromIntegral (unExternalHandle (hs !! 2))) 0 BS.empty
+      zeros n = encodeByteOpsParams 0 0 (BS.replicate n 0)
+      offset n = encodeByteOpsParams 0 n BS.empty
+      tmpls = [derivedKid kty len | kty <- kinds, len <- lengths]
+      kinds = [ckkGenericSecret, ckkAes, ckkSha256Hmac, ckkChacha20, ckkPoly1305, ckkDes, ckkDes3, ckkRc2, ckkRc4]
+      lengths = Nothing : map Just [1, 8, 16, 24, 32, 33, 48, 64, 65]
+      answerOf mech base frame tmpl =
+        case planDerive m2 st mech base (encodeDeriveParams frame [tmpl]) of
+          KeyEffect _ (FxDerive _ _ _ _ _ total) -> Right total
+          KeyDenied (KeyDeny code _) -> Left (Just code)
+          _ -> Left Nothing
+      same mech protBase protFrame openBase openFrame =
+        mapM_ (\tmpl -> assertEqual (show (mech, tmpl))
+          (answerOf mech openBase openFrame tmpl)
+          (answerOf mech protBase protFrame tmpl)) tmpls
+      gives label want mech frame tmpl =
+        assertEqual label want (answerOf mech (prots !! 0) frame tmpl)
+      generic = derivedKid ckkGenericSecret
+  sequence_
+    [ same mech (prots !! b) frame (opens !! b) frame
+    | (mech, frames) <-
+        [ (extractMech, [offset 0, offset 64, offset 1000])
+        , (xorMech, map zeros [8, 16, 32, 48])
+        , (concatDataMech, map zeros [0, 8, 16])
+        , (dataConcatMech, map zeros [0, 8, 16])
         ]
-      openTmpl =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrToken, ValBool False)
-        , (AttrDerive, ValBool True)
-        , (AttrSensitive, ValBool False)
-        , (AttrExtractable, ValBool True)
-        ]
-  (m1, sealedH) <- plantKey m0 st sealedTmpl (BS.pack [0 .. 31])
-  (m2, sealedAuxH) <- plantKey m1 st sealedTmpl (BS.pack [32 .. 63])
-  (m3, openH) <- plantKey m2 st openTmpl (BS.pack [64 .. 95])
-  (m4, openAuxH) <- plantKey m3 st openTmpl (BS.pack [96 .. 127])
-  (m5, sealed16H) <- plantKey m4 st sealedTmpl (BS.pack [0 .. 15])
-  (m6, sealed16AuxH) <- plantKey m5 st sealedTmpl (BS.pack [16 .. 31])
-  (m7, sealed24H) <- plantKey m6 st sealedTmpl (BS.pack [32 .. 55])
-  let sealedAuxN = fromIntegral (unExternalHandle sealedAuxH)
-      openAuxN = fromIntegral (unExternalHandle openAuxH)
-      sealed16AuxN = fromIntegral (unExternalHandle sealed16AuxH)
-      kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      kidNoLen =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrToken, ValBool False)
-        ]
-      kidNoType :: Int -> [(AttributeType, AttributeValue)]
-      kidNoType n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      fExt = encodeByteOpsParams 0 0 BS.empty
-      fExtOff = encodeByteOpsParams 0 64 BS.empty
-      fShort = encodeByteOpsParams 0 0 (BS.pack (replicate 16 0))
-      fFull = encodeByteOpsParams 0 0 (BS.pack (replicate 32 0))
-      fLong = encodeByteOpsParams 0 0 (BS.pack (replicate 48 0))
-      fEmpty = encodeByteOpsParams 0 0 BS.empty
-      fData8 = encodeByteOpsParams 0 0 (BS.pack (replicate 8 0))
-      fFull24 = encodeByteOpsParams 0 0 (BS.pack (replicate 24 0))
-      fKeySealed = encodeByteOpsParams sealedAuxN 0 BS.empty
-      fKeyOpen = encodeByteOpsParams openAuxN 0 BS.empty
-      fKeySealed16 = encodeByteOpsParams sealed16AuxN 0 BS.empty
-      kidTyped kty =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong kty)
-        , (AttrToken, ValBool False)
-        ]
-      kidTypedLen :: Word64 -> Int -> [(AttributeType, AttributeValue)]
-      kidTypedLen kty n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong kty)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      refuses label code mech base frame tmpl =
-        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
-          KeyDenied (KeyDeny got _) -> assertEqual label code got
-          other -> assertFailure (label ++ " must deny, got: " ++ show other)
-      plans label total mech base frame tmpl =
-        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
-          KeyEffect _ (FxDerive _ _ _ _ _ got) -> assertEqual label total got
-          other -> assertFailure (label ++ " must plan, got: " ++ show other)
-  -- EXTRACT on a sealed base refuses, at any offset and length.
-  refuses "sealed extract 1 byte" CKR_KEY_FUNCTION_NOT_PERMITTED
-    extractMech sealedH fExt (kid 1)
-  refuses "sealed extract offset" CKR_KEY_FUNCTION_NOT_PERMITTED
-    extractMech sealedH fExtOff (kid 1)
-  refuses "sealed extract full width" CKR_KEY_FUNCTION_NOT_PERMITTED
-    extractMech sealedH fExt (kid 32)
-  refuses "sealed extract no length" CKR_KEY_FUNCTION_NOT_PERMITTED
-    extractMech sealedH fExt kidNoLen
-  -- Short-data XOR on a sealed base refuses, with or without a length.
-  refuses "sealed xor short data" CKR_KEY_FUNCTION_NOT_PERMITTED
-    xorMech sealedH fShort (kid 16)
-  refuses "sealed xor short data no length" CKR_KEY_FUNCTION_NOT_PERMITTED
-    xorMech sealedH fShort kidNoLen
-  -- Truncating lengths on sealed inputs refuse inconsistent.
-  refuses "sealed xor truncation" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kid 16)
-  refuses "sealed concat-data truncation" CKR_TEMPLATE_INCONSISTENT
-    concatDataMech sealedH fShort (kid 16)
-  refuses "sealed concat-data-base truncation" CKR_TEMPLATE_INCONSISTENT
-    dataConcatMech sealedH fShort (kid 16)
-  refuses "sealed concat-key truncation" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech sealedH fKeySealed (kid 32)
-  refuses "sealed base open aux truncation" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech sealedH fKeyOpen (kid 32)
-  refuses "open base sealed aux truncation" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech openH fKeySealed (kid 32)
-  -- A fixed-length template key type without CKA_VALUE_LEN fills
-  -- in that type's length: below the natural width it refuses the
-  -- same way as an explicit short length.
-  mapM_ (\(label, mech, frame) ->
-    mapM_ (\(tlabel, kty) ->
-      refuses (label ++ " " ++ tlabel) CKR_TEMPLATE_INCONSISTENT
-        mech sealedH frame (kidTyped kty))
-      [ ("DES/8", ckkDes)
-      , ("DES3/24", ckkDes3)
-      , ("ChaCha20/32", ckkChacha20)
-      , ("Poly1305/32", ckkPoly1305)
-      ])
-    [ ("sealed concat-data typelen", concatDataMech, fShort)
-    , ("sealed data-concat typelen", dataConcatMech, fShort)
-    , ("sealed concat-key typelen", concatKeyMech, fKeySealed)
+    , frame <- frames
+    , b <- [0, 1]
     ]
-  refuses "sealed xor typelen DES/8" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kidTyped ckkDes)
-  refuses "sealed xor typelen DES3/24" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kidTyped ckkDes3)
-  -- A DES3 child at the natural width reaches the child-type
-  -- gate: a known part of a DES3 key reduces the sealed bytes to
-  -- DES-strength search, so it refuses (planned on the base
-  -- revision, where DES3 was allow-listed).
-  refuses "sealed concat-data DES3/24" CKR_TEMPLATE_INCONSISTENT
-    concatDataMech sealed16H fData8 (kidTyped ckkDes3)
-  refuses "sealed xor DES3/24" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealed24H fFull24 (kidTyped ckkDes3)
-  -- A 16+16 concat-key reaches the gate for Poly1305/32: the
-  -- floor (32) and the type domain (32) both pass, so only the
-  -- gate refuses. The reason names the allow-list, telling the
-  -- gate apart from the floor and domain checks sharing the code.
-  case planDerive m7 st concatKeyMech sealed16H
-      (encodeDeriveParams fKeySealed16 [kidTyped ckkPoly1305]) of
-    KeyDenied (KeyDeny got reason) -> do
-      assertEqual "sealed concat-key Poly1305/32"
-        CKR_TEMPLATE_INCONSISTENT got
-      assertEqual "sealed concat-key Poly1305/32 reason"
-        "sealed byte-op child key type is outside the allow-list"
-        reason
-    other -> assertFailure
-      ("sealed concat-key Poly1305/32 must deny, got: " ++ show other)
-  -- A sealed concat-key aux triggers the type-length rule even
-  -- when the base is open.
-  mapM_ (\(tlabel, kty) ->
-    refuses ("open base sealed aux typelen " ++ tlabel) CKR_TEMPLATE_INCONSISTENT
-      concatKeyMech openH fKeySealed (kidTyped kty))
-    [ ("DES/8", ckkDes)
-    , ("DES3/24", ckkDes3)
-    , ("ChaCha20/32", ckkChacha20)
-    , ("Poly1305/32", ckkPoly1305)
+  -- Either of the two keys of a concatenation can be the protected one.
+  sequence_
+    [ same concatKeyMech base (auxFrame auxs) (opens !! b) (auxFrame opens)
+    | b <- [0, 1]
+    , (base, auxs) <- [(prots !! b, prots), (prots !! b, opens), (opens !! b, prots)]
     ]
-  -- A full-width child of a leak-prone type refuses even at the
-  -- natural width: the child's own mechanism would expose the
-  -- sealed bytes (the child-type allow-list gate).
-  refuses "sealed xor typelen Poly1305/32" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kidTyped ckkPoly1305)
-  refuses "sealed concat-data Poly1305/32" CKR_TEMPLATE_INCONSISTENT
-    concatDataMech sealedH fEmpty (kidTyped ckkPoly1305)
-  refuses "sealed data-concat Poly1305/32" CKR_TEMPLATE_INCONSISTENT
-    dataConcatMech sealedH fEmpty (kidTyped ckkPoly1305)
-  refuses "sealed concat-key Poly1305/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech sealedH fKeySealed (kidTypedLen ckkPoly1305 64)
-  refuses "open base sealed aux concat-key Poly1305/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech openH fKeySealed (kidTypedLen ckkPoly1305 64)
-  refuses "sealed concat-data RC2/48" CKR_TEMPLATE_INCONSISTENT
-    concatDataMech sealedH fShort (kidTypedLen ckkRc2 48)
-  refuses "sealed concat-data RC4/48" CKR_TEMPLATE_INCONSISTENT
-    concatDataMech sealedH fShort (kidTypedLen ckkRc4 48)
-  refuses "sealed data-concat RC2/48" CKR_TEMPLATE_INCONSISTENT
-    dataConcatMech sealedH fShort (kidTypedLen ckkRc2 48)
-  refuses "sealed data-concat RC4/48" CKR_TEMPLATE_INCONSISTENT
-    dataConcatMech sealedH fShort (kidTypedLen ckkRc4 48)
-  refuses "sealed xor RC2/32" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kidTypedLen ckkRc2 32)
-  refuses "sealed xor RC4/32" CKR_TEMPLATE_INCONSISTENT
-    xorMech sealedH fFull (kidTypedLen ckkRc4 32)
-  refuses "sealed concat-key RC2/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech sealedH fKeySealed (kidTypedLen ckkRc2 64)
-  refuses "sealed concat-key RC4/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech sealedH fKeySealed (kidTypedLen ckkRc4 64)
-  refuses "open base sealed aux concat-key RC2/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech openH fKeySealed (kidTypedLen ckkRc2 64)
-  refuses "open base sealed aux concat-key RC4/64" CKR_TEMPLATE_INCONSISTENT
-    concatKeyMech openH fKeySealed (kidTypedLen ckkRc4 64)
-  -- An allow-listed type at the natural width still plans.
-  plans "sealed xor typelen ChaCha20/32" 32
-    xorMech sealedH fFull (kidTyped ckkChacha20)
-  plans "sealed xor AES/32" 32
-    xorMech sealedH fFull (kidTypedLen ckkAes 32)
-  plans "sealed xor HMAC/32" 32
-    xorMech sealedH fFull (kidTypedLen ckkSha256Hmac 32)
-  -- Full-width derives on sealed inputs still plan.
-  plans "sealed concat-data default" 48 concatDataMech sealedH fShort kidNoLen
-  plans "sealed concat-data full" 48 concatDataMech sealedH fShort (kid 48)
-  plans "sealed data-concat default" 48 dataConcatMech sealedH fShort kidNoLen
-  plans "sealed xor default" 32 xorMech sealedH fFull kidNoLen
-  plans "sealed xor full" 32 xorMech sealedH fFull (kid 32)
-  -- A sealed template without CKA_KEY_TYPE takes the generic
-  -- default and still plans.
-  plans "sealed xor full no key type" 32
-    xorMech sealedH fFull (kidNoType 32)
-  plans "sealed xor long data default" 32 xorMech sealedH fLong kidNoLen
-  plans "sealed concat-key default" 64 concatKeyMech sealedH fKeySealed kidNoLen
-  plans "sealed concat-key full" 64 concatKeyMech sealedH fKeySealed (kid 64)
-  -- Unsealed inputs keep every row, including shortening ones.
-  plans "open extract 1 byte" 1 extractMech openH fExt (kid 1)
-  plans "open xor short data" 16 xorMech openH fShort kidNoLen
-  plans "open xor truncation" 16 xorMech openH fFull (kid 16)
-  plans "open concat-data truncation" 16 concatDataMech openH fShort (kid 16)
-  plans "open concat-key truncation" 32 concatKeyMech openH fKeyOpen (kid 32)
-  -- Unsealed controls for the refused types: RC2, RC4, Poly1305
-  -- and DES3 byte-op children still plan on the open base.
-  plans "open xor typelen Poly1305/32" 32
-    xorMech openH fFull (kidTyped ckkPoly1305)
-  plans "open xor RC2/32" 32
-    xorMech openH fFull (kidTypedLen ckkRc2 32)
-  plans "open xor RC4/32" 32
-    xorMech openH fFull (kidTypedLen ckkRc4 32)
-  plans "open concat-data DES3/24" 24
-    concatDataMech openH fData8 (kidTyped ckkDes3)
+  -- The answers themselves, so that two equal refusals do not pass.
+  gives "extract 1 byte" (Right 1) extractMech (offset 0) (generic (Just 1))
+  gives "extract at an offset" (Right 16) extractMech (offset 64) (generic (Just 16))
+  gives "extract all" (Right 32) extractMech (offset 0) (generic (Just 32))
+  gives "extract past the end" (Left (Just CKR_KEY_SIZE_RANGE)) extractMech (offset 0) (generic (Just 33))
+  gives "xor with short data" (Right 16) xorMech (zeros 16) (generic Nothing)
+  gives "xor cut" (Right 8) xorMech (zeros 32) (generic (Just 8))
+  gives "concatenation cut" (Right 16) concatDataMech (zeros 16) (generic (Just 16))
+  gives "data first, cut" (Right 16) dataConcatMech (zeros 16) (generic (Just 16))
+  gives "two keys, cut" (Right 32) concatKeyMech (auxFrame prots) (generic (Just 32))
+  gives "a Poly1305 key" (Right 32) xorMech (zeros 32) (derivedKid ckkPoly1305 Nothing)
+  gives "a DES3 key" (Right 24) concatDataMech (zeros 16) (derivedKid ckkDes3 Nothing)
+  gives "an RC2 key" (Right 48) concatDataMech (zeros 16) (derivedKid ckkRc2 (Just 48))
 
--- | A sealed base refuses the IKEv1-extended truncation shape (no
--- aux key, empty extra data): the driver would return raw base
--- bytes. The same request with extra data goes through the PRF
--- and still plans, as does the unsealed truncation.
-caseSealedIkeTruncRefuse :: IO ()
-caseSealedIkeTruncRefuse = do
+-- | A generic secret that derives, protected or open.
+protectedBase :: Bool -> [(AttributeType, AttributeValue)]
+protectedBase prot =
+  [ (AttrClass, ValULong ckoSecretKey)
+  , (AttrKeyType, ValULong ckkGenericSecret)
+  , (AttrToken, ValBool False)
+  , (AttrDerive, ValBool True)
+  , (AttrSensitive, ValBool prot)
+  , (AttrExtractable, ValBool (not prot))
+  ]
+
+derivedKid :: Word64 -> Maybe Word64 -> [(AttributeType, AttributeValue)]
+derivedKid kty len =
+  [ (AttrClass, ValULong ckoSecretKey)
+  , (AttrKeyType, ValULong kty)
+  , (AttrToken, ValBool False)
+  ] ++ [(AttrValueLen, ValULong n) | Just n <- [len]]
+
+-- | IKEv1 extended derive without g^xy and extra data gives the base key
+-- cut to length (PKCS#11 v3.2 section 6.64.6). These are bytes of the base
+-- key, so the new key keeps its protection as with EXTRACT. Output of the
+-- PRF is a new secret and takes the flags of the template.
+caseProtectedIkeTrunc :: IO ()
+caseProtectedIkeTrunc = do
   m0 <- seedModel
   st <- getSession m0
-  let sealedTmpl =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrToken, ValBool False)
-        , (AttrDerive, ValBool True)
-        , (AttrSensitive, ValBool True)
-        , (AttrExtractable, ValBool False)
-        ]
-      openTmpl =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrToken, ValBool False)
-        , (AttrDerive, ValBool True)
-        , (AttrSensitive, ValBool False)
-        , (AttrExtractable, ValBool True)
-        ]
-  (m1, sealedH) <- plantKey m0 st sealedTmpl (BS.pack [0 .. 31])
-  (m2, openH) <- plantKey m1 st openTmpl (BS.pack [64 .. 95])
-  (m3, sealedHmacH) <- plantKey m2 st
-    [ (AttrClass, ValULong ckoSecretKey)
-    , (AttrKeyType, ValULong ckkSha256Hmac)
-    , (AttrToken, ValBool False)
-    , (AttrDerive, ValBool True)
-    , (AttrSensitive, ValBool True)
-    , (AttrExtractable, ValBool False)
-    ] (BS.pack [128 .. 159])
-  let kid :: Int -> [(AttributeType, AttributeValue)]
-      kid n =
-        [ (AttrClass, ValULong ckoSecretKey)
-        , (AttrKeyType, ValULong ckkGenericSecret)
-        , (AttrValueLen, ValULong (fromIntegral n))
-        , (AttrToken, ValBool False)
-        ]
-      trunc = encodeIkeParams 4 0 0 0 BS.empty BS.empty 0
-      withExtra = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
-      refuses label base frame tmpl =
-        case planDerive m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
-          KeyDenied (KeyDeny got _) ->
-            assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED got
-          other -> assertFailure (label ++ " must deny, got: " ++ show other)
-      plans label total base frame tmpl =
-        case planDerive m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
-          KeyEffect _ (FxDerive _ _ _ _ _ got) -> assertEqual label total got
-          other -> assertFailure (label ++ " must plan, got: " ++ show other)
-  refuses "sealed ike truncation" sealedH trunc (kid 16)
-  refuses "sealed ike truncation full width" sealedH trunc (kid 32)
-  refuses "sealed hmac ike truncation" sealedHmacH trunc (kid 16)
-  plans "sealed ike with extra data" 32 sealedH withExtra (kid 32)
-  plans "open ike truncation" 16 openH trunc (kid 16)
+  (m1, protH) <- plantKey m0 st (protectedBase True) (BS.pack [0 .. 31])
+  (m2, openH) <- plantKey m1 st (protectedBase False) (BS.pack [64 .. 95])
+  let cut = encodeIkeParams 4 0 0 0 BS.empty BS.empty 0
+      prf = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
+      readable = [(AttrSensitive, ValBool False), (AttrExtractable, ValBool True)]
+      kid n flags = derivedKid ckkGenericSecret (Just n) ++ flags
+      plan base frame tmpl = planDerive m2 st ikeExtMech base (encodeDeriveParams frame [tmpl])
+      makes label total flags got = case got of
+        KeyEffect (PwDerive (po : _) _) (FxDerive _ _ _ _ _ n) -> do
+          assertEqual (label ++ " length") total n
+          assertEqual (label ++ " flags") (map (Just . ValBool) flags)
+            (map (`Map.lookup` poAttrs po) [AttrSensitive, AttrExtractable])
+        other -> assertFailure (label ++ " must plan, got: " ++ show other)
+  makes "cut" 16 [True, False] (plan protH cut (kid 16 []))
+  makes "whole" 32 [True, False] (plan protH cut (kid 32 []))
+  makes "open base" 16 [False, True] (plan openH cut (kid 16 readable))
+  makes "prf output" 32 [False, True] (plan protH prf (kid 32 readable))
+  case plan protH cut (kid 16 readable) of
+    KeyDenied (KeyDeny code _) -> assertEqual "readable copy" CKR_TEMPLATE_INCONSISTENT code
+    other -> assertFailure ("a readable copy of the base must deny, got: " ++ show other)
 
 caseRealByteOpsVector :: IO ()
 caseRealByteOpsVector = withDeriveBase [(AttrSensitive, ValBool False), (AttrExtractable, ValBool True)] $ \auxN derive -> do
-  -- Explicitly unsealed fixtures: this case pins the
-  -- executed output bytes (including shortening rows), and
-  -- sealed inputs refuse shortening derives.
+  -- Open fixtures, so that the test can read the output bytes.
   let fKey = encodeByteOpsParams auxN 0 BS.empty
       fBD = encodeByteOpsParams 0 0 byteOpsD16
       fXor = encodeByteOpsParams 0 0 (BS.pack (replicate 32 0x0f))
@@ -561,22 +376,18 @@ caseByteOpsProtection = withSynth $ \answer -> do
       pendingSealed tag plan = case plan of
         KeyEffect (PwDerive (po : _) _) _ -> assertSealed tag (poAttrs po)
         other -> assertFailure (tag ++ " must plan sealed, got: " ++ show other)
-  -- Every row refuses an explicit downgrade of a protected base
-  -- at the natural width (below it the sealed shortening refusal
-  -- would answer first with the same code; the extract row
-  -- refuses the sealed base before the template merge, so its
-  -- code is the permission refusal).
-  mapM_ (\(mech, frame, n, code) ->
+  -- Every row refuses an explicit downgrade of a protected base.
+  mapM_ (\(mech, frame, n) ->
     case planDerive m5 st mech protBaseH
         (encodeDeriveParams frame [kidDown n]) of
       KeyDenied (KeyDeny got _) ->
-        assertEqual ("downgrade code " ++ show mech) code got
+        assertEqual ("downgrade code " ++ show mech) CKR_TEMPLATE_INCONSISTENT got
       other -> assertFailure ("downgrade must deny, got: " ++ show other))
-    [ (concatKeyMech, fKeyPlainAux, 64, CKR_TEMPLATE_INCONSISTENT)
-    , (concatDataMech, fBD, 48, CKR_TEMPLATE_INCONSISTENT)
-    , (dataConcatMech, fBD, 48, CKR_TEMPLATE_INCONSISTENT)
-    , (xorMech, fXor, 32, CKR_TEMPLATE_INCONSISTENT)
-    , (extractMech, fExt, 16, CKR_KEY_FUNCTION_NOT_PERMITTED)
+    [ (concatKeyMech, fKeyPlainAux, 64)
+    , (concatDataMech, fBD, 48)
+    , (dataConcatMech, fBD, 48)
+    , (xorMech, fXor, 32)
+    , (extractMech, fExt, 16)
     ]
   -- Aux-only concat-key protection: the protected second input
   -- alone refuses a downgrade and seals an omitted template.
@@ -591,10 +402,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- row: each flag alone refuses its own downgrade, stamps only
   -- itself when omitted (the unrequired flag inherits the
   -- source-effective value), and passes its own matching template
-  -- through. Downgrade, match and omitted legs all run at the
-  -- natural width (below it the sealed shortening refusal would
-  -- answer first with the same code); the extract row refuses
-  -- outright on either flag (separate block below).
+  -- through.
   mapM_ (\(mech, frame, downN, fullN) -> do
     case planDerive m5 st mech sensOnlyH
         (encodeDeriveParams frame [kidDown downN]) of
@@ -658,22 +466,8 @@ caseByteOpsProtection = withSynth $ \answer -> do
     , (concatDataMech, fBD, 48, 48)
     , (dataConcatMech, fBD, 48, 48)
     , (xorMech, fXor, 32, 32)
+    , (extractMech, fExt, 16, 16)
     ]
-  -- Either flag alone seals the base for the extract row:
-  -- downgrade, matching and omitted templates all refuse
-  -- with the permission code.
-  mapM_ (\(tag, base, matchFlags) ->
-    mapM_ (\(tmplTag, tmpl) ->
-      case planDerive m5 st extractMech base
-          (encodeDeriveParams fExt [tmpl]) of
-        KeyDenied (KeyDeny code _) ->
-          assertEqual (tag ++ " extract " ++ tmplTag) CKR_KEY_FUNCTION_NOT_PERMITTED code
-        other -> assertFailure (tag ++ " extract must deny, got: " ++ show other))
-      [ ("downgrade", kidDown 16)
-      , ("match", kid 16 matchFlags)
-      , ("omitted", kidOmit 16)
-      ])
-    [("sens-only", sensOnlyH, sensOnlyFlags), ("unextr-only", unextrOnlyH, unextrOnlyFlags)]
   -- Mixed inputs combine: a sensitivity-only base plus a
   -- nonextractable-only aux requires both flags, in either
   -- direction.
@@ -688,8 +482,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
     (encodeDeriveParams fKeySensAux [kidOmit 64]))
   -- Matching passes through and omitted stamps (full-width
   -- rows); an omitted length still defaults to the natural
-  -- width with the sealed flags. The extract row refuses the
-  -- sealed base at any length.
+  -- width with the sealed flags.
   pendingSealed "match" (planDerive m5 st concatKeyMech protBaseH
     (encodeDeriveParams fKeyPlainAux [kidMatch 64]))
   pendingSealed "omitted" (planDerive m5 st concatDataMech protBaseH
@@ -700,23 +493,14 @@ caseByteOpsProtection = withSynth $ \answer -> do
       assertEqual "natural total" 48 total
       assertSealed "natural omitted" (poAttrs po)
     other -> assertFailure ("natural default must plan, got: " ++ show other)
-  case planDerive m5 st extractMech protBaseH
-      (encodeDeriveParams fExt [kidMatch 16]) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "sealed extract code" CKR_KEY_FUNCTION_NOT_PERMITTED code
-    other -> assertFailure ("sealed extract must deny, got: " ++ show other)
-  -- Boundaries with protection: the sealed base refuses extract
-  -- before the window check, so even a past-the-end request
-  -- reports the permission refusal.
-  case planDerive m5 st extractMech protBaseH
-      (encodeDeriveParams fExt [kidMatch 32]) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "full-length code" CKR_KEY_FUNCTION_NOT_PERMITTED code
-    other -> assertFailure ("full-length extract must deny, got: " ++ show other)
+  pendingSealed "extract" (planDerive m5 st extractMech protBaseH
+    (encodeDeriveParams fExt [kidMatch 16]))
+  pendingSealed "extract all" (planDerive m5 st extractMech protBaseH
+    (encodeDeriveParams fExt [kidOmit 32]))
   case planDerive m5 st extractMech protBaseH
       (encodeDeriveParams fExt [kidMatch 33]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "overrun code" CKR_KEY_FUNCTION_NOT_PERMITTED code
+      assertEqual "overrun code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("overrun must deny, got: " ++ show other)
   -- A refused derivation allocates nothing: publishing the
   -- denied plan's own delta leaves the pre-snapshot unchanged. The
@@ -731,9 +515,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
     KeyDenied _ -> pure ()
     other -> assertFailure ("downgrade must deny, got: " ++ show other)
   -- The sealed flags retain through finish/publication with exact
-  -- output bytes; readback and wrap then refuse typed. The
-  -- full-width concat row carries the execution (extract refuses
-  -- the sealed base).
+  -- output bytes; readback and wrap then refuse typed.
   (m6, childH) <- case planDerive m5 st concatDataMech protBaseH
       (encodeDeriveParams fBD [kidMatch 48]) of
     KeyEffect pw fx -> do

@@ -350,26 +350,13 @@ int main(int argc, char **argv) {
    * bytes unpinned: DES parity adjustment is a separate item). */
   expect_derived(sess, &mcat, cbase, 1, CKK_DES3, NO_LEN, 0, CKK_DES3,
                  NULL, 24, NULL, "concat DES3/no-length");
-  /* Protected base: a sealed base refuses truncation, so the
-   * full-width AES child carries the known-answer leg (base 16 +
-   * data 16 is the 32-byte FIPS key). */
+  /* A protected base: the same answers, and a key that cannot be read. */
   negative_matrix(sess, &mcat, pbase, 0, CKR_TEMPLATE_INCONSISTENT,
                   CKR_KEY_SIZE_RANGE, "concat-protected");
-  /* A sealed base refuses the truncated AES/16 child it used to
-   * mint: pin the refusal (natural width is 33). */
-  expect_refused(sess, &mcat, pbase, 1, CKK_AES, 16, 0,
-                 CKR_TEMPLATE_INCONSISTENT, "concat-protected AES/16");
-  {
-    CK_KEY_DERIVATION_STRING_DATA sd16;
-    CK_MECHANISM mcat32;
-    sd16.pData = dat;
-    sd16.ulLen = 16;
-    mcat32.mechanism = CKM_CONCATENATE_BASE_AND_DATA;
-    mcat32.pParameter = &sd16;
-    mcat32.ulParameterLen = sizeof(sd16);
-    expect_derived(sess, &mcat32, pbase, 1, CKK_AES, 32, 0, CKK_AES,
-                   concat, 32, fips_ct256, "concat-protected AES/32");
-  }
+  expect_derived(sess, &mcat, pbase, 1, CKK_AES, 16, 0, CKK_AES,
+                 concat, 16, fips_ct128, "concat-protected AES/16");
+  expect_derived(sess, &mcat, pbase, 1, CKK_AES, 32, 0, CKK_AES,
+                 concat, 32, fips_ct256, "concat-protected AES/32");
 
   /* Hash-KDF path. */
   negative_matrix(sess, &msha, sbase, 1, CKR_KEY_SIZE_RANGE, CKR_KEY_SIZE_RANGE,

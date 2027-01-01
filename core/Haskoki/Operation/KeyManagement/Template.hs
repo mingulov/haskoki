@@ -16,7 +16,6 @@ module Haskoki.Operation.KeyManagement.Template
   , domainAdmits
   , derivedObjectDomain
   , checkDerivedTarget
-  , sealedByteOpChildOk
   , checkDataTemplate
   , pendingFromAttrs
   , ByteOpsProtection (..)
@@ -304,29 +303,6 @@ checkDerivedTarget attrs n = do
           ++ show m))
       _ -> Right ()
 
--- | Child key types a sealed byte-op input may mint: generic
--- secrets, the HMAC families and vetted ciphers whose mechanisms
--- do not expose raw key bytes. Any other type - RC2, RC4,
--- Poly1305, DES2, DES3, DES, CAST, Salsa20 and the rest - refuses
--- closed with @CKR_TEMPLATE_INCONSISTENT@, since the child's own
--- mechanism would hand the sealed bytes back (a Poly1305 tag with
--- r = 0 is the sealed half; RC2 effective-bits stepping walks the
--- key; a known part of a DES3 key reduces the sealed bytes to
--- DES-strength search).
-sealedByteOpChildOk :: Word64 -> Bool
-sealedByteOpChildOk k = k `elem` sealedByteOpChildTypes
-  where
-    sealedByteOpChildTypes =
-      [ ckkGenericSecret
-      , ckkAes, ckkChacha20
-      , ckkCamellia, ckkAria, ckkSeed
-      , ckkSha1Hmac, ckkSha224Hmac, ckkSha256Hmac, ckkSha384Hmac
-      , ckkSha512Hmac, ckkSha512_224Hmac, ckkSha512_256Hmac, ckkSha512THmac
-      , ckkSha3_224Hmac, ckkSha3_256Hmac, ckkSha3_384Hmac, ckkSha3_512Hmac
-      , ckkBlake2b160Hmac, ckkBlake2b256Hmac, ckkBlake2b384Hmac
-      , ckkBlake2b512Hmac
-      ]
-
 -- | Pending object from validated template attributes: the token
 -- flag decides the lifetime owner, the calling session the home
 -- slot. Generation size parameters (@AttrModulusBits@,
@@ -379,9 +355,9 @@ byteOpsProtectionOf base mAux = ByteOpsProtection
 -- attributes inherit, matching values pass through) and the merged
 -- map carries into the pending object. When nothing is required
 -- the template stands unchanged here; the derive merge then fills
--- omitted rows from the sources (per section 6.43). Scoped to the five
--- byte-operation mechanisms only: no other derivation family
--- consults this helper.
+-- omitted rows from the sources (per section 6.43). For keys made from
+-- the bytes of their sources only: the five byte operations and the cut
+-- key of IKEv1 extended derive.
 --
 -- History attributes never stamp here: only the protection pair
 -- inherits (history derives in the composed derive merge).

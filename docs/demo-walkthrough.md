@@ -205,9 +205,6 @@ The proxy imposes its own separate request limit.
 - IKE derives: no AES-XCBC or AES-CMAC as the PRF.
 - SP800-108 KDFs: no key handle in the PRF input; counters and lengths are 8,
   16, 24 or 32 bits wide.
-- A sensitive or unextractable base key: `CKM_EXTRACT_KEY_FROM_KEY` refuses it, and
-  `CKM_XOR_BASE_AND_DATA` and the `CKM_CONCATENATE` mechanisms give no shorter key
-  and only common key types. Its owner could read it byte by byte otherwise.
 - `CKM_CHACHA20_POLY1305`: a 96-bit nonce only, no 64-bit one.
 - EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID, and
   Ed25519ctx with an empty context, which OpenSSL refuses.

@@ -51,10 +51,10 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, maybeToList)
 import Data.Word (Word8)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (takeU64be)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState)
-import Haskoki.Object (Origin (..), stampKey, effectiveAttrs, effectiveExtractable, effectiveSensitive)
+import Haskoki.Object (Origin (..), stampKey, effectiveExtractable, effectiveSensitive)
 import Haskoki.Operation.Derive.Framing
 import Haskoki.Operation.Derive.Resolution
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -80,7 +80,6 @@ import Haskoki.Operation.KeyManagement
   , keyBytesOf
   , pendingFromAttrs
   , resolveByteOpsProtection
-  , sealedByteOpChildOk
   )
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Recipe.Digest (digestWidth)
@@ -370,7 +369,6 @@ planDerive model st mech baseH blob
                 (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty)
                 (NaturalLenDefault w)
                 CKR_KEY_SIZE_RANGE
-                Nothing
               -- SHAKE XOF rows: no fixed width - the output
               -- length rides the template lengths, capped by
               -- 'maxXofTotal'; a missing length stays
@@ -491,14 +489,6 @@ planDerive model st mech baseH blob
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "IKE frame rejected after validation")
               Just (prf, _, _, auxN, extra, _, prevN)
-                -- IKEv1 extended without aux key or extra data
-                -- truncates the base when one PRF output is enough
-                -- (raw base bytes out, the PRF never runs): a sealed
-                -- base refuses with the EXTRACT code, before the
-                -- PRF-validity check.
-                | truncates && payloadSealed (effectiveAttrs (osAttrs ost)) ->
-                    KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-                      "IKEv1-extended truncation on a sealed base")
                 -- The reserved code marks an unmapped PRF
                 -- selector: the spec-exact denial (the oracle's
                 -- invalid-PRF legs accept it).
@@ -527,7 +517,11 @@ planDerive model st mech baseH blob
                                 KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                                   "IKE PRF output is always the PRF length")
                             | otherwise -> finishMerged
-                            (Right . stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs))) tmpls
+                            -- A cut key is bytes of the base, so it
+                            -- inherits as EXTRACT does; PRF output is
+                            -- a new secret.
+                            (if truncates then inheriting (osAttrs ost) Nothing
+                              else Right . stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs))) tmpls
                             (if truncates then BS.length mat else ceilingN)
                             "derived total exceeds the IKE ceiling"
                             -- The previous-key material rides the info
@@ -541,7 +535,6 @@ planDerive model st mech baseH blob
                             (if ikKind r == IkePrf || ikKind r == Ike1Prf
                               then FixedLenDefault ceilingN else NoLenDefault)
                             CKR_KEY_SIZE_RANGE
-                            Nothing
                 where
                   truncates = ikKind r == Ike1Extended && auxN == 0 && BS.null extra
                     && not (any (> prfWidth) (lensOf tmpls))
@@ -612,7 +605,6 @@ planDerive model st mech baseH blob
                               (if flags == 1 then NoLenDefault
                                 else FixedLenDefault ceilingN)
                               CKR_KEY_SIZE_RANGE
-                              Nothing
   | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2Resume = onBase $ \case
         (mBlob, tmpls, ost, _)
           -- Resumption reuses the multi-key base policy (the
@@ -650,7 +642,6 @@ planDerive model st mech baseH blob
                       (FxDerive mech (Just (osId ost)) Nothing mBlob BS.empty)
                       (FixedLenDefault ceilingN)
                       CKR_KEY_SIZE_RANGE
-                      Nothing
   | Just r <- sshRecipeFor mech = onBase $ \case
         (sBlob, tmpls, ost, _)
           -- The base holds the raw shared secret: generic-secret
@@ -795,7 +786,6 @@ planDerive model st mech baseH blob
           (FxDerive dMech (Just (osId ost)) Nothing sBlob BS.empty)
           NoLenDefault
           CKR_KEY_SIZE_RANGE
-          Nothing
     isDataTmpl t = lookup AttrClass t == Just (ValULong ckoData)
     hasTypedTarget t = case lookup AttrKeyType t of
       Just (ValULong k) -> k /= ckkGenericSecret
@@ -848,37 +838,19 @@ planDerive model st mech baseH blob
       where fx = FxDerive mech (Just (osId ost)) Nothing blob' BS.empty
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
       finishMerged (Right . stampKey (DerivedFrom (baseAttrs : maybeToList mAuxAttrs))) tmpls ceilingN ceilingMsg fx
-        (maybe NoLenDefault NaturalLenDefault defLen) ceilingCode Nothing
+        (maybe NoLenDefault NaturalLenDefault defLen) ceilingCode
     -- | 'finish' with a per-template merge over the validated
     -- attributes: source inheritance plus history for every
     -- family (the byte operations additionally refuse section 6.43
     -- downgrades in their merge). The merge runs before ceiling,
     -- admission and effect construction, so the merged flags
-    -- retain through finish/publication. The optional seal floor
-    -- is the family's natural width on sealed inputs: any
-    -- resolved child length below it - explicit or filled from
-    -- the template key type - refuses inconsistent, as does a
-    -- child key type outside the allow-list.
-    finishMerged merge tmpls ceilingN ceilingMsg fx defLen ceilingCode mSealFloor =
+    -- retain through finish/publication.
+    finishMerged merge tmpls ceilingN ceilingMsg fx defLen ceilingCode =
       case checkAllMerged defLen merge tmpls of
         Left deny -> KeyDenied deny
         Right keyed
           | null keyed -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
               "derive needs at least one template")
-          -- A sealed input cannot mint a shorter child: the
-          -- resolved length below the natural width refuses
-          -- inconsistent, before the ceiling comparison.
-          | Just n <- mSealFloor, any ((< n) . snd) keyed ->
-              KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                "sealed byte-op child length is below the natural width")
-          -- A sealed input cannot mint a leak-prone child either:
-          -- the resolved key type outside the allow-list refuses
-          -- inconsistent even at full width, before the ceiling
-          -- comparison (a missing or malformed type refuses
-          -- closed; the template check above leaves it present).
-          | Just _ <- mSealFloor, (not . all (childTypeOk . fst)) keyed ->
-              KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                "sealed byte-op child key type is outside the allow-list")
           -- Ceiling before domain (recorded v0.4 ruling, the AC-16
           -- family-specific exception): a request past the
           -- mechanism's maximum output is a capacity error with the
@@ -917,21 +889,12 @@ planDerive model st mech baseH blob
     -- missing length stays INCOMPLETE). Over-width requests
     -- refuse @CKR_KEY_SIZE_RANGE@ (the SHA-KDF\/encrypt-data
     -- ceiling code), including an XOR length past
-    -- min(base, data) (spec 6.43.6); an EXTRACT overrun refuses
-    -- @CKR_ARGUMENTS_BAD@. A sealed input (the base, or the
-    -- concat-key aux, sealed on the effective view) cannot mint
-    -- a shorter child: EXTRACT refuses
-    -- @CKR_KEY_FUNCTION_NOT_PERMITTED@, short-data XOR refuses
-    -- the same way, and a resolved child length below the
-    -- natural width - an explicit @CKA_VALUE_LEN@ or a length
-    -- the template key type fills in - refuses
-    -- @CKR_TEMPLATE_INCONSISTENT@ on the concatenate and XOR
-    -- rows, as does a child key type outside the allow-list at
-    -- any width. Full-width allow-listed sealed derives still
-    -- plan; unsealed inputs keep every row.
+    -- min(base, data) (spec 6.43.6) and an EXTRACT past the end
+    -- of the base. Protection of the sources only decides
+    -- the flags of the new key ('inheriting'), never whether a
+    -- derivation runs.
     byteOpsFinish r mat mAux offN payBlob dMech ost boBlob tmpls =
-      let baseSealed = payloadSealed (effectiveAttrs (osAttrs ost))
-      in case boKind r of
+      case boKind r of
         ConcatBaseAndKey -> case mAux of
           -- Unreachable: validation forces a nonzero aux
           -- handle, which resolves or denies above.
@@ -948,73 +911,42 @@ planDerive model st mech baseH blob
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "concat-key aux lost its material")
               Just auxMat -> natural (Just (osAttrs auxOst))
-                (baseSealed || payloadSealed (effectiveAttrs (osAttrs auxOst)))
                 (BS.length mat + BS.length auxMat)
-        ConcatBaseAndData -> natural Nothing baseSealed
+        ConcatBaseAndData -> natural Nothing
           (BS.length mat + BS.length payBlob)
-        ConcatDataAndBase -> natural Nothing baseSealed
+        ConcatDataAndBase -> natural Nothing
           (BS.length payBlob + BS.length mat)
         -- PKCS#11 section 6.43.6: the result covers the shorter of the
         -- base and the data (an empty side leaves nothing and
         -- refuses as an empty natural output).
-        XorBaseAndData
-          | baseSealed && BS.length payBlob < BS.length mat ->
-              KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-                "XOR data shorter than a sealed base")
-          | otherwise -> natural Nothing baseSealed
-              (min (BS.length mat) (BS.length payBlob))
-        ExtractKeyFromKey
-          | baseSealed ->
-              KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-                "EXTRACT_KEY_FROM_KEY on a sealed base")
-          | otherwise ->
-              let baseBits = toInteger (BS.length mat) * 8
-                  remaining = (baseBits - toInteger offN) `div` 8
-                  -- The whole-byte window at the offset, capped by
-                  -- the byte-ops ceiling; a past-the-end offset
-                  -- leaves no window, so every positive request
-                  -- overruns.
-                  window = max 0 (min (toInteger maxByteOpsOutput) remaining)
-              in finishMerged (byteOpsMerge Nothing) tmpls (fromInteger window)
-                "EXTRACT window exceeds the base key"
-                (FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty)
-                NoLenDefault
-                CKR_KEY_SIZE_RANGE
-                Nothing
+        XorBaseAndData -> natural Nothing
+          (min (BS.length mat) (BS.length payBlob))
+        ExtractKeyFromKey ->
+          let remaining = (toInteger (BS.length mat) * 8 - toInteger offN) `div` 8
+              -- The whole-byte window at the offset, capped by the
+              -- byte-ops ceiling; a past-the-end offset leaves no
+              -- window, so every positive request overruns.
+              window = max 0 (min (toInteger maxByteOpsOutput) remaining)
+          in finishMerged (inheriting (osAttrs ost) Nothing) tmpls (fromInteger window)
+            "EXTRACT window exceeds the base key" fx NoLenDefault CKR_KEY_SIZE_RANGE
       where
         fx = FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty
-        -- | The section 6.43 merge for one validated caller template:
-        -- base protection plus the aux key's where the row takes
-        -- one (concat-key only; the data/offset rows pass no
-        -- aux), then the source-derived stamp (inherited
-        -- protection for the omitted rows, derived history).
-        byteOpsMerge mAuxAttrs =
-          fmap (stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs)))
-            . resolveByteOpsProtection (byteOpsProtectionOf (osAttrs ost) mAuxAttrs)
-        natural mAuxAttrs sealed n
+        natural mAuxAttrs n
           | n < 1 = KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
               "byte-op natural output is empty")
           | n > maxByteOpsOutput = KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
               "byte-op natural output exceeds the ceiling")
-          -- A sealed input cannot mint a shorter child: any
-          -- positive template length below the natural width
-          -- refuses inconsistent up front (zero and malformed
-          -- shapes still fall through to the shared validator
-          -- below); the resolved floor in 'finishMerged'
-          -- additionally catches lengths the template key type
-          -- fills in.
-          | sealed && any (shorterThan n) tmpls =
-              KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                "sealed byte-op template length is below the natural width")
           -- Length rules (PKCS#11 v3.2 section 6.43): see 'checkOne'.
-          | otherwise = finishMerged (byteOpsMerge mAuxAttrs) tmpls n
+          | otherwise = finishMerged (inheriting (osAttrs ost) mAuxAttrs) tmpls n
               "derived total exceeds the byte-op natural width"
               fx (NaturalLenDefault n)
               CKR_KEY_SIZE_RANGE
-              (if sealed then Just n else Nothing)
-        shorterThan n tmpl = case lookup AttrValueLen tmpl of
-          Just (ValULong want) -> want >= 1 && toInteger want < toInteger n
-          _ -> False
+    -- | The merge of a key made from the bytes of its sources (section
+    -- 6.43, and the cut key of IKEv1 extended derive): the protection of
+    -- the base and of a second key where there is one, then the history.
+    inheriting base mSecond =
+      fmap (stampKey (DerivedFrom (base : maybeToList mSecond)))
+        . resolveByteOpsProtection (byteOpsProtectionOf base mSecond)
     -- | Key-material admission after the frame validates: the
     -- single template applies to every output (v3.2 section 6.39.6\/
     -- section 6.40.6). Per-output lengths come from params; a
@@ -1101,13 +1033,6 @@ planDerive model st mech baseH blob
     targetOpen :: Map.Map AttributeType AttributeValue -> Bool
     targetOpen attrs = Map.lookup AttrKeyType attrs
       `elem` map (Just . ValULong) [ckkGenericSecret, ckkHkdf]
-    -- | A resolved child key type on a sealed byte-op input: inside
-    -- the allow-list only (fail closed on a missing or malformed
-    -- entry; the template check leaves the type present).
-    childTypeOk :: Map.Map AttributeType AttributeValue -> Bool
-    childTypeOk attrs = case Map.lookup AttrKeyType attrs of
-      Just (ValULong k) -> sealedByteOpChildOk k
-      _ -> False
     -- | One secret-key destination: shape ('checkKeyTemplateAny'),
     -- then the destination type (asymmetric, vendor and
     -- unserved types refuse before any length rule), then the
