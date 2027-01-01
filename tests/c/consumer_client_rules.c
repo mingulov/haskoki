@@ -121,7 +121,7 @@ static void tls_master(void) {
              rows[i].name);
     if (proxied() &&
         rows[i].m.mechanism == CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE) {
-      /* pkcs11-proxy-ng 0.3.1 does not hand this version back. */
+      /* https://github.com/mingulov/pkcs11-proxy-ng/issues/88 */
       CHECK(v.major == 9 && v.minor == 9, "%s: the proxy returns the version",
             rows[i].name);
       printf("topology: extended master: version not returned\n");

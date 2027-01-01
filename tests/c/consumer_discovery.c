@@ -186,22 +186,12 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_OK && pAny == p30, "NULL name + 3.0 selects 3.0");
     pAny = (CK_INTERFACE_PTR)0x1;
     rv = pGetInterface((CK_UTF8CHAR_PTR) "NOPE", NULL_PTR, &pAny, 0);
-    if (!isProxy) {
-      CHECKX(rv == CKR_ARGUMENTS_BAD, "unknown name rejected");
-    } else {
-      CHECKX(rv == CKR_OK && pAny == NULL_PTR,
-             "unknown name misses NULL (shim contract)");
-    }
+    CHECK(rv == CKR_ARGUMENTS_BAD, "unknown name rejected");
     v.major = 9;
     v.minor = 9;
     pAny = (CK_INTERFACE_PTR)0x1;
     rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &pAny, 0);
-    if (!isProxy) {
-      CHECKX(rv == CKR_ARGUMENTS_BAD, "unknown version rejected");
-    } else {
-      CHECKX(rv == CKR_OK && pAny == NULL_PTR,
-             "unknown version misses NULL (shim contract)");
-    }
+    CHECK(rv == CKR_ARGUMENTS_BAD, "unknown version rejected");
     v.major = 2;
     v.minor = 40;
     /* Non-NULL sentinel (a NULL out-pointer rejects before version

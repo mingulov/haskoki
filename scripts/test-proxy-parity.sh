@@ -16,74 +16,20 @@
 # so only the direct transcript carries it - the storage suite pins
 # the warning itself ("seed: example PINs warn on stderr").
 #
-# Proxy provenance (external binaries, never built into the repo):
-#   source: https://github.com/mingulov/pkcs11-proxy-ng
-#   commit: ed803d463eb886cc42dff47afe5c03b162b37286 (tag v0.3.1,
-#             "Record v0.3.1 quality receipt"; annotated-tag object
-#             5e83039; R10 re-pin - v0.2.2 superseded: v0.3.x fixes
-#             upstream close-state completion (Q01 rounds),
-#             InitToken label bytes (Q03), and mechanism ABI
-#             discovery (Q04); no new haskoki-side divergences,
-#             parity 111 holds. v0.3.x single-client default
-#             max_contexts=1 kept (legs sequential); only the demo
-#             check lanes admit 8.
-#             Behavior notes (v0.2.1-origin, kept in v0.3.1): the
-#             live shim catalog merges the backend-published 3.1
-#             (4 entries, functional); init params forward to the
-#             backend (backend codes surface); derive garbage fails
-#             closed 0x71 before key-type/args checks (3 known
-#             divergences, branched in consumer_roundtrip).
-#             R9 pin was v0.2.2 (commit 1ed7cc15...: fixed upstream
-#             #35 logout DATA loss, #36 cert-find hole, #37 daemon
-#             death on message params, and #39 IV-shaped
-#             message-init 0x71); v0.2.1 was attempted and
-#             REJECTED (upstream #35/#36/#37; v0.2.0 history:
-#             fixed PBE OUT-IV writeback, embedded-handle mapping,
-#             unknown-attr forwarding, and NULL-input
-#             normalization over a48b60b).
-#   built:  throwaway rust:1.94-bookworm container,
-#             apt-get install protobuf-compiler && cargo build --release --locked
-#           (effective toolchain 1.98.1 via the repo's
-#           rust-toolchain.toml in both the canonical build and the
-#           demo image proxy stage)
-#           artifacts: pkcs11-proxy-ng (daemon) +
-#             libpkcs11_proxy_ng_shim.so (loadable shim)
-#   env:    HASKOKI_PROXY_DIR (default /opt/pkcs11-proxy-ng) must hold
-#           both artifacts; HASKOKI_PROXY_PORT (default 17512) selects
-#           the loopback listener.
-#
-# Canonical build (the ONLY authoritative hashes):
-#   daemon sha256:
-#     26b9a6f4b898fb4b9ffad0c967d00e3ee7ce5f411c6e51757c42e8a7506bbd50  pkcs11-proxy-ng
-#   shim sha256:
-#     645f896af88fdb4c342679ea739c49e30606ce0c334554af5b876cec95bb2b3c  libpkcs11_proxy_ng_shim.so
-#   Cargo.lock sha256 (of the source tree at the commit above):
-#     e55d03139d162c5a87bb508b063047122ca4a4f486bcfd195a5b97e8d486b633  Cargo.lock
-#   repro: from a pristine checkout of the source above at the commit
-#   above (no target/ dir), run the pinned-toolchain recipe:
-#     timeout -s KILL 2400 docker run --rm --network host \
-#       -v <src>:/src -w /src rust:1.94-bookworm \
-#       bash -c 'apt-get update -qq && apt-get install -y -qq \
-#         protobuf-compiler && cargo build --release --locked'
-#     sha256sum target/release/pkcs11-proxy-ng \
-#       target/release/libpkcs11_proxy_ng_shim.so
-#   The two hashes MUST match the pair above (recorded 2026-11-24
-#   from a pristine v0.3.1 build). The demo image builds its own pair
-#   from the same commit and Cargo.lock with a newer Rust, so its bytes
-#   differ.
-#
-# Historical /tmp builds (a past review concern): EIGHT
-# divergent pairs were found under /tmp (five hash-distinct).
-# None carried recorded provenance, so none was authoritative;
-# all were deleted during review. Any /tmp pair found later
-# MUST be rebuilt from the pinned commit + recipe and re-pinned
-# here before use; unrecorded binaries are never authoritative.
-#
-# Residual tree (recorded during an a48b60b-era review, SUPERSEDED
-# by the v0.2.0 re-pin above): /tmp/pkcs11-proxy-ng/target/release/
-# held a build at a48b60b (clean checkout) whose artifacts were
-# byte-identical to the THEN-canonical a48b60b pair (daemon
-# 260cb245..., shim 8ea85073... - NOT the v0.2.0 pair above).
+# The proxy comes from outside and is never built into this repository:
+#   source:  https://github.com/mingulov/pkcs11-proxy-ng
+#   commit:  3b102929c14fd9090c314dc4ea6acb42b765e2d9 (v0.4.0)
+#   build:   in a clean checkout of that commit
+#              docker run --rm --network host -v <src>:/src -w /src \
+#                rust:1-bookworm bash -c 'apt-get update -qq && apt-get \
+#                install -y -qq protobuf-compiler && cargo build --release --locked'
+#            (the repository's rust-toolchain.toml selects Rust 1.101.0)
+#   sha256:  3ff6b66412fdeb753c613235f0b454bac13e74b13b3c65b6529854a0c37f6448  pkcs11-proxy-ng
+#            91bf805da8b05fdc92505ae7ea8d2f0eb65208d3361f4bcbff51ca0b4bd79693  libpkcs11_proxy_ng_shim.so
+#            9799946087adfef2a82a7b30949d231ad2424db3f9fd3de8ad4bc7f6b442dff2  Cargo.lock
+# The demo image builds the same commit with a newer Rust, so its files differ.
+# HASKOKI_PROXY_DIR (default /opt/pkcs11-proxy-ng) holds both files, and
+# HASKOKI_PROXY_PORT (default 17512) is the port on the loopback.
 #
 # Sensitivity proof (a parity script that cannot fail is theater):
 #   HASKOKI_PARITY_SEED_MISMATCH=1 mutates one compared
@@ -139,7 +85,7 @@ HERE=$(dirname "$0")
 PKG="$HERE/.."
 cd "$PKG" || exit 1
 
-PROXY_COMMIT="ed803d463eb886cc42dff47afe5c03b162b37286"
+PROXY_COMMIT="3b102929c14fd9090c314dc4ea6acb42b765e2d9"
 PROXY_DIR="${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng}"
 PROXY_PORT="${HASKOKI_PROXY_PORT:-17512}"
 ENDPOINT="http://127.0.0.1:$PROXY_PORT"
@@ -246,78 +192,14 @@ fi
 # Per-version entries base:leg:version:upstream-issue-URL
 # skip only that leg+version's proxied run; version is one of
 # 2.40/3.0/3.1/3.2 (whole-leg and whole-basename entries keep working).
-# message_routed (R9: raw-IV init now forwards, #39 fixed - leg stays
-# for the remaining #23 defects: EncryptMessageNext IV repair /
-# supply-at-end / replace-at-end; the AEAD message legs pass proxied).
-# async_routed: fixed GetID/Join refusals; Complete source cannot preserve
-# caller output bindings/capacity. Direct success is not transport parity.
-# notifications_routed (R9: a48b60b deadlocked Finalize behind a
-# parked native wait; v0.2.2 refuses blocking waits at daemon
-# admission instead - fail-fast FUNCTION_NOT_SUPPORTED, zero native
-# attempts, mutex dropped before the RPC - but a refusal is not
-# transport: callback association and provider control are still
-# not transported, so the quarantine stays).
-# Valid empty polling remains parity-eligible in consumer_notifications_poll.
-# dual_routed/recover_routed: per-(version,leg) runs with transcript diff.
-# dual/recover :3.1 legs (R9: REMOVED on v0.2.2 - all hold: dual
-# route/equiv/neg 64/148/13, recover route/pkcs/flags/neg
-# 48/40/21/83 forwarded lines identical; backend-published 3.1 is
-# functional, upstream #29 closed):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/29; T-M07 R1.
-# dual_routed route+neg × 3.2 (R5: REMOVED on v0.2.0 - both hold,
-# 191/140 forwarded lines identical; the a48b60b NULL out-length /
-# NULL-part causes are fixed by the v0.2.0 NULL-handling rework):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/30; T-M07 R2.
-# recover_routed neg × 2.40/3.0/3.2 (R5: REMOVED on v0.2.0 - holds,
-# 83 forwarded lines identical per version; the :3.1 entry below now
-# does real work instead of duplicating this one):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/31; T-M07 R3.
-# Reproductions + 28-pair transcripts: task-m07/matrix receipt.
-# consumer_certificates:lifecycle+atomicity (R5: SHRUNK on v0.2.0 to
-# the :3.1 legs under issue 28 - 2.40/3.0/3.2 hold since v0.2.0
-# forwards GAV instead of zeroing the caller canary buffer):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/26; T-C09 R8.
-# consumer_certificates:visibility (R5: MOVED 26->27; fix round 1,
-# 2026-10-16: REMOVED -- the failure was a driver artifact: one shared
-# daemon served the whole version matrix with a fixed "vis-private"
-# TOKEN label, so objects left by 2.40 made the 3.0+ census find
-# matches=2. With a fresh daemon (and sqlite directory) per version and
-# storage the leg passes in all four versions x both storages and is
-# gated; the shared-daemon attribution to #27 was wrong).
-# consumer_certificates:restart:sqlite and :restart:memory (both
-# re-probed 2026-10-16, after the storage-attribute fix; REMOVED: the
-# restart leg is gated in both storages; see docs/dev/proxy-exclusions.md).
-# The old sqlite failure, restart-token-refind (0 matches proxied, 1
-# direct), was a Haskoki defect, now fixed: objects created without
-# CKA_PRIVATE read CKR_ATTRIBUTE_TYPE_INVALID for it, and the proxy
-# hides objects of unknown privacy from a logged-out context it did not
-# mint them in. They now read CKA_PRIVATE false, and the re-find, the
-# CKA_PRIVATE readback and the CKA_PRIVATE find are compared proxied.
-# Two proxy behaviors branch on topology (printed on topology: lines,
-# recorded in proxy_owned_divergences of spec/findings-ledger-proxy.json):
-#   stale handle: restart-stale-fault (sqlite) and
-#     restart-memory-stale-fault (memory) rv=0x150 proxied, 0x82
-#     direct. The proxy's virtual object handles are per client context
-#     and restart at 1, so the pre-restart handle names the first object
-#     found after re-initialize instead of faulting. The memory
-#     assertion first ran proxied once the leg was gated.
-#   memory: restart-memory-volatile matches=1 proxied, 0 direct. The
-#     daemon never finalizes the backend on a client C_Finalize, so the
-#     memory-store object outlives the client restart. The leg passed
-#     before only because the CKA_PRIVATE defect hid that object.
-# Upstream issue 27 reports the memory symptom exactly (closed by
-# design on 2026-10-05: backend objects outlive a client C_Finalize;
-# per-client teardown deferred to v0.3); the sqlite divergence has no
-# upstream issue, and 27 is its nearest reference:
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/27.
-# consumer_certificates:create+find+lifecycle+atomicity:3.1 (R9:
-# REMOVED on v0.2.2 - all hold, 112/174/215/87 forwarded lines
-# identical per version x storage; upstream #28 closed):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/28; T-C09 R10.
-# consumer_certificates:find (R5: NEW whole-leg on v0.2.0 - find
-# never returned CKO_CERTIFICATE; R9: REMOVED on v0.2.2 - upstream
-# #36 fixed and closed, leg holds all versions x storages):
-# https://github.com/mingulov/pkcs11-proxy-ng/issues/36.
+# The three programs that stay direct (the proxy says so itself, see
+# docs/dev/proxy-exclusions.md):
+#   message_routed: the proxy takes the message functions with AES-GCM,
+#     AES-CCM and ChaCha20-Poly1305, but not with each parameter or error
+#     that Haskoki serves.
+#   async_routed: the proxy refuses the async functions.
+#   notifications_routed: the proxy sends no callbacks and no blocking wait.
+# An empty poll for events works, see consumer_notifications_poll.
 DIRECT_ONLY="message_routed:https://github.com/mingulov/pkcs11-proxy-ng/issues/23
 async_routed:https://github.com/mingulov/pkcs11-proxy-ng/issues/24
 notifications_routed:https://github.com/mingulov/pkcs11-proxy-ng/issues/25"
@@ -470,16 +352,8 @@ enabled = false
 EOF
 }
 
-# Daemon config (loopback dev shape; see proxy examples/).
-# [mechanisms] config_path (v0.2.0+): the daemon publishes its
-# mechanism registry to the shim at connect (upstream 6cff550) and
-# the shim installs the published registry OVER its seeded
-# embedded+PKCS11_PROXY_MECHANISMS registry. A shim-side-only
-# override is therefore silently dropped on v0.2.0: the same file
-# must be served daemon-side or the non-embedded entries
-# (0x1094/0x210C/0x403A) fall back to parameterless and IV/param
-# calls fail PARAM_INVALID (R5: 19-fail baseline, 7 lines). The
-# file itself is written below; the daemon reads it at startup.
+# The configuration of the daemon. It sends its table of mechanisms to the
+# client library, so the additions below are set here and not only there.
 cat > "$TMPD/proxy.toml" <<EOF
 [backend]
 module = "$SO"
@@ -490,8 +364,7 @@ lease_seconds = 600
 request_timeout_secs = 60
 max_concurrent_backend_calls = 200
 max_blocking_threads = 512
-# No max_contexts: legs run sequentially (111 PASS at the v0.3.x
-# single-client default); only the demo check lanes need 8 (R10).
+# The default is one client at a time, and the legs run one after another.
 
 [mechanisms]
 config_path = "$TMPD/mechanisms-override.toml"
@@ -502,77 +375,20 @@ auth = "none"
 allow_insecure_tcp = true
 EOF
 
-# Shim mechanism override (PKCS11_PROXY_MECHANISMS): the pinned
-# proxy's embedded shape table maps CK_SIGN_ADDITIONAL_CONTEXT
-# only to CKM_ML_DSA (0x001D); CKM_SLH_DSA (0x002E) takes the
-# identical struct but has no entry, so struct-param SLH legs
-# fail proxied while NULL-param legs pass. The override merges
-# per-mechanism over the embedded defaults (proxy
-# MechanismRegistry::merge_config: additive insert, existing
-# entries untouched), so these mappings are the whole delta -
-# no proxy rebuild, no re-pin. Upstream should gain 0x002E in
-# mechanism_params_default.toml next to 0x001D, and 0x401D next
-# to the other *_HMAC_GENERAL rows; until then this file is the
-# recorded extension point (extend here, never fork
-# the pinned binaries).
-# v0.2.0 notes (R5): embedded absorbed all of the above plus the
-# RC2/DES-CFB8/SSL3-MAC/AES-GMAC/MAC_GENERAL/ECDH-wrap rows -
-# only 0x1094/0x210C/0x403A still need this file. The absorbed
-# rows stay (harmless duplication, keeps one file for both
-# sides). v0.2.0 REQUIRES the two-sided wiring: the daemon
-# publishes its registry and the shim installs it over the
-# seeded one, so the SAME file is served daemon-side via the
-# [mechanisms] config_path above; shim-side-only is silently
-# dropped (upstream 6cff550).
+# Mechanisms of which the proxy does not know the parameter (proxy issue 90;
+# 0x403C is not in a published standard yet).
 cat > "$TMPD/mechanisms-override.toml" <<'EOF'
 [[params]]
 shape = "sign_additional_context"
 mechanisms = [
-    0x002E,  # CKM_SLH_DSA (optional -- hedge mode, same struct as ML-DSA)
-    0x403C,  # CKM_ML_DSA_EXTERNAL_MU (optional -- hedge mode, same struct)
-]
-
-[[params]]
-shape = "mac_general"
-mechanisms = [
-    0x401D,  # CKM_BLAKE2B_512_HMAC_GENERAL (CK_ULONG tag length, same shape as SHA*_HMAC_GENERAL)
-    0x1084,  # CKM_AES_MAC_GENERAL (11f)
-    0x0564,  # CKM_ARIA_MAC_GENERAL (11f)
-    0x0554,  # CKM_CAMELLIA_MAC_GENERAL (11f)
-    0x0380,  # CKM_SSL3_MD5_MAC (CK_ULONG bit length, same shape; embedded lists these two rows under NULL params, and the override wins: dropping these two lines fails the proxied MAC legs) (11n)
-    0x0381,  # CKM_SSL3_SHA1_MAC (CK_ULONG bit length, same shape; see 0x0380) (11n)
-    0x0101,  # CKM_RC2_ECB (bare CK_ULONG effective-bits, same layout; embedded lists it parameterless with no shape so the shim rejects the word-carrying init with PARAM_INVALID, and the override wins: dropping this line fails the proxied leg) (11p)
+    0x403C,  # CKM_ML_DSA_EXTERNAL_MU
 ]
 
 [[params]]
 shape = "iv"
 mechanisms = [
-    0x0153,  # CKM_DES_CFB8 (raw IV, same shape as DES_CBC; embedded lists the other DES rows but not the CFB8/OFB64/CFB64 streams) (11p)
-    0x1094,  # CKM_BLOWFISH_CBC_PAD (raw IV, same shape as DES_CBC_PAD; embedded lists no Blowfish rows) (11p)
-    0x210C,  # CKM_AES_KEY_WRAP_PKCS7 (raw IV; embedded declares it parameterless with no shape so the shim refuses IV-carrying calls, and the override wins) (post-11s)
-    0x403A,  # CKM_PUB_KEY_FROM_PRIV_KEY (paramless row: the byte image forwards raw so the backend's ARGUMENTS_BAD survives; no struct to model, never forwarded on success since success takes NULL params) (11s-4)
-]
-
-[[params]]
-shape = "ecdh_aes_key_wrap"
-mechanisms = [
-    0x4038,  # CKM_ECDH_X_AES_KEY_WRAP (CK_ECDH_AES_KEY_WRAP_PARAMS, same struct as the embedded 0x1053 row) (post-11s)
-    0x4039,  # CKM_ECDH_COF_AES_KEY_WRAP (CK_ECDH_AES_KEY_WRAP_PARAMS, same struct as the embedded 0x1053 row) (post-11s)
-]
-
-[[params]]
-shape = "gcm"
-mechanisms = [
-    0x108E,  # CKM_AES_GMAC (CK_GCM_PARAMS, same struct as AES-GCM) (11f)
-]
-
-[[params]]
-shape = "ssl3_master_key_derive"
-mechanisms = [
-    0x0375,  # CKM_TLS_MASTER_KEY_DERIVE (CK_SSL3_MASTER_KEY_DERIVE_PARAMS, same struct as the SSL3 rows) (11i)
-    0x0377,  # CKM_TLS_MASTER_KEY_DERIVE_DH (same struct) (11i)
-    # 0x371/0x373 need no entry: the embedded table already maps the
-    # SSL3-native rows to this shape (11n, verified via strings).
+    0x1091,  # CKM_BLOWFISH_CBC
+    0x1094,  # CKM_BLOWFISH_CBC_PAD
 ]
 EOF
 

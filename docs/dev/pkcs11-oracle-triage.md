@@ -108,20 +108,8 @@ coherence or chain-validation claim. See the [certificate policy](../certificate
 
 ## Direct and proxy scope
 
-The demo pins `pkcs11-proxy-ng` v0.3.1. Its qualified subset supports the
-backend's 3.1 table and ordinary certificate lifecycle calls. The
-[parity driver](../../scripts/test-proxy-parity.sh) keeps these direct-only
-boundaries:
-
-- Message operations: [issue 23](https://github.com/mingulov/pkcs11-proxy-ng/issues/23).
-- Public async output ownership and detach/join: [issue 24](https://github.com/mingulov/pkcs11-proxy-ng/issues/24).
-- Rich waits/callback/control semantics: [issue 25](https://github.com/mingulov/pkcs11-proxy-ng/issues/25).
-
-The certificate visibility and restart legs run proxied. Two restart
-assertions check the proxy's own behavior instead of the provider's
-(nearest upstream reference:
-[issue 27](https://github.com/mingulov/pkcs11-proxy-ng/issues/27)); see
-[proxy exclusions](proxy-exclusions.md#proxy-owned-divergences-inside-gated-consumers).
+The demo image has `pkcs11-proxy-ng` v0.4.0. What is different behind it, and why, is in
+[the list of differences](proxy-exclusions.md).
 
 Larger direct-only probes also exceed the proxy's request limit. These
 exclusions and the checker's frozen comparison differences are different

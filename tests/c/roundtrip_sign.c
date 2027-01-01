@@ -473,6 +473,21 @@ void roundtrip_sign_legs(struct rt_fixture *fx) {
       hotpm.mechanism = CKM_HOTP;
       hotpm.pParameter = &hotpp;
       hotpm.ulParameterLen = sizeof(hotpp);
+      rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
+      CHECKC(rv == CKR_OK, "HOTP VerifyInit with HOTP key ok");
+      rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, (CK_BYTE_PTR) "755224", 6);
+      CHECKC(rv == CKR_OK, "HOTP verify of 755224 ok");
+      rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
+      CHECKC(rv == CKR_OK, "HOTP VerifyInit again");
+      rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, (CK_BYTE_PTR) "755225", 6);
+      CHECKC(rv == CKR_SIGNATURE_INVALID, "HOTP wrong code rv=0x%lx",
+             (unsigned long)rv);
+      /* A code of another length than the asked one. */
+      rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
+      CHECKC(rv == CKR_OK, "HOTP VerifyInit for a short code");
+      rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, (CK_BYTE_PTR) "75522", 5);
+      CHECKC(rv == CKR_SIGNATURE_LEN_RANGE, "HOTP code of 5 digits rv=0x%lx",
+             (unsigned long)rv);
       if (!isProxy) {
         CK_BYTE_PTR digits = NULL_PTR;
         int otpOk = 0;
@@ -492,15 +507,9 @@ void roundtrip_sign_legs(struct rt_fixture *fx) {
         digits = otpOk ? ((CK_OTP_SIGNATURE_INFO *)sig)->pParams->pValue
                        : NULL_PTR;
         rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
-        CHECKC(rv == CKR_OK, "HOTP VerifyInit with HOTP key ok");
+        CHECKC(rv == CKR_OK, "HOTP VerifyInit for its own digits ok");
         rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, digits, 6);
         CHECKC(rv == CKR_OK, "HOTP verify of its own digits ok");
-        /* A code of another length than the asked one. */
-        rv = f->C_VerifyInit(ssess, &hotpm, hotpk);
-        CHECKC(rv == CKR_OK, "HOTP VerifyInit again");
-        rv = f->C_Verify(ssess, (CK_BYTE_PTR) "", 0, digits, 5);
-        CHECKC(rv == CKR_SIGNATURE_LEN_RANGE, "HOTP code of 5 digits rv=0x%lx",
-               (unsigned long)rv);
         /* C_SignFinal answers the struct too. */
         rv = f->C_SignInit(ssess, &hotpm, hotpk);
         CHECKC(rv == CKR_OK, "HOTP SignInit for final ok");
@@ -626,14 +635,11 @@ void roundtrip_sign_legs(struct rt_fixture *fx) {
                  "HOTP valid struct still signs after refusals rv=0x%lx", (unsigned long)rv);
         }
       } else {
-        /* The shim's check_operation rejects parameterized
-         * invocations for mechanisms absent from its shape
-         * registry (0x291 unmapped in
-         * mechanism_params_default.toml) with PARAM_INVALID
-         * before forwarding - the ECDSA-DER precedent. */
-        rv = f->C_SignInit(ssess, &hotpm, hmkey);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
-               "proxied HOTP params are PARAM_INVALID");
+        /* The proxy has no CKM_HOTP for C_Sign:
+         * https://github.com/mingulov/pkcs11-proxy-ng/issues/87 */
+        rv = f->C_SignInit(ssess, &hotpm, hotpk);
+        CHECKC(rv == CKR_MECHANISM_INVALID,
+               "proxied HOTP sign rv=0x%lx", (unsigned long)rv);
       }
     }
     /* 11f MAC slice: AES-MAC half-block KAT, GENERAL

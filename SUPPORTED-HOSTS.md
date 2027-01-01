@@ -80,11 +80,11 @@ unverified — a missing C pin alone never makes a row model-only.
 | Wrap, unwrap, derive | AES-CBC / AES key wrap (incl. KWP); AES-CBC authenticated wrap/unwrap (3.2); HKDF-subset, ECDH1, DH, encrypt-data derives | OpenSSL4 | `consumer_roundtrip` wrap + derive legs; `consumer_authwrap` (3.2 tag-bound round-trip) | partial: demonstrated subset only; further rows real engine-tested in-process; C-consumer coverage unverified |
 | Random | `C_GenerateRandom` / `C_SeedRandom` on all tables | OpenSSL4 (`RAND_bytes_ex`, `RAND_add` mix) | `consumer_roundtrip` seed contract, `consumer_discovery` per-table calls | seeds capped at 1 MiB; caller bytes credited no entropy; replay asserted on the synthetic test engine only |
 | PQC | ML-KEM (+ keypair gen), ML-DSA (+ keypair gen), SLH-DSA (+ keypair gen), HashML-DSA + HashSLH-DSA (generic + 10 hash variants each): 28 tested rows | OpenSSL4 | `consumer_kem` (encap/decap, implicit rejection), `consumer_roundtrip` (PQC keypair + sign + verify) | rest of PQC catalog planned except explicitly unsupported HSS/XMSS rows (`docs/coverage.md`); no PQC conformance claim |
-| Message-family (v3 ops) | 20 message entries on 3.0, 3.1, 3.2 | OpenSSL4 via message planner | `tests/c/message_routed.c` (AES-CBC + HMAC-SHA256 bytes) | partial: fixed-mechanism reachability; direct-only at proxy (issue 23); no v3.0 conformance claim |
-| Async (3.2) | `C_AsyncComplete`, `C_AsyncGetID`, `C_AsyncJoin` on 3.2 only | OpenSSL4 (digest jobs) | `tests/c/async_routed.c` (pending + complete bytes) | partial: digest-only, explicit async session; direct-only at proxy (issue 24) |
-| Notifications, callbacks | `C_WaitForSlotEvent` on all tables; surrender callback on one-shot digest | in-process slot service | `notifications_routed` (72 direct legs), `consumer_notifications_poll`, `control_events` | partial: rich legs direct-only at proxy (issue 25); callbacks dropped at proxy; no broadcast promise |
+| Message-family (v3 ops) | 20 message entries on 3.0, 3.1, 3.2 | OpenSSL4 via message planner | `tests/c/message_routed.c` (AES-CBC + HMAC-SHA256 bytes) | partial: fixed-mechanism reachability; direct only behind the proxy (issue 89); no v3.0 conformance claim |
+| Async (3.2) | `C_AsyncComplete`, `C_AsyncGetID`, `C_AsyncJoin` on 3.2 only | OpenSSL4 | `tests/c/async_routed.c` (pending + complete bytes) | partial: digests, HMAC-SHA256 and RSA-SHA256 signatures, in an async session; the proxy refuses them |
+| Notifications, callbacks | `C_WaitForSlotEvent` on all tables; surrender callback on one-shot digest | in-process slot service | `notifications_routed` (72 direct legs), `consumer_notifications_poll`, `control_events` | partial: no callbacks and no blocking wait behind the proxy; no broadcast promise |
 | Stubs (refused by design) | parallel pair | n/a | `consumer_roundtrip` stub pins (legacy); `cbits/function_tables.c` | unsupported: `CKR_FUNCTION_NOT_PARALLEL` |
-| Proxy example | loopback gRPC/h2c (`auth = "none"`), daemon + shim v0.3.1 (`ed803d46`) | same module, other process | `scripts/test-proxy-parity.sh` (same CKR + outputs; seeded-mismatch control) | moves the process boundary only: loopback plaintext with no authentication in this example |
+| Proxy example | loopback gRPC/h2c (`auth = "none"`), daemon + shim v0.4.0 (`3b102929`) | same module, other process | `scripts/test-proxy-parity.sh` (same CKR + outputs; seeded-mismatch control) | moves the process boundary only: loopback plaintext with no authentication in this example |
 
 ## Not supported
 
@@ -240,8 +240,8 @@ exits via `_exit`, parent unaffected) runs in every
   transport-security claim applies. It does not fix Haskoki
   defects, grant multi-tenant isolation, or certify anything;
   the pinned proxy supports the backend-published 3.1 table.
-  Message/async/rich-notification and certificate visibility/restart
-  exclusions are listed in [the parity driver](scripts/test-proxy-parity.sh).
+  What is different behind the proxy is in
+  [its list](docs/dev/proxy-exclusions.md).
   Blocking waits fail fast with `CKR_FUNCTION_NOT_SUPPORTED` at this pin. No claims are made about daemon
   sandboxing, worker isolation, or mTLS: the example config carries
   only concurrency bounds on a loopback plaintext listener with

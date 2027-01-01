@@ -168,10 +168,8 @@ signal crossing the ABI is promised. Calls on different sessions serialize;
 there is no concurrent or nested callback promise. SERIAL remains required;
 OS-locking permission is not obsolete parallel-session support.
 
-Rich notification transport remains excluded on the pinned v0.3.1 proxy;
-blocking waits return `CKR_FUNCTION_NOT_SUPPORTED`. Ordinary forwarded
-polling and direct rich-notification tests have separate scopes in the
-[parity driver](../scripts/test-proxy-parity.sh).
+Behind the proxy there are no callbacks and no blocking wait; polling works. See
+[its differences](dev/proxy-exclusions.md).
 
 ## Quarantine protocol (memory + SQLite stores)
 
@@ -1143,13 +1141,8 @@ one detached context per token: each session detaches and joins
 through its own token's context, never under another token's
 identity.
 
-At the pinned proxy v0.3.1 (`ed803d46`),
-`async_routed` is explicitly `DIRECT-ONLY` in the parity driver under
-[proxy issue 24](https://github.com/mingulov/pkcs11-proxy-ng/issues/24).
-The pinned transport returns fixed GetID/Join refusals and cannot
-preserve the required output ownership/capacity. Direct async success
-and this exclusion are separate evidence; no async proxy parity is
-claimed. The issue is distinct from message-transport issue 23.
+The proxy refuses the async functions, see
+[its differences](dev/proxy-exclusions.md).
 
 The existing `completeJoined` writes the payload before marking durable
 delivery. A failed mark recorded by `jcMarkError` cannot undo delivered

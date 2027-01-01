@@ -18,7 +18,7 @@
 #       check --mode direct --profile smoke
 #
 # Stages: proxy (PROXY_COMMIT default = the qualified
-# v0.3.1 commit SHA); checker
+# v0.4.0 commit SHA); checker
 # (pkcs11-check + pkcs11-tool); runtime (slim: staged bundle
 # tree + proxy binaries + checker + entrypoint ONLY, no toolchains).
 #
@@ -58,15 +58,15 @@ ARG SOURCE=https://github.com/mingulov/haskoki
 # ---------------------------------------------------------------------------
 FROM rust:1-trixie AS proxy
 
-ARG PROXY_COMMIT=ed803d463eb886cc42dff47afe5c03b162b37286
+ARG PROXY_COMMIT=3b102929c14fd9090c314dc4ea6acb42b765e2d9
 
 # The stage checks out by full commit SHA and FAILS CLOSED on any other commit
 # or a changed Cargo.lock: a moved tag or a --build-arg override fails the
-# build. The pin is pkcs11-proxy-ng v0.3.1 (the tag is a label for humans,
+# build. The pin is pkcs11-proxy-ng v0.4.0 (the tag is a label for humans,
 # never the checkout ref). To move it, change both lines and run
 # scripts/test-demo-image.sh, whose compare lane checks the proxy route.
-ENV PROXY_CANON_COMMIT=ed803d463eb886cc42dff47afe5c03b162b37286
-ENV PROXY_CANON_LOCK=e55d03139d162c5a87bb508b063047122ca4a4f486bcfd195a5b97e8d486b633
+ENV PROXY_CANON_COMMIT=3b102929c14fd9090c314dc4ea6acb42b765e2d9
+ENV PROXY_CANON_LOCK=9799946087adfef2a82a7b30949d231ad2424db3f9fd3de8ad4bc7f6b442dff2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates protobuf-compiler \

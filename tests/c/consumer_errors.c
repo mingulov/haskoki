@@ -411,6 +411,12 @@ static CK_RV make_secret(CK_FUNCTION_LIST_3_0_PTR T, CK_SESSION_HANDLE s,
 
 static int g_isProxy;
 
+/* The proxy has no CKM_HOTP for C_Sign:
+ * https://github.com/mingulov/pkcs11-proxy-ng/issues/87 */
+static CK_RV hotp_sign(CK_RV direct) {
+  return g_isProxy ? CKR_MECHANISM_INVALID : direct;
+}
+
 static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CK_SESSION_HANDLE s = 0;
   CK_OBJECT_HANDLE aes = 0, gone = 0, c20 = 0, hotp = 0, pub = 0, priv = 0;
@@ -517,8 +523,8 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(prv == CKR_MECHANISM_PARAM_INVALID,
          "refusal: GMAC 3-byte params is PARAM_INVALID (0x%lx)", prv);
   prv = T->C_SignInit(s, &hotpNull, hotp);
-  CHECKC(prv == CKR_MECHANISM_PARAM_INVALID,
-         "refusal: HOTP sign NULL params is PARAM_INVALID (0x%lx)", prv);
+  CHECKC(prv == hotp_sign(CKR_MECHANISM_PARAM_INVALID),
+         "refusal: HOTP sign NULL params refused (0x%lx)", prv);
   prv = T->C_VerifyInit(s, &hotpNull, hotp);
   CHECKC(prv == CKR_MECHANISM_PARAM_INVALID,
          "refusal: HOTP verify NULL params is PARAM_INVALID (0x%lx)", prv);
@@ -607,18 +613,6 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   prv = T->C_Sign(s, iv16, 16, out, &outLen);
   CHECKC(prv == CKR_OK && outLen == 16, "refusal: control AES-CMAC signs");
   prv = T->C_DigestInit(s, &sha);
-  if (g_isProxy && prv == CKR_OPERATION_ACTIVE) {
-    /* pkcs11-proxy-ng v0.3.1 refuses C_DigestKey on an unknown handle
-     * itself (client-side handle translation), so the backend never sees
-     * the error and its digest stays active. Direct topology follows
-     * PKCS#11 v3.1 5.12 (an error terminates the operation). Recorded as
-     * a proxy-owned divergence; finish the stale digest to continue. */
-    printf("topology: proxy kept the digest after a refused C_DigestKey "
-           "(0x%lx)\n", prv);
-    outLen = sizeof(out);
-    (void)T->C_DigestFinal(s, out, &outLen);
-    prv = T->C_DigestInit(s, &sha);
-  }
   CHECKC(prv == CKR_OK, "refusal: control digest init (0x%lx)", prv);
   prv = T->C_DigestKey(s, aes);
   CHECKC(prv == CKR_OK, "refusal: control digest-key live key ok");
@@ -871,11 +865,10 @@ static void length_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
   CHECKC(rv == CKR_ENCRYPTED_DATA_LEN_RANGE, "length: CCM decrypt final (0x%lx)", rv);
 
   rv = make_secret(T, s, CKK_HOTP, val, 20, &k);
-  /* The shim refuses every CKM_HOTP with a parameter before it forwards. */
   wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 0,
-             g_isProxy ? CKR_MECHANISM_PARAM_INVALID : CKR_OK, "HOTP");
+             hotp_sign(CKR_OK), "HOTP");
   wrong_data(s, T->C_SignInit, T->C_Sign, &hotp, k, 1,
-             g_isProxy ? CKR_MECHANISM_PARAM_INVALID : CKR_DATA_LEN_RANGE, "HOTP");
+             hotp_sign(CKR_DATA_LEN_RANGE), "HOTP");
 
   for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
     CK_MECHANISM m = { keys[i].mech, NULL_PTR, 0 };

@@ -90,7 +90,7 @@ client's `C_Finalize`, and a pre-restart handle names another object
 ([proxy issue 27](https://github.com/mingulov/pkcs11-proxy-ng/issues/27)
 is the nearest reference).
 The [parity driver](../scripts/test-proxy-parity.sh) defines the exact subset,
-and [proxy exclusions](dev/proxy-exclusions.md) records the dated re-probes.
+and [this list](dev/proxy-exclusions.md) the differences.
 
 ## Client journeys
 

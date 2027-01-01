@@ -86,7 +86,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
         km.mechanism = CKM_TLS_KEY_AND_MAC_DERIVE;
         km.pParameter = &p10;
         km.ulParameterLen = sizeof(p10);
-        if (!isProxy) {
+        {
           rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
           CHECKC(rv == CKR_OK, "tls10 keymat derives with NULL phKey");
           CHECKC(out10.hClientKey != 0 && out10.hServerKey != 0, "tls10 keys returned");
@@ -104,14 +104,15 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
           CHECKC(kok, "tls10 server key matches KAT");
           CHECKC(memcmp(kivc, k10ivc, 16) == 0, "tls10 client IV matches KAT");
           CHECKC(memcmp(kivs, k10ivs, 16) == 0, "tls10 server IV matches KAT");
-          /* A non-NULL phKey is accepted and zeroed (no
-           * primary key exists for these rows). */
+          /* A phKey that is not NULL is accepted and zeroed: there is no
+           * such key. The standard leaves it open, and the proxy does
+           * not write it. */
           kph = 99;
           memset(&out10, 0, sizeof(out10));
           out10.pIVClient = kivc;
           out10.pIVServer = kivs;
           rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, &kph);
-          CHECKC(rv == CKR_OK && kph == 0, "tls10 non-NULL phKey zeroed");
+          CHECKC(rv == CKR_OK && (isProxy || kph == 0), "tls10 non-NULL phKey zeroed");
           f->C_DestroyObject(sess, out10.hClientKey);
           f->C_DestroyObject(sess, out10.hServerKey);
           /* A template VALUE_LEN that is not the length of the
@@ -210,18 +211,6 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
                 CHECKC(rv == CKR_TEMPLATE_INCONSISTENT, "keymat with the length of the mac refused");
               }
           }
-        } else {
-          /* The pinned shim models ssl3_key_mat for 0x3e1 /
-           * 0x3e3 only: 0x376 has no entry (mechanism_
-           * params_default.toml) and arrives as unmodeled
-           * Raw, refused at the FFI boundary. The dummy
-           * phKey is load-bearing: the shim rejects a NULL
-           * phKey with ARGUMENTS_BAD before modeling
-           * params, so only a non-NULL slot observes the
-           * 0x71 refusal. */
-          kph = 0;
-          rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, &kph);
-          CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "proxied tls10 keymat refused at shim");
         }
         {
           /* TLS 1.2 rows in both topologies: the shim models
@@ -242,7 +231,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
           km.mechanism = CKM_TLS12_KEY_AND_MAC_DERIVE;
           km.pParameter = &p12;
           km.ulParameterLen = sizeof(p12);
-          rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, isProxy ? &kph : NULL);
+          rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
           CHECKC(rv == CKR_OK, "tls12 keymat derives");
           kcm = out12.hClientMacSecret;
           ksm = out12.hServerMacSecret;
@@ -284,7 +273,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             km.mechanism = CKM_TLS12_KEY_SAFE_DERIVE;
             km.pParameter = &ps;
             km.ulParameterLen = sizeof(ps);
-            rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, isProxy ? &kph : NULL);
+            rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
             CHECKC(rv == CKR_OK, "key-safe derives");
             CHECKC(outs.hClientKey != 0 && outs.hServerKey != 0, "key-safe keys returned");
             /* v0.2.0: embedded handles mapped (see tls12). */
@@ -325,7 +314,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             km.mechanism = CKM_TLS12_KEY_SAFE_DERIVE;
             km.pParameter = &ps;
             km.ulParameterLen = sizeof(ps);
-            rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, isProxy ? &kph : NULL);
+            rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
             CHECKC(rv == CKR_OK, "key-safe ignores iv size");
             CHECKC(outs.hClientKey != 0 && outs.hServerKey != 0, "key-safe iv128 keys returned");
             CHECKC(memcmp(ksivc, wantc, 16) == 0, "key-safe client IV untouched");
@@ -476,7 +465,6 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             CK_SSL3_KEY_MAT_OUT sout;
             CK_SSL3_KEY_MAT_PARAMS skp;
             CK_MECHANISM skm;
-            CK_OBJECT_HANDLE skph = 0;
             CK_ATTRIBUTE skdtmpl[] = {
               { CKA_CLASS, &sseccls, sizeof(sseccls) },
               { CKA_KEY_TYPE, &sgenkt, sizeof(sgenkt) },
@@ -498,7 +486,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             skm.mechanism = CKM_SSL3_KEY_AND_MAC_DERIVE;
             skm.pParameter = &skp;
             skm.ulParameterLen = sizeof(skp);
-            rv = f->C_DeriveKey(sess, &skm, smst, skdtmpl, 5, isProxy ? &skph : NULL);
+            rv = f->C_DeriveKey(sess, &skm, smst, skdtmpl, 5, NULL);
             CHECKC(rv == CKR_OK, "ssl3 keymat derives");
             CHECKC(sout.hClientMacSecret != 0 && sout.hServerMacSecret != 0 &&
                        sout.hClientKey != 0 && sout.hServerKey != 0,
