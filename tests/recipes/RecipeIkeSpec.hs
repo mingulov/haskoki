@@ -334,13 +334,14 @@ caseNative = do
     (ikePrfToCanonical ckm_SHA256_HMAC True False ni nr 0)
   assertEqual "prf rekey refuses" Nothing
     (ikePrfToCanonical ckm_SHA256_HMAC False True ni nr 77)
-  assertEqual "prf rekey handle refuses" Nothing
+  assertEqual "prf without rekey ignores the handle"
+    (Just (encodeIkeParams 4 0 0 0 ni nr 0))
     (ikePrfToCanonical ckm_SHA256_HMAC False False ni nr 77)
   assertEqual "prf unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 0 0 ni nr 0))
     (ikePrfToCanonical ckm_AES_ECB False False ni nr 0)
-  -- ike1: the keygxy handle rides; flag and previous-key
-  -- handle must agree (both absent or both present).
+  -- ike1: the keygxy handle rides; the previous-key handle counts
+  -- only with its flag.
   assertEqual "ike1 translates"
     (Just (encodeIkeParams 4 0 7 405 ni nr 0))
     (ike1PrfToCanonical ckm_SHA256_HMAC False 405 0 ni nr 7)
@@ -349,8 +350,11 @@ caseNative = do
   assertEqual "ike1 prevkey translates"
     (Just (encodeIkeParams 4 0 7 405 ni nr 406))
     (ike1PrfToCanonical ckm_SHA256_HMAC True 405 406 ni nr 7)
-  assertEqual "ike1 prev handle refuses" Nothing
+  assertEqual "ike1 without the flag ignores the prev handle"
+    (Just (encodeIkeParams 4 0 7 405 ni nr 0))
     (ike1PrfToCanonical ckm_SHA256_HMAC False 405 406 ni nr 7)
+  assertEqual "ike1 flag without a prev handle refuses" Nothing
+    (ike1PrfToCanonical ckm_SHA256_HMAC True 405 0 ni nr 7)
   assertEqual "ike1 unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 7 405 ni nr 0))
     (ike1PrfToCanonical ckm_AES_ECB False 405 0 ni nr 7)
@@ -363,7 +367,8 @@ caseNative = do
     (ike1ExtToCanonical ckm_SHA256_HMAC True 405 seed)
   assertEqual "ext flag/handle mismatch refuses" Nothing
     (ike1ExtToCanonical ckm_SHA256_HMAC True 0 seed)
-  assertEqual "ext handle/flag mismatch refuses" Nothing
+  assertEqual "ext without the flag ignores the handle"
+    (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
     (ike1ExtToCanonical ckm_SHA256_HMAC False 405 seed)
   assertEqual "ext unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
