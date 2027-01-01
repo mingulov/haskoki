@@ -109,6 +109,16 @@ import Haskoki.Types (ReturnCode (..))
 -- Slot validation
 -- ---------------------------------------------------------------------------
 
+-- | Why a part or the end of a message does not fit the slot: its output
+-- waits for a retry, or its mechanism takes one part only, which ends it.
+multipartRefusal :: SessionOps -> SlotKind -> SlotCommon -> Maybe (SessionOps, StepDeny)
+multipartRefusal ops kind sc
+  | isJust (stagedOf sc) = Just (ops, mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "cipher operation is finalized; retry the staged output instead")
+  | isRsaPkcsCipherMech (commonMech sc) = Just (removeSingle kind ops, mkDeny CKR_MECHANISM_INVALID
+      "single-part cipher mechanism takes one part only")
+  | otherwise = Nothing
+
 -- | Resolve a cipher slot: the kind must be a cipher kind, the slot
 -- must hold a cipher operation, and the direction must match.
 withCipherSlot
@@ -340,15 +350,8 @@ planCipherUpdate
   -> (SessionOps, SessionState, StepOutcome)
 planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
   Left d -> (ops, st, denyOutcome d)
-  Right (dir, sc, spec) -> case (stagedOf sc, isRsaPkcsCipherMech (commonMech sc)) of
-    (Just _, _) -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "cipher operation is finalized; retry the staged output instead"))
-    (Nothing, True) ->
-      ( removeSingle kind ops
-      , st
-      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
-          "single-part cipher mechanism takes no multipart updates")
-      )
+  Right (dir, sc, spec) -> case multipartRefusal ops kind sc of
+    Just (ops', d) -> (ops', st, denyOutcome d)
     -- A CTR slot that consumed its last counter value refuses
     -- further nonempty input with the directional length code (the
     -- same code the one-shot guard serves) and terminates — never
@@ -358,7 +361,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
     -- Length preflight first (unchanged check order: the bound
     -- refusal terminates before the short-buffer and gate checks):
     -- an over-limit part rejects without a copy.
-    (Nothing, False)
+    Nothing
       | ctrSlotExhausted sc, not (BS.null part) ->
           ( removeSingle kind ops
           , st
@@ -491,16 +494,9 @@ planCipherFinal
   -> (SessionOps, SessionState, StepOutcome)
 planCipherFinal ops st kind _name = case withCipherSlot ops kind of
   Left d -> (ops, st, denyOutcome d)
-  Right (dir, sc, spec) -> case (stagedOf sc, isRsaPkcsCipherMech (commonMech sc)) of
-    (Just _, _) -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "cipher operation is finalized; retry the staged output instead"))
-    (Nothing, True) ->
-      ( removeSingle kind ops
-      , st
-      , denyOutcome (mkDeny CKR_MECHANISM_INVALID
-          "single-part cipher mechanism takes no multipart final")
-      )
-    (Nothing, False) -> case gateDataCall st sc of
+  Right (dir, sc, spec) -> case multipartRefusal ops kind sc of
+    Just (ops', d) -> (ops', st, denyOutcome d)
+    Nothing -> case gateDataCall st sc of
       GateDeny d ->
         (removeSingle kind ops, st, denyOutcome d)
       GateOk st' sc0 ->

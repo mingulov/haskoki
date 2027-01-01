@@ -356,28 +356,32 @@ haskokiStdInitPin ctx (CULong h) pPin (CULong pinLen) =
                           clean <- refreshServing inst (ssSlot st)
                           if not clean
                             then pure ckrGeneralError
-                            else do
-                              serving <- readIORef (siServing inst)
-                              let slot = ssSlot st
-                                  tid = slotTokenId inst slot
-                                  cur = servingFor serving slot
-                                  upd = CredentialUpdate tid
-                                    (CredentialRecord tid (scSoPin cur) (scUserPin cur))
-                                    (\c -> c { crUserPin = Just newPin })
-                              pr <- publishCommitWithCred inst (Just upd) pc
-                              case pr of
-                                Left fault -> do
-                                  settleServingAfterFailure inst slot
-                                  pure (faultRv fault)
-                                Right () -> do
-                                  updateServingCredential inst slot
-                                    (\e -> e { scUserPin = Just newPin })
-                                  pure ckrOk
+                            else publishPin inst (ssSlot st) False newPin pc
                   | otherwise -> pure ckrGeneralError
                 Reject rej -> do
                   publishRejection inst rej
                   pure (rvOf (rejCode rej))
                 Execute _ _ -> pure ckrGeneralError
+
+-- | Publish a new PIN of the SO (True) or the user with the commit of its
+-- call. The serving view has to be clean.
+publishPin :: StdInstance -> SlotId -> Bool -> BS.ByteString -> PreparedCommit -> IO CULong
+publishPin inst slot isSO newPin pc = do
+  serving <- readIORef (siServing inst)
+  let tid = slotTokenId inst slot
+      cur = servingFor serving slot
+      upd = CredentialUpdate tid
+        (CredentialRecord tid (scSoPin cur) (scUserPin cur))
+        (\c -> if isSO then c { crSoPin = newPin } else c { crUserPin = Just newPin })
+  pr <- publishCommitWithCred inst (Just upd) pc
+  case pr of
+    Left fault -> do
+      settleServingAfterFailure inst slot
+      pure (faultRv fault)
+    Right () -> do
+      updateServingCredential inst slot
+        (\e -> if isSO then e { scSoPin = newPin } else e { scUserPin = Just newPin })
+      pure ckrOk
 
 -- | Change the session role's own PIN: a read/write SO
 -- session changes the SO PIN, while a read/write public,
@@ -467,26 +471,7 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                               clean <- refreshServing inst slot
                               if not clean
                                 then pure ckrGeneralError
-                                else do
-                                  serving <- readIORef (siServing inst)
-                                  let tid = slotTokenId inst slot
-                                      cur = servingFor serving slot
-                                      upd = CredentialUpdate tid
-                                        (CredentialRecord tid (scSoPin cur) (scUserPin cur))
-                                        (if isSO
-                                          then \c -> c { crSoPin = newPin }
-                                          else \c -> c { crUserPin = Just newPin })
-                                  pr <- publishCommitWithCred inst (Just upd) pc
-                                  case pr of
-                                    Left fault -> do
-                                      settleServingAfterFailure inst slot
-                                      pure (faultRv fault)
-                                    Right () -> do
-                                      updateServingCredential inst slot
-                                        (if isSO
-                                          then \e -> e { scSoPin = newPin }
-                                          else \e -> e { scUserPin = Just newPin })
-                                      pure ckrOk
+                                else publishPin inst slot isSO newPin pc
                       | otherwise -> pure ckrGeneralError
                     Reject rej -> do
                       pr <- publishRejectionE inst rej

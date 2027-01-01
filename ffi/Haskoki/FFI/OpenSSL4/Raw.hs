@@ -503,16 +503,7 @@ takeOwnedPair (p1, n1) (p2, n2) = mask $ \restore ->
 -- before the copy work is restored inside the take step.
 withOutBy :: (Ptr CUChar -> Int -> IO ByteString)
   -> (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
-withOutBy takeFn call = mask_ $ alloca $ \outp -> do
-  poke outp nullPtr
-  rc <- call outp
-  if rc < 0
-    then pure (Left (fromIntegral rc))
-    else do
-      p <- peek outp
-      if p == nullPtr
-        then pure (Left errNative)
-        else Right <$> takeFn p (fromIntegral rc)
+withOutBy takeFn = withConsumingOutBy takeFn (const (pure ())) nullPtr
 
 -- | 'withOutBy' with the production take.
 withOut :: (Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
@@ -913,51 +904,35 @@ cipherXts ctx ciphername propq enc key tweak input =
           withBytes input $ \(pin, nin) ->
             withOut (c_cipher_xts ctx cc cpq (if enc then 1 else 0) pkey nkey ptweak ntweak pin nin)
 
--- | AEAD encrypt: returns @ct || tag@ (tag length known to the caller).
-aeadEncrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> Int -> IO (Either Int ByteString)
-aeadEncrypt ctx ciphername propq key iv aad input tagLen =
-  withCString ciphername $ \cc ->
-    withCString propq $ \cpq ->
-      withBytes key $ \(pkey, nkey) ->
-        withBytes iv $ \(piv, niv) ->
-          withBytes aad $ \(paad, naad) ->
-            withBytes input $ \(pin, nin) ->
-              withOut (c_aead_encrypt ctx cc cpq pkey nkey piv niv paad naad pin nin (fromIntegral tagLen))
+-- | AEAD encryption, GCM or ChaCha20-Poly1305 and CCM: @ct || tag@ with a
+-- tag of this length.
+aeadEncrypt, aeadCcmEncrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> Int -> IO (Either Int ByteString)
+aeadEncrypt ctx name propq key iv aad input tagLen =
+  withAead (c_aead_encrypt ctx) name propq key iv aad input (\call -> call (fromIntegral tagLen))
+aeadCcmEncrypt ctx name propq key iv aad input tagLen =
+  withAead (c_aead_ccm_encrypt ctx) name propq key iv aad input (\call -> call (fromIntegral tagLen))
 
--- | AEAD decrypt: takes ct and the expected tag separately.
-aeadDecrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> ByteString -> IO (Either Int ByteString)
-aeadDecrypt ctx ciphername propq key iv aad input tag =
-  withCString ciphername $ \cc ->
-    withCString propq $ \cpq ->
-      withBytes key $ \(pkey, nkey) ->
-        withBytes iv $ \(piv, niv) ->
-          withBytes aad $ \(paad, naad) ->
-            withBytes input $ \(pin, nin) ->
-              withBytes tag $ \(ptag, ntag) ->
-                withOut (c_aead_decrypt ctx cc cpq pkey nkey piv niv paad naad pin nin ptag ntag)
+-- | AEAD decryption: takes ct and the expected tag separately.
+aeadDecrypt, aeadCcmDecrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> ByteString -> IO (Either Int ByteString)
+aeadDecrypt ctx name propq key iv aad input tag = withBytes tag $ \(ptag, ntag) ->
+  withAead (c_aead_decrypt ctx) name propq key iv aad input (\call -> call ptag ntag)
+aeadCcmDecrypt ctx name propq key iv aad input tag = withBytes tag $ \(ptag, ntag) ->
+  withAead (c_aead_ccm_decrypt ctx) name propq key iv aad input (\call -> call ptag ntag)
 
--- | CCM AEAD encrypt: returns @ct || tag@ (tag length known to the caller).
-aeadCcmEncrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> Int -> IO (Either Int ByteString)
-aeadCcmEncrypt ctx ciphername propq key iv aad input tagLen =
-  withCString ciphername $ \cc ->
+-- | The arguments that all AEAD calls of the shim share; the last function
+-- adds the tag.
+withAead
+  :: (CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> tagged)
+  -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString
+  -> (tagged -> Ptr (Ptr CUChar) -> IO CLong) -> IO (Either Int ByteString)
+withAead shim name propq key iv aad input tagged =
+  withCString name $ \cc ->
     withCString propq $ \cpq ->
       withBytes key $ \(pkey, nkey) ->
         withBytes iv $ \(piv, niv) ->
           withBytes aad $ \(paad, naad) ->
             withBytes input $ \(pin, nin) ->
-              withOut (c_aead_ccm_encrypt ctx cc cpq pkey nkey piv niv paad naad pin nin (fromIntegral tagLen))
-
--- | CCM AEAD decrypt: takes ct and the expected tag separately.
-aeadCcmDecrypt :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> ByteString -> ByteString -> ByteString -> IO (Either Int ByteString)
-aeadCcmDecrypt ctx ciphername propq key iv aad input tag =
-  withCString ciphername $ \cc ->
-    withCString propq $ \cpq ->
-      withBytes key $ \(pkey, nkey) ->
-        withBytes iv $ \(piv, niv) ->
-          withBytes aad $ \(paad, naad) ->
-            withBytes input $ \(pin, nin) ->
-              withBytes tag $ \(ptag, ntag) ->
-                withOut (c_aead_ccm_decrypt ctx cc cpq pkey nkey piv niv paad naad pin nin ptag ntag)
+              withOut (tagged (shim cc cpq pkey nkey piv niv paad naad pin nin))
 
 ecGen :: Ptr OsslLibCtx -> String -> String -> IO (Either Int (ByteString, ByteString))
 ecGen ctx group propq =

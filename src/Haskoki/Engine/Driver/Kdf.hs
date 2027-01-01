@@ -24,7 +24,7 @@ module Haskoki.Engine.Driver.Kdf
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import qualified Data.Text as T
 import Data.Word (Word8)
 
@@ -41,7 +41,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
-import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
+import Haskoki.Engine.Driver.Common (deriveUpTo, digestOfStem, withSecret, xorB)
 import Haskoki.Operation.Derive (maxXofTotal)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
@@ -153,34 +153,15 @@ isPbkd2Mech mech = case kdfRecipeFor mech of
 -- the planner caps honestly, so over-width fires only for
 -- hand-built effects).
 runShaKd :: CryptoBackend b => BackendEnv b -> DigestAlg -> KeyMaterial -> Int -> IO CryptoResult
-runShaKd env alg key outLen = case key of
-  KeyBytes kb -> case digestOutLen alg of
-    Just w
-      | outLen >= 1 && outLen <= w -> do
-          r <- digestOneShot env alg kb
-          pure $ case r of
-            EngineFail err -> GotCryptoError err
-            EngineOk d -> GotBytes (BS.take outLen d)
-    _ -> pure (GotCryptoError (CryptoFailed
-      "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runShaKd env alg key outLen =
+  deriveUpTo (fromMaybe 0 (digestOutLen alg)) key outLen (digestOneShot env alg)
 
 -- | SHAKE XOF key-derivation effects: XOF output at the planned
 -- length (capped by 'maxXofTotal' - the planner caps honestly,
 -- so over-ceiling fires only for hand-built effects).
 runXofKd :: CryptoBackend b => BackendEnv b -> DigestAlg -> KeyMaterial -> Int -> IO CryptoResult
-runXofKd env alg key outLen = case key of
-  KeyBytes kb
-    | outLen >= 1 && outLen <= maxXofTotal -> do
-        r <- digestXof env alg kb outLen
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk d -> GotBytes d
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: XOF derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runXofKd env alg key outLen =
+  deriveUpTo maxXofTotal key outLen $ \kb -> digestXof env alg kb outLen
 
 -- | Encrypt-data derive: single-shot cipher encryption of the
 -- framed data under the base key, truncated to the planned
@@ -188,36 +169,19 @@ runXofKd env alg key outLen = case key of
 -- request fails closed here too). Off-geometry triples are
 -- 'CryptoFailed'; a non-bytes key is 'CryptoBadKey'.
 runEncryptData :: CryptoBackend b => BackendEnv b -> MechanismId -> KeyMaterial -> ByteString -> Int -> IO CryptoResult
-runEncryptData env mech key params outLen = case key of
-  KeyBytes kb -> case encryptDataPartsFor mech (BS.length kb) params of
-    Just (spec, iv, dat)
-      | outLen >= 1 && outLen <= BS.length dat -> do
-          r <- cipherEncrypt env spec key iv dat
-          pure $ case r of
-            EngineFail err -> GotCryptoError err
-            EngineOk d -> GotBytes (BS.take outLen d)
-      | otherwise -> pure (GotCryptoError (CryptoFailed
-          "driver: derive length out of range"))
+runEncryptData env mech key params outLen = withSecret key $ \kb ->
+  case encryptDataPartsFor mech (BS.length kb) params of
+    Just (spec, iv, dat) -> deriveUpTo (BS.length dat) key outLen $ \_ ->
+      cipherEncrypt env spec key iv dat
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: encrypt-data (mechanism, key length, params) rejected by the recipe"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "encrypt-data base key is not byte material"))
 
 -- | PBKDF2 effects: the RFC 8018 iteration over the HMAC PRF,
 -- truncated to the planned length (capped by the shared
 -- ceiling).
 runPbkd2 :: CryptoBackend b => BackendEnv b -> Pbkd2Params -> KeyMaterial -> Int -> IO CryptoResult
-runPbkd2 env (Pbkd2Params prf iters salt) key outLen = case key of
-  KeyBytes _
-    | outLen >= 1 && outLen <= maxDerivedTotal -> do
-        r <- pbkdf2 env prf iters salt key outLen
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk dk -> GotBytes (BS.take outLen dk)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runPbkd2 env (Pbkd2Params prf iters salt) key outLen =
+  deriveUpTo maxDerivedTotal key outLen $ \_ -> pbkdf2 env prf iters salt key outLen
 
 -- | PBKDF2 proper: T_i = F(password, salt, iters, i) with the
 -- HMAC PRF, concatenated across ceil(outLen\/hLen) blocks.

@@ -24,7 +24,7 @@ module Haskoki.FFI.Standard.Crypto
   , runPlanWith
   , withDigestSurrender
   , encodeSilent
-  , runStdSignBuffered
+  , runStdOneShot
   , usdtNonTerminalRV
   , usdtPolicyOnly
   , withStdAsyncIdle
@@ -728,22 +728,30 @@ runCryptoBuffered inst sid kind func input regionName pOut pLen cap = do
   m <- snapshotModel (siEnv inst)
   let req = Request Pkcs11_3_2 func (Just sid) Nothing input
         [RegionBytes regionName (IntentBuffer cap)]
-  epc <- runCryptoPlan inst m req
-  case epc of
+  bufferedAnswer inst m sid kind func Nothing pOut pLen cap (planCall (envRules (siEnv inst)) m req)
+
+-- | Run a plan and answer a call that brought a buffer.
+bufferedAnswer
+  :: StdInstance -> Model -> SessionId -> SlotKind -> FunctionId -> Maybe MechanismId
+  -> Ptr Word8 -> Ptr CULong -> Word64 -> PlanResult -> IO CULong
+bufferedAnswer inst m sid kind func mech pOut pLen cap planned =
+  runCryptoPlanOn inst m planned >>= \epc -> case epc of
     Left rv
-      | rv == ckrBufferTooSmall -> do
-          mPost <- snapshotModel (siEnv inst)
-          when (usdtSlotStaged mPost sid kind) $
-            usdtRetainFor inst mPost sid kind func
-          reportShortLength inst sid kind pLen
-      | otherwise -> usdtTerminalRV inst m sid kind func ModeSync
-          PathReject Nothing rv
+      | rv == ckrBufferTooSmall ->
+          stagedAnswer inst sid kind func (reportShortLength inst sid kind pLen)
+      | otherwise -> usdtTerminalRV inst m sid kind func ModeSync PathReject mech rv
     Right pc -> do
-      rv <- encodeCryptoCommit inst sid kind func m EncodeTerminal Nothing
-        pOut pLen cap pc
+      rv <- encodeCryptoCommit inst sid kind func m EncodeTerminal mech pOut pLen cap pc
       when (rv == ckrOk && kind == SlotSign && isOtpSignOp m sid) $
         rebaseOtpPointers pOut
       pure rv
+
+-- | Answer a call whose output stays in the slot.
+stagedAnswer :: StdInstance -> SessionId -> SlotKind -> FunctionId -> IO CULong -> IO CULong
+stagedAnswer inst sid kind func report = do
+  mPost <- snapshotModel (siEnv inst)
+  when (usdtSlotStaged mPost sid kind) $ usdtRetainFor inst mPost sid kind func
+  report
 
 -- | Size-query dialogue: run with the null intent so the
 -- finisher stages (even an empty output), then report the staged
@@ -758,22 +766,15 @@ runCryptoQuery inst sid kind func input regionName pLen = do
   epc <- runCryptoPlan inst m req
   case epc of
     Left rv
-      | rv == ckrBufferTooSmall -> do
-          mPost <- snapshotModel (siEnv inst)
-          when (usdtSlotStaged mPost sid kind) $
-            usdtRetainFor inst mPost sid kind func
-          reportCryptoQuery inst sid kind pLen
+      | rv == ckrBufferTooSmall -> lengthAnswer
       | otherwise -> usdtTerminalRV inst m sid kind func ModeSync
           PathReject Nothing rv
     Right pc
-      | pcCode pc == CKR_BUFFER_TOO_SMALL -> do
-          mPost <- snapshotModel (siEnv inst)
-          when (usdtSlotStaged mPost sid kind) $
-            usdtRetainFor inst mPost sid kind func
-          reportCryptoQuery inst sid kind pLen
+      | pcCode pc == CKR_BUFFER_TOO_SMALL -> lengthAnswer
       | otherwise ->
           usdtTerminalRV inst m sid kind func ModeSync PathCommit Nothing
             (rvOf (pcCode pc))
+  where lengthAnswer = stagedAnswer inst sid kind func (reportCryptoQuery inst sid kind pLen)
 
 -- ---------------------------------------------------------------------------
 -- digest
@@ -826,50 +827,43 @@ haskokiStdDigest ctx h pData dataLen pOut pLen =
   outputCall ctx h [SlotDigest] CKR_ARGUMENTS_BAD pData dataLen pOut pLen $ \inst sid input ->
     withStdAsyncIdle inst sid . maybe
       (runCryptoQuery inst sid SlotDigest F_Digest input "digest" pLen)
-      (runStdDigestBuffered inst sid input pOut pLen)
+      (runStdOneShot inst sid JobDigest input pOut pLen)
 
--- | Only a fresh fixed-width FxDigest execution with adequate caller storage
--- can become pending. Planner refusals, staged recalls, and short buffers all
--- use the existing synchronous publication/encoding dialogue.
-runStdDigestBuffered
-  :: StdInstance -> SessionId -> ByteString -> Ptr Word8 -> Ptr CULong
+-- | Digest or sign in one call, with a buffer. Only a fresh execution whose
+-- output has a fixed width that fits can become a job of an async session.
+-- Refusals, staged recalls and short buffers stay synchronous.
+runStdOneShot
+  :: StdInstance -> SessionId -> JobFunction -> ByteString -> Ptr Word8 -> Ptr CULong
   -> Word64 -> IO CULong
-runStdDigestBuffered inst sid input pOut pLen cap = do
+runStdOneShot inst sid job input pOut pLen cap = do
   m <- snapshotModel (siEnv inst)
-  let req = Request Pkcs11_3_2 F_Digest (Just sid) Nothing input
-        [RegionBytes "digest" (IntentBuffer cap)]
+  let req = Request Pkcs11_3_2 func (Just sid) Nothing input
+        [RegionBytes region (IntentBuffer cap)]
       planned = planCall (envRules (siEnv inst)) m req
-      mArgMech = case planned of
-        Execute _ (EffectCrypto (FxDigest mech _)) -> Just mech
-        _ -> Nothing
-      synchronous = do
-        epc <- runCryptoPlanOn inst m planned
-        case epc of
-          Left rv
-            | rv == ckrBufferTooSmall -> do
-                mPost <- snapshotModel (siEnv inst)
-                when (usdtSlotStaged mPost sid SlotDigest) $
-                  usdtRetainFor inst mPost sid SlotDigest F_Digest
-                reportShortLength inst sid SlotDigest pLen
-            | otherwise -> usdtTerminalRV inst m sid SlotDigest F_Digest
-                ModeSync PathReject mArgMech rv
-          Right pc -> encodeCryptoCommit inst sid SlotDigest F_Digest m
-            EncodeTerminal mArgMech pOut pLen cap pc
-  case planned of
-    Execute _ (EffectCrypto (FxDigest mech _))
-      | Just recipe <- digestRecipeFor mech
-      , cap >= fromIntegral (drOutLen recipe) -> do
-          enabled <- isAsyncSession (siAsyncTable inst) sid
-          if not enabled then withDigestSurrender inst sid synchronous else do
-            views <- readIORef (siAsyncViews inst)
-            case Map.lookup sid views of
-              Nothing -> pure ckrGeneralError
-              Just view -> do
-                live <- liveAsyncJobs view
-                if not (Set.null live)
-                  then pure (rvOf CKR_OPERATION_ACTIVE)
-                  else startStdJob inst sid view JobDigest input pOut (min cap maxOutputBytes)
-    _ -> synchronous
+      (mech, width) = case planned of
+        Execute _ (EffectCrypto (FxDigest d _)) ->
+          (Just d, fromIntegral . drOutLen <$> digestRecipeFor d)
+        Execute _ (EffectCrypto (FxSign s _ params _)) ->
+          (Just s, signAsyncOutLen m sid s params)
+        _ -> (Nothing, Nothing)
+      synchronous = bufferedAnswer inst m sid kind func mech pOut pLen cap planned
+  if maybe True (> cap) width then synchronous else do
+    enabled <- isAsyncSession (siAsyncTable inst) sid
+    if not enabled
+      then (if job == JobDigest then withDigestSurrender inst sid else id) synchronous
+      else do
+        views <- readIORef (siAsyncViews inst)
+        case Map.lookup sid views of
+          Nothing -> pure ckrGeneralError
+          Just view -> do
+            live <- liveAsyncJobs view
+            if not (Set.null live)
+              then pure (rvOf CKR_OPERATION_ACTIVE)
+              else startStdJob inst sid view job input pOut (min cap maxOutputBytes)
+  where
+    (kind, func, region) = case job of
+      JobSign -> (SlotSign, F_Sign, "sign")
+      _ -> (SlotDigest, F_Digest, "digest")
 
 -- | The caller has admitted a fresh synchronous Digest and retains the C
 -- state lock as its lifetime lease. Planning holds no model gate here. Only
@@ -1273,54 +1267,6 @@ rsaSignWidth ost = (keyBytesOf ost >>= rsaDerModulusBytes) <|>
   case Map.lookup AttrModulus (osAttrs ost) of
     Just (ValBytes n) | not (BS.null n) -> Just (BS.length n)
     _ -> Nothing
-
--- | Only a fresh fixed-width FxSign execution with adequate caller storage
--- can become pending. Planner refusals, staged recalls, queries, finals,
--- other mechanisms, short buffers and ordinary sessions all use the
--- existing synchronous publication/encoding dialogue.
-runStdSignBuffered
-  :: StdInstance -> SessionId -> ByteString -> Ptr Word8 -> Ptr CULong
-  -> Word64 -> IO CULong
-runStdSignBuffered inst sid input pSig pLen cap = do
-  m <- snapshotModel (siEnv inst)
-  let req = Request Pkcs11_3_2 F_Sign (Just sid) Nothing input
-        [RegionBytes "sign" (IntentBuffer cap)]
-      planned = planCall (envRules (siEnv inst)) m req
-      mArgMech = case planned of
-        Execute _ (EffectCrypto (FxSign mech _ _ _)) -> Just mech
-        _ -> Nothing
-      synchronous = do
-        epc <- runCryptoPlanOn inst m planned
-        case epc of
-          Left rv
-            | rv == ckrBufferTooSmall -> do
-                mPost <- snapshotModel (siEnv inst)
-                when (usdtSlotStaged mPost sid SlotSign) $
-                  usdtRetainFor inst mPost sid SlotSign F_Sign
-                reportShortLength inst sid SlotSign pLen
-            | otherwise -> usdtTerminalRV inst m sid SlotSign F_Sign
-                ModeSync PathReject mArgMech rv
-          Right pc -> do
-            rv <- encodeCryptoCommit inst sid SlotSign F_Sign m
-              EncodeTerminal mArgMech pSig pLen cap pc
-            when (rv == ckrOk && isOtpSignOp m sid) $
-              rebaseOtpPointers pSig
-            pure rv
-  case planned of
-    Execute _ (EffectCrypto (FxSign mech _ params _))
-      | Just need <- signAsyncOutLen m sid mech params
-      , cap >= need -> do
-          enabled <- isAsyncSession (siAsyncTable inst) sid
-          if not enabled then synchronous else do
-            views <- readIORef (siAsyncViews inst)
-            case Map.lookup sid views of
-              Nothing -> pure ckrGeneralError
-              Just view -> do
-                live <- liveAsyncJobs view
-                if not (Set.null live)
-                  then pure (rvOf CKR_OPERATION_ACTIVE)
-                  else startStdJob inst sid view JobSign input pSig (min cap maxOutputBytes)
-    _ -> synchronous
 
 
 -- | Publish 'terminateSlotDelta' and free the live backend

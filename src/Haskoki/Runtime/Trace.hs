@@ -40,6 +40,7 @@ module Haskoki.Runtime.Trace
   , runHarnessChecked
   , tellUser
   , initRefusal
+  , plainEvent
   , escapeJson
   , emitKeptFailure
   , emitKeptJobFailure
@@ -165,13 +166,18 @@ tellUser why = do
 
 -- | The row for a @C_Initialize@ that fails: a fixed word and the reason.
 initRefusal :: String -> String -> TraceEvent
-initRefusal tag why = TraceEvent
-  { teFunction = "C_Initialize"
-  , teMode = "sync"
-  , teJob = Nothing
-  , teCkr = returnCodeToRV CKR_GENERAL_ERROR
-  , teDisposition = "rejected"
-  , teReason = tag ++ ": " ++ why
+initRefusal tag why = plainEvent "C_Initialize" "sync" Nothing
+  (returnCodeToRV CKR_GENERAL_ERROR) "rejected" (tag ++ ": " ++ why)
+
+-- | A row that no rule made: function, mode, job, code, disposition, reason.
+plainEvent :: String -> String -> Maybe String -> Word32 -> String -> String -> TraceEvent
+plainEvent function mode job code disposition why = TraceEvent
+  { teFunction = function
+  , teMode = mode
+  , teJob = job
+  , teCkr = code
+  , teDisposition = disposition
+  , teReason = why
   , teSlot = Nothing
   , teRuleOrigin = Nothing
   , teRuleKind = Nothing
@@ -834,22 +840,8 @@ emitKeptJobFailure tr (AsyncTableId t) (JobId n) cause = do
   pure ()
 
 causeEvent :: String -> Maybe String -> CryptoCause -> TraceEvent
-causeEvent mode job (CryptoCause fid err) = TraceEvent
-  { teFunction = functionCName fid
-  , teMode = mode
-  , teJob = job
-  , teCkr = returnCodeToRV CKR_GENERAL_ERROR
-  , teDisposition = "rejected"
-  , teReason = causeReason err
-  , teSlot = Nothing
-  , teRuleOrigin = Nothing
-  , teRuleKind = Nothing
-  , teRuleSelector = Nothing
-  , teRuleOrdinal = Nothing
-  , teRuleIndex = Nothing
-  , teRuleRevision = Nothing
-  , teRuleEntryRevision = Nothing
-  }
+causeEvent mode job (CryptoCause fid err) = plainEvent (functionCName fid) mode job
+  (returnCodeToRV CKR_GENERAL_ERROR) "rejected" (causeReason err)
 
 -- | The typed constructor with its diagnostic fields. Whys are
 -- backend-authored labels (ops, counts, curve names) - never

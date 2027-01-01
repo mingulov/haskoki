@@ -787,164 +787,61 @@ finishMessage fid fam ops kind name result intent
         "slot kind mismatches the message family"))
   | otherwise = case withMessageSlot ops fam of
       Left d -> (ops, denyOutcome d)
-      Right ms -> case fam of
-        MsgEncrypt -> runFinishBytes fid ops ms name result intent
-        MsgDecrypt -> runFinishDecrypt fid ops ms name result intent
-        MsgSign -> runFinishBytes fid ops ms name result intent
-        MsgVerify -> runFinishVerify fid ops ms name result
-
--- | Finish a bytes-producing message (encrypt in slice A): stage
--- the driver bytes, or terminate the message on any failure.
-runFinishBytes
-  :: FunctionId -> SessionOps -> MsgState -> String -> CryptoResult -> OutputIntent
-  -> (SessionOps, StepOutcome)
-runFinishBytes fid ops ms name result intent = case stagedOf (msCommon ms) of
-  Just _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
-    "message output already staged; use retry"))
-  Nothing -> case msInner ms of
-    MsgIdle -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "no message output pending"))
-    MsgOpen {} -> case result of
-      GotBytes out ->
-        let (staged, plan, freed) = stageBytes name out intent
-            sc = msCommon ms
-        in if freed
-          then ( storeMessage ops (deliverMessage (ms { msCommon = sc }))
-               , StepOutcome CKR_OK [] (Just plan) ["message complete"] [] Nothing)
-          else ( storeMessage ops
-                   (ms { msCommon = setStaged staged sc })
-               , StepOutcome CKR_BUFFER_TOO_SMALL [] (Just plan)
-                   ["message output staged; retry with the reported length"] [] Nothing)
-      GotValid _ ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny CKR_GENERAL_ERROR
-            "driver answered a message step with a verdict"))
-      GotResource _ ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny CKR_GENERAL_ERROR
-            "driver answered a message step with a resource"))
-      GotCryptoError err ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
-            ("message crypto failed: " ++ show err)))
-
--- | Finish a decrypt message: strip padding (padded) or check
--- alignment (unpadded), then stage. Corrupt pads, ragged answers,
--- verdict-shaped results, and crypto failures all terminate the
--- message while the outer context survives.
-runFinishDecrypt
-  :: FunctionId -> SessionOps -> MsgState -> String -> CryptoResult -> OutputIntent
-  -> (SessionOps, StepOutcome)
-runFinishDecrypt fid ops ms name result intent = case stagedOf (msCommon ms) of
-  Just _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
-    "message output already staged; use retry"))
-  Nothing -> case msInner ms of
-    MsgIdle -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "no message output pending"))
-    MsgOpen {} -> case msCipher ms of
-      Nothing ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny CKR_GENERAL_ERROR
-            "message cipher lacks its block shape"))
-      Just spec -> case result of
-        GotBytes raw
-          -- Asymmetric rows stage the answer raw. CTS rows stage
-          -- any answer at or above the stealing floor. AES stream
-          -- rows stage any answer (length-preserving).
-          | isUnframedCipher (commonMech (msCommon ms)) -> stagePlain raw
-          | isAesStreamMech (commonMech (msCommon ms)) -> stagePlain raw
-          | isDesStreamMech (commonMech (msCommon ms)) -> stagePlain raw
-          | isCtsMech (commonMech (msCommon ms))
-          , BS.length raw >= csBlock spec -> stagePlain raw
-          | isCtsMech (commonMech (msCommon ms)) ->
-              ( storeMessage ops (abortMessage ms)
-              , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
-                  "cts decrypt answer is shorter than one block")
-              )
-          | isXtsMech (commonMech (msCommon ms))
-          , BS.length raw >= 16 -> stagePlain raw
-          | isXtsMech (commonMech (msCommon ms)) ->
-              ( storeMessage ops (abortMessage ms)
-              , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
-                  "xts decrypt answer is shorter than 16 bytes")
-              )
-          | csPad spec -> case pkcs7Unpad (csBlock spec) raw of
-              Just plain -> stagePlain plain
-              Nothing ->
-                ( storeMessage ops (abortMessage ms)
-                , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_INVALID
-                    "decrypt padding check failed")
-                )
-          | BS.length raw `mod` csBlock spec == 0 -> stagePlain raw
-          | otherwise ->
-              ( storeMessage ops (abortMessage ms)
-              , denyOutcome (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
-                  "unpadded decrypt answer is not block-aligned")
-              )
-        GotValid _ ->
-          ( storeMessage ops (abortMessage ms)
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a message step with a verdict"))
-        GotResource _ ->
-          ( storeMessage ops (abortMessage ms)
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a message step with a resource"))
-        GotCryptoError err ->
-          ( storeMessage ops (abortMessage ms)
-          , denyOutcome (mkDeny (failureCode err)
-              ("message crypto failed: " ++ show err)))
+      Right ms -> case (stagedOf (msCommon ms), msInner ms) of
+        (Just _, _) -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
+          "message output already staged; use retry"))
+        (_, MsgIdle) -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+          "no message output pending"))
+        (_, MsgOpen {}) -> finishOpen ms
   where
-    failureCode err = case err of
+    finishOpen ms = case (fam, result) of
+      (MsgVerify, GotValid True) -> verdict ms CKR_OK "verify valid"
+      (MsgVerify, GotValid False) -> verdict ms CKR_SIGNATURE_INVALID "signature mismatch"
+      (MsgDecrypt, GotBytes raw) -> either (ended ms) (stage ms) (decrypted ms raw)
+      (MsgVerify, GotBytes _) -> otherKind ms
+      (_, GotBytes out) -> stage ms out
+      (_, GotCryptoError err) -> ended ms (mkDeny (failureCode ms err)
+        ("message crypto failed: " ++ show err))
+      _ -> otherKind ms
+    ended ms d = (storeMessage ops (abortMessage ms), denyOutcome d)
+    otherKind ms = ended ms (mkDeny CKR_GENERAL_ERROR
+      "driver gave a message step another kind of answer")
+    verdict ms code why =
+      ( storeMessage ops (deliverMessage ms)
+      , StepOutcome code [] (Just (verdictPlan name code why)) [why] [] Nothing)
+    failureCode ms err = case err of
       CryptoAuthFailed _
-        | isMessageAead (commonMech (msCommon ms)) -> CKR_AEAD_DECRYPT_FAILED
+        | fam == MsgDecrypt, isMessageAead (commonMech (msCommon ms)) -> CKR_AEAD_DECRYPT_FAILED
       _ -> interpretError fid (TyCrypto err)
-    stagePlain plain =
-      let (staged, plan, freed) = stageBytes name plain intent
-          sc = msCommon ms
+    stage ms out =
+      let (staged, plan, freed) = stageBytes name out intent
       in if freed
-        then ( storeMessage ops (deliverMessage (ms { msCommon = sc }))
+        then ( storeMessage ops (deliverMessage ms)
              , StepOutcome CKR_OK [] (Just plan) ["message complete"] [] Nothing)
-        else ( storeMessage ops
-                 (ms { msCommon = setStaged staged sc })
+        else ( storeMessage ops (ms { msCommon = setStaged staged (msCommon ms) })
              , StepOutcome CKR_BUFFER_TOO_SMALL [] (Just plan)
                  ["message output staged; retry with the reported length"] [] Nothing)
 
--- | Finish a verify message. A valid witness completes, a mismatch
--- reports 'CKR_SIGNATURE_INVALID' (both counted deliveries), and
--- bytes where a verdict belongs are a driver-protocol violation;
--- every path terminates the message while the outer context
--- survives.
-runFinishVerify
-  :: FunctionId -> SessionOps -> MsgState -> String -> CryptoResult
-  -> (SessionOps, StepOutcome)
-runFinishVerify fid ops ms name result = case stagedOf (msCommon ms) of
-  Just _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
-    "message output already staged; use retry"))
-  Nothing -> case msInner ms of
-    MsgIdle -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-      "no message output pending"))
-    MsgOpen {} -> case result of
-      GotValid True ->
-        ( storeMessage ops (deliverMessage ms)
-        , StepOutcome CKR_OK [] (Just (verdictPlan name CKR_OK "verify valid"))
-            ["verify valid"] [] Nothing)
-      GotValid False ->
-        ( storeMessage ops (deliverMessage ms)
-        , StepOutcome CKR_SIGNATURE_INVALID []
-            (Just (verdictPlan name CKR_SIGNATURE_INVALID "signature mismatch"))
-            ["signature mismatch"] [] Nothing)
-      GotBytes _ ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny CKR_GENERAL_ERROR
-            "driver answered a verify step with bytes"))
-      GotResource _ ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny CKR_GENERAL_ERROR
-            "driver answered a verify step with a resource"))
-      GotCryptoError err ->
-        ( storeMessage ops (abortMessage ms)
-        , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
-            ("message crypto failed: " ++ show err)))
+-- | The plaintext of a decrypted message: without its padding, or checked
+-- for whole blocks. Asymmetric and stream rows give any length.
+decrypted :: MsgState -> ByteString -> Either StepDeny ByteString
+decrypted ms raw = case msCipher ms of
+  Nothing -> Left (mkDeny CKR_GENERAL_ERROR "message cipher lacks its block shape")
+  Just spec
+    | isUnframedCipher mech || isAesStreamMech mech || isDesStreamMech mech -> Right raw
+    | isCtsMech mech -> atLeast (csBlock spec)
+    | isXtsMech mech -> atLeast 16
+    | csPad spec -> maybe (Left (mkDeny CKR_ENCRYPTED_DATA_INVALID
+        "decrypt padding check failed")) Right (pkcs7Unpad (csBlock spec) raw)
+    | BS.length raw `mod` csBlock spec == 0 -> Right raw
+    | otherwise -> Left (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
+        "unpadded decrypt answer is not block-aligned")
+  where
+    mech = commonMech (msCommon ms)
+    atLeast n
+      | BS.length raw >= n = Right raw
+      | otherwise = Left (mkDeny CKR_ENCRYPTED_DATA_LEN_RANGE
+          "decrypt answer is shorter than one block")
 
 -- | Retry a staged message output with a fresh intent. Success
 -- concludes the message (counted) and keeps the outer context; a

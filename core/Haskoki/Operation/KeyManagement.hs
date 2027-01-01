@@ -131,17 +131,7 @@ module Haskoki.Operation.KeyManagement
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
   , pbkd2KeyGenMech
-  , pbeDes3KeyGenMech
-  , pbeDes2KeyGenMech
-  , pbeSha1Cast128KeyGenMech
-  , pbeSha1Rc4_128KeyGenMech
-  , pbeSha1Rc4_40KeyGenMech
-  , pbeSha1Rc2_128KeyGenMech
-  , pbeSha1Rc2_40KeyGenMech
-  , pbeMd5DesKeyGenMech
-  , pbeMd5CastKeyGenMech
-  , pbeMd5Cast3KeyGenMech
-  , pbeMd5Cast128KeyGenMech
+  , keygenTakesParams
   , ecKeyPairGenMech
   , ecExtraBitsKeyPairGenMech
   , rsaKeyPairGenMech

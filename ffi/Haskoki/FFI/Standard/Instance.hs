@@ -177,7 +177,7 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.Runtime.Storage.Preflight (aboutStore)
 import Haskoki.Runtime.Storage.SQLite (resolveStorePath)
-import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
+import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, plainEvent, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
 import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtRetainMap, UsdtStagedMeta (..), emitOperationEnd, newUsdtOpId, purgeRetainSession, takeRetainedMeta, usdtSlotStaged)
 import Haskoki.Session
   ( SessionLogin (..)
@@ -795,14 +795,8 @@ liveRuleRow :: StdInstance -> String -> Maybe Int -> Word32 -> FiredRule -> IO (
 liveRuleRow inst name slot code fr = do
   tracer <- readTVarIO (envTracer (siEnv inst))
   forM_ tracer $ \tr -> do
-    _ <- emitTrace tr TraceEvent
-      { teFunction = name
-      , teMode = "sync"
-      , teJob = Nothing
-      , teCkr = code
-      , teDisposition = "rule"
-      , teReason = firedText fr
-      , teSlot = slot
+    _ <- emitTrace tr (plainEvent name "sync" Nothing code "rule" (firedText fr))
+      { teSlot = slot
       , teRuleOrigin = Just (frOrigin fr)
       , teRuleKind = Just (frKind fr)
       , teRuleSelector = Just (frSelector fr)

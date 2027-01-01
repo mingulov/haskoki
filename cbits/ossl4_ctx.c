@@ -675,6 +675,22 @@ fail:
     return NULL;
 }
 
+/* The end of the one-call MACs: one update and the tag. */
+static long hsk_ossl4_mac_whole(hsk_ossl4_hmac_t *h, const unsigned char *msg,
+                                size_t msglen, unsigned char **out)
+{
+    int urc;
+
+    if (h == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    urc = hsk_ossl4_hmac_update(h, msg, msglen);
+    if (urc != HSK_OSSL4_OK) {
+        hsk_ossl4_hmac_free(h);
+        return (long)urc;
+    }
+    return hsk_ossl4_hmac_final(h, out);
+}
+
 long hsk_ossl4_kmac(OSSL_LIB_CTX *ctx, const char *macname, const char *propq,
                     const unsigned char *key, size_t keylen,
                     const unsigned char *custom, size_t customlen,
@@ -683,7 +699,6 @@ long hsk_ossl4_kmac(OSSL_LIB_CTX *ctx, const char *macname, const char *propq,
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_hmac_t *h = NULL;
-    int urc;
 
     if (ctx == NULL || macname == NULL || propq == NULL || out == NULL ||
         (key == NULL && keylen > 0) ||
@@ -695,14 +710,7 @@ long hsk_ossl4_kmac(OSSL_LIB_CTX *ctx, const char *macname, const char *propq,
      * key, customize, size and encode identically by construction. */
     h = hsk_ossl4_kmac_init(ctx, macname, propq, key, keylen,
                             custom, customlen, outlen);
-    if (h == NULL)
-        return HSK_OSSL4_ERR_NATIVE;
-    urc = hsk_ossl4_hmac_update(h, msg, msglen);
-    if (urc != HSK_OSSL4_OK) {
-        hsk_ossl4_hmac_free(h);
-        return (long)urc;
-    }
-    return hsk_ossl4_hmac_final(h, out);
+    return hsk_ossl4_mac_whole(h, msg, msglen, out);
 }
 
 /* --- Poly1305 one-shot (EVP_MAC, 32-byte key, 16-byte tag) ----------- */
@@ -957,7 +965,6 @@ long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_hmac_t *h = NULL;
-    int urc;
 
     if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
         (key == NULL && keylen > 0) || (msg == NULL && msglen > 0) ||
@@ -967,14 +974,7 @@ long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
     /* The one-shot shares the incremental core, so both spellings
      * key, hash and encode identically by construction. */
     h = hsk_ossl4_hmac_init(ctx, mdname, propq, key, keylen, outsize);
-    if (h == NULL)
-        return HSK_OSSL4_ERR_NATIVE;
-    urc = hsk_ossl4_hmac_update(h, msg, msglen);
-    if (urc != HSK_OSSL4_OK) {
-        hsk_ossl4_hmac_free(h);
-        return (long)urc;
-    }
-    return hsk_ossl4_hmac_final(h, out);
+    return hsk_ossl4_mac_whole(h, msg, msglen, out);
 }
 
 /* --- keypair generation: shared tails ---------------------------------- */

@@ -246,22 +246,19 @@ planDemoPins cfg plan = demoCredentialIds cfg (seeds ++ sopAbsentCredentials pla
 -- of scope (POSIX uses the original bytes while SQLite opens the
 -- replacement spelling).
 checkStoreOpen :: FilePath -> Config -> IO (Either StoreError StoreOpenPlan)
-checkStoreOpen path0 cfg = withStoreSpelling path0 $ \path -> do
-  eReg <- requireRegularStore path
-  case eReg of
-    Left err -> pure (Left err)
-    Right () -> do
-      owner <- probeOwner path
-      case owner of
-        OwnerLive why -> pure (Left (StoreSecondWriter ("store is in use (" ++ why ++ "): " ++ path)))
-        _ -> fmap (planStoreOpen path owner cfg) <$> readStoreSnapshot path
+checkStoreOpen = checkStoreOpenBy readStoreSnapshot
 
 -- | Like 'checkStoreOpen' but a cold journal does not refuse: used
 -- by the migration to learn its verdict before deciding whether the
 -- cold journal may be cleared, and by @store check@ to accept a
 -- current store whose only blocker is the cold journal.
 checkStoreOpenAllowCold :: FilePath -> Config -> IO (Either StoreError StoreOpenPlan)
-checkStoreOpenAllowCold path0 cfg = withStoreSpelling path0 $ \path -> do
+checkStoreOpenAllowCold = checkStoreOpenBy readStoreSnapshotAllowCold
+
+checkStoreOpenBy
+  :: (FilePath -> IO (Either StoreError StoreSnapshot))
+  -> FilePath -> Config -> IO (Either StoreError StoreOpenPlan)
+checkStoreOpenBy readIt path0 cfg = withStoreSpelling path0 $ \path -> do
   eReg <- requireRegularStore path
   case eReg of
     Left err -> pure (Left err)
@@ -269,7 +266,7 @@ checkStoreOpenAllowCold path0 cfg = withStoreSpelling path0 $ \path -> do
       owner <- probeOwner path
       case owner of
         OwnerLive why -> pure (Left (StoreSecondWriter ("store is in use (" ++ why ++ "): " ++ path)))
-        _ -> fmap (planStoreOpen path owner cfg) <$> readStoreSnapshotAllowCold path
+        _ -> fmap (planStoreOpen path owner cfg) <$> readIt path
 
 renderPlan :: StoreOpenPlan -> String
 renderPlan p = unlines $

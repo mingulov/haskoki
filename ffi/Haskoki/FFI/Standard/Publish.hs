@@ -184,7 +184,7 @@ import Haskoki.Runtime.Storage
   , reconcileJobsReload
   , reconcileReload
   )
-import Haskoki.Runtime.Trace (TraceEvent (..), emitTrace)
+import Haskoki.Runtime.Trace (emitTrace, plainEvent)
 import Haskoki.Session
   ( authDurableChanged
   , clearTransientAuth
@@ -534,22 +534,7 @@ liveRow :: StdInstance -> String -> Word32 -> String -> String -> IO ()
 liveRow inst name code disposition why = do
   tracer <- readTVarIO (envTracer (siEnv inst))
   forM_ tracer $ \tr -> do
-    _ <- emitTrace tr TraceEvent
-      { teFunction = name
-      , teMode = "sync"
-      , teJob = Nothing
-      , teCkr = code
-      , teDisposition = disposition
-      , teReason = why
-      , teSlot = Nothing
-      , teRuleOrigin = Nothing
-      , teRuleKind = Nothing
-      , teRuleSelector = Nothing
-      , teRuleOrdinal = Nothing
-      , teRuleIndex = Nothing
-      , teRuleRevision = Nothing
-      , teRuleEntryRevision = Nothing
-      } code
+    _ <- emitTrace tr (plainEvent name "sync" Nothing code disposition why) code
     drainEnvTracer (siEnv inst)
 
 setStdTokenPresenceWith :: (ResourceRelease -> IO ()) -> StdInstance -> SlotId -> Bool

@@ -18,6 +18,7 @@ module Haskoki.Engine.Driver.Ike
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
+import Data.Maybe (fromMaybe)
 import Data.Word (Word8)
 
 import Haskoki.Engine.Backend
@@ -30,7 +31,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (digestOfStem)
+import Haskoki.Engine.Driver.Common (deriveUpTo, digestOfStem, firstBytes, withSecret)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
@@ -111,18 +112,15 @@ ikeTakesPrev ex = ieKind ex == Ike1Prf
 -- lengths are 'CryptoFailed'; non-bytes keys are
 -- 'CryptoBadKey'.
 runIke :: CryptoBackend b => BackendEnv b -> IkeExec -> KeyMaterial -> Maybe KeyMaterial -> ByteString -> Int -> IO CryptoResult
-runIke env ex key mAux prev outLen = case key of
-  KeyBytes kb -> case auxOf mAux of
+runIke env ex key mAux prev outLen = withSecret key $ \kb ->
+  case auxOf mAux of
     Left err -> pure (GotCryptoError err)
     Right auxB -> case ieKind ex of
       Ike2PrfPlus
         | outLen >= 1
         , Just h <- digestOutLen (ieAlg ex)
-        , (outLen + h - 1) `div` h <= 255 -> do
-            r <- ikePrfPlusExpand env (ieAlg ex) kb (ieBlob1 ex) outLen
-            pure $ case r of
-              EngineFail err -> GotCryptoError err
-              EngineOk d -> GotBytes (BS.take outLen d)
+        , (outLen + h - 1) `div` h <= 255 ->
+            firstBytes outLen <$> ikePrfPlusExpand env (ieAlg ex) kb (ieBlob1 ex) outLen
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE prf+ length out of range"))
       IkePrf
@@ -130,10 +128,7 @@ runIke env ex key mAux prev outLen = case key of
             let (kk, msg) = if ieFlags ex == 1
                   then (ieBlob1 ex <> ieBlob2 ex, kb)
                   else (kb, ieBlob1 ex <> ieBlob2 ex)
-            r <- macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kk) msg
-            pure $ case r of
-              EngineFail err -> GotCryptoError err
-              EngineOk d -> GotBytes (BS.take outLen d)
+            firstBytes outLen <$> macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kk) msg
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE PRF length out of range"))
       Ike1Prf -> case auxB of
@@ -144,23 +139,15 @@ runIke env ex key mAux prev outLen = case key of
         Just gx
           | outLen >= 1, Just h <- digestOutLen (ieAlg ex), outLen <= h -> do
               let msg = prev <> gx <> ieBlob1 ex <> ieBlob2 ex <> BS.singleton (ieKeyNum ex)
-              r <- macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kb) msg
-              pure $ case r of
-                EngineFail err -> GotCryptoError err
-                EngineOk d -> GotBytes (BS.take outLen d)
+              firstBytes outLen <$> macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kb) msg
           | otherwise -> pure (GotCryptoError (CryptoFailed
               "driver: IKEv1-PRF length out of range"))
       Ike1Extended
         | outLen >= 1 && outLen <= maxIkeOutput
-        , extTruncOk auxB (ieBlob1 ex) (BS.length kb) outLen -> do
-            r <- ikeExtExpand env (ieAlg ex) kb auxB (ieBlob1 ex) outLen
-            pure $ case r of
-              EngineFail err -> GotCryptoError err
-              EngineOk d -> GotBytes (BS.take outLen d)
+        , extTruncOk auxB (ieBlob1 ex) (BS.length kb) outLen ->
+            firstBytes outLen <$> ikeExtExpand env (ieAlg ex) kb auxB (ieBlob1 ex) outLen
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE extended length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
   where
     auxOf Nothing
       | ikeNeedsAux ex = Left (CryptoBadKey "driver" "IKE derive binds no aux key")
@@ -246,20 +233,14 @@ runIke2Multi env ex kb sks outLen
       "driver: IKEv2 multi-key seed exceeds the capacity"))
   | ePlus ex = case digestOutLen (eAlg ex) of
       Just h
-        | (outLen + h - 1) `div` h <= 255 -> do
-            r <- ikePrfPlusExpand env (eAlg ex) kb seed outLen
-            pure $ case r of
-              EngineFail err -> GotCryptoError err
-              EngineOk d -> GotBytes (BS.take outLen d)
+        | (outLen + h - 1) `div` h <= 255 ->
+            firstBytes outLen <$> ikePrfPlusExpand env (eAlg ex) kb seed outLen
       _ -> pure (GotCryptoError (CryptoFailed
         "driver: IKEv2 multi-key prf+ length out of range"))
   | otherwise = case digestOutLen (eAlg ex) of
       Just h
-        | outLen <= h -> do
-            r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
-            pure $ case r of
-              EngineFail err -> GotCryptoError err
-              EngineOk d -> GotBytes (BS.take outLen d)
+        | outLen <= h ->
+            firstBytes outLen <$> macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
       _ -> pure (GotCryptoError (CryptoFailed
         "driver: IKEv2 multi-key PRF length out of range"))
   where
@@ -273,21 +254,11 @@ runIke2Multi env ex kb sks outLen
 -- lengths are 'CryptoFailed'; non-bytes keys are
 -- 'CryptoBadKey'.
 runIke2Resume :: CryptoBackend b => BackendEnv b -> Ike2Exec -> KeyMaterial -> Int -> IO CryptoResult
-runIke2Resume env ex key outLen = case key of
-  KeyBytes kb
-    | eKind ex == Ike2Resume -> case digestOutLen (eAlg ex) of
-        Just h
-          | outLen >= 1 && outLen <= h -> do
-              r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
-              pure $ case r of
-                EngineFail err -> GotCryptoError err
-                EngineOk d -> GotBytes (BS.take outLen d)
-        _ -> pure (GotCryptoError (CryptoFailed
-          "driver: IKEv2 resumption length out of range"))
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: IKEv2 resumption takes a resumption exec"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "IKEv2 resumption base key is not byte material"))
+runIke2Resume env ex key outLen =
+  deriveUpTo (fromMaybe 0 (digestOutLen (eAlg ex))) key outLen $ \kb ->
+    if eKind ex == Ike2Resume
+      then macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
+      else pure (EngineFail (CryptoFailed "driver: IKEv2 resumption takes a resumption exec"))
   where
     seed = "Resumption" <> eNi ex <> eNr ex
 

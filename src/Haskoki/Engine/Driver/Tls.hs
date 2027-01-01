@@ -31,7 +31,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
+import Haskoki.Engine.Driver.Common (deriveUpTo, digestOfStem, xorB)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Recipe.TlsKdf
@@ -160,17 +160,8 @@ splitTlsSecret secret = (BS.take half secret, BS.drop (len - half) secret)
 -- HMAC-MD5\/SHA-1 routes. Off-range lengths are 'CryptoFailed';
 -- a non-bytes key is 'CryptoBadKey'.
 runTlsPrf :: CryptoBackend b => BackendEnv b -> TlsPrfParams -> KeyMaterial -> Int -> IO CryptoResult
-runTlsPrf env (TlsPrfParams lab seed) key outLen = case key of
-  KeyBytes kb
-    | outLen >= 1 && outLen <= maxTlsPrfOutput -> do
-        r <- tlsPrfExpand env kb (lab <> seed) outLen
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk ok -> GotBytes (BS.take outLen ok)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runTlsPrf env (TlsPrfParams lab seed) key outLen =
+  deriveUpTo maxTlsPrfOutput key outLen $ \kb -> tlsPrfExpand env kb (lab <> seed) outLen
 
 -- | TLS-KDF effects: the legacy RFC 2246 expansion or
 -- @P_hash@ over the selected digest, with the RFC 5705
@@ -178,22 +169,13 @@ runTlsPrf env (TlsPrfParams lab seed) key outLen = case key of
 -- when present. Off-range lengths are 'CryptoFailed'; a
 -- non-bytes key is 'CryptoBadKey'.
 runTlsKdf :: CryptoBackend b => BackendEnv b -> TlsKdfExec -> KeyMaterial -> Int -> IO CryptoResult
-runTlsKdf env ex key outLen = case key of
-  KeyBytes kb
-    | outLen >= 1 && outLen <= maxTlsKdfOutput -> do
-        let seedFull = teLabel ex <> teSeed ex <> ctxSuffix (teContext ex)
-        r <- case (teLegacy ex, teAlg ex) of
-          (True, _) -> tlsPrfExpand env kb seedFull outLen
-          (False, Just alg) -> pHash env alg (KeyBytes kb) seedFull outLen
-          (False, Nothing) -> pure (EngineFail (CryptoBadParam "runTlsKdf"
-            "TLS-KDF hash PRF without a digest"))
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk ok -> GotBytes (BS.take outLen ok)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runTlsKdf env ex key outLen = deriveUpTo maxTlsKdfOutput key outLen $ \kb ->
+  let seedFull = teLabel ex <> teSeed ex <> ctxSuffix (teContext ex)
+  in case (teLegacy ex, teAlg ex) of
+    (True, _) -> tlsPrfExpand env kb seedFull outLen
+    (False, Just alg) -> pHash env alg (KeyBytes kb) seedFull outLen
+    (False, Nothing) -> pure (EngineFail (CryptoBadParam "runTlsKdf"
+      "TLS-KDF hash PRF without a digest"))
 
 -- | Key-material effects: the TLS PRF ("key expansion"
 -- over server ++ client randoms, RFC 2246 section 6.3) expanded to
@@ -203,23 +185,14 @@ runTlsKdf env ex key outLen = case key of
 -- into keys + IVs. Off-range lengths are 'CryptoFailed'; a
 -- non-bytes key is 'CryptoBadKey'.
 runKeyMat :: CryptoBackend b => BackendEnv b -> KeyMatExec -> KeyMaterial -> Int -> IO CryptoResult
-runKeyMat env ex key outLen = case key of
-  KeyBytes kb
-    | outLen >= 1 && outLen <= maxTlsKeyMatBlock -> do
-        let seedFull = tlsKeyMatLabel <> kmeSr ex <> kmeCr ex
-        r <- if kmePrf ex == 0
-          then tlsPrfExpand env kb seedFull outLen
-          else case kdfCodeDigest (fromIntegral (kmePrf ex)) >>= digestOfStem of
-            Just alg -> pHash env alg (KeyBytes kb) seedFull outLen
-            Nothing -> pure (EngineFail (CryptoBadParam "runKeyMat"
-              "key-material hash PRF without a digest"))
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk ok -> GotBytes (BS.take outLen ok)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runKeyMat env ex key outLen = deriveUpTo maxTlsKeyMatBlock key outLen $ \kb ->
+  let seedFull = tlsKeyMatLabel <> kmeSr ex <> kmeCr ex
+  in if kmePrf ex == 0
+    then tlsPrfExpand env kb seedFull outLen
+    else case kdfCodeDigest (fromIntegral (kmePrf ex)) >>= digestOfStem of
+      Just alg -> pHash env alg (KeyBytes kb) seedFull outLen
+      Nothing -> pure (EngineFail (CryptoBadParam "runKeyMat"
+        "key-material hash PRF without a digest"))
 
 -- | TLS 1.0\/1.1 PRF: P_MD5 over the first secret half XOR
 -- P_SHA-1 over the second (RFC 2246 section 5; the halves share the

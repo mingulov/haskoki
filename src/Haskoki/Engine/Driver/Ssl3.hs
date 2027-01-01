@@ -21,7 +21,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (Tagger, tagWithKeyBytes)
+import Haskoki.Engine.Driver.Common (Tagger, deriveUpTo, tagWithKeyBytes)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Hmac (decodeMacGeneral)
 import Haskoki.Recipe.Ssl3
@@ -103,28 +103,13 @@ isSsl3MacMech mech = case ssl3RecipeFor mech of
 -- construction is undefined, so over-bound blocks fail
 -- typed even when called past the planner).
 runSsl3 :: CryptoBackend b => BackendEnv b -> Ssl3Exec -> KeyMaterial -> Int -> IO CryptoResult
-runSsl3 env ex key outLen = case key of
-  KeyBytes kb
-    | outLen >= 1 && outLen <= maxSsl3KeyBlock -> case ex of
-        Ssl3MasterExec cr sr -> do
-          r <- ssl3Master env kb cr sr
-          pure $ case r of
-            EngineFail err -> GotCryptoError err
-            EngineOk ok -> GotBytes (BS.take outLen ok)
-        Ssl3KeyMatExec mac k iv cr sr ->
-          let total = 2 * mac + 2 * k + 2 * iv
-          in if total < 1 || total > maxSsl3KeyBlock
-            then pure (GotCryptoError (CryptoFailed
-              "driver: SSL3 key block past the 191-round construction bound"))
-            else do
-              r <- ssl3Block env kb cr sr total
-              pure $ case r of
-                EngineFail err -> GotCryptoError err
-                EngineOk ok -> GotBytes (BS.take outLen ok)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: derive length out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runSsl3 env ex key outLen = deriveUpTo maxSsl3KeyBlock key outLen $ \kb -> case ex of
+  Ssl3MasterExec cr sr -> ssl3Master env kb cr sr
+  Ssl3KeyMatExec mac k iv cr sr
+    | total < 1 || total > maxSsl3KeyBlock -> pure (EngineFail (CryptoFailed
+        "driver: SSL3 key block past the 191-round construction bound"))
+    | otherwise -> ssl3Block env kb cr sr total
+    where total = 2 * mac + 2 * k + 2 * iv
 
 -- | RFC 6101 section 6.1: @MD5(secret + SHA1(pad + secret + CR
 -- + SR))@ over pads @A@, @BB@, @CCC@.

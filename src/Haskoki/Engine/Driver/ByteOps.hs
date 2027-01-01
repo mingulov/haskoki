@@ -15,7 +15,7 @@ import Data.Bits ((.|.), shiftL, testBit)
 import Data.Word (Word64)
 
 import Haskoki.Engine.Backend (KeyMaterial (..))
-import Haskoki.Engine.Driver.Common (xorB)
+import Haskoki.Engine.Driver.Common (withSecret, xorB)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.ByteOps
   ( ByteOpsKind (..)
@@ -69,8 +69,8 @@ byteOpsNeedsAux ex = boeKind ex == ConcatBaseAndKey
 -- (MSB-first) for sub-byte offsets. Off-range lengths are 'CryptoFailed';
 -- non-bytes keys are 'CryptoBadKey'.
 runByteOps :: ByteOpsExec -> KeyMaterial -> Maybe KeyMaterial -> Int -> IO CryptoResult
-runByteOps ex key mAux outLen = case key of
-  KeyBytes kb -> case auxOf mAux of
+runByteOps ex key mAux outLen = withSecret key $ \kb ->
+  case auxOf mAux of
     Left err -> pure (GotCryptoError err)
     Right auxB -> case boeKind ex of
       ConcatBaseAndKey -> case auxB of
@@ -105,8 +105,6 @@ runByteOps ex key mAux outLen = case key of
             pure (GotBytes (extractBits kb (fromIntegral off) outLen))
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: EXTRACT window out of range"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
   where
     dat = boeData ex
     off = boeOff ex

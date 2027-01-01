@@ -14,6 +14,7 @@ import Data.Bits (countLeadingZeros, finiteBitSize)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Recipe.Kdf (maxDerivedTotal)
@@ -750,37 +751,13 @@ planGenerateKey st mech params tmpl =
       -- PBKD2 (the v2 frame), and PBE (the v1 frame) take
       -- mechanism parameters; every other keygen refuses
       -- params.
-      | not (BS.null params)
-      , mech /= tlsPremasterKeyGenMech
-      , mech /= ssl3PremasterKeyGenMech
-      , mech /= pbkd2KeyGenMech
-      , mech /= pbeDes3KeyGenMech
-      , mech /= pbeDes2KeyGenMech
-      , mech /= pbeSha1Cast128KeyGenMech
-      , mech /= pbeSha1Rc4_128KeyGenMech
-      , mech /= pbeSha1Rc4_40KeyGenMech
-      , mech /= pbeSha1Rc2_128KeyGenMech
-      , mech /= pbeSha1Rc2_40KeyGenMech
-      , mech /= pbeMd5DesKeyGenMech
-      , mech /= pbeMd5CastKeyGenMech
-      , mech /= pbeMd5Cast3KeyGenMech
-      , mech /= pbeMd5Cast128KeyGenMech =
+      | not (BS.null params), not (keygenTakesParams mech) =
           Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "keygen takes no mechanism params")
       | mech == tlsPremasterKeyGenMech = planTlsPremaster st mech params tmpl
       | mech == ssl3PremasterKeyGenMech = planTlsPremaster st mech params tmpl
       | mech == pbkd2KeyGenMech = planPbkd2Gen st mech params tmpl
-      | mech == pbeDes3KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeDes2KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeSha1Cast128KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeSha1Rc4_128KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeSha1Rc4_40KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeSha1Rc2_128KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeSha1Rc2_40KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeMd5DesKeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeMd5CastKeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeMd5Cast3KeyGenMech = planPbeGen st mech params tmpl
-      | mech == pbeMd5Cast128KeyGenMech = planPbeGen st mech params tmpl
+      | isJust (pbeRecipeFor mech) = planPbeGen st mech params tmpl
       | mech == dsaParameterGenMech =
           case checkKeyTemplate ckoDomainParameters ckkDsa tmpl of
           Left deny -> Left deny

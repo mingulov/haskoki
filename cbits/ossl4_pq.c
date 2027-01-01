@@ -141,6 +141,24 @@ end:
     return rc;
 }
 
+/* The public key of a verification. A parameter set has one signature
+ * width; the key is loaded first, so a bad key is named before it. */
+static int pq_verify_key(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
+                         const char *propq, const unsigned char *pub_der,
+                         size_t pub_len, size_t siglen, EVP_PKEY **pkey)
+{
+    if (expect == 0)
+        return HSK_OSSL4_ERR_BADPARAM;
+    if (pq_key(ctx, propq, pub_der, pub_len, 0, algname, pkey) != HSK_OSSL4_OK)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (siglen != expect) {
+        EVP_PKEY_free(*pkey);
+        *pkey = NULL;
+        return HSK_OSSL4_ERR_SIGLEN;
+    }
+    return HSK_OSSL4_OK;
+}
+
 static int pq_verify(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
                      const char *propq, const unsigned char *pub_der,
                      size_t pub_len, const unsigned char *msg, size_t msglen,
@@ -158,16 +176,12 @@ static int pq_verify(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
         (ctxstr == NULL && ctxlen > 0) || ctxlen > 255 ||
         (mu && (msglen != 64 || ctxstr != NULL)))
         return HSK_OSSL4_ERR_BADPARAM;
-    if (expect == 0)
-        return HSK_OSSL4_ERR_BADPARAM;
 
-    if (pq_key(ctx, propq, pub_der, pub_len, 0, algname, &pkey) !=
-        HSK_OSSL4_OK)
-        return HSK_OSSL4_ERR_BADKEY;
-    if (siglen != expect) { /* a set has one signature width */
-        rc = HSK_OSSL4_ERR_SIGLEN;
-        goto end;
-    }
+    rc = pq_verify_key(ctx, algname, expect, propq, pub_der, pub_len, siglen,
+                       &pkey);
+    if (rc != HSK_OSSL4_OK)
+        return rc;
+    rc = HSK_OSSL4_ERR_NATIVE;
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
         goto end;
@@ -268,16 +282,12 @@ static int pq_verify_ph(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
     if (ctx == NULL || propq == NULL || sig == NULL ||
         (msg == NULL && msglen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
-    if (expect == 0)
-        return HSK_OSSL4_ERR_BADPARAM;
 
-    if (pq_key(ctx, propq, pub_der, pub_len, 0, algname, &pkey) !=
-        HSK_OSSL4_OK)
-        return HSK_OSSL4_ERR_BADKEY;
-    if (siglen != expect) { /* a set has one signature width */
-        rc = HSK_OSSL4_ERR_SIGLEN;
-        goto end;
-    }
+    rc = pq_verify_key(ctx, algname, expect, propq, pub_der, pub_len, siglen,
+                       &pkey);
+    if (rc != HSK_OSSL4_OK)
+        return rc;
+    rc = HSK_OSSL4_ERR_NATIVE;
     vctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
     sigalg = EVP_SIGNATURE_fetch(ctx, algname, propq);
     if (vctx == NULL || sigalg == NULL)
@@ -449,22 +459,6 @@ static int hsk_ossl4_mlkem_widths(const char *algname, size_t *eklen,
     return 0;
 }
 
-/* The key's actual algorithm must match the requested set
- * (the ML-DSA lesson: provider PQC keys report base_id 0, so
- * compare the keymgmt type name, never a NID). Returns 1 on
- * match, 0 otherwise. */
-static int hsk_ossl4_mlkem_key_matches(EVP_PKEY *pkey, const char *algname)
-{
-    const char *tname;
-
-    if (pkey == NULL || algname == NULL)
-        return 0;
-    tname = EVP_PKEY_get0_type_name(pkey);
-    if (tname == NULL)
-        return 0;
-    return strcmp(tname, algname) == 0;
-}
-
 /* Build a public key from width-exact raw ek bytes (fromdata).
  * Import stores raw eks only as assembled SPKI, but the
  * fallback keeps the loader total over both shapes; fromdata
@@ -592,7 +586,7 @@ long hsk_ossl4_mlkem_encaps(OSSL_LIB_CTX *ctx, const char *algname,
     /* The key's actual set must match the requested set:
      * cross-set execution refuses here rather than past the
      * advertised cap set. */
-    if (!hsk_ossl4_mlkem_key_matches(pkey, algname)) {
+    if (!hsk_ossl4_pq_key_matches(pkey, algname)) {
         EVP_PKEY_free(pkey);
         return HSK_OSSL4_ERR_BADKEY;
     }
@@ -656,7 +650,7 @@ long hsk_ossl4_mlkem_decaps(OSSL_LIB_CTX *ctx, const char *algname,
     pkey = hsk_ossl4_mlkem_load_priv(ctx, propq, algname, priv, priv_len);
     if (pkey == NULL)
         return HSK_OSSL4_ERR_BADKEY;
-    if (!hsk_ossl4_mlkem_key_matches(pkey, algname)) {
+    if (!hsk_ossl4_pq_key_matches(pkey, algname)) {
         EVP_PKEY_free(pkey);
         return HSK_OSSL4_ERR_BADKEY;
     }

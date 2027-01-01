@@ -17,7 +17,7 @@ module Haskoki.Operation.KeyManagement.WrapComp
   , planAuthUnwrapKey
   ) where
 
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Haskoki.Bytes (pkcs7Pad)
@@ -139,6 +139,18 @@ planEcdhCompWrapKey model st mech params wrapH targetH intent =
               _ -> KeyDenied (KeyDeny CKR_WRAPPING_KEY_TYPE_INCONSISTENT
                 "wrapping key domain contradicts the composition row")
 
+-- | The end of both unwraps: the blob has its two parts and the template
+-- names a key that can be made.
+unwrapTarget
+  :: SessionState -> [(AttributeType, AttributeValue)] -> Bool -> CryptoEffect
+  -> Either KeyDeny (PendingWork, CryptoEffect)
+unwrapTarget st tmpl framed fx
+  | not framed = Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
+      "wrapped blob violates composition framing")
+  | otherwise = do
+      attrs <- checkUnwrapTemplate tmpl
+      pure (PwUnwrapRaw (pendingFromAttrs st (stampKey Unwrapped attrs)), fx)
+
 -- | Plan one ECDH-composition unwrap: parameters validate against
 -- the composition recipe (malformed frames refuse argument-bad;
 -- unserved KDFs refuse parameter-invalid), the blob splits into a
@@ -178,15 +190,9 @@ planEcdhCompUnwrapKey model st mech params wrapH blob tmpl =
                 | ecdhSecretWidth mat < aesBytes ->
                     Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                       "agreement secret is shorter than the requested AES strength")
-                | otherwise -> case wrapCompSplitBlob r dom blob of
-                    Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
-                      "wrapped blob violates composition framing")
-                    Just _ -> case checkUnwrapTemplate tmpl of
-                      Left deny -> Left deny
-                      Right attrs -> Right
-                        ( PwUnwrapRaw (pendingFromAttrs st (stampKey Unwrapped attrs))
-                        , FxUnwrap mech (Just wrapOid) params blob
-                        )
+                | otherwise ->
+                    unwrapTarget st tmpl (isJust (wrapCompSplitBlob r dom blob))
+                      (FxUnwrap mech (Just wrapOid) params blob)
               _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "ECDH unwrap takes null-KDF parameters with a served AES strength")
 
@@ -267,15 +273,9 @@ planRsaCompUnwrapKey model st mech params wrapH blob tmpl =
                 | not (wrapCompRsaKekFits k d aesBytes) ->
                     Left (KeyDeny CKR_DATA_LEN_RANGE
                       "temp KEK escapes the OAEP input bound")
-                | otherwise -> case wrapCompRsaSplitBlob k blob of
-                    Nothing -> Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
-                      "wrapped blob violates composition framing")
-                    Just _ -> case checkUnwrapTemplate tmpl of
-                      Left deny -> Left deny
-                      Right attrs -> Right
-                        ( PwUnwrapRaw (pendingFromAttrs st (stampKey Unwrapped attrs))
-                        , FxUnwrap mech (Just wrapOid) params blob
-                        )
+                | otherwise ->
+                    unwrapTarget st tmpl (isJust (wrapCompRsaSplitBlob k blob))
+                      (FxUnwrap mech (Just wrapOid) params blob)
               -- Unreachable post-validation; typed, never a crash.
               _ -> Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "RSA unwrap takes framed OAEP parameters with a served AES strength")

@@ -70,6 +70,7 @@ import Haskoki.Runtime.Lifecycle
   ( envRules
   , snapshotModel
   )
+import Haskoki.Runtime.Async.Jobs (JobFunction (..))
 import Haskoki.Types
   ( ExternalHandle (..)
   , Pkcs11Version (..)
@@ -143,7 +144,7 @@ haskokiStdSignInit ctx h mech pParams paramsLen key =
 
 -- | Sign one-shot (size-query and short-buffer recall per the
 -- shared dialogue; fresh full-buffer HMAC/RSA calls go pending on
--- async sessions via 'runStdSignBuffered').
+-- async sessions via 'runStdOneShot').
 haskokiStdSign
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
@@ -151,7 +152,7 @@ haskokiStdSign ctx h pData dataLen pSig pLen =
   outputCall ctx h [SlotSign] CKR_DATA_LEN_RANGE pData dataLen pSig pLen $ \inst sid input ->
     withStdAsyncIdle inst sid . maybe
       (runCryptoQuery inst sid SlotSign F_Sign input "sign" pLen)
-      (runStdSignBuffered inst sid input pSig pLen)
+      (runStdOneShot inst sid JobSign input pSig pLen)
 
 -- | Sign multipart update.
 haskokiStdSignUpdate

@@ -378,29 +378,12 @@ montgomeryWidthOfParams oid = case find hit montgomeryTable of
 -- point) against the expected coordinate length. Only uncompressed
 -- points (@0x04 \|\| X \|\| Y@) are accepted.
 unwrapEcPoint :: Int -> ByteString -> Maybe ByteString
-unwrapEcPoint coordLen bs = case BS.uncons bs of
-  Just (0x04, rest) -> do
-    (n, body) <- splitLen rest
-    let point = (BS.take n body)
-    if BS.length body == n
-       && BS.length point == 2 * coordLen + 1
-       && BS.index point 0 == 0x04
-      then Just point
-      else Nothing
+unwrapEcPoint coordLen bs = case tlv bs of
+  Just (0x04, point, rest)
+    | BS.null rest
+    , BS.length point == 2 * coordLen + 1
+    , BS.index point 0 == 0x04 -> Just point
   _ -> Nothing
-  where
-    splitLen :: ByteString -> Maybe (Int, ByteString)
-    splitLen s = case BS.uncons s of
-      Just (h, rest)
-        | h < 0x80 -> Just (fromIntegral h, rest)
-        | h == 0x81 -> case BS.uncons rest of
-            Just (b, r) -> Just (fromIntegral b, r)
-            Nothing -> Nothing
-        | h == 0x82 -> case BS.unpack (BS.take 2 rest) of
-            [b1, b2] -> Just (fromIntegral b1 * 256 + fromIntegral b2, BS.drop 2 rest)
-            _ -> Nothing
-        | otherwise -> Nothing
-      Nothing -> Nothing
 
 -- | Whether a @CKA_EC_POINT@ is a whole point of the curve's width in
 -- a form that we do not serve: compressed (02, 03) or hybrid (06, 07).

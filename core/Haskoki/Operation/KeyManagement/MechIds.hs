@@ -9,17 +9,7 @@ module Haskoki.Operation.KeyManagement.MechIds
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
   , pbkd2KeyGenMech
-  , pbeDes3KeyGenMech
-  , pbeDes2KeyGenMech
-  , pbeSha1Cast128KeyGenMech
-  , pbeSha1Rc4_128KeyGenMech
-  , pbeSha1Rc4_40KeyGenMech
-  , pbeSha1Rc2_128KeyGenMech
-  , pbeSha1Rc2_40KeyGenMech
-  , pbeMd5DesKeyGenMech
-  , pbeMd5CastKeyGenMech
-  , pbeMd5Cast3KeyGenMech
-  , pbeMd5Cast128KeyGenMech
+  , keygenTakesParams
   , ecKeyPairGenMech
   , ecExtraBitsKeyPairGenMech
   , rsaKeyPairGenMech
@@ -52,6 +42,9 @@ module Haskoki.Operation.KeyManagement.MechIds
   , rsaOaepMech
   , rsaX509Mech
   ) where
+import Data.Maybe (isJust)
+
+import Haskoki.Recipe.Pbe (pbeRecipeFor)
 import Haskoki.Registry (MechanismId (..))
 -- Whole-module: ~100 generated ids; an explicit list would churn
 -- on every addition with zero review value.
@@ -96,23 +89,14 @@ tlsPremasterKeyGenMech = MechanismId ckm_TLS_PRE_MASTER_KEY_GEN
 pbkd2KeyGenMech :: MechanismId
 pbkd2KeyGenMech = MechanismId ckm_PKCS5_PBKD2
 
+-- | The mechanisms of C_GenerateKey that take a parameter: the TLS and SSL
+-- pre-master secrets and the password-based ones.
+keygenTakesParams :: MechanismId -> Bool
+keygenTakesParams mech = mech `elem`
+  [tlsPremasterKeyGenMech, ssl3PremasterKeyGenMech, pbkd2KeyGenMech]
+    || isJust (pbeRecipeFor mech)
+
 -- | The PBE keygen rows (generated ids, resolved by name).
-pbeDes3KeyGenMech, pbeDes2KeyGenMech :: MechanismId
-pbeDes3KeyGenMech = MechanismId ckm_PBE_SHA1_DES3_EDE_CBC
-pbeDes2KeyGenMech = MechanismId ckm_PBE_SHA1_DES2_EDE_CBC
-pbeSha1Cast128KeyGenMech, pbeSha1Rc4_128KeyGenMech, pbeSha1Rc4_40KeyGenMech :: MechanismId
-pbeSha1Cast128KeyGenMech = MechanismId ckm_PBE_SHA1_CAST128_CBC
-pbeSha1Rc4_128KeyGenMech = MechanismId ckm_PBE_SHA1_RC4_128
-pbeSha1Rc4_40KeyGenMech = MechanismId ckm_PBE_SHA1_RC4_40
-pbeSha1Rc2_128KeyGenMech, pbeSha1Rc2_40KeyGenMech :: MechanismId
-pbeSha1Rc2_128KeyGenMech = MechanismId ckm_PBE_SHA1_RC2_128_CBC
-pbeSha1Rc2_40KeyGenMech = MechanismId ckm_PBE_SHA1_RC2_40_CBC
-pbeMd5DesKeyGenMech, pbeMd5CastKeyGenMech :: MechanismId
-pbeMd5DesKeyGenMech = MechanismId ckm_PBE_MD5_DES_CBC
-pbeMd5CastKeyGenMech = MechanismId ckm_PBE_MD5_CAST_CBC
-pbeMd5Cast3KeyGenMech, pbeMd5Cast128KeyGenMech :: MechanismId
-pbeMd5Cast3KeyGenMech = MechanismId ckm_PBE_MD5_CAST3_CBC
-pbeMd5Cast128KeyGenMech = MechanismId ckm_PBE_MD5_CAST128_CBC
 
 -- | @CKM_EC_KEY_PAIR_GEN@ (generated id, resolved by name).
 ecKeyPairGenMech :: MechanismId

@@ -337,26 +337,7 @@ finishWork rules model st pw res
     | BS.length bs /= sum lens -> internal
         ("derive answer length " ++ show (BS.length bs)
           ++ " mismatches " ++ show (sum lens))
-    | length pos /= length lens -> internal "derive pending arity mismatch"
-    -- Key domain: the final material must fit each resolved type before
-    -- publication (no invalid typed object from incoherent work).
-    | Left deny <- mapM_ (\(po, mat) -> checkDerivedTarget (poAttrs po) (BS.length mat))
-        (zip pos (splitLens lens bs)) -> rejectOf deny
-    | otherwise -> case publishPending model st
-        [storeDerivedMaterial mat po | (po, mat) <- zip pos (splitLens lens bs)] of
-        Left deny -> rejectOf deny
-        Right (delta, hs) -> Immediate PreparedCommit
-          { pcCode = CKR_OK
-          , pcDelta = delta
-          , pcPersist = []
-          , pcOutputs =
-              [ NativeOutput (RegionHandle "key")
-                  (encodeValue (ValULong (fromIntegral (unExternalHandle h))))
-              | h <- hs
-              ]
-          , pcReleases = []
-          , pcReasons = ["derived " ++ show (length pos) ++ " keys"]
-          }
+    | otherwise -> publishDerived pos lens bs [] "keys"
   -- Key-material answers append the two IVs after the key
   -- bytes (TLS key-block order): keys publish as objects,
   -- IVs ride byte outputs for the FFI write-back. Empty IVs
@@ -365,26 +346,8 @@ finishWork rules model st pw res
     | BS.length bs /= sum lens + ivCLen + ivSLen -> internal
         ("keymat answer length " ++ show (BS.length bs)
           ++ " mismatches " ++ show (sum lens + ivCLen + ivSLen))
-    | length pos /= length lens -> internal "keymat pending arity mismatch"
-    -- Key domain: key outputs (IVs are bytes, never objects) must fit
-    -- their resolved types before publication.
-    | Left deny <- mapM_ (\(po, mat) -> checkDerivedTarget (poAttrs po) (BS.length mat))
-        (zip pos (splitLens lens keyBs)) -> rejectOf deny
-    | otherwise -> case publishPending model st
-        [storeDerivedMaterial mat po | (po, mat) <- zip pos (splitLens lens keyBs)] of
-        Left deny -> rejectOf deny
-        Right (delta, hs) -> Immediate PreparedCommit
-          { pcCode = CKR_OK
-          , pcDelta = delta
-          , pcPersist = []
-          , pcOutputs =
-              [ NativeOutput (RegionHandle "key")
-                  (encodeValue (ValULong (fromIntegral (unExternalHandle h))))
-              | h <- hs
-              ] ++ ivOut "iv-client" ivC ++ ivOut "iv-server" ivS
-          , pcReleases = []
-          , pcReasons = ["derived " ++ show (length pos) ++ " keys + ivs"]
-          }
+    | otherwise -> publishDerived pos lens keyBs
+        (ivOut "iv-client" ivC ++ ivOut "iv-server" ivS) "keys + ivs"
     where
       (keyBs, ivBs) = BS.splitAt (sum lens) bs
       (ivC, ivS) = BS.splitAt ivCLen ivBs
@@ -428,6 +391,26 @@ finishWork rules model st pw res
         , pcReasons = ["generated key pair"]
         }
       Right _ -> internal "pair publication arity"
+    -- Every key must fit its type before any of them is published.
+    publishDerived pos lens bs extraOutputs what
+      | length pos /= length lens = internal "derive pending arity mismatch"
+      | otherwise = either rejectOf made $ do
+          mapM_ (\(po, mat) -> checkDerivedTarget (poAttrs po) (BS.length mat)) keys
+          publishPending model st [storeDerivedMaterial mat po | (po, mat) <- keys]
+      where
+        keys = zip pos (splitLens lens bs)
+        made (delta, hs) = Immediate PreparedCommit
+          { pcCode = CKR_OK
+          , pcDelta = delta
+          , pcPersist = []
+          , pcOutputs =
+              [ NativeOutput (RegionHandle "key")
+                  (encodeValue (ValULong (fromIntegral (unExternalHandle h))))
+              | h <- hs
+              ] ++ extraOutputs
+          , pcReleases = []
+          , pcReasons = ["derived " ++ show (length pos) ++ " " ++ what]
+          }
     publish1 :: PendingObject -> [NativeOutput] -> [String] -> PlanResult
     publish1 po extraOutputs reasons = case publishPending model st [po] of
       Left deny -> rejectOf deny

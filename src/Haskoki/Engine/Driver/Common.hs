@@ -13,6 +13,9 @@ imports keep working.
 module Haskoki.Engine.Driver.Common
   ( KeyResolver
   , withKey
+  , withSecret
+  , deriveUpTo
+  , firstBytes
   , unsupported
   , compSpec
   , runPubFromPriv
@@ -62,6 +65,25 @@ withKey _ Nothing _ = pure (GotCryptoError (CryptoBadKey "driver" "effect binds 
 withKey resolve (Just oid) k = case resolve oid of
   Nothing -> pure (GotCryptoError (CryptoBadKey "driver" ("unknown key object: " ++ show oid)))
   Just mat -> k mat
+
+-- | The bytes of a secret key, for a derivation.
+withSecret :: KeyMaterial -> (ByteString -> IO CryptoResult) -> IO CryptoResult
+withSecret key use = case key of
+  KeyBytes kb -> use kb
+  _ -> pure (GotCryptoError (CryptoBadKey "driver" "key derivation needs raw secret bytes"))
+
+-- | A derivation of 1 to @most@ bytes from a secret key. The planner keeps
+-- to the limit; only hand-built effects are refused here.
+deriveUpTo :: Int -> KeyMaterial -> Int -> (ByteString -> IO (EngineResult ByteString)) -> IO CryptoResult
+deriveUpTo most key outLen make = withSecret key $ \kb ->
+  if outLen >= 1 && outLen <= most
+    then firstBytes outLen <$> make kb
+    else pure (GotCryptoError (CryptoFailed "driver: derive length out of range"))
+
+firstBytes :: Int -> EngineResult ByteString -> CryptoResult
+firstBytes n made = case made of
+  EngineFail err -> GotCryptoError err
+  EngineOk out -> GotBytes (BS.take n out)
 
 -- | The ANSI X9.63 KDF: the first @n@ bytes of
 -- @H(Z || 1 || info) || H(Z || 2 || info) || ...@ with a

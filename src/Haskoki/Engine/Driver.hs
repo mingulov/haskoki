@@ -419,17 +419,7 @@ import Haskoki.Operation.KeyManagement
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
   , pbkd2KeyGenMech
-  , pbeDes3KeyGenMech
-  , pbeDes2KeyGenMech
-  , pbeSha1Cast128KeyGenMech
-  , pbeSha1Rc4_128KeyGenMech
-  , pbeSha1Rc4_40KeyGenMech
-  , pbeSha1Rc2_128KeyGenMech
-  , pbeSha1Rc2_40KeyGenMech
-  , pbeMd5DesKeyGenMech
-  , pbeMd5CastKeyGenMech
-  , pbeMd5Cast3KeyGenMech
-  , pbeMd5Cast128KeyGenMech
+  , keygenTakesParams
   )
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Kdf (decodePbkd2Params)
@@ -562,21 +552,7 @@ runEffect env resolve fx = case fx of
           EngineFail err -> GotCryptoError err
   FxVerifyRecover {} -> pure (unsupported fx)
   FxGenerateKey mech params input
-    | not (BS.null params)
-    , mech /= tlsPremasterKeyGenMech
-    , mech /= ssl3PremasterKeyGenMech
-    , mech /= pbkd2KeyGenMech
-    , mech /= pbeDes3KeyGenMech
-    , mech /= pbeDes2KeyGenMech
-    , mech /= pbeSha1Cast128KeyGenMech
-    , mech /= pbeSha1Rc4_128KeyGenMech
-    , mech /= pbeSha1Rc4_40KeyGenMech
-    , mech /= pbeSha1Rc2_128KeyGenMech
-    , mech /= pbeSha1Rc2_40KeyGenMech
-    , mech /= pbeMd5DesKeyGenMech
-    , mech /= pbeMd5CastKeyGenMech
-    , mech /= pbeMd5Cast3KeyGenMech
-    , mech /= pbeMd5Cast128KeyGenMech -> pure (GotCryptoError (CryptoFailed
+    | not (BS.null params), not (keygenTakesParams mech) -> pure (GotCryptoError (CryptoFailed
         "driver: keygen takes no mechanism params"))
     | otherwise -> case decodeGenArgs input of
         Nothing -> pure (GotCryptoError (CryptoFailed
@@ -611,13 +587,7 @@ runEffect env resolve fx = case fx of
               Nothing -> pure (GotCryptoError (CryptoFailed
                 "driver: malformed PBKD2 keygen params"))
           (m, GenPbe n)
-            | Just r <- pbeRecipeFor m
-            , m == pbeDes3KeyGenMech || m == pbeDes2KeyGenMech
-              || m == pbeSha1Cast128KeyGenMech || m == pbeSha1Rc4_128KeyGenMech
-              || m == pbeSha1Rc4_40KeyGenMech || m == pbeSha1Rc2_128KeyGenMech
-              || m == pbeSha1Rc2_40KeyGenMech || m == pbeMd5DesKeyGenMech
-              || m == pbeMd5CastKeyGenMech || m == pbeMd5Cast3KeyGenMech
-              || m == pbeMd5Cast128KeyGenMech ->
+            | Just r <- pbeRecipeFor m ->
                 case decodePbeParams params of
                   Just (iters, pw, salt)
                     | iters >= 1 && iters <= fromIntegral maxPbeIters

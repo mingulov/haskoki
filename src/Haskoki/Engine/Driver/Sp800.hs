@@ -24,7 +24,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Engine.Driver.BlockMac (cmacTag)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
-import Haskoki.Engine.Driver.Common (digestOfStem)
+import Haskoki.Engine.Driver.Common (digestOfStem, withSecret)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Recipe.Sp800108
@@ -89,18 +89,16 @@ isSp800Mech mech = case sp800RecipeFor mech of
 -- planner checks the ceiling and the widths; off-range fires only for
 -- hand-built effects. A non-bytes key is 'CryptoBadKey'.
 runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> [Int] -> IO CryptoResult
-runSp800 env ex key lens = case key of
-  KeyBytes kb
-    | all (>= 1) lens && sum lens <= maxSp800Total
-    , sp800LengthFits (Sp800Params 0 BS.empty (seInput ex)) h (map toInteger lens) -> do
-        r <- sp800Expand env ex kb lens
-        pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk out -> GotBytes (perKey lens out)
-    | otherwise -> pure (GotCryptoError (CryptoFailed
-        "driver: SP800-108 length out of range or widths do not fit"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "key derivation needs raw secret bytes"))
+runSp800 env ex key lens = withSecret key $ \kb ->
+  if all (>= 1) lens && sum lens <= maxSp800Total
+      && sp800LengthFits (Sp800Params 0 BS.empty (seInput ex)) h (map toInteger lens)
+    then do
+      r <- sp800Expand env ex kb lens
+      pure $ case r of
+        EngineFail err -> GotCryptoError err
+        EngineOk out -> GotBytes (perKey lens out)
+    else pure (GotCryptoError (CryptoFailed
+      "driver: SP800-108 length out of range or widths do not fit"))
   where
     h = seHashLen ex
     perKey [] _ = BS.empty

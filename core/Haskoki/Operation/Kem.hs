@@ -29,6 +29,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.List (find)
+import Data.Word (Word64)
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -49,6 +50,7 @@ import Haskoki.Operation.KeyManagement
   , ckoSecretKey
   , mechAllowed
   , pendingFromAttrs, withOutputOf
+  , PendingObject
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_ML_KEM, ckm_ML_KEM_KEY_PAIR_GEN)
@@ -124,40 +126,57 @@ planKemEncaps
   :: Model -> SessionState -> MechanismId -> ExternalHandle -> KemAlg
   -> [(AttributeType, AttributeValue)] -> OutputIntent
   -> KeyPlan
-planKemEncaps model st mech h alg tmpl intent
+planKemEncaps model st mech h alg tmpl intent =
+  case kemKeyAndSecret encapsSide model st mech h alg tmpl of
+    Left deny -> KeyDenied deny
+    Right (ost, secret) ->
+      withOutputOf "ciphertext" (kemCtLen alg) intent $ KeyEffect
+        (PwEncaps secret (kemCtLen alg) (kemSsLen alg))
+        (FxKemEncaps mech (Just (osId ost)) (kemAlgName alg) mempty)
+
+-- | What differs between the two halves of a KEM: the codes that the call
+-- lists for a bad handle and a wrong type, the class and the usage mark.
+data KemSide = KemSide
+  { ksHandle :: !ReturnCode
+  , ksType :: !ReturnCode
+  , ksClass :: !Word64
+  , ksUsage :: !AttributeType
+  }
+
+encapsSide, decapsSide :: KemSide
+encapsSide = KemSide CKR_KEY_HANDLE_INVALID CKR_KEY_TYPE_INCONSISTENT
+  ckoPublicKey AttrEncapsulate
+decapsSide = KemSide CKR_UNWRAPPING_KEY_HANDLE_INVALID CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
+  ckoPrivateKey AttrDecapsulate
+
+-- | The key of a KEM call and the secret it will make.
+kemKeyAndSecret
+  :: KemSide -> Model -> SessionState -> MechanismId -> ExternalHandle -> KemAlg
+  -> [(AttributeType, AttributeValue)] -> Either KeyDeny (ObjectState, PendingObject)
+kemKeyAndSecret side model st mech h alg tmpl
   | mech /= mlKemMech =
-      KeyDenied (KeyDeny CKR_MECHANISM_INVALID
-        ("not a KEM mechanism: " ++ show mech))
+      Left (KeyDeny CKR_MECHANISM_INVALID ("not a KEM mechanism: " ++ show mech))
   | otherwise = case resolveHandle model h of
-      Nothing -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
-        "unknown or destroyed key handle")
+      Nothing -> Left (KeyDeny (ksHandle side) "unknown or destroyed key handle")
       Just ost
-        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
-            "object not visible in this session")
+        | not (objectVisible st ost) ->
+            Left (KeyDeny (ksHandle side) "object not visible in this session")
         | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlKem) ->
-            KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-              "peer key is not an ML-KEM key")
-        | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPublicKey) ->
-            KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-              "peer key is not a public key")
+            Left (KeyDeny (ksType side) "key is not an ML-KEM key")
+        | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong (ksClass side)) ->
+            Left (KeyDeny (ksType side) "key is the other half of its pair")
         | Map.lookup AttrKemAlg (osAttrs ost) /= Just (ValULong (fromIntegral (kemAlgNum alg))) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-              "peer key names a different KEM parameter set")
-        | Map.lookup AttrEncapsulate (osAttrs ost) /= Just (ValBool True) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-              "peer key does not permit encapsulation")
+            Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+              "key names a different KEM parameter set")
+        | Map.lookup (ksUsage side) (osAttrs ost) /= Just (ValBool True) ->
+            Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+              "key does not permit this use")
         | not (mechAllowed mech ost) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+            Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
               "mechanism is not in the key's allowed list")
-        | otherwise -> case checkKemSecret tmpl of
-            Left deny -> KeyDenied deny
-            Right attrs -> case checkSecretLen attrs of
-              Left deny -> KeyDenied deny
-              Right attrs' ->
-                withOutputOf "ciphertext" (kemCtLen alg) intent $ KeyEffect
-                  (PwEncaps (pendingFromAttrs st (stampKey KemSecret attrs'))
-                    (kemCtLen alg) (kemSsLen alg))
-                  (FxKemEncaps mech (Just (osId ost)) (kemAlgName alg) mempty)
+        | otherwise -> do
+            attrs <- checkKemSecret tmpl >>= checkSecretLen
+            pure (ost, pendingFromAttrs st (stampKey KemSecret attrs))
 
 -- | The secret template must ask for a 32-byte secret: absent
 -- defaults to 32, anything else is inconsistent.
@@ -227,31 +246,7 @@ planKemDecaps model st mech h alg ct tmpl
       KeyDenied (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
         ("ciphertext length " ++ show (BS.length ct)
           ++ " mismatches " ++ show (kemCtLen alg)))
-  | otherwise = case resolveHandle model h of
-      Nothing -> KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_HANDLE_INVALID
-        "unknown or destroyed key handle")
-      Just ost
-        | not (objectVisible st ost) -> KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_HANDLE_INVALID
-            "object not visible in this session")
-        | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkMlKem) ->
-            KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
-              "key is not an ML-KEM key")
-        | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->
-            KeyDenied (KeyDeny CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
-              "key is not a private key")
-        | Map.lookup AttrKemAlg (osAttrs ost) /= Just (ValULong (fromIntegral (kemAlgNum alg))) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-              "key names a different KEM parameter set")
-        | Map.lookup AttrDecapsulate (osAttrs ost) /= Just (ValBool True) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-              "key does not permit decapsulation")
-        | not (mechAllowed mech ost) ->
-            KeyDenied (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-              "mechanism is not in the key's allowed list")
-        | otherwise -> case checkKemSecret tmpl of
-            Left deny -> KeyDenied deny
-            Right attrs -> case checkSecretLen attrs of
-              Left deny -> KeyDenied deny
-              Right attrs' ->
-                KeyEffect (PwDecaps (pendingFromAttrs st (stampKey KemSecret attrs')))
-                  (FxKemDecaps mech (Just (osId ost)) (kemAlgName alg) ct)
+  | otherwise = case kemKeyAndSecret decapsSide model st mech h alg tmpl of
+      Left deny -> KeyDenied deny
+      Right (ost, secret) -> KeyEffect (PwDecaps secret)
+        (FxKemDecaps mech (Just (osId ost)) (kemAlgName alg) ct)
