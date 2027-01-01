@@ -34,6 +34,7 @@ CKR_OK = 0
 CKR_FUNCTION_CANCELED = 80
 CKR_KEY_HANDLE_INVALID = 96
 CKR_KEY_TYPE_INCONSISTENT = 99
+CKR_KEY_INDIGESTIBLE = 103
 CKR_KEY_FUNCTION_NOT_PERMITTED = 104
 CKR_KEY_UNEXTRACTABLE = 106
 CKR_OPERATION_NOT_INITIALIZED = 145
@@ -430,14 +431,14 @@ class Checker:
 
         ph = self.phase("digestkey-denied")
         self.expect_rej(ph, f["F_DigestUpdate"], M_SHA256, 1, 2,
-                        CKR_KEY_TYPE_INCONSISTENT, 0)
+                        CKR_KEY_INDIGESTIBLE, 0)
 
         ph = self.phase("digestkey-staged-denied")
         # Retention wears the staging call's identity: the bytes were
         # staged by a one-shot C_Digest short query, so both halves
         # of the pair report F_Digest, not the failed call's default.
         op = self.expect_rej(ph, f["F_Digest"], M_SHA256, 1, 2,
-                             CKR_KEY_TYPE_INCONSISTENT, 1)
+                             CKR_KEY_INDIGESTIBLE, 1)
         self.expect_end(ph, op, f["F_Digest"], M_SHA256, 1,
                         CKR_OPERATION_NOT_INITIALIZED, 5, 0)
 

@@ -482,11 +482,11 @@ isDirectRsaWrap mid = case mechNameOf mid of
     && not ("AES" `isInfixOf'` n)
     && not ("KEM" `isInfixOf'` n)
 
--- | Definitive negative-verdict codes by raw CKR number: crypto ran
--- and reported.
+-- | Definitive negative-verdict codes by raw CKR number. A signature
+-- of another length is a verdict too, although no crypto ran.
 isVerdictRv :: Word32 -> Bool
-isVerdictRv w = w == returnCodeToRV CKR_SIGNATURE_INVALID
-  || w == returnCodeToRV CKR_ENCRYPTED_DATA_INVALID
+isVerdictRv w = w `elem` map returnCodeToRV
+  [CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE, CKR_ENCRYPTED_DATA_INVALID]
 
 -- | Key facts from object attributes. Symmetric and unknown key
 -- types yield 'noPkFacts' (the caller treats algorithm 0 as
