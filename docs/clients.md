@@ -73,13 +73,13 @@ With `experimental_mechanisms = true`, the enabled proposed rows serve:
   with `C_CreateObject` and `CKA_VALUE`; the draft defines no KMAC generator).
 - `CKM_IKE2_PRF_MULTI_KEY_DERIVE` (`0x54`): one multi-key IKEv2 PRF/PRF+
   derivation per call over the base plus a caller SK array of generic-secret
-  or HMAC keys (`CK_IKE2_MULTI_KEY_PARAMS`: HMAC PRF id, PRF+ flag, SK handle
-  array, initiator/responder nonces). The derived total caps at 255 PRF
+  or HMAC keys (`CK_IKE2_PRF_MULTI_KEY_DERIVE_PARAMS`: HMAC PRF id, PRF+
+  flag, SK handle array, initiator/responder nonces). The derived total caps at 255 PRF
   outputs. Without `CKA_VALUE_LEN` in the template the call refuses with
   `CKR_TEMPLATE_INCOMPLETE`.
 - `CKM_IKE2_PRF_RESUME_DERIVE` (`0x55`): one fixed-width resumption derivation
-  per call over the base plus nonces (`CK_IKE2_RESUME_PARAMS`: HMAC PRF id and
-  the two nonces); a `CKA_VALUE_LEN` contradicts the row and refuses with
+  per call over the base plus nonces (`CK_IKE2_PRF_RESUME_DERIVE_PARAMS`: HMAC
+  PRF id and the two nonces); a `CKA_VALUE_LEN` contradicts the row and refuses with
   `CKR_TEMPLATE_INCONSISTENT`.
 - `CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`): the FIPS 204 μ producer as a digest
   over `CK_MU_GEN_PARAMS`: exactly one of an ML-DSA key handle, public or

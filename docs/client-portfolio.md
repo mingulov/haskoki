@@ -146,10 +146,8 @@ is its own process.
 `CKR_SESSION_EXISTS`: it does not matter whether the open session
 belongs to another process or to the caller.
 
-RSA note: the token deliberately does not offer `CKM_RSA_PKCS` for
-`C_Encrypt` or `C_Decrypt` (v1.5 stays sign/verify and wrap/unwrap);
-use `CKM_RSA_PKCS_OAEP` for encryption. The RSA legs above use OAEP
-with SHA-256 throughout.
+RSA note: the RSA encryption legs above use `CKM_RSA_PKCS_OAEP` with
+SHA-256 throughout.
 
 Attributes with a standard default, such as `SIGN_RECOVER`,
 `VERIFY_RECOVER` and `ALWAYS_AUTHENTICATE`, read on every key that
@@ -286,8 +284,7 @@ passes. Client-facing refusal pins beyond the per-client legs above:
 - Untyped attribute reads answer `CKR_ATTRIBUTE_TYPE_INVALID` with
   an unavailable length and the caller buffer untouched
   ([certificate-objects.md](certificate-objects.md)).
-- Wrong credentials count down per-role retries to `CKR_PIN_LOCKED`;
-  a second concurrent SQLite owner refuses `C_Initialize`
+- Wrong credentials count down per-role retries to `CKR_PIN_LOCKED`
   ([walkthrough](demo-walkthrough.md#token-provisioning-and-state)).
   `C_Finalize` closes every open session, cancels the PKCS#11
   surface's attached jobs, retires still-live joined attachments as
