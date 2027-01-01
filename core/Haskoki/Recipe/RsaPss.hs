@@ -44,6 +44,7 @@ module Haskoki.Recipe.RsaPss
   , decodePssParams
   , rsaPssParamsValid
   , rsaPssSaltFits
+  , rsaPssMinBits
   , rsaPssRawInputLen
   ) where
 
@@ -104,6 +105,13 @@ rsaPssSaltFits modBits params = case decodePssParams params of
   Just (d, _, salt) | Just hLen <- digestWidth d ->
     salt <= (modBits + 6) `div` 8 - 2 - hLen
   _ -> True
+
+-- | The smallest modulus in bits: the one that takes the hash of the
+-- row without a salt ('rsaPssSaltFits').
+rsaPssMinBits :: Num a => RsaPssRecipe -> a
+rsaPssMinBits r = fromIntegral $ case rpDigestStem r >>= digestWidth of
+  Just hLen -> max 512 ((hLen + 2) * 8 - 6)
+  Nothing -> 512
 
 -- | PSS parameter validation: strict 24-byte decoding, the bound
 -- digest (generic rows take any recipe digest) and a table MGF. The

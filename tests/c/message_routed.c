@@ -1232,11 +1232,10 @@ static void sweep_keypair(MessageApi *a, CK_SESSION_HANDLE session, const char *
   if (result != CKR_OK) exit(1);
 }
 
-/* GMAC message flags are withdrawn: PKCS#11 v3.2 defines no message-API
- * parameter shape for CKM_AES_GMAC. A caller passing the native
- * CK_GCM_MESSAGE_PARAMS to C_MessageSignInit/C_MessageVerifyInit gets
- * CKR_MECHANISM_PARAM_INVALID (section 5.1.6), and single-part GMAC with
- * the classic CK_GCM_PARAMS still signs and verifies. */
+/* PKCS#11 v3.2 defines no message parameter for CKM_AES_GMAC, so
+ * C_MessageSignInit and C_MessageVerifyInit refuse the mechanism with
+ * either GCM parameter, and GMAC with the classic CK_GCM_PARAMS signs and
+ * verifies. */
 static void gmac_shape_legs(MessageApi *a) {
   static CK_BYTE data[16] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f};
   CK_SESSION_HANDLE s=0;
@@ -1253,8 +1252,10 @@ static void gmac_shape_legs(MessageApi *a) {
   if (result != CKR_OK) exit(1);
   memset(tag,0,sizeof(tag));
   key=make_key(a,s,CKK_AES,gcmKeyBytes,16,CK_FALSE,CK_FALSE,CK_TRUE,CK_TRUE);
-  rv("gmac-shape","native-sign-init",a->C_MessageSignInit(s,&mNative,key),CKR_MECHANISM_PARAM_INVALID);
-  rv("gmac-shape","native-verify-init",a->C_MessageVerifyInit(s,&mNative,key),CKR_MECHANISM_PARAM_INVALID);
+  rv("gmac-shape","native-sign-init",a->C_MessageSignInit(s,&mNative,key),CKR_MECHANISM_INVALID);
+  rv("gmac-shape","native-verify-init",a->C_MessageVerifyInit(s,&mNative,key),CKR_MECHANISM_INVALID);
+  rv("gmac-shape","classic-message-sign-init",a->C_MessageSignInit(s,&mClassic,key),CKR_MECHANISM_INVALID);
+  rv("gmac-shape","classic-message-verify-init",a->C_MessageVerifyInit(s,&mClassic,key),CKR_MECHANISM_INVALID);
   rv("gmac-shape","classic-sign-init",a->C_SignInit(s,&mClassic,key),CKR_OK);
   rv("gmac-shape","classic-sign",a->C_Sign(s,data,sizeof(data),mac,&macLen),CKR_OK);
   check("gmac-shape","classic-tag-length",macLen == 16);
@@ -1546,7 +1547,7 @@ static void sweep_legs(MessageApi *a) {
     CK_MECHANISM mDes3Cbc={CKM_DES3_CBC,iv8,8};
     CK_MECHANISM mHmac={CKM_SHA256_HMAC,NULL,0};
     CK_MECHANISM mHmacGen={CKM_SHA256_HMAC_GENERAL,(CK_VOID_PTR)&genLen,sizeof(genLen)};
-    CK_MECHANISM mCmac={CKM_AES_CMAC,NULL,0}, mGmac={CKM_AES_GMAC,(CK_VOID_PTR)&gcm,sizeof(gcm)};
+    CK_MECHANISM mCmac={CKM_AES_CMAC,NULL,0};
     CK_MECHANISM mXcbc={CKM_AES_XCBC_MAC,NULL,0}, mDes3Mac={CKM_DES3_MAC,NULL,0};
     CK_MECHANISM mPoly={CKM_POLY1305,NULL,0};
     CK_MECHANISM mRsaPkcs={CKM_SHA256_RSA_PKCS,NULL,0}, mX509={CKM_RSA_X_509,NULL,0};
@@ -1628,8 +1629,7 @@ static void sweep_legs(MessageApi *a) {
     sweep_sign(a,s,"hmac-sha256-general",&mHmacGen,hmac20,hmac20);
     sweep_flags(a,CKM_AES_CMAC,"aes-cmac",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"aes-cmac",&mCmac,aes,aes);
-    sweep_flags(a,CKM_AES_GMAC,"aes-gmac",0); /* message flags withdrawn: no message-API GMAC parameter shape */
-    sweep_sign(a,s,"aes-gmac",&mGmac,aes,aes);
+    sweep_flags(a,CKM_AES_GMAC,"aes-gmac",0); /* no message parameter in the standard */
     sweep_flags(a,CKM_AES_XCBC_MAC,"aes-xcbc-mac",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"aes-xcbc-mac",&mXcbc,aes128,aes128);
     sweep_flags(a,CKM_DES3_MAC,"des3-mac",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);

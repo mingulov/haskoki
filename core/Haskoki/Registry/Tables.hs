@@ -209,12 +209,14 @@ import Haskoki.Recipe.RsaOaep
   , rsaOaepRecipes
   )
 import Haskoki.Recipe.RsaPkcs1
-  ( RsaPkcs1Recipe (..)
+  ( rsaPkcs1MinBits
+  , RsaPkcs1Recipe (..)
   , rsaPkcs1CodecFor
   , rsaPkcs1Recipes
   )
 import Haskoki.Recipe.RsaPss
-  ( RsaPssRecipe (..)
+  ( rsaPssMinBits
+  , RsaPssRecipe (..)
   , rsaPssCodecFor
   , rsaPssRecipes
   )
@@ -285,7 +287,8 @@ rsaPkcs1Baselines name
 -- (encrypt/decrypt plus the message pair, citing A37 and A39 with
 -- no A16: multipart refuses outright) and wrap/unwrap
 -- (block-type-2 cipher; the digest rows are signature-only). Key
--- bounds are the de-facto vendor range 512..4096 bits.
+-- bounds are the de-facto vendor range 512..4096 bits, from more bits
+-- for a long hash.
 rsaPkcs1Descs :: [Descriptor]
 rsaPkcs1Descs =
   [ promotedDesc (rrName r) (rsaPkcs1Baselines (rrName r)) FamilyRsa
@@ -296,7 +299,7 @@ rsaPkcs1Descs =
         , mechRoute OpMessageVerify (rrName r) ["A37", "A39"]
         ] ++ cipherRoutes (rrName r) ++ wrapRoutes (rrName r) ++ recoverRoutes (rrName r)
       )
-      KeyBits 512 4096
+      KeyBits (rsaPkcs1MinBits r) 4096
   | r <- rsaPkcs1Recipes
   ]
   where
@@ -335,7 +338,7 @@ rsaPssDescs =
       , mechRoute OpMessageSign (rpName r) ["A37", "A39"]
       , mechRoute OpMessageVerify (rpName r) ["A37", "A39"]
       ]
-      KeyBits 512 4096
+      KeyBits (rsaPssMinBits r) 4096
   | r <- rsaPssRecipes
   ]
 
@@ -555,15 +558,15 @@ xcbcDescs =
 -- | The GMAC behavior group, derived from the recipe table:
 -- one descriptor per recipe row, codec from 'gmacCodecFor',
 -- sign and verify routes citing synthetic A37 and real-KAT A39 (no
--- A16: the driver offers one-shot MAC only).
+-- A16: the driver offers one-shot MAC only). No message routes: the
+-- standard has no parameter for them, and one IV for all messages of an
+-- Init would be used twice.
 gmacDescs :: [Descriptor]
 gmacDescs =
   [ promotedDesc (gmName r) allBaselines FamilyMac
       (gmacCodecFor r)
       [ mechRoute OpSign (gmName r) ["A37", "A39"]
       , mechRoute OpVerify (gmName r) ["A37", "A39"]
-      , mechRoute OpMessageSign (gmName r) ["A37", "A39"]
-      , mechRoute OpMessageVerify (gmName r) ["A37", "A39"]
       ]
       KeyBytes 16 32
   | r <- gmacRecipes

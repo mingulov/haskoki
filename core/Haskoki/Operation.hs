@@ -131,11 +131,11 @@ import Haskoki.Recipe.PqcSign (pqcSignParamsValid, pqcSignRecipeFor)
 import Haskoki.Recipe.MuGen (MuRecipe, decodeMuParams, muParamsValid, muRecipeFor)
 import Haskoki.Recipe.Otp (hotpParamsValid, hotpRecipeFor)
 import Haskoki.Recipe.RsaOaep (rsaOaepParamsValid, rsaOaepRecipeFor)
-import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1KeyFits, rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
+import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1MinBits, rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
 import Haskoki.Recipe.Poly1305 (poly1305KeyLen, poly1305ParamsValid, poly1305RecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
 import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
-import Haskoki.Recipe.RsaPss (rsaPssParamsValid, rsaPssRecipeFor, rsaPssSaltFits)
+import Haskoki.Recipe.RsaPss (rsaPssMinBits, rsaPssParamsValid, rsaPssRecipeFor, rsaPssSaltFits)
 import Haskoki.Registry
   ( EngineCapabilities
   , MechanismId (..)
@@ -635,9 +635,12 @@ keySizeServed mech ost = valueFits && modulusFits
         , (== chachaKeyLen) <$ chachaRecipeFor mech
         ]
       _ -> True
-    modulusFits = case (rsaPkcs1RecipeFor mech, klModulusBits (keyLimits ost)) of
-      (Just r, Just bits) -> rsaPkcs1KeyFits r bits
-      _ -> True
+    modulusFits = case klModulusBits (keyLimits ost) of
+      Just bits -> all (bits >=) $ catMaybes
+        [ rsaPkcs1MinBits <$> rsaPkcs1RecipeFor mech
+        , rsaPssMinBits <$> rsaPssRecipeFor mech
+        ]
+      Nothing -> True
 
 -- | The CBC cipher that a MAC runs on, which owns the lengths of its keys.
 macCipherFor :: MechanismId -> Maybe BlockCipherRecipe

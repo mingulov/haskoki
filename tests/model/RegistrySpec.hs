@@ -8,6 +8,7 @@ catalog-only rows stay unimplemented.
 module RegistrySpec (spec) where
 
 import Data.Char (toUpper)
+import Data.Bits (bit)
 import qualified Data.ByteString as BS
 import Data.List (sort, sortOn)
 import qualified Data.Map.Strict as Map
@@ -61,13 +62,20 @@ caseOfferedSizes = do
       [ (descCanonical d, size)
       | mech <- behaviorIds curatedRegistry
       , Just d <- [lookupBehavior curatedRegistry mech]
-      , descKeyUnit d == KeyBytes
       , size <- [descMinKey d, descMaxKey d]
-      , not (keySizeServed mech (keyOf (fromIntegral size)))
+      , key <- case descKeyUnit d of
+          KeyBytes -> [keyOf (fromIntegral size)]
+          KeyBits | descFamily d == FamilyRsa -> [modulusOf (fromIntegral size)]
+          _ -> []
+      , not (keySizeServed mech key)
       ]
-    keyOf n = ObjectState
+    keyOf n = object AttrValue (BS.replicate n 7)
+    modulusOf :: Int -> ObjectState
+    modulusOf bits = object AttrModulus
+      (let (bytes, top) = (bits - 1) `divMod` 8 in BS.cons (bit top) (BS.replicate bytes 1))
+    object name value = ObjectState
       { osId = ObjectId 1, osRevision = Revision 0, osOwner = Nothing, osSlot = SlotId 0
-      , osAttrs = Map.singleton AttrValue (ValBytes (BS.replicate n 7)) }
+      , osAttrs = Map.singleton name (ValBytes value) }
 
 spec :: TestTree
 spec = testGroup "descriptor registry"

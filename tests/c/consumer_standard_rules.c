@@ -32,6 +32,7 @@ static int g_failures = 0;
 
 static CK_FUNCTION_LIST_3_2_PTR f;
 static CK_SESSION_HANDLE s;
+static CK_SLOT_ID slot[8];
 static CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
 static CK_OBJECT_CLASS secretClass = CKO_SECRET_KEY, publicClass = CKO_PUBLIC_KEY,
                        privateClass = CKO_PRIVATE_KEY, dataClass = CKO_DATA;
@@ -753,8 +754,95 @@ static void leg_dates(void) {
   }
 }
 
+/* 5.5.6: a key of the smallest size of C_GetMechanismInfo works, and one
+ * with a byte less does not. Made-up keys: n, d, p, q, dp, dq, qinv. */
+static void leg_smallest_rsa_key(void) {
+  static const struct { CK_ULONG bits; CK_BYTE len[7]; const char *hex; } key[] = {
+    {512, {64, 64, 32, 32, 32, 32, 32},
+     "98785a30b87624cb76aebebda62f9d171e55c5ba6cd2c21cc2b8994c1fef2c14889152ca94d64285223334c7271a7b24"
+     "c3172922aebab067955e75c1d7b1f0053d975087a1dc47dcd122a1f6a66d517e07490ac8d631052ced13f9092155526e"
+     "8c52db9992a594e8bd1453226bd4dceb51483f868142e1569ce330b7b9f0fcf9fe111b10b2e6e7f886b4fe79b4853ef9"
+     "75b81e21858931b92202d2eace651a7f99a158eda21f3e408b5a7861116d54754655f6fffe300ed34a65f7a2c6254b7b"
+     "8b958e4f205b283b2c9727f069b38323beff46de97e50642766322ca0a5715b594f5ee1d13da496919f591cd44b18677"
+     "e3c80ca3f09a3675c6a891f14140fe2b1cfc2a282ca193c4063d21fd46f092d3fa42a4532d75019fd18b15df413fcc98"},
+    {616, {77, 77, 39, 39, 39, 39, 39},
+     "9f1b7685f877c1581fa325a5dbf3bca382b4ebea489d106e5e722aa5c4bfedd6abdc0ba7c1ebc136f904f3072fa3138b"
+     "b2551b6ae3616fe74be19fc146c840cf5e3ebae5830286ffb1c8a58ac7896e0f5268ec07f5365e95864e169a3a220c64"
+     "3a59be5113044158d516bd3192db9f95f1b16efc0af6378ca2639a6e123d273b1bdb87ee6e13a21c4b8beb856f35910a"
+     "d97ddac2b151a3bf04010cba02ab71fc206429ae5caf72a7861c14477a1cef88f35ae3fcd93d6a39e892b6182eb14783"
+     "f70c807f620782aa3fd8bb2194541757520c38a0ed22eab8c48c05ea72ea0524672174a95869dbb10ad84bc41b6af593"
+     "452d8f4ff70d28ac2edfc6007862a4b5d448383b2c95524a0b204a51c9967b0a338c3e0c8cd5a9558b9521f8e036f38f"
+     "5f62093e75b3a145f4c9d34d1c3711245e9294bf84710b4716814d5acbdde1e2e2433c28fdd3fe38d92f19a1cc93175b"
+     "c8c09b5cdede37f7dcbe1f4084"},
+    {617, {78, 77, 39, 39, 39, 39, 39},
+     "0154d7b56a87f0614900f1e4529dfbea14d9cc97cd55e25f49b5ec72dc2840b025bdc18ecc48eea000bace214e943c11"
+     "91832de137a84be5bfca118054f32135b07d56cb2a3a107aafc5ae5c5895825374afc648d8ba145d69a3597b3097466c"
+     "5f83091ae4ba8790609ee3d950412e1c6ba09b266ad5cff0b378be1b43b3992fb15911a5f82e9c265d46b301d8132daa"
+     "68c957728bf876523d39851fb4e12c80f945e727e3a39cf83f13a70741a9926de408b83651d1b0367bbe7066681615e0"
+     "74cb0abff9f838e1f136ba1077cf7cb4980ba725b47be935871dc98d615595a795b5267c11ed381c1f0eb8efa1b99585"
+     "c6eaf7c1be1e6b3395e841ae1a871a4e8e32f2d4fa0ca272f0402ceeac63d7f702624cc755a615de73290fc8fdf8f6f7"
+     "2e9c58085ad1ba234afd85a67b47ed157d716a70574f351c8c8b6c68350f7c72b3fddfc01ff4b9b8032ec21918d895ca"
+     "32576b2aeaa142dc93ecee2ce62d"},
+    {744, {93, 93, 47, 47, 47, 47, 47},
+     "a107a45f9c8091dbf1170250c199cb0238664619eda623353b95fdf7b510dae342c4b5a7607e16028082b1ffa5e6f711"
+     "9c65729e9ca27eac7205e464a201bb214c886ebf577d8b345d7c4fccca0bc73b087a3046036aca0b98bf0872050d1f8f"
+     "50cf7356efc2c52a462491010f6c4341814971d9bab3e17472248a7c1c3b4bc6b61e52083f29f3fcc7a5e09bb9e36506"
+     "6990ed5814fcd8e4a745610851bd574b94eabe20a4717c081bbdd09a05f48f56f8abdc60694eefcc08e10e7d98cfb0d5"
+     "2ada3032bdf368a58cba2fa36b6b5c5a7faeb051872ffcc5629a62eae538eb357ac081fd9adc6b39e90b1cd9fc25a59f"
+     "a824f37fedcac6e4f34be5e7f74e4c30dca4068a292994533f5c0acd28149b101176cd75b53989bd03a967612c6d61ab"
+     "cb3c3755f81ec586131db7ba649715e6ddf56c350b2a11f5b3836a334cf4b1b54de3f92b34096901a530e4f311f57468"
+     "9c2099ad470b48b63900c20db69c195eb3952b08fbebe35a9642cfa75559e8ac0539632e74a502b33c7d2dfe5538158b"
+     "672b1ded0928861efe503bc52731fd4ae398cbafa0c787dd66b9520d9a98a56e6b8efd5cc8"},
+    {745, {94, 94, 47, 47, 47, 46, 47},
+     "01096fcd9386ac3d4df3b70007ba1439bcbb1c934ec6897ae6e28947d537f116d7c4e057267a2bac487eb77e710f8604"
+     "087c7bfabbdef091fd7ffaa506cc1eb18ea903d437f419654f21a6b06e42805a1e53893fec2b4bffbec47e32e23b0106"
+     "d51c5cde57a30493353be46acf2834c79a8e0accf0c92fe2554939ca01023b79892302c8aa8217eed1c7743088c0b340"
+     "338f991ce46fc6b432cceac8cd4227240b75e7ac21fe33cc2d35971a5422faf238eec41824e1d7b3b04100111b61afc1"
+     "0d908b6efe01960f9676eccfcc7f09b89d39ec9fefb41ba77d87a900af978c2ac5a88cad546ff71eff5e8509b1a910ac"
+     "683dc78ac5abea0ef13dc5c02cb810bc636dba39b0faadcf05cfdabd9d91510b970aeb4976d8428cf9bf10aeed8247fc"
+     "89286075a0f3f06e978d690102704cc3ed4be9a628af5d89d9cc4430a743ac592d15b2fbe16b2e976dcb0a5c14df0a7e"
+     "f2f9ad511f1bd9c3fe2f2a782411b67e900dccd4bfa568162b8162cc50b870ea433e77ff29ed9d05e6bb8a8eed85d836"
+     "c50080cfb1bdcacdaeda98ae5e7841492d0f10aef8fb70a290e45e06ebebe029e7a3e30f858f"},
+  };
+  static const struct { CK_MECHANISM_TYPE type; CK_ULONG min; } row[] = {
+    {CKM_SHA1_RSA_PKCS, 512}, {CKM_SHA256_RSA_PKCS, 512}, {CKM_SHA384_RSA_PKCS, 617},
+    {CKM_SHA512_RSA_PKCS, 745}, {CKM_SHA3_384_RSA_PKCS, 617}, {CKM_SHA3_512_RSA_PKCS, 745}};
+  static const CK_ATTRIBUTE_TYPE part[] = {CKA_MODULUS, CKA_PRIVATE_EXPONENT, CKA_PRIME_1,
+    CKA_PRIME_2, CKA_EXPONENT_1, CKA_EXPONENT_2, CKA_COEFFICIENT};
+  static CK_KEY_TYPE rsaType = CKK_RSA;
+  static CK_BYTE e[] = {1, 0, 1};
+  for (size_t k = 0; k < COUNT(key); k++) {
+    CK_BYTE raw[600], sig[128];
+    CK_OBJECT_HANDLE pub = 0, prv = 0;
+    CK_ATTRIBUTE vt[11] = {ATTR(CKA_CLASS, privateClass), ATTR(CKA_KEY_TYPE, rsaType),
+                           ATTR(CKA_SIGN, yes), {CKA_PUBLIC_EXPONENT, e, sizeof e}};
+    CK_ATTRIBUTE pt[5] = {ATTR(CKA_CLASS, publicClass), ATTR(CKA_KEY_TYPE, rsaType),
+                          ATTR(CKA_VERIFY, yes), {CKA_PUBLIC_EXPONENT, e, sizeof e}};
+    for (size_t i = 0; key[k].hex[2 * i]; i++) sscanf(key[k].hex + 2 * i, "%2hhx", raw + i);
+    CK_BYTE *at = raw;
+    for (size_t i = 0; i < 7; at += key[k].len[i++])
+      vt[4 + i] = (CK_ATTRIBUTE){part[i], at, key[k].len[i]};
+    pt[4] = vt[4];
+    WANT(f->C_CreateObject(s, vt, 11, &prv), CKR_OK, "an RSA key of %lu bits", key[k].bits);
+    WANT(f->C_CreateObject(s, pt, 5, &pub), CKR_OK, "its public key");
+    for (size_t i = 0; i < COUNT(row); i++) {
+      CK_MECHANISM m = {row[i].type, NULL_PTR, 0};
+      CK_MECHANISM_INFO info = {0, 0, 0};
+      CK_ULONG n = sizeof sig, bits = key[k].bits;
+      CK_RV want = bits >= row[i].min ? CKR_OK : CKR_KEY_SIZE_RANGE;
+      WANT(f->C_GetMechanismInfo(slot[0], m.mechanism, &info), CKR_OK, "0x%lx", m.mechanism);
+      CHECK(info.ulMinKeySize == row[i].min, "the smallest key of 0x%lx is %lu", m.mechanism,
+            info.ulMinKeySize);
+      WANT(f->C_SignInit(s, &m, prv), want, "0x%lx with %lu bits", m.mechanism, bits);
+      WANT(f->C_VerifyInit(s, &m, pub), want, "a check of 0x%lx with %lu bits", m.mechanism, bits);
+      if (want != CKR_OK) continue;
+      WANT(f->C_Sign(s, secret32, 32, sig, &n), CKR_OK, "a signature of 0x%lx", m.mechanism);
+      WANT(f->C_Verify(s, secret32, 32, sig, n), CKR_OK, "the signature of 0x%lx", m.mechanism);
+    }
+  }
+}
+
 int main(int argc, char **argv) {
-  CK_SLOT_ID slot[8];
   CK_ULONG n = COUNT(slot);
   void *module = dlopen(argc > 1 ? argv[1] : "", RTLD_NOW | RTLD_LOCAL);
   CK_C_GetInterface get;
@@ -799,6 +887,7 @@ int main(int argc, char **argv) {
   leg_generated_iv();
   leg_parameter_set();
   leg_dates();
+  leg_smallest_rsa_key();
   f->C_Finalize(NULL_PTR);
   if (g_failures != 0) {
     printf("consumer_standard_rules: FAIL (%d)\n", g_failures);

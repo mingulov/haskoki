@@ -205,11 +205,14 @@ The proxy imposes its own separate request limit.
 - IKE derives: no AES-XCBC or AES-CMAC as the PRF.
 - SP800-108 KDFs: no key handle in the PRF input; counters and lengths are 8,
   16, 24 or 32 bits wide.
-- `CKM_CHACHA20_POLY1305`: a 96-bit nonce only, no 64-bit one.
+- `CKM_CHACHA20_POLY1305`: a 96-bit nonce only, no 64-bit or 192-bit one.
+- `C_EncapsulateKey` with RSA and ECDH mechanisms; ML-KEM has it.
 - EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID, and
   Ed25519ctx with an empty context, which OpenSSL refuses.
 - EC keys with a compressed point (`CKR_TEMPLATE_INCONSISTENT`); the mechanisms have no
   `CKF_EC_COMPRESS`. ECDH takes a compressed point of the other side.
+- RSA private keys with more than two primes: PKCS#11 has attributes for two, so
+  `C_UnwrapKey` answers `CKR_WRAPPED_KEY_INVALID`.
 - ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
 - PBKDF2 with more than 16,777,216 iterations.
 - `CKA_CHECK_VALUE` is answered for secret keys and certificates only. A block

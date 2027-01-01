@@ -101,6 +101,10 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **Dates** of keys and certificates must be empty or a `CK_DATE`: 8 digits, a year from 1900, month
   01 to 12, day 01 to 31. Keys follow this also when they are generated, derived or unwrapped:
   `CKR_ATTRIBUTE_VALUE_INVALID`. `C_SetAttributeValue` and `C_CopyObject` can give a key other dates.
+- **AES-GMAC** is no mechanism of the message functions: `CKR_MECHANISM_INVALID`. The standard has
+  no message parameter for it, and the one IV of an Init served several messages.
+- **`C_GetMechanismInfo`** names the smallest RSA key that has room for the hash: 617 bits for
+  SHA-384, 745 for SHA-512, 522 for SHA-512 with PSS. It said 512, and such a key was refused.
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
   `CKM_HOTP_KEY_GEN` makes a key of the class `CKO_OTP_KEY` when the template names no class.
 - **A sensitive or unextractable base key** derives with `CKM_EXTRACT_KEY_FROM_KEY`, XOR,

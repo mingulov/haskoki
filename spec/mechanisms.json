@@ -6055,7 +6055,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 617
       },
       "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): hash-and-sign with SHA-384 (one EVP_DigestSign step), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, sign/verify roundtrip (deterministic v1.5)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec).",
       "numeric_id": "0x00000041",
@@ -6164,7 +6164,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 745
       },
       "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): hash-and-sign with SHA-512 (one EVP_DigestSign step), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, sign/verify roundtrip (deterministic v1.5)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec).",
       "numeric_id": "0x00000042",
@@ -6491,7 +6491,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 522
       },
       "notes": "RSA-PSS recipe (core/Haskoki/Recipe/RsaPss.hs): hash bound to SHA-512 via pss-params/1 (hash, MGF1 hash, salt 0..64). Real execution pinned (OpenSSLSpec caseRsaPssVectors against the pinned libcrypto: CLI interop vector + per-salt roundtrips); synthetic per-salt constructions pinned (SyntheticSpec casePssRoundtrip); init enforces the salted binding (RecipePssSpec).",
       "numeric_id": "0x00000045",
@@ -7892,7 +7892,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 617
       },
       "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): hash-and-sign with SHA3-384 (one EVP_DigestSign step), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, sign/verify roundtrip (deterministic v1.5)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec).",
       "numeric_id": "0x00000061",
@@ -8001,7 +8001,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 745
       },
       "notes": "RSA PKCS#1 v1.5 recipe (core/Haskoki/Recipe/RsaPkcs1.hs): hash-and-sign with SHA3-512 (one EVP_DigestSign step), empty mechanism parameters. Real execution pinned (OpenSSLSpec caseRsaKats against the pinned libcrypto: fixed RSA-2048 CLI vector, sign/verify roundtrip (deterministic v1.5)); synthetic per-digest constructions pinned (SyntheticSpec caseRsaRoundtrip); init enforces empty params (RecipeRsaSpec).",
       "numeric_id": "0x00000062",
@@ -8328,7 +8328,7 @@
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
-        "min_key_size": 512
+        "min_key_size": 522
       },
       "notes": "RSA-PSS recipe (core/Haskoki/Recipe/RsaPss.hs): hash bound to SHA3-512 via pss-params/1 (hash, MGF1 hash, salt 0..64). Real execution pinned (OpenSSLSpec caseRsaPssVectors against the pinned libcrypto: CLI interop vector + per-salt roundtrips); synthetic per-salt constructions pinned (SyntheticSpec casePssRoundtrip); init enforces the salted binding (RecipePssSpec).",
       "numeric_id": "0x00000065",
@@ -28517,7 +28517,7 @@
         "max_key_size": 32,
         "min_key_size": 16
       },
-      "notes": "GMAC recipe (core/Haskoki/Recipe/Gmac.hs): gcm-params/1 image (tag width from the SP 800-38D approved set per PKCS #11 v3.2 section 6.13.6, caller IV of any length); keys 128/192/256-bit CKK_AES. The message travels as the GCM AAD with empty plaintext (the params AAD field carries no meaning on the sign path and is ignored); the tag is the GCM authentication tag. The driver executes over the backend AES-GCM route \u2014 real AES-GCM on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverGmac: Python-cryptography AESGCM tags, the AEAD oracle root); constructions pinned (SyntheticSpec caseGmac); params/init/map pinned (RecipeGmacSpec). Message flags withdrawn (v0.5): PKCS#11 v3.2 defines no message-API parameter shape for GMAC, so CKF_MESSAGE_SIGN/VERIFY are not advertised; the message-sign/verify routes stay for classic-shaped CK_GCM_PARAMS and native CK_GCM_MESSAGE_PARAMS refuses with CKR_MECHANISM_PARAM_INVALID (MessageFlagBatterySpec, message_routed gmac-shape).",
+      "notes": "GMAC recipe (core/Haskoki/Recipe/Gmac.hs): gcm-params/1 image (tag width from the SP 800-38D approved set per PKCS #11 v3.2 section 6.13.6, caller IV of any length); keys 128/192/256-bit CKK_AES. The message travels as the GCM AAD with empty plaintext (the params AAD field carries no meaning on the sign path and is ignored); the tag is the GCM authentication tag. The driver executes over the backend AES-GCM route \u2014 real AES-GCM on the real backend, test constructions on synthetic. Real KATs pinned (RoutingE2ESpec caseDriverGmac: Python-cryptography AESGCM tags, the AEAD oracle root); constructions pinned (SyntheticSpec caseGmac); params/init/map pinned (RecipeGmacSpec). No message routes: PKCS#11 v3.2 defines no message parameter for GMAC, and the one IV of an Init would serve several messages, so the message functions answer CKR_MECHANISM_INVALID (message_routed gmac-shape).",
       "numeric_id": "0x0000108e",
       "routes": [
         {
@@ -28540,31 +28540,7 @@
           "key_constraints": [
             "signing-key"
           ],
-          "operation": "message-sign",
-          "output_rule": "synthetic-mac16-trunc/v1",
-          "parameter_codec": "gcm-params/1"
-        },
-        {
-          "acceptance_cases": [
-            "A37",
-            "A39"
-          ],
-          "key_constraints": [
-            "signing-key"
-          ],
           "operation": "verify",
-          "output_rule": "synthetic-verify/v1",
-          "parameter_codec": "gcm-params/1"
-        },
-        {
-          "acceptance_cases": [
-            "A37",
-            "A39"
-          ],
-          "key_constraints": [
-            "signing-key"
-          ],
-          "operation": "message-verify",
           "output_rule": "synthetic-verify/v1",
           "parameter_codec": "gcm-params/1"
         }

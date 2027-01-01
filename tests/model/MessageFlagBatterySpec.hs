@@ -6,12 +6,7 @@ the mechanism (@src/Haskoki/Engine/Driver.hs:625-755@, never the
 @unsupported fx@ fallthrough), and (c) 'initMessageOperation'
 returns @CKR_OK@ under full caps with valid parameters. The
 @CKF_MESSAGE_*@ flags match the routes, and @CKF_MULTI_MESSAGE@ says
-that a @C_*MessageBegin@ takes the mechanism. GMAC withdrawal
-(v0.5): @CKM_AES_GMAC@ keeps its @message-sign@ and
-@message-verify@ routes (classic-shaped @CK_GCM_PARAMS@) but
-advertises neither message flag, because PKCS#11 v3.2 defines no
-message-API parameter shape for GMAC. The flag leg pins that exact
-withdrawn state instead of the iff.
+that a @C_*MessageBegin@ takes the mechanism.
 
 Legs (each a named tasty case):
 
@@ -22,14 +17,11 @@ Legs (each a named tasty case):
   via 'initMessageOperation' under full caps;
 * flag correspondence: every @CKF_MESSAGE_*@ flag (parsed from the
   generated @cbits/mech_catalog.inc@, the exact
-  @C_GetMechanismInfo@ source) has its route and vice versa,
-  except the withdrawn GCM and GMAC rows (flags absent, routes
-  present, pinned exactly);
+  @C_GetMechanismInfo@ source) has its route and vice versa;
 * multi: a row with a @CKF_MESSAGE_*@ flag has @CKF_MULTI_MESSAGE@
   iff one of its families can begin a message in parts;
 * scratch mutation: an in-memory catalog copy with one flipped
-  route, one flipped flag, and each re-advertised withdrawn flag
-  must fail the rule/flag checks (the battery proves per run it
+  route and one flipped flag must fail the rule/flag checks (the battery proves per run it
   is not blind; scratch discarded).
 
 Recover legs (each a named tasty case, appended for task-m03):
@@ -114,7 +106,6 @@ import Haskoki.Recipe.Des3Mac (des3macRecipeFor)
 import Haskoki.Recipe.Dsa (dsaRecipeFor)
 import Haskoki.Recipe.Ecdsa (ecdsaRecipeFor)
 import Haskoki.Recipe.Eddsa (eddsaRecipeFor)
-import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Hmac (hmacRecipeFor)
 import Haskoki.Recipe.MessageAead (isMessageAead)
 import Haskoki.Recipe.PqcSign (pqcSignRecipeFor)
@@ -254,8 +245,8 @@ msgCipherServed mid =
 -- @FxMessageVerify@ mechanism dispatch (@Driver.hs:641-755@)
 -- through the same recipe tables. The classic SSL3-MAC and HOTP
 -- arms have no message counterpart: those rows fall through to
--- @unsupported fx@ (HOTP since v0.5: PKCS#11 v3.2 defines no
--- per-message parameter shape for it).
+-- @unsupported fx@, and GMAC has no route: PKCS#11 v3.2 defines no
+-- per-message parameter for HOTP and GMAC.
 msgSignServed :: MechanismId -> Bool
 msgSignServed mid =
   isJust (hmacRecipeFor mid)
@@ -263,7 +254,6 @@ msgSignServed mid =
   || isJust (des3macRecipeFor mid)
   || isJust (cbcmacRecipeFor mid)
   || isJust (xcbcRecipeFor mid)
-  || isJust (gmacRecipeFor mid)
   || isJust (poly1305RecipeFor mid)
   || isJust (rsaPkcs1RecipeFor mid)
   || isJust (rsaPssRecipeFor mid)
@@ -423,18 +413,6 @@ flagFor MsgDecrypt = "CKF_MESSAGE_DECRYPT"
 flagFor MsgSign = "CKF_MESSAGE_SIGN"
 flagFor MsgVerify = "CKF_MESSAGE_VERIFY"
 
--- | Withdrawn rows keep their @message-*@ routes but advertise no
--- message flag for the listed families. GMAC (v0.5 ruling 2):
--- @CKM_AES_GMAC@ (@0x108e@), sign families; PKCS#11 v3.2 defines no
--- message-API parameter shape for GMAC. The correspondence leg pins
--- that exact state, flags absent AND routes present, so drift in
--- either direction (flags re-advertised, routes dropped) fails
--- loudly.
-withdrawnRows :: [(Word64, [MsgFamily])]
-withdrawnRows =
-  [ (0x108e, [MsgSign, MsgVerify])
-  ]
-
 checkFlags :: [MechRow] -> Map Word64 [Text] -> [String]
 checkFlags mechs flagMap =
   coverage ++ concatMap checkOne mechs
@@ -453,16 +431,11 @@ checkFlags mechs flagMap =
           tag = T.unpack (mrName row) ++ " " ++ show (MechanismId (mrId row))
           hasFlag = flagFor fam `elem` flags
           hasRoute = msgOp `elem` mrOps row
-          withdrawn = maybe False (fam `elem`) (lookup (mrId row) withdrawnRows)
-      in case (withdrawn, hasFlag, hasRoute) of
-        (True, False, True) -> []
-        (True, _, _) ->
-          ["withdrawn row must keep its route without its flag: got flag="
-           ++ show hasFlag ++ " route=" ++ show hasRoute ++ " at " ++ tag]
-        (False, True, False) ->
+      in case (hasFlag, hasRoute) of
+        (True, False) ->
           ["flag without route: " ++ T.unpack (flagFor fam)
            ++ " at " ++ tag]
-        (False, False, True) ->
+        (False, True) ->
           ["route without flag: " ++ T.unpack (operationName msgOp)
            ++ " at " ++ tag]
         _ -> []
@@ -529,19 +502,12 @@ caseMutation = guarded "mutation" $ do
       -- fail the correspondence check.
           mutatedFlags = Map.insert (mrId keygen) ["CKF_MESSAGE_SIGN"] flagMap
           flagHits = checkFlags mechs mutatedFlags
-          -- Flip the withdrawn flag back on: re-advertising
-          -- @CKF_MESSAGE_SIGN@ on the GMAC row must fail the pinned
-          -- withdrawn-state check.
-          gmacFlags = Map.adjust ("CKF_MESSAGE_SIGN" :) 0x108e flagMap
-          gmacHits = checkFlags mechs gmacFlags
           -- Detection must name the flipped row: on a failing tree the
           -- re-check also reports the live catalog's own gaps.
           rowHit hits = any ("CKM_RSA_PKCS_KEY_PAIR_GEN" `isInfixOf`) hits
-          gmacHit = any ("CKM_AES_GMAC " `isInfixOf`) gmacHits
       assertNoMismatches "mutation detection"
         (["route flip undetected: battery is blind" | not (rowHit routeHits)]
-         ++ ["flag flip undetected: battery is blind" | not (rowHit flagHits)]
-         ++ ["withdrawn GMAC flag flip undetected: battery is blind" | not gmacHit])
+         ++ ["flag flip undetected: battery is blind" | not (rowHit flagHits)])
 
 -- ---------------------------------------------------------------------------
 -- Recover legs (task-m03): DG3 pair advertisement
