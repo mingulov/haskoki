@@ -147,7 +147,7 @@ static inline int filled_canary(const CK_BYTE *p, CK_ULONG n) {
   return 1;
 }
 
-/* A token-less signing pair; set 0 leaves the default parameter set. */
+/* A token-less signing pair of one parameter set. */
 static inline CK_RV mint_pqc_pair(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE mech,
                                   CK_KEY_TYPE kt, CK_ULONG set,
                                   CK_OBJECT_HANDLE *pub,
@@ -167,8 +167,7 @@ static inline CK_RV mint_pqc_pair(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE mech,
     { CKA_TOKEN, &bFalse, sizeof(bFalse) },
     { CKA_SIGN, &bTrue, sizeof(bTrue) }
   };
-  return f->C_GenerateKeyPair(s, &gen, pubT, set != 0 ? 5 : 4, privT, 4, pub,
-                              priv);
+  return f->C_GenerateKeyPair(s, &gen, pubT, 5, privT, 4, pub, priv);
 }
 
 #endif /* HASKOKI_OBJECT_COMMON_H */

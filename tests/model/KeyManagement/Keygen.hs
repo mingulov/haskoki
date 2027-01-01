@@ -431,8 +431,8 @@ caseMldsaSetPlanner = do
   -- Private-side set alone also plans.
   assertEqual "private-side set" (Right (Just (GenMlDsa 3)))
     (argsOf noSet (withSet mldsaPrivTmpl 3))
-  -- Absent everywhere defaults to 65 (the KEM precedent).
-  assertEqual "default 65" (Right (Just (GenMlDsa 2)))
+  -- The template must name one (PKCS#11 v3.2 section 6.67.4).
+  assertEqual "no set" (Left CKR_TEMPLATE_INCOMPLETE)
     (argsOf noSet mldsaPrivTmpl)
   -- Disagreement and unknown sets refuse.
   assertEqual "set disagreement" (Left CKR_TEMPLATE_INCONSISTENT)

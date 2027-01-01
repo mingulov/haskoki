@@ -169,11 +169,11 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* Generic SLH-DSA (default set): 7856-byte signatures. */
+  /* Generic SLH-DSA (SHA2-128s): 7856-byte signatures. */
   {
     CK_OBJECT_HANDLE pub = 0, priv = 0;
     rv = mint_pqc_pair(sess, CKM_SLH_DSA_KEY_PAIR_GEN, CKK_SLH_DSA,
-                       0, &pub, &priv);
+                       CKP_SLH_DSA_SHA2_128S, &pub, &priv);
     CHECK(rv == CKR_OK && pub != 0 && priv != 0,
           "SLH-DSA pair mints (rv=0x%lx)", (unsigned long)rv);
     if (rv == CKR_OK && pub != 0 && priv != 0) {

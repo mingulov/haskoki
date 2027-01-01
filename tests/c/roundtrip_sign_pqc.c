@@ -70,8 +70,8 @@ void roundtrip_sign_pqc_legs(struct rt_fixture *fx, CK_SESSION_HANDLE ssess) {
       mkgm.ulParameterLen = 0;
       rv = f->C_GenerateKeyPair(ssess, &mkgm, mshortT, 4, mprivT, 4,
                                 &dpub, &dpriv);
-      CHECKC(rv == CKR_OK && dpub != 0 && dpriv != 0,
-             "ML-DSA pair mints without a set (default 65)");
+      CHECKC(rv == CKR_TEMPLATE_INCOMPLETE && dpub == 0 && dpriv == 0,
+             "ML-DSA pair needs a set");
       rv = f->C_GenerateKeyPair(ssess, &mkgm, mpubT, 5, mprivT, 4,
                                 &mpub, &mpriv);
       CHECKC(rv == CKR_OK && mpub != 0 && mpriv != 0, "ML-DSA-44 pair mints");
@@ -159,7 +159,7 @@ void roundtrip_sign_pqc_legs(struct rt_fixture *fx, CK_SESSION_HANDLE ssess) {
      * the context struct is OPTIONAL (absent means
      * hedge-preferred, empty context): NULL params serve pure.
      * Hedge 0/1/2 serve; anything else refuses
-     * ARGUMENTS_BAD. Default set is 1 (SHA2-128s). */
+     * ARGUMENTS_BAD. */
     {
       CK_KEY_TYPE skt = CKK_SLH_DSA;
       CK_OBJECT_HANDLE spub = 0, spriv = 0;
@@ -205,8 +205,8 @@ void roundtrip_sign_pqc_legs(struct rt_fixture *fx, CK_SESSION_HANDLE ssess) {
       sprivT[3].ulValueLen = sizeof(bTrue);
       rv = f->C_GenerateKeyPair(ssess, &skgm, sshortT, 4, sprivT, 4,
                                 &dpub, &dpriv);
-      CHECKC(rv == CKR_OK && dpub != 0 && dpriv != 0,
-             "SLH-DSA pair mints without a set (default SHA2-128s)");
+      CHECKC(rv == CKR_TEMPLATE_INCOMPLETE && dpub == 0 && dpriv == 0,
+             "SLH-DSA pair needs a set");
       spubT[0].type = CKA_CLASS;
       spubT[0].pValue = &pcls;
       spubT[0].ulValueLen = sizeof(pcls);

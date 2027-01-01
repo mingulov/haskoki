@@ -91,7 +91,7 @@ kemNoDerive raw attrs
 -- input @AttrParameterSet@ (@CKP_ML_KEM_512\/768\/1024@ =
 -- 1\/2\/3, the 'mldsaSetOf' precedent) wins when present; the
 -- internal @AttrKemAlg@ tag (512\/768\/1024) serves callers
--- that already resolved it; absent everywhere defaults to 768.
+-- that already resolved it; one of them is needed.
 -- The private template inherits when absent and must agree
 -- when present; a template carrying both must agree with
 -- itself.
@@ -108,7 +108,7 @@ kemAlgOf pubA privA = do
           "keypair templates disagree on the KEM parameter set")
     (Just a, Nothing) -> Right a
     (Nothing, Just b) -> Right b
-    (Nothing, Nothing) -> Right 768
+    (Nothing, Nothing) -> noParameterSet "ML-KEM"
   where
     resolveOne who attrs = case Map.lookup AttrParameterSet attrs of
       Just (ValULong ckp)
@@ -134,15 +134,19 @@ kemAlgOf pubA privA = do
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
           (who ++ " KEM parameter set is malformed"))
 
+-- | No parameter set in either template: the standard has no default.
+noParameterSet :: String -> Either KeyDeny a
+noParameterSet family = Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+  (family ++ " key pair needs CKA_PARAMETER_SET"))
+
 -- | The parameter set of an ML-DSA or SLH-DSA pair: the public
 -- template's @CKA_PARAMETER_SET@, which the private template inherits
--- when absent and must agree with when present. Absent in both, it is the
--- default of the family.
+-- when absent and must agree with when present.
 signatureSetOf
-  :: String -> PqcTable -> Int
+  :: String -> PqcTable
   -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny Int
-signatureSetOf family table whenAbsent pubA privA =
+signatureSetOf family table pubA privA =
   case (Map.lookup AttrParameterSet pubA, Map.lookup AttrParameterSet privA) of
     (Just (ValULong ckp), private) -> do
       set <- served ckp
@@ -154,7 +158,7 @@ signatureSetOf family table whenAbsent pubA privA =
               ("keypair templates disagree on the " ++ family ++ " parameter set"))
         Just _ -> malformed "private"
     (Just _, _) -> malformed "public"
-    (Nothing, Nothing) -> Right whenAbsent
+    (Nothing, Nothing) -> noParameterSet family
     (Nothing, Just (ValULong ckp)) -> served ckp
     (Nothing, Just _) -> malformed "private"
   where
@@ -165,13 +169,11 @@ signatureSetOf family table whenAbsent pubA privA =
     malformed half = Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
       (half ++ " " ++ family ++ " parameter set is malformed"))
 
--- | ML-DSA-65 is the default, the middle set, as it is for ML-KEM. For
--- SLH-DSA it is the first set, SHA2-128s.
 mldsaSetOf, slhdsaSetOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny Int
-mldsaSetOf = signatureSetOf "ML-DSA" mldsaTable 2
-slhdsaSetOf = signatureSetOf "SLH-DSA" slhdsaTable 1
+mldsaSetOf = signatureSetOf "ML-DSA" mldsaTable
+slhdsaSetOf = signatureSetOf "SLH-DSA" slhdsaTable
 
 -- | The refusal for parameters outside a mechanism's curve table: a
 -- curve this mechanism does not serve against bytes that name none.

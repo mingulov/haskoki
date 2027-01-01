@@ -510,7 +510,7 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
            "%s: non-canonical ek import is VALUE_INVALID", tag);
   }
 
-  /* A short public template (no set) still mints (default 768). */
+  /* A pair without a parameter set is refused. */
   {
     CK_OBJECT_HANDLE dpub = 0, dpriv = 0;
     shortPubT[0].type = CKA_CLASS;
@@ -529,12 +529,8 @@ static void run_kem_scenario(const char *tag, fn_open_session pOpen,
     shortPubT[4].pValue = &bTrue;
     shortPubT[4].ulValueLen = sizeof(bTrue);
     rv = pGenPair(sess, &kgm, shortPubT, 5, privT, 6, &dpub, &dpriv);
-    CHECKC(rv == CKR_OK && dpub != 0 && dpriv != 0,
-           "%s: pair mints without a set (default 768)", tag);
-    ctLen = 0;
-    rv = pEncaps(sess, &kem, dpub, secT, 6, NULL_PTR, &ctLen, &tmp);
-    CHECKC(rv == CKR_OK && ctLen == 1088,
-           "%s: default pair queries 1088 bytes", tag);
+    CHECKC(rv == CKR_TEMPLATE_INCOMPLETE && dpub == 0 && dpriv == 0,
+           "%s: pair needs a set", tag);
   }
 
   rv = pClose(sess);
