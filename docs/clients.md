@@ -59,6 +59,10 @@ ciphertext alone, and the tag goes through the structure. The IV can be the call
 without `CKA_KEY_TYPE` makes a generic secret key.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
+HOTP keys are secret keys (`CKO_SECRET_KEY`, `CKK_HOTP`), and every `C_Sign` or `C_Verify`
+names its counter in `CK_OTP_PARAMS`. The class `CKO_OTP_KEY` and the `CKA_OTP_...`
+attributes, which would keep the counter in the token, are not served.
+
 ## Experimental mechanisms proposed for PKCS #11 v3.3
 
 With `experimental_mechanisms = true`, the enabled proposed rows serve:

@@ -24,13 +24,16 @@ import sys
 from collections import Counter
 
 run, data = sys.argv[1:]
+ISSUE = "https://github.com/mingulov/pkcs11-proxy-ng/issues/"
 REASONS = {
-    "A-msg-init-0x71": "the proxy refuses this message parameter shape (0x71)",
-    "B-blowfish": "the proxy lists Blowfish but does not forward it",
-    "C-tls12": "the proxy does not forward CKM_TLS_KEY_AND_MAC_DERIVE",
-    "E-boundary": "the proxy checks arguments in a different order",
-    "F-collection": "the test only applies to one of the two setups",
-    "G-destroyed-handle": "the proxy answers for a destroyed key itself, with a general code",
+    "app-mutexes": "the proxy refuses the mutexes of the application (CKR_CANT_LOCK)",
+    "async": "the proxy does not forward C_AsyncComplete and C_AsyncGetID, " + ISSUE + "92",
+    "blowfish-cbc": "the proxy does not know these Blowfish parameters, " + ISSUE + "90",
+    "hotp": "the proxy does not know CKM_HOTP for C_Sign, " + ISSUE + "87",
+    "huge-length": "the proxy refuses a length over its message size itself (CKR_ARGUMENTS_BAD)",
+    "message-parameter": "C_MessageEncryptInit of the proxy refuses this parameter, " + ISSUE + "89",
+    "nonce-length": "the proxy reads behind the nonce of ChaCha20-Poly1305, " + ISSUE + "91",
+    "one-daemon": "all clients share the objects in memory and the login of one daemon",
 }
 
 

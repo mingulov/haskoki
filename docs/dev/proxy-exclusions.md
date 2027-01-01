@@ -19,7 +19,7 @@ These are in the table `DIRECT_ONLY` of the driver.
 | Program | Issue | Why |
 | --- | --- | --- |
 | `message_routed` | [#23](https://github.com/mingulov/pkcs11-proxy-ng/issues/23) (closed), [#89](https://github.com/mingulov/pkcs11-proxy-ng/issues/89) | Messages with AES-GCM, AES-CCM, ChaCha20-Poly1305 and AES-CBC work. The parameters of AES-CTR and RSA-OAEP are refused, and wrong calls get other codes. |
-| `async_routed` | [#24](https://github.com/mingulov/pkcs11-proxy-ng/issues/24) (closed) | The proxy refuses the async functions on purpose. |
+| `async_routed` | [#24](https://github.com/mingulov/pkcs11-proxy-ng/issues/24) (closed), [#92](https://github.com/mingulov/pkcs11-proxy-ng/issues/92) | The proxy refuses `C_AsyncGetID` and `C_AsyncJoin` on purpose, and does not forward `C_AsyncComplete`. |
 | `notifications_routed` | [#25](https://github.com/mingulov/pkcs11-proxy-ng/issues/25) (closed) | No callbacks and no blocking `C_WaitForSlotEvent` through the proxy, on purpose. `consumer_notifications_poll` runs both ways. |
 
 `HASKOKI_PARITY_REPROBE=1 scripts/test-proxy-parity.sh` runs them through the proxy
@@ -51,6 +51,14 @@ The driver tells the proxy the parameter of three mechanisms that it does not kn
 `CKM_BLOWFISH_CBC` and `CKM_BLOWFISH_CBC_PAD`
 ([#90](https://github.com/mingulov/pkcs11-proxy-ng/issues/90)), and
 `CKM_ML_DSA_EXTERNAL_MU`, which is not in a published standard yet.
+
+## Differences in pkcs11-check
+
+The `compare` run of the demo image runs the whole checker on both sides. Its known
+differences and their reasons are in
+[`compare-classify`](../../examples/release/compare-classify/frozen-subset.tsv). One is not
+visible in our programs: the client library reads 96 bytes of a 12-byte ChaCha20-Poly1305
+nonce ([#91](https://github.com/mingulov/pkcs11-proxy-ng/issues/91)).
 
 ## Token settings
 
