@@ -12,7 +12,8 @@ module Haskoki.FFI.Standard.Wrap
   , runWrapPlan
   ) where
 
-import Control.Monad ( when, zipWithM_)
+import Control.Monad (unless, when, zipWithM_)
+import Data.Bifunctor (first)
 import Data.Foldable (for_)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -67,7 +68,8 @@ import Haskoki.Recipe.SshKdf (sshRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
 import Haskoki.Operation.KeyManagement
-  ( KeyPlan (..)
+  ( deniedTemplate
+  , KeyPlan (..)
   , keyBytesOf
   , planAuthUnwrapKey
   , planAuthWrapKey
@@ -446,7 +448,8 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv ivLen wrapH pBlob blobL
 -- refuses before the parameters do. SP 800-108 can make additional keys,
 -- and the key-material rows return their keys and IVs through the
 -- parameters: these places are written only on success, and the
--- key-material rows accept a null @phKey@.
+-- key-material rows accept a null @phKey@. When one of several templates
+-- is wrong, its handle becomes @CK_INVALID_HANDLE@ (section 6.42.6).
 haskokiStdDeriveKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
@@ -458,7 +461,12 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
         withInput pParams paramsLen $ \raw -> do
-          withCreationFrame pFrame (CULong frameLen) $ \entries ->
+          readCreationFrame pFrame (CULong frameLen) >>= \case
+           Left ferr -> do
+            others <- additionalSlots mid
+            unless (null others) (poke phKey invalidHandle)
+            pure (frameErrorRV ferr)
+           Right entries ->
             if not (isDeriveMech mid)
               then pure (rvOf CKR_MECHANISM_INVALID)
               -- The derive path bypasses the registry, so the
@@ -495,6 +503,8 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
                         usdtTerminalKey inst F_DeriveKey mid BS.empty
                           (Just (ExternalHandle (fromIntegral baseH))) rv
                   _ -> do
+                    for_ (either deniedTemplate (const Nothing) (admittedPlan inst m st plan)) $ \i ->
+                      for_ (take 1 (drop i (phKey : sp800Slots wb))) (`poke` invalidHandle)
                     eHs <- runKeyPlan inst m st plan
                     case eHs of
                       Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty
@@ -505,6 +515,13 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
                         usdtTerminalKey inst F_DeriveKey mid BS.empty
                           (Just (ExternalHandle (fromIntegral baseH))) rv
   where
+    invalidHandle = 0 -- CK_INVALID_HANDLE
+    sp800Slots wb = case wb of
+      WbSp800 slots -> slots
+      _ -> []
+    additionalSlots mid = case sp800RecipeFor mid of
+      Just r -> maybe [] snd <$> readStruct (sp800Struct (rsMode r)) pParams paramsLen
+      Nothing -> pure []
     -- A master-key derive tells the caller which protocol version
     -- the client put into the pre-master key: a server compares it
     -- to detect a version rollback.
@@ -536,10 +553,11 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
             <$> readStruct (hkdfStruct mid) pParams paramsLen
       | Just r <- sp800RecipeFor mid =
           readStruct (sp800Struct (rsMode r)) pParams paramsLen >>= \case
-            Just (blob, slots) -> pure $
-              case mapM (decodeCreationRecords . dksRecords) slots of
-                Left ferr -> Left (frameErrorRV ferr)
-                Right tmpls -> Right (blob, tmpls, WbSp800 (map dksOut slots))
+            Just (blob, slots) ->
+              let decode slot = first (slot,) (decodeCreationRecords (dksRecords slot))
+              in case mapM decode slots of
+                Left (slot, ferr) -> Left (frameErrorRV ferr) <$ poke (dksOut slot) invalidHandle
+                Right tmpls -> pure (Right (blob, tmpls, WbSp800 (map dksOut slots)))
             Nothing -> pure untranslated
       | Just struct <- keyMatStructFor mid =
           maybe untranslated (\(blob, slots) -> Right (blob, [], WbKeyMat slots))

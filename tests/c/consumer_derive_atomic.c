@@ -25,8 +25,9 @@
  *     admission, which runs after planning and before any effect);
  *   - a NULL CK_DERIVED_KEY.phKey next to valid templates (parameter
  *     stage).
- * Every refused request must leave the primary output-handle canary
- * and every additional-key handle canary unchanged, publish no object
+ * Every refused request must set the handle of the wrong template to
+ * CK_INVALID_HANDLE (PKCS#11 v3.2, 6.42.6), leave the other handle
+ * canaries unchanged, publish no object
  * under any of its labels, leave the visible and token object census
  * unchanged, and consume no object handle (a data probe immediately
  * before and after must be consecutive). The derived destinations are
@@ -291,10 +292,13 @@ static CK_ULONG count_token(CK_SESSION_HANDLE s) {
 
 /* One mixed request that must refuse as a whole. ds is the deriving
  * session; census and probes run on the read-write session ws. */
+/* wrong: whose template is at fault, 0 = the first key, 1.. = the
+ * additional ones, -1 = nobody's. */
 static void expect_atomic(CK_SESSION_HANDLE ws, CK_SESSION_HANDLE ds,
                           CK_OBJECT_HANDLE base, const char *name,
                           enum out_kind pk, const enum out_kind *ak,
-                          CK_ULONG nadd, int nullSlot, CK_RV want) {
+                          CK_ULONG nadd, int nullSlot, CK_RV want,
+                          int wrong) {
   struct out_tmpl prim, adds[MAX_ADD];
   CK_OBJECT_HANDLE hPrim = PRIMARY_CANARY, hAdds[MAX_ADD];
   CK_OBJECT_HANDLE before, after;
@@ -317,12 +321,12 @@ static void expect_atomic(CK_SESSION_HANDLE ws, CK_SESSION_HANDLE ds,
          (unsigned long)rv, (unsigned long)hPrim);
   CHECK(rv == want, "%s refuses 0x%lx (rv=0x%lx)", name,
         (unsigned long)want, (unsigned long)rv);
-  CHECK(hPrim == PRIMARY_CANARY,
-        "%s leaves the primary handle canary (h=0x%lx)", name,
+  CHECK(hPrim == (wrong == 0 ? CK_INVALID_HANDLE : PRIMARY_CANARY),
+        "%s marks the primary handle only if it is wrong (h=0x%lx)", name,
         (unsigned long)hPrim);
   for (i = 0; i < nadd; i++) {
-    CHECK(hAdds[i] == ADD_CANARY(i),
-          "%s leaves additional handle canary %lu (h=0x%lx)", name,
+    CHECK(hAdds[i] == (wrong == (int)i + 1 ? CK_INVALID_HANDLE : ADD_CANARY(i)),
+          "%s marks additional handle %lu only if it is wrong (h=0x%lx)", name,
           (unsigned long)i, (unsigned long)hAdds[i]);
   }
   CHECK(count_label(ws, prim.label) == 0, "%s publishes no primary", name);
@@ -476,13 +480,13 @@ static void run_journey(void) {
     static const enum out_kind ro_tok[2] = { OK_AES32, OK_GEN20 };
 
     expect_atomic(ws, ws, base, "prim-aes7", BAD_AES7, good2, 2, -1,
-                  CKR_TEMPLATE_INCONSISTENT);
+                  CKR_TEMPLATE_INCONSISTENT, 0);
     expect_atomic(ws, ws, base, "mid-aes7", OK_AES16, mid_bad, 3, -1,
-                  CKR_TEMPLATE_INCONSISTENT);
+                  CKR_TEMPLATE_INCONSISTENT, 2);
     expect_atomic(ws, ws, base, "last-rsa", OK_AES16, last_rsa, 2, -1,
-                  CKR_TEMPLATE_INCONSISTENT);
+                  CKR_TEMPLATE_INCONSISTENT, 2);
     expect_atomic(ws, ws, base, "first-nolen", OK_AES16, nolen, 2, -1,
-                  CKR_TEMPLATE_INCOMPLETE);
+                  CKR_TEMPLATE_INCOMPLETE, 1);
     /* Malformed encodings: the primary template's frame decoder sets
      * the code, and an additional-key template carrying the same
      * encoding must refuse with that same code (one shared decoder),
@@ -507,18 +511,18 @@ static void run_journey(void) {
         last[1] = shapes[j].k;
         snprintf(name, sizeof(name), "prim-%s", shapes[j].tag);
         expect_atomic(ws, ws, base, name, shapes[j].k, good2, 2, -1,
-                      shapes[j].want);
+                      shapes[j].want, 0);
         snprintf(name, sizeof(name), "last-%s", shapes[j].tag);
         expect_atomic(ws, ws, base, name, OK_AES16, last, 2, -1,
-                      shapes[j].want);
+                      shapes[j].want, 2);
       }
     }
     /* Owner admission (after planning, before any effect). */
     expect_atomic(ws, ws, base, "last-trusted", OK_AES16, trusted, 2, -1,
-                  CKR_ATTRIBUTE_READ_ONLY);
+                  CKR_ATTRIBUTE_READ_ONLY, 2);
     /* All templates valid, one additional handle slot NULL. */
     expect_atomic(ws, ws, base, "null-slot", OK_AES16, good2, 2, 1,
-                  CKR_MECHANISM_PARAM_INVALID);
+                  CKR_MECHANISM_PARAM_INVALID, -1);
     /* Read-only session: a session primary plus token additional
      * keys; the session admits the primary but not the tokens. */
     rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION, NULL_PTR, NULL_PTR,
@@ -526,7 +530,7 @@ static void run_journey(void) {
     CHECK(rv == CKR_OK && ro != 0, "OpenSession RO (rv=0x%lx)",
           (unsigned long)rv);
     expect_atomic(ws, ro, base, "ro-token", OK_SESS16, ro_tok, 2, -1,
-                  CKR_SESSION_READ_ONLY);
+                  CKR_SESSION_READ_ONLY, 1);
     rv = f->C_CloseSession(ro);
     CHECK(rv == CKR_OK, "CloseSession RO (rv=0x%lx)", (unsigned long)rv);
   }

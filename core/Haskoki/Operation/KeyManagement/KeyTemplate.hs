@@ -28,19 +28,18 @@ withKeyTemplate
   :: AttributeType -> Model -> SessionState -> ExternalHandle
   -> [[(AttributeType, AttributeValue)]]
   -> ([[(AttributeType, AttributeValue)]] -> KeyPlan) -> KeyPlan
-withKeyTemplate t model st h callers plan = case mapM merge callers of
-  Just merged
-    | any (any ((== AttrUniqueId) . fst)) merged -> KeyDenied (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-        ("the effective template names the token-assigned CKA_UNIQUE_ID"))
-    | otherwise -> plan merged
-  Nothing -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    ("the template contradicts " ++ show t ++ " of the key"))
+withKeyTemplate t model st h callers plan =
+  either KeyDenied plan (eachTemplate merge callers)
   where
     own = maybe [] (templateOf t) (visible model st h)
     merge caller
-      | and [v == w | (a, v) <- own, Just w <- [lookup a caller]] =
-          Just (caller ++ [e | e@(a, _) <- own, isNothing (lookup a caller)])
-      | otherwise = Nothing
+      | or [v /= w | (a, v) <- own, Just w <- [lookup a caller]] =
+          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            ("the template contradicts " ++ show t ++ " of the key"))
+      | any ((== AttrUniqueId) . fst) effective = Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
+          "the effective template names the token-assigned CKA_UNIQUE_ID")
+      | otherwise = Right effective
+      where effective = caller ++ [e | e@(a, _) <- own, isNothing (lookup a caller)]
 
 -- | A wrap plan, unless the wrapping key may not wrap the target. The
 -- target matches by the rules of a search: an attribute that it does

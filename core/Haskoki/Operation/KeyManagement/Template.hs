@@ -518,7 +518,7 @@ mechAllowed (MechanismId m) ost = case Map.lookup AttrAllowedMechanisms (osAttrs
 
 -- | A key-management denial as a plan outcome: no outputs, no delta.
 rejectOf :: KeyDeny -> PlanResult
-rejectOf (KeyDeny code why) = Reject (refusal code [why])
+rejectOf deny = Reject (refusal (kdCode deny) [kdReason deny])
 
 -- | Plan work whose output has a known length: a size query and a short
 -- buffer answer the length and run nothing, so they make no key.

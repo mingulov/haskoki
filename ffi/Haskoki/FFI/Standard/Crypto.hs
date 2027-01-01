@@ -32,6 +32,7 @@ module Haskoki.FFI.Standard.Crypto
   , UsdtEncodeMode (..)
   , publishKeyMat
   , runKeyPlanFull
+  , admittedPlan
   , usdtTerminalKey
   , landNewKey
   , withSessionState
@@ -1019,6 +1020,16 @@ withWriteFor pw inst refuse
   | pendingWantsToken pw = withWriteLock inst refuse
   | otherwise = id
 
+-- | A plan that may run: its immediate result or its engine work.
+admittedPlan
+  :: StdInstance -> Model -> SessionState -> KeyPlan
+  -> Either KeyDeny (Either PlanResult (PendingWork, CryptoEffect))
+admittedPlan inst m st kp = case kp of
+  KeyDenied deny -> Left deny
+  KeyImmediate pr -> Right (Left pr)
+  KeyEffect pw fx ->
+    Right (pw, fx) <$ admitPending (envRules (siEnv inst)) m st pw
+
 -- | Run one key plan and hand its result to the caller's publisher: the
 -- one path for generation, derivation, wrapping and encapsulation. A
 -- denial, or a plan that its finisher could not take, answers before the
@@ -1026,12 +1037,11 @@ withWriteFor pw inst refuse
 runPlanWith
   :: StdInstance -> Model -> SessionState -> KeyPlan
   -> (CULong -> a) -> (PlanResult -> IO a) -> IO a
-runPlanWith inst m st kp refuse publish = case kp of
-  KeyDenied deny -> refused (kdCode deny)
-  KeyImmediate pr -> publish pr
-  KeyEffect pw fx
+runPlanWith inst m st kp refuse publish = case admittedPlan inst m st kp of
+  Left deny -> refused (kdCode deny)
+  Right (Left pr) -> publish pr
+  Right (Right (pw, fx))
     | not (keyPairCompatible pw fx) -> refused CKR_GENERAL_ERROR
-    | Left deny <- admitPending rules m st pw -> refused (kdCode deny)
     | otherwise -> do
         res <- runEffect (siBackend inst) (modelKeys m) fx
         withWriteFor pw inst refuse $ do

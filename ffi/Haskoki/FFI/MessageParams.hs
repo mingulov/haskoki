@@ -282,6 +282,7 @@ readAeadParams random reserve use mech p size
           mGen <- if not (auIv use && auEncrypts use) || gen == 0
             then Just Nothing
             else do
-              guard (fixed <= 8 * ivLen && gen <= 4)
+              -- A longer IV can be given, but not made here.
+              guard (ivLen <= 256 && fixed <= 8 * ivLen && gen <= 4)
               Just <$> ivGeneratorFor (fromIntegral gen)
           Just (fromIntegral ivLen, fromIntegral tagLen, mGen)

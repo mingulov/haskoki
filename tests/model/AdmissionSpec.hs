@@ -281,7 +281,7 @@ createBase model sid = do
 
 -- | A derived length past the 'Int' platform range refuses
 -- loudly instead of wrapping through 'fromIntegral' into a
--- negative length.
+-- negative length, with the code of every length that is too long.
 caseDeriveHugeLength :: IO ()
 caseDeriveHugeLength = do
   (sid, m1) <- openSession rulesB seeded
@@ -291,7 +291,7 @@ caseDeriveHugeLength = do
   let blob = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "derive-info") [hugeTmpl]
   case planDerive m3 st hkdfDeriveMech baseH blob of
     KeyDenied deny -> do
-      assertEqual "refusal code" CKR_TEMPLATE_INCONSISTENT (kdCode deny)
+      assertEqual "refusal code" CKR_KEY_SIZE_RANGE (kdCode deny)
       assertEqual "refusal reason" "derived length exceeds the platform range"
         (kdReason deny)
     other -> assertFailure ("huge derive planned: " ++ show other)

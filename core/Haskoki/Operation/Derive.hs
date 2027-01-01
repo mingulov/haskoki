@@ -62,6 +62,7 @@ import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , KeyPlan (..)
   , PendingWork (..)
+  , eachTemplate
   , byteOpsProtectionOf
   , checkDataTemplate
   , checkDerivedTarget
@@ -543,11 +544,8 @@ planDerive model st mech baseH blob
                             Nothing
                 where
                   truncates = ikKind r == Ike1Extended && auxN == 0 && BS.null extra
-                    && not (any (longerThan prfWidth) tmpls)
+                    && not (any (> prfWidth) (lensOf tmpls))
                   prfWidth = fromMaybe 0 (prfHashLen prf)
-                  longerThan n tmpl = case lookup AttrValueLen tmpl of
-                    Just (ValULong want) -> toInteger want > toInteger n
-                    _ -> False
                   otherLen n tmpl = case lookup AttrValueLen tmpl of
                     Just (ValULong want) -> fromIntegral want /= n
                     _ -> False
@@ -738,7 +736,7 @@ planDerive model st mech baseH blob
                   | otherwise -> KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                       "derived length does not fit the counter/length widths")
                   where
-                    lens = [ toInteger n | t <- tmpls, (AttrValueLen, ValULong n) <- t ]
+                    lens = map toInteger (lensOf tmpls)
   | Just r <- encryptDataRecipeFor mech = onBase $ \case
       -- Same ordering as ECDH: the base resolves and must carry
       -- the row's cipher key type before params are examined.
@@ -887,12 +885,12 @@ planDerive model st mech baseH blob
           -- family code (SHA-256 AES/33: CKR_KEY_SIZE_RANGE); the
           -- type\/length domain (CKR_TEMPLATE_INCONSISTENT) governs
           -- lengths within that capacity.
-          | sum (map snd keyed) > ceilingN ->
+          | pastCeiling keyed ceilingN ->
               KeyDenied (KeyDeny ceilingCode ceilingMsg)
           -- Key domain: every destination's type admits its length
           -- (the shared validator), before admission or any
           -- effect; one invalid template refuses the batch.
-          | Left deny <- mapM_ (uncurry checkDerivedTarget) keyed ->
+          | Left deny <- eachTemplate (uncurry checkDerivedTarget) keyed ->
               KeyDenied deny
           | otherwise ->
               let (pos, lens) = unzip
@@ -1083,13 +1081,17 @@ planDerive model st mech baseH blob
         baseBool AttrSensitive b = effectiveSensitive b
         baseBool AttrExtractable b = effectiveExtractable b
         baseBool _ _ = False
+    -- | The lengths that the destinations get, also those that come from
+    -- a type; none when a template is wrong ('finishMerged' says why).
+    lensOf :: [[(AttributeType, AttributeValue)]] -> [Int]
+    lensOf = either (const []) (map snd) . checkAllMerged NoLenDefault Right
     checkAllMerged
       :: LenDefault
       -> (Map.Map AttributeType AttributeValue
           -> Either KeyDeny (Map.Map AttributeType AttributeValue))
       -> [[(AttributeType, AttributeValue)]]
       -> Either KeyDeny [(Map.Map AttributeType AttributeValue, Int)]
-    checkAllMerged defLen merge = mapM $ \tmpl -> do
+    checkAllMerged defLen merge = eachTemplate $ \tmpl -> do
       (attrs, n) <- checkOne defLen tmpl
       (, n) <$> merge attrs
     -- | Stamp a defaulted length so readback matches an explicit
@@ -1159,7 +1161,7 @@ planDerive model st mech baseH blob
         Right keyed
           | null keyed -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
               "derive needs at least one template")
-          | sum (map snd keyed) > ceilingN ->
+          | pastCeiling keyed ceilingN ->
               KeyDenied (KeyDeny ceilingCode ceilingMsg)
           | otherwise ->
               let (pos, lens) = unzip
@@ -1173,13 +1175,16 @@ planDerive model st mech baseH blob
       Right attrs -> lengthOr attrs
         (Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
           "derived data template needs CKA_VALUE_LEN"))
+    -- | More bytes than the mechanism gives; the sum can pass a machine word.
+    pastCeiling :: [(a, Int)] -> Int -> Bool
+    pastCeiling keyed ceilingN = sum (map (toInteger . snd) keyed) > toInteger ceilingN
     -- | The length that a template asks for, or another answer without one.
     lengthOr attrs missing = case Map.lookup AttrValueLen attrs of
       Nothing -> missing
       Just (ValULong n)
         | n < 1 -> Left (KeyDeny CKR_KEY_SIZE_RANGE
             "derived length must be positive")
-        | n > fromIntegral (maxBound :: Int) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        | n > fromIntegral (maxBound :: Int) -> Left (KeyDeny CKR_KEY_SIZE_RANGE
             "derived length exceeds the platform range")
         | otherwise -> Right (attrs, fromIntegral n)
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT

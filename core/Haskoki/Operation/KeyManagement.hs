@@ -41,6 +41,8 @@ template rules ('Haskoki.Object.checkRules').
 module Haskoki.Operation.KeyManagement
   ( -- * Plan currency
     KeyDeny (..)
+  , deniedTemplate
+  , eachTemplate
   , KeyPlan (..)
   , PendingObject (..)
   , PendingWork (..)

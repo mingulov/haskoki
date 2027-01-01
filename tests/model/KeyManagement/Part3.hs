@@ -196,13 +196,13 @@ caseDeriveInvalidExtra = withSynth $ \answer -> do
   -- An invalid SECOND template denies the whole derive.
   case planDerive m1 st hkdfDeriveMech baseH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "probe") [childTmpl 32, badClass]) of
-    KeyDenied (KeyDeny code _) ->
+    KeyDenied (TemplateDeny 1 code _) ->
       assertEqual "wrong class code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("bad additional template must deny, got: " ++ show other)
   -- An invalid THIRD template denies the whole derive.
   case planDerive m1 st hkdfDeriveMech baseH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "probe") [childTmpl 16, childTmpl 16, badLen]) of
-    KeyDenied (KeyDeny code _) ->
+    KeyDenied (TemplateDeny 2 code _) ->
       assertEqual "zero length code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("bad additional template must deny, got: " ++ show other)
   -- A malformed frame denies too.
@@ -260,7 +260,7 @@ caseDeriveRejectsInvalidTargetDomain = do
         (if mech == hkdfDeriveMech then hkdfH else baseH)
         (encodeDeriveParams frame tmpls)
       refuses label code p = case p of
-        KeyDenied (KeyDeny c _) -> assertEqual (label ++ " code") code c
+        KeyDenied deny -> assertEqual (label ++ " code") code (kdCode deny)
         other -> assertFailure (label ++ " must refuse: " ++ show other)
       plans label n p = case p of
         KeyEffect (PwDerive _ _) (FxDerive _ _ _ _ _ total) ->

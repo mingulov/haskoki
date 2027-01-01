@@ -91,7 +91,7 @@ isSp800Mech mech = case sp800RecipeFor mech of
 -- hand-built effects. A non-bytes key is 'CryptoBadKey'.
 runSp800 :: CryptoBackend b => BackendEnv b -> Sp800Exec -> KeyMaterial -> [Int] -> IO CryptoResult
 runSp800 env ex key lens = withSecret key $ \kb ->
-  if all (>= 1) lens && sum lens <= maxSp800Total
+  if all (>= 1) lens && sum (map toInteger lens) <= toInteger maxSp800Total
       && sp800LengthFits (Sp800Params 0 BS.empty (seInput ex)) h (map toInteger lens)
     then do
       r <- sp800Expand env ex kb lens

@@ -235,6 +235,125 @@ static void leg_hkdf_salt_key(void) {
   }
 }
 
+/* 6.62.3, RFC 5869: the secret can have any length. TLS 1.3 extracts from
+ * the 32 bytes of X25519 with SHA-384, and from the 64 of a hybrid group. */
+static void leg_hkdf_any_base(void) {
+  static const struct { CK_MECHANISM_TYPE hash, hmac; CK_KEY_TYPE type; CK_ULONG len, base; } row[] = {
+      {CKM_SHA256, CKM_SHA256_HMAC, CKK_SHA256_HMAC, 32, 64},
+      {CKM_SHA256, CKM_SHA256_HMAC, CKK_SHA256_HMAC, 32, 16},
+      {CKM_SHA384, CKM_SHA384_HMAC, CKK_SHA384_HMAC, 48, 32}};
+  CK_BYTE ikm[64], salt[20], got[64], prk[64];
+  CK_OBJECT_HANDLE h;
+  memset(ikm, 0x0b, 64); memset(salt, 0x5a, 20);
+  for (unsigned i = 0; i < COUNT(row); i++) {
+    CK_HKDF_PARAMS p = {CK_TRUE, CK_FALSE, row[i].hash, CKF_HKDF_SALT_DATA, salt, 20, 0, NULL_PTR, 0};
+    CK_MECHANISM m = {CKM_HKDF_DERIVE, &p, sizeof p}, hmac = {row[i].hmac, NULL_PTR, 0};
+    CK_ULONG n = 64;
+    f->C_SignInit(s, &hmac, secret(row[i].type, salt, 20));
+    f->C_Sign(s, ikm, row[i].base, prk, &n);
+    WANT(derive(&m, secret(CKK_GENERIC_SECRET, ikm, row[i].base), &genericType, 0, &h), CKR_OK,
+         "HKDF 0x%lx from %lu bytes", row[i].hash, row[i].base);
+    CHECK(value_of(h, CKA_VALUE, got, 64) == row[i].len && memcmp(got, prk, row[i].len) == 0,
+          "the value of HKDF 0x%lx from %lu bytes", row[i].hash, row[i].base);
+  }
+}
+
+/* RFC 5869, A.1: a secret of 22 bytes with SHA-256. */
+static void leg_hkdf_rfc(void) {
+  static const CK_BYTE want[42] = {
+      0x3c, 0xb2, 0x5f, 0x25, 0xfa, 0xac, 0xd5, 0x7a, 0x90, 0x43, 0x4f, 0x64, 0xd0, 0x36,
+      0x2f, 0x2a, 0x2d, 0x2d, 0x0a, 0x90, 0xcf, 0x1a, 0x5a, 0x4c, 0x5d, 0xb0, 0x2d, 0x56,
+      0xec, 0xc4, 0xc5, 0xbf, 0x34, 0x00, 0x72, 0x08, 0xd5, 0xb8, 0x87, 0x18, 0x58, 0x65};
+  CK_BYTE ikm[22], salt[13], info[10], got[42];
+  CK_HKDF_PARAMS p = {CK_TRUE, CK_TRUE, CKM_SHA256, CKF_HKDF_SALT_DATA, salt, 13, 0, info, 10};
+  CK_MECHANISM m = {CKM_HKDF_DERIVE, &p, sizeof p};
+  CK_OBJECT_HANDLE h;
+  memset(ikm, 0x0b, 22);
+  for (int i = 0; i < 13; i++) salt[i] = (CK_BYTE)i;
+  for (int i = 0; i < 10; i++) info[i] = (CK_BYTE)(0xf0 + i);
+  WANT(derive(&m, secret(CKK_GENERIC_SECRET, ikm, 22), &genericType, 42, &h), CKR_OK, "HKDF, RFC 5869 A.1");
+  CHECK(value_of(h, CKA_VALUE, got, 42) == 42 && memcmp(got, want, 42) == 0, "the value of RFC 5869 A.1");
+}
+
+/* A secret salt makes a secret key, as a second key does in every derivation. */
+static void leg_hkdf_sealed_salt(void) {
+  CK_BYTE salt[20], flag[2] = {9, 9}, got[32];
+  CK_OBJECT_HANDLE ikm = secret(CKK_GENERIC_SECRET, secret32, 32), sk = 0, h = 0;
+  CK_ATTRIBUTE saltT[] = {ATTR(CKA_CLASS, secretClass), ATTR(CKA_KEY_TYPE, genericType),
+                          {CKA_VALUE, salt, 20}, ATTR(CKA_DERIVE, yes), ATTR(CKA_SENSITIVE, yes),
+                          ATTR(CKA_EXTRACTABLE, no)};
+  CK_ULONG n = 32;
+  CK_ATTRIBUTE t[] = {ATTR(CKA_VALUE_LEN, n)};
+  CK_HKDF_PARAMS p = {CK_TRUE, CK_TRUE, CKM_SHA256, CKF_HKDF_SALT_KEY, NULL_PTR, 0, 0, NULL_PTR, 0};
+  CK_MECHANISM m = {CKM_HKDF_DERIVE, &p, sizeof p};
+  memset(salt, 0x5a, 20);
+  CHECK(f->C_CreateObject(s, saltT, COUNT(saltT), &sk) == CKR_OK, "a sealed salt");
+  p.hSaltKey = sk;
+  WANT(f->C_DeriveKey(s, &m, ikm, t, 1, &h), CKR_OK, "HKDF with a sealed salt");
+  value_of(h, CKA_SENSITIVE, flag, 1);
+  value_of(h, CKA_EXTRACTABLE, flag + 1, 1);
+  CHECK(flag[0] == CK_TRUE && flag[1] == CK_FALSE, "the key of a sealed salt is sealed (%d, %d)",
+        flag[0], flag[1]);
+  CHECK(value_of(h, CKA_VALUE, got, 32) == 0, "the key of a sealed salt cannot be read");
+}
+
+/* 6.42.7: each additional key starts with new output of the PRF, also when
+ * its length comes from its type. */
+static void leg_sp800_more_keys(void) {
+  CK_OBJECT_HANDLE base = secret(CKK_SHA256_HMAC, secret32, 32), h, more[2];
+  CK_SP800_108_COUNTER_FORMAT ctr = {CK_FALSE, 16};
+  CK_PRF_DATA_PARAM d[] = {{CK_SP800_108_ITERATION_VARIABLE, &ctr, sizeof ctr},
+                           {CK_SP800_108_BYTE_ARRAY, secret32, 7}};
+  CK_ULONG len = 24;
+  CK_BYTE v[2][24];
+  CK_ATTRIBUTE t[] = {ATTR(CKA_CLASS, secretClass), ATTR(CKA_KEY_TYPE, des3Type),
+                      ATTR(CKA_SENSITIVE, no), ATTR(CKA_EXTRACTABLE, yes), ATTR(CKA_VALUE_LEN, len)};
+  for (CK_ULONG i = 0; i < 2; i++) { /* without the length, with it */
+    CK_DERIVED_KEY extra = {t, 4 + i, &more[i]};
+    CK_SP800_108_KDF_PARAMS p = {CKM_SHA256_HMAC, 2, d, 1, &extra};
+    CK_MECHANISM m = {CKM_SP800_108_COUNTER_KDF, &p, sizeof p};
+    WANT(f->C_DeriveKey(s, &m, base, t, 4 + i, &h), CKR_OK, "two DES3 keys, %lu attributes", 4 + i);
+    CHECK(value_of(more[i], CKA_VALUE, v[i], 24) == 24, "the second DES3 key, %lu attributes", 4 + i);
+  }
+  CHECK(memcmp(v[0], v[1], 24) == 0, "the second DES3 key is the same without a length");
+}
+
+/* Lengths whose sum wraps around a machine word. */
+static void leg_sp800_wrapping_lengths(void) {
+  CK_OBJECT_HANDLE base = secret(CKK_SHA256_HMAC, secret32, 32), h, more[3];
+  CK_PRF_DATA_PARAM d[] = {{CK_SP800_108_ITERATION_VARIABLE, NULL_PTR, 0},
+                           {CK_SP800_108_BYTE_ARRAY, secret32, 7}};
+  CK_ULONG len = (CK_ULONG)1 << 62;
+  CK_ATTRIBUTE t[] = {ATTR(CKA_CLASS, secretClass), ATTR(CKA_KEY_TYPE, genericType),
+                      ATTR(CKA_VALUE_LEN, len)};
+  CK_DERIVED_KEY extra[] = {{t, 3, &more[0]}, {t, 3, &more[1]}, {t, 3, &more[2]}};
+  for (CK_ULONG n = 1; n <= 3; n += 2) { /* 2^63, 2^64 */
+    CK_SP800_108_FEEDBACK_KDF_PARAMS p = {CKM_SHA256_HMAC, 2, d, 0, NULL_PTR, n, extra};
+    CK_MECHANISM m = {CKM_SP800_108_FEEDBACK_KDF, &p, sizeof p};
+    WANT(f->C_DeriveKey(s, &m, base, t, 3, &h), CKR_KEY_SIZE_RANGE, "%lu keys of 2^62 bytes", n + 1);
+  }
+}
+
+/* 5.9.2: a token can limit the IVs it makes; one that is given has no limit. */
+static void leg_generated_iv(void) {
+  static CK_BYTE iv[257], tag[16], in[16], out[16];
+  CK_OBJECT_HANDLE key = secret(CKK_AES, secret32, 16);
+  CK_MECHANISM m = {CKM_AES_GCM, NULL_PTR, 0};
+  for (CK_ULONG ivLen = 256; ivLen <= 257; ivLen++) {
+    CK_GCM_MESSAGE_PARAMS p = {iv, ivLen, 0, CKG_GENERATE, tag, 128};
+    CK_ULONG n = 16;
+    m.pParameter = &p; m.ulParameterLen = sizeof p;
+    WANT(f->C_MessageEncryptInit(s, &m, key), CKR_OK, "GCM messages");
+    if (ivLen == 256)
+      WANT(f->C_EncryptMessage(s, &p, sizeof p, NULL_PTR, 0, in, 16, out, &n), CKR_OK,
+           "a generated IV of %lu bytes", ivLen);
+    else
+      WANT(f->C_EncryptMessage(s, &p, sizeof p, NULL_PTR, 0, in, 16, out, &n),
+           CKR_MECHANISM_PARAM_INVALID, "a generated IV of %lu bytes", ivLen);
+    f->C_MessageEncryptFinal(s);
+  }
+}
+
 /* Table 196: both CMACs are PRFs of SP 800-108. */
 static void leg_sp800_cmac(void) {
   static const struct { CK_MECHANISM_TYPE mac; CK_KEY_TYPE type; CK_ULONG key, out; } row[] = {
@@ -645,6 +764,12 @@ int main(int argc, char **argv) {
   leg_original_chacha();
   leg_oaep_hash();
   leg_broken_pq_key();
+  leg_hkdf_any_base();
+  leg_hkdf_rfc();
+  leg_hkdf_sealed_salt();
+  leg_sp800_more_keys();
+  leg_sp800_wrapping_lengths();
+  leg_generated_iv();
   leg_parameter_set();
   f->C_Finalize(NULL_PTR);
   if (g_failures != 0) {

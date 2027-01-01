@@ -7,7 +7,6 @@ via the shell.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.KeyManagement.Currency
   ( workFunction
-  , pendingWantsTrusted
   , pendingWantsToken
   , admitPending
   , pendingObjects
@@ -24,7 +23,7 @@ module Haskoki.Operation.KeyManagement.Currency
   , splitLens
   ) where
 
-import Control.Monad (guard)
+import Control.Monad (guard, void)
 import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -100,12 +99,9 @@ workFunction work = case work of
   PwDeriveIv {} -> F_DeriveKey
   PwDerivePub {} -> F_DeriveKey
 
--- | Whether any pending object requests @CKA_TRUSTED=true@.
-pendingWantsTrusted :: PendingWork -> Bool
-pendingWantsTrusted pw = any isTrusted (pendingObjects pw)
-  where
-    isTrusted po =
-      Map.lookup AttrTrusted (poAttrs po) == Just (ValBool True)
+-- | Whether a pending object requests @CKA_TRUSTED=true@.
+wantsTrusted :: PendingObject -> Bool
+wantsTrusted po = Map.lookup AttrTrusted (poAttrs po) == Just (ValBool True)
 
 -- | Whether a session may run this work: asked before the engine runs,
 -- and the only place that asks, for every call that makes keys. The
@@ -117,11 +113,12 @@ admitPending :: Rules -> Model -> SessionState -> PendingWork -> Either KeyDeny 
 admitPending rules model st pw
   | pinExpired model st = Left (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
   | otherwise = do
-      denied "only the normal user may create private objects"
-        (admitPrivate (ssLogin st) (any (mergedIsPrivate . poAttrs) (pendingObjects pw)))
-      denied "cannot create token objects here: read-only session or write-protected token"
-        (admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (pendingWantsToken pw))
+      each $ denied "only the normal user may create private objects"
+        . admitPrivate (ssLogin st) . mergedIsPrivate . poAttrs
+      each $ denied "cannot create token objects here: read-only session or write-protected token"
+        . admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) . wantsToken
       admitNewObjects rules model st pw
+  where each check = void (eachTemplate check (pendingObjects pw))
 
 -- | What may change while the engine works, or between the calls of an
 -- asynchronous job, so it is asked again before the objects are
@@ -129,23 +126,29 @@ admitPending rules model st pw
 -- protection and the room that other processes leave.
 admitNewObjects :: Rules -> Model -> SessionState -> PendingWork -> Either KeyDeny ()
 admitNewObjects rules model st pw
-  | pendingWantsTrusted pw
-  , ssLogin st /= LoginSO = Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-      "only the security officer may create TRUSTED=true objects")
+  | ssLogin st /= LoginSO, Left deny <- eachTemplate untrusted new = Left deny
   | null new = Right ()
   | otherwise = do
       denied "the token is write-protected"
         (admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw))
       denied "no room for the new objects"
         (admitObjects (liveRules model rules) (Map.size (mObjects model)) (length new))
-  where new = pendingObjects pw
+  where
+    new = pendingObjects pw
+    untrusted po
+      | wantsTrusted po = Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
+          "only the security officer may create TRUSTED=true objects")
+      | otherwise = Right ()
 
 denied :: String -> Either AdmitDeny () -> Either KeyDeny ()
 denied reason = first (\deny -> KeyDeny (admitCode deny) reason)
 
 -- | Whether any pending object would live on the token.
 pendingWantsToken :: PendingWork -> Bool
-pendingWantsToken = any (isNothing . poOwner) . pendingObjects
+pendingWantsToken = any wantsToken . pendingObjects
+
+wantsToken :: PendingObject -> Bool
+wantsToken = isNothing . poOwner
 
 -- | Objects a pending work item will create (queries and pure
 -- bytes-out work create none).

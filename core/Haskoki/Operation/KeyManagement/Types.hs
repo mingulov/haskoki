@@ -6,12 +6,16 @@ shell (re-exported).
 -}
 module Haskoki.Operation.KeyManagement.Types
   ( KeyDeny (..)
+  , deniedTemplate
+  , eachTemplate
   , KeyPlan (..)
   , PendingObject (..)
   , PendingWork (..)
   , WrapIdentity (..)
   ) where
 
+import Control.Monad (zipWithM)
+import Data.Bifunctor (first)
 import Data.Map.Strict (Map)
 import Data.Word (Word64)
 
@@ -20,11 +24,25 @@ import Haskoki.Operation.Effect (CryptoEffect)
 import Haskoki.Outcome (PlanResult)
 import Haskoki.Types (ReturnCode, SessionId, SlotId)
 
--- | Why a key-management call was denied.
-data KeyDeny = KeyDeny
-  { kdCode :: !ReturnCode
-  , kdReason :: !String
-  } deriving (Eq, Show)
+-- | Why a key-management call was denied. 'TemplateDeny' says which of
+-- several templates is wrong, counted from 0.
+data KeyDeny
+  = KeyDeny { kdCode :: !ReturnCode, kdReason :: !String }
+  | TemplateDeny { _kdTemplate :: !Int, kdCode :: !ReturnCode, kdReason :: !String }
+  deriving (Eq, Show)
+
+-- | The wrong template, when a call has more than one.
+deniedTemplate :: KeyDeny -> Maybe Int
+deniedTemplate deny = case deny of
+  TemplateDeny i _ _ -> Just i
+  KeyDeny {} -> Nothing
+
+-- | Check the templates of a call one after the other.
+eachTemplate :: (a -> Either KeyDeny b) -> [a] -> Either KeyDeny [b]
+eachTemplate check templates = case templates of
+  [one] -> pure <$> check one
+  _ -> zipWithM (\i -> first (at i) . check) [0 ..] templates
+  where at i deny = TemplateDeny i (kdCode deny) (kdReason deny)
 
 -- | One key-management plan: a denial (no objects, no outputs), an
 -- immediate outcome (length queries and short buffers, likewise
