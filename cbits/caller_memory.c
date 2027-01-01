@@ -9,12 +9,13 @@
  *                   as they are, atomically, and wakes nobody
  *
  * Both are everyday calls, which a sandbox does not forbid. An answer
- * other than EFAULT counts as "there". Nothing is there below one page:
- * these are numbers, and a word at NULL would mean "no mask".
+ * other than EFAULT counts as "there". NULL, the first page and a length
+ * past the last address are refused without a question: these are numbers,
+ * and a word at NULL would mean "no mask".
  *
  * valgrind checks the arguments of system calls too. It would report each
  * question about a fresh buffer as an error of the client, so under
- * valgrind there are no questions: it names a false address itself.
+ * valgrind there are no questions: it names other false addresses itself.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -32,7 +33,6 @@
 #define STEP 4096UL /* no page is smaller */
 
 static int can_read(uintptr_t at) {
-  if (at < STEP) return 0;
   return syscall(SYS_rt_sigprocmask, -1, at & ~(uintptr_t)7, NULL, 8) == 0 || errno != EFAULT;
 }
 
@@ -61,9 +61,10 @@ static int under_valgrind(void) {
 static int there(const void *p, uint64_t size, int (*at_the_ends)(uintptr_t)) {
   uintptr_t at = (uintptr_t)p, last = at + size - 1;
   int kept = errno, good;
-  if (size == 0 || under_valgrind()) return 1;
-  good = p != NULL && last >= at && at_the_ends(at) &&
-         (at / STEP == last / STEP || at_the_ends(last));
+  if (size == 0) return 1;
+  if (at < STEP || last < at) return 0;
+  if (under_valgrind()) return 1;
+  good = at_the_ends(at) && (at / STEP == last / STEP || at_the_ends(last));
   /* A longer claim is good when its start and its end are. */
   if (size > HSK_INPUT_MAX) last = at + HSK_INPUT_MAX;
   for (at = (at | (STEP - 1)) + 1; good && at / STEP < last / STEP; at += STEP)
