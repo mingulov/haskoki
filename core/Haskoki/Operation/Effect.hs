@@ -227,8 +227,7 @@ keptCause fid res code
 -- rows ('F_SignFinal' -> \"C_SignFinal\"). Every identity mirrors
 -- its C entry one-to-one. Names the EXECUTING leg: decomposed
 -- calls ('C_DigestKey', the combined updates) trace under their
--- component identities until the dual path carries caller
--- identity end to end.
+-- component identities.
 functionCName :: FunctionId -> String
 functionCName fid = case show fid of
   'F' : '_' : rest -> "C_" ++ rest
@@ -337,8 +336,8 @@ badKeyCode fid = case fid of
   F_UnwrapKeyAuthenticated -> CKR_FUNCTION_FAILED
   F_EncapsulateKey -> CKR_FUNCTION_FAILED
   F_DecapsulateKey -> CKR_FUNCTION_FAILED
-  -- Dual legs (unwired: the public entries are served through
-  -- composition, so failures surface under the component legs).
+  -- Dual functions are composed of two single ones, and fail under
+  -- the name of the part.
   F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
   F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
   F_SignEncryptUpdate -> CKR_GENERAL_ERROR
@@ -438,8 +437,8 @@ badParamCode fid = case fid of
   F_UnwrapKeyAuthenticated -> CKR_WRAPPED_KEY_LEN_RANGE
   F_EncapsulateKey -> CKR_GENERAL_ERROR
   F_DecapsulateKey -> CKR_WRAPPED_KEY_LEN_RANGE
-  -- Dual legs (unwired: the public entries are served through
-  -- composition, so failures surface under the component legs).
+  -- Dual functions are composed of two single ones, and fail under
+  -- the name of the part.
   F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
   F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
   F_SignEncryptUpdate -> CKR_GENERAL_ERROR
@@ -535,8 +534,8 @@ resourceGoneCode fid = case fid of
   F_UnwrapKeyAuthenticated -> CKR_DEVICE_ERROR
   F_EncapsulateKey -> CKR_DEVICE_ERROR
   F_DecapsulateKey -> CKR_DEVICE_ERROR
-  -- Dual legs (unwired: the public entries are served through
-  -- composition, so failures surface under the component legs).
+  -- Dual functions are composed of two single ones, and fail under
+  -- the name of the part.
   F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
   F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
   F_SignEncryptUpdate -> CKR_GENERAL_ERROR

@@ -40,6 +40,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import OwnershipCounters (assertZero)
 import FfiAsync.Fixtures
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , allocJobHandle
@@ -50,7 +51,6 @@ import Haskoki.FFI.Async
   , joinTransfer
   , registerFixtureCtx
   , resolveJobHandle
-  , rvOf
   , submitTransfer
   )
 import Haskoki.Runtime.Async

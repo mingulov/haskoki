@@ -16,7 +16,7 @@ import Data.Map.Strict (Map)
 import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Runtime.Attach (JobExecState (..))
-import Haskoki.Runtime.Live (FiredRule (..), FlipWait (..))
+import Haskoki.Runtime.Live (FlipWait (..))
 import Haskoki.Session
   ( TokenAuth (..)
   )

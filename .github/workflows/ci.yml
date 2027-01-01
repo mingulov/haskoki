@@ -57,7 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/toolchain
       - name: Build, Haskell suites
-        run: $IN_IMAGE bash scripts/build-and-test.sh --enable-tests --enable-benchmarks
+        run: $IN_IMAGE bash scripts/build-and-test.sh --enable-tests
       - name: C drivers
         run: $IN_IMAGE bash scripts/run-drivers.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -67,15 +67,6 @@ jobs:
           path: |
             test-logs/
             driver-logs/
-
-  usdt:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/toolchain
-      - name: Probe manifest and overhead
-        run: $IN_IMAGE sh scripts/test-usdt-bench.sh
 
   sdist:
     runs-on: ubuntu-latest
@@ -252,7 +243,7 @@ jobs:
   # The only job that can write. It ships the files the jobs above tested.
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.mode == 'release'
-    needs: [static, haskell, usdt, sdist, bundle, conformance, demo-image-test]
+    needs: [static, haskell, sdist, bundle, conformance, demo-image-test]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

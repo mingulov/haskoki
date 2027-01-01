@@ -29,6 +29,7 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke, pokeByteOff)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   )
@@ -141,14 +142,14 @@ publishEncapsResult inst pr pOut pLen phKey = case pr of
     publishRejection inst rej
     case rejCode rej of
       CKR_BUFFER_TOO_SMALL -> pokeLenOut (rejOutputs rej) pLen
-        (stdRvOf CKR_BUFFER_TOO_SMALL)
-      _ -> pure (stdRvOf (rejCode rej))
+        (rvOf CKR_BUFFER_TOO_SMALL)
+      _ -> pure (rvOf (rejCode rej))
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
       Left fault -> pure (faultRv fault)
       Right ()
-        | pcCode pc /= CKR_OK -> pure (stdRvOf (pcCode pc))
+        | pcCode pc /= CKR_OK -> pure (rvOf (pcCode pc))
         | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk
         | otherwise -> case pcOutputs pc of
             [NativeOutput (RegionBytes "ciphertext" _) ct, hout] ->
@@ -168,12 +169,12 @@ runEncapsPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan
   -> Ptr Word8 -> Ptr CULong -> Ptr CULong -> IO CULong
 runEncapsPlan inst m st kp pOut pLen phKey = case kp of
-  KeyDenied deny -> pure (stdRvOf (kdCode deny))
+  KeyDenied deny -> pure (rvOf (kdCode deny))
   KeyImmediate pr -> publishEncapsResult inst pr pOut pLen phKey
   -- Finisher-incoherent pairs refuse BEFORE any effect runs.
   KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (stdRvOf CKR_GENERAL_ERROR)
-    | Left deny <- admitPending m st pw -> pure (stdRvOf (kdCode deny))
+    | not (keyPairCompatible pw fx) -> pure (rvOf CKR_GENERAL_ERROR)
+    | Left deny <- admitPending m st pw -> pure (rvOf (kdCode deny))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst id $ do
@@ -200,7 +201,7 @@ haskokiStdEncapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
         case eParams of
           Left _ -> pure ckrArgsBad
           Right raw
-            | not (BS.null raw) -> pure (stdRvOf CKR_MECHANISM_PARAM_INVALID)
+            | not (BS.null raw) -> pure (rvOf CKR_MECHANISM_PARAM_INVALID)
             | otherwise -> do
                 eTmpl <- readCreationFrame pFrame (CULong frameLen)
                 case eTmpl of
@@ -239,7 +240,7 @@ haskokiStdDecapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
         case eParams of
           Left _ -> pure ckrArgsBad
           Right raw
-            | not (BS.null raw) -> pure (stdRvOf CKR_MECHANISM_PARAM_INVALID)
+            | not (BS.null raw) -> pure (rvOf CKR_MECHANISM_PARAM_INVALID)
             | otherwise -> do
                 eCt <- decodeInputBytes pCt ctLen
                 case eCt of
@@ -317,14 +318,14 @@ publishWrapResult inst pr pOut pLen = case pr of
     publishRejection inst rej
     case rejCode rej of
       CKR_BUFFER_TOO_SMALL -> pokeLenOut (rejOutputs rej) pLen
-        (stdRvOf CKR_BUFFER_TOO_SMALL)
-      _ -> pure (stdRvOf (rejCode rej))
+        (rvOf CKR_BUFFER_TOO_SMALL)
+      _ -> pure (rvOf (rejCode rej))
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
       Left fault -> pure (faultRv fault)
       Right ()
-        | pcCode pc /= CKR_OK -> pure (stdRvOf (pcCode pc))
+        | pcCode pc /= CKR_OK -> pure (rvOf (pcCode pc))
         | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk
         | otherwise -> pokeBlob (pcOutputs pc) pOut pLen
   Execute _ _ -> pure ckrGeneralError
@@ -343,11 +344,11 @@ runWrapPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> Ptr Word8 -> Ptr CULong
   -> IO CULong
 runWrapPlan inst m st kp pOut pLen = case kp of
-  KeyDenied deny -> pure (stdRvOf (kdCode deny))
+  KeyDenied deny -> pure (rvOf (kdCode deny))
   KeyImmediate pr -> publishWrapResult inst pr pOut pLen
   -- Finisher-incoherent pairs refuse BEFORE any effect runs.
   KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (stdRvOf CKR_GENERAL_ERROR)
+    | not (keyPairCompatible pw fx) -> pure (rvOf CKR_GENERAL_ERROR)
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)
@@ -609,7 +610,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
               Left ferr -> pure (frameErrorRV ferr)
               Right entries ->
                 if not (isOpaqueDeriveMech mid)
-                  then pure (stdRvOf CKR_MECHANISM_INVALID)
+                  then pure (rvOf CKR_MECHANISM_INVALID)
                   -- The derive path bypasses the registry, so the
                   -- intake gates experimental rows on the opt-in
                   -- itself (the Init path gets this from
@@ -617,7 +618,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                   else if isExperimentalDeriveMech mid
                           && not (experimentalEnabled
                             (rulesRegistry (envRules (siEnv inst))))
-                    then pure (stdRvOf CKR_MECHANISM_INVALID)
+                    then pure (rvOf CKR_MECHANISM_INVALID)
                     else deriveBlobEx mid raw >>= \case
                    -- An additional-key template that the shared
                    -- frame decoder refuses answers the primary
@@ -864,7 +865,7 @@ haskokiStdDeriveHkdf ctx h (CULong mech) pInfo (CULong infoLen)
                 -- Defense in depth: the C arm only forwards the
                 -- two HKDF mechanisms; anything else refuses here.
                 if mid /= hkdfDeriveMech && mid /= hkdfDataMech
-                  then pure (stdRvOf CKR_MECHANISM_INVALID)
+                  then pure (rvOf CKR_MECHANISM_INVALID)
                   else do
                     let planned = planDerive (envRules (siEnv inst)) m st mid
                           (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams

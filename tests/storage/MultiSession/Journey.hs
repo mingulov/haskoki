@@ -21,10 +21,10 @@ import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Database.SQLite3 as S
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.FFI.Standard
   ( stdAcquisition
-  , stdRvOf
   )
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -85,7 +85,7 @@ pinDelta = "pin-delta-04"
 
 -- | A return code as the decimal text the child reports.
 rvText :: ReturnCode -> String
-rvText rc = let CULong n = stdRvOf rc in show n
+rvText rc = let CULong n = rvOf rc in show n
 
 -- | The FFI's @CKR_USER_PIN_NOT_INITIALIZED@ (0x102): the core
 -- has no such 'ReturnCode', so the serving layer answers the

@@ -1,6 +1,5 @@
 {- | Async the job table and closed transitions.
 -}
-{-# LANGUAGE ForeignFunctionInterface #-}
 module Haskoki.Runtime.Async.Table
   ( usdtJobPhase
   , usdtAsyncEnd
@@ -11,18 +10,13 @@ module Haskoki.Runtime.Async.Table
   , stepState
   , stepEpoch
   , stepJob
-  , TableIdExhausted
-  , tableSaltFor
   , AsyncTable
   , newAsyncTable
-  , tryNewAsyncTable
   , asyncTableId
-  , asyncTableSalt
   , atJobs
   , atNext
   , atMax
   , atAsync
-  , atGate
   , enableAsyncSession
   , disableAsyncSession
   , isAsyncSession
@@ -35,9 +29,6 @@ module Haskoki.Runtime.Async.Table
   , jobFunctionOf
   , sessionJobs
   , readJob
-  , TableClose (..)
-  , Teardown (..)
-  , Closer (..)
   ) where
 
 import Control.Concurrent.STM
@@ -48,16 +39,12 @@ import Control.Concurrent.STM
   , readTVarIO
   , writeTVar
   )
-import Control.Exception
-  ( Exception
-  , throwIO
-  )
-import Data.Int (Int64)
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
+import Data.Unique (hashUnique, newUnique)
 import Data.Word (Word32, Word64)
 import Haskoki.Operation.Effect
   ( CryptoResult (..)
@@ -192,108 +179,32 @@ stepJob ev st e = case ev of
     JobTerminal _ -> Left (JobReject ev st)
     _ -> Right (JobStep (JobTerminal TermCanceled, e + 1))
 
--- | The table allocator refused: the process already holds 2^32-1
--- tables, so no distinct nonzero 32-bit salt remains for another
--- one ('tryNewAsyncTable' reports this as 'Nothing';
--- 'newAsyncTable' throws it). Reaching the bound takes 2^32-1
--- table creations in one process; the counter saturates rather
--- than wrapping or reusing an identity.
-data TableIdExhausted = TableIdExhausted
-  deriving (Show)
-
-instance Exception TableIdExhausted
-
--- | Process-wide table-identity mint: C-owned surface state (the
--- former Haskell global counter is gone with its import). Hands out
--- table indices 0, 1, ... one atomic step per mint; past 2^32-1
--- tables it refuses (-1) instead of wrapping or reusing an identity
--- (see 'tableSaltFor'), leaving the counter untouched, so
--- identities never wrap and salts never repeat.
-foreign import ccall unsafe "haskoki_table_mint_next"
-  c_tableMintNext :: IO Int64
-
--- | The exact handle salt for the n-th table (0-based): n+1, so the
--- first table salts 1 (never zero) and every salt is nonzero and
--- distinct while it fits 32 bits. 'Nothing' past 2^32-1 tables
--- (index 2^32-1 and beyond, or negative): no distinct nonzero
--- salt remains, so the allocator must refuse. Pure, so the
--- boundary pins directly without minting tables.
-tableSaltFor :: Int -> Maybe Word32
-tableSaltFor n
-  | toInteger n >= 0 && toInteger n < 0xFFFFFFFF = Just (fromIntegral n + 1)
-  | otherwise = Nothing
-
--- | Mint the next table identity with its exact salt (single
--- atomic step in the C-owned mint). 'Nothing' past 2^32-1 tables:
--- the counter is left untouched, so a refused mint allocates
--- nothing and consumes no identity a later mint could observe.
-mintTableId :: IO (Maybe (AsyncTableId, Word32))
-mintTableId = do
-  n <- c_tableMintNext
-  let i = fromIntegral n :: Int
-  pure $ case tableSaltFor i of
-    Nothing -> Nothing
-    Just salt -> Just (AsyncTableId i, salt)
-
--- | The attached-job table: live jobs plus tombstones, the next
--- job id, the live-job capacity, the async-enabled sessions, the
--- table's process-local identity, its exact handle salt, and its
--- close-admission gate @(live borrowers, close phase)@: export
--- calls admitted through the context boundary hold one borrower
--- each across the whole call, and close claims the gate and waits
--- the borrowers out before draining anything. The raw table
--- methods ('startJob', 'pollJob', 'completeJob', 'cancelJob', and
--- the rest) take no context admission, so their callers serialize
--- use with destruction: hold a borrower across the call
--- ('enterTableUse'\/'exitTableUse'), or bound the call by the
--- owning context's lifetime.
+-- | The attached-job table: live jobs plus tombstones, the next job
+-- id, the live-job capacity, the async-enabled sessions and the
+-- identity of the table in this process. Its owner serializes the calls
+-- on it with its end.
 data AsyncTable = AsyncTable
   { atJobs :: !(TVar (Map JobId Job))
   , atNext :: !(TVar Int)
   , atMax :: !Int
   , atAsync :: !(TVar (Set SessionId))
   , atId :: !AsyncTableId
-  , atSalt :: !Word32
-  , atGate :: !(TVar (Int, TableClose))
   }
 
--- | A fresh table with the given live-job capacity, a fresh
--- process-local identity, and its exact handle salt. Throws
--- 'TableIdExhausted' past 2^32-1 tables (see 'tryNewAsyncTable'
--- for the explicit refusal); a refusal allocates nothing.
+-- | A fresh table with the given live-job capacity.
 newAsyncTable :: Int -> IO AsyncTable
-newAsyncTable cap =
-  tryNewAsyncTable cap >>= maybe (throwIO TableIdExhausted) pure
-
--- | A fresh table like 'newAsyncTable', with allocator refusal as
--- 'Nothing' past 2^32-1 tables instead of an exception. The FFI
--- open entries report refusal as NULL, like every other open
--- failure.
-tryNewAsyncTable :: Int -> IO (Maybe AsyncTable)
-tryNewAsyncTable cap = do
-  mTid <- mintTableId
-  case mTid of
-    Nothing -> pure Nothing
-    Just (tid, salt) ->
-      Just <$> (AsyncTable
-        <$> newTVarIO Map.empty
-        <*> newTVarIO 0
-        <*> pure cap
-        <*> newTVarIO Set.empty
-        <*> pure tid
-        <*> pure salt
-        <*> newTVarIO (0, TableOpen))
+newAsyncTable cap = do
+  unique <- newUnique
+  AsyncTable
+    <$> newTVarIO Map.empty
+    <*> newTVarIO 0
+    <*> pure cap
+    <*> newTVarIO Set.empty
+    <*> pure (AsyncTableId (hashUnique unique))
 
 -- | A table's process-local identity (stable for the table's life).
 asyncTableId :: AsyncTable -> AsyncTableId
 asyncTableId = atId
-
--- | A table's exact handle salt (nonzero, distinct per table,
--- stable for the table's life). The FFI handle codec packs this
--- salt with the job id, so equal numeric job ids on distinct
--- tables always admit distinct tokens.
-asyncTableSalt :: AsyncTable -> Word32
-asyncTableSalt = atSalt
 
 -- | Request asynchronous service for a session. Idempotent;
 -- sessions never enabled stay synchronous no matter the async
@@ -410,28 +321,3 @@ sessionJobs table sid = do
 readJob :: AsyncTable -> JobId -> IO (Maybe Job)
 readJob table jid =
   readTVarIO (atJobs table) >>= pure . Map.lookup jid
-
--- | Close phase of a table's admission gate: open, closing (with
--- the teardown and closer state), or closed. Phases move only
--- forward once teardown starts: a release before teardown reopens
--- the gate, while a release past teardown begin leaves the table
--- closing without a closer, so a retry resumes teardown instead
--- of readmitting a partially destroyed context.
-data TableClose
-  = TableOpen
-  | TableClosing !Teardown !Closer
-  | TableClosed
-  deriving (Eq, Show)
-
--- | Whether the winning closer started tearing the table down.
-data Teardown
-  = TeardownPending
-  | TeardownStarted
-  deriving (Eq, Show)
-
--- | Whether the closing table currently has a closer running
--- teardown for it.
-data Closer
-  = CloserActive
-  | CloserAbsent
-  deriving (Eq, Show)

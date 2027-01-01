@@ -29,7 +29,6 @@ module Haskoki.FFI.Standard.Instance
   , renderLedgerEvent
   , servingFor
   , stdAcquisition
-  , stdRvOf
   , tokenIdForSlot
   , withStdCtx
   , reserveIvCounter
@@ -46,7 +45,7 @@ module Haskoki.FFI.Standard.Instance
   , ckrUserTypeInvalid
   , clearCursor
   , clearSlotCursors
-  , freeStdAsyncView
+  , dropStdAsyncView
   , homeServing
   , rejectionLoggedOut
   , scBlank
@@ -104,7 +103,6 @@ import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
-  , castPtrToStablePtr
   , castStablePtrToPtr
   , deRefStablePtr
   , freeStablePtr
@@ -122,13 +120,12 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
-  , JobHandle
-  , haskokiAsyncAbandon
-  , haskokiAsyncCancel
-  , releaseBorrowedView
+  , abandonAsync
+  , cancelAsync
+  , liveAsyncJobs
   )
-import Haskoki.FFI.Exports (returnCodeToRV)
-import Haskoki.FFI.Guards (guarded, guardedPtr, guardedSyncPtr, guardedUnit, nullStable)
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
+import Haskoki.FFI.Guards (guarded, guardedPtr, guardedSyncPtr, guardedUnit, nullStable, rvOf)
 import Haskoki.FFI.Instance (Instance (..), InstanceCell, readLiveInstance)
 import Haskoki.FFI.Notify
 import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, isDemoCredential, renderDemoPinWarning)
@@ -224,6 +221,7 @@ import Haskoki.Session
   )
 import Haskoki.Types
   ( ExternalHandle (..)
+  , JobId
   , Outcome (..)
   , ReturnCode (..)
   , SessionId (..)
@@ -358,7 +356,7 @@ data StdInstance = StdInstance
   , siReleaseResources :: !(IO ())
   , siAsyncTable :: !AsyncTable
   , siDetach :: !(Map TokenId DetachCtx)
-  , siAsyncViews :: !(IORef (Map SessionId (StablePtr AsyncCtx)))
+  , siAsyncViews :: !(IORef (Map SessionId AsyncCtx))
   , siAsyncBindings :: !(IORef (Map (SessionId, JobFunction) StdAsyncBinding))
   , siAsyncDetached :: !(IORef (Map (SessionId, JobFunction) [Word64]))
   , siNotify :: !(IORef (Map SessionId SessionNotify))
@@ -419,7 +417,7 @@ renderLedgerEvent e = case e of
 -- caller's buffer.
 data StdAsyncBinding = StdAsyncBinding
   { sabFunction :: !JobFunction
-  , sabHandle :: !(StablePtr JobHandle)
+  , sabJob :: !JobId
   , sabOutput :: !(Ptr Word8)
   , sabCapacity :: !Word64
   , sabReport :: !(Maybe CULong)
@@ -433,21 +431,17 @@ foreign export ccall "haskoki_std_close" haskokiStdClose
   :: StablePtr StdInstance -> IO ()
 
 
--- | Core return code to @CK_RV@.
-stdRvOf :: ReturnCode -> CULong
-stdRvOf = CULong . fromIntegral . returnCodeToRV
-
 -- | Run against a live instance or report @CKR_GENERAL_ERROR@ on a
 -- null or dead one. No Haskell exception crosses into C. The call works
 -- on the token as other processes left it ('hearNews').
 withStdCtx :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
 withStdCtx ctx k = guarded $ do
   if castStablePtrToPtr ctx == nullPtr
-    then pure (stdRvOf CKR_GENERAL_ERROR)
+    then pure (rvOf CKR_GENERAL_ERROR)
     else do
       inst <- deRefStablePtr ctx
       heard <- hearNews inst
-      if heard then k inst else pure (stdRvOf CKR_FUNCTION_FAILED)
+      if heard then k inst else pure (rvOf CKR_FUNCTION_FAILED)
 
 -- | 'withStdCtx' for a call that may change the token.
 withStdWrite :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
@@ -462,7 +456,7 @@ withWriteLock inst refuse act = case stdStore <$> siStore inst of
   Nothing -> act
   Just store -> bracket (storeBeginWrite store) (const (storeEndWrite store)) $ \locked -> do
     heard <- either (const (pure False)) (const (hearNews inst)) locked
-    if heard then act else pure (refuse (stdRvOf CKR_FUNCTION_FAILED))
+    if heard then act else pure (refuse (rvOf CKR_FUNCTION_FAILED))
 
 -- | Take over what other processes changed on the token since our last
 -- look: its objects, PINs, PIN counters and labels. 'False' when the
@@ -1163,20 +1157,15 @@ haskokiStdClose ctx = guardedUnit $
           finishAll (map (cancelStdAsyncJobs inst) (Map.keys views))
           forM_ (Map.elems (siDetach inst)) $ \dc -> do
             _ <- retireLiveTable dc
-            pure ()) `finally` forM_ (Map.keys views) (freeStdAsyncView inst))
+            pure ()) `finally` writeIORef (siAsyncViews inst) Map.empty)
         `finally` closeOwned
 
--- | Borrowed views own only their StablePtr and live job handles. Their backend
--- and detached context are owned by Standard, so the proof close is never used.
+-- | Cancel every live job of a session.
 cancelStdAsyncJobs :: StdInstance -> SessionId -> IO ()
 cancelStdAsyncJobs inst sid = mask_ $ do
   views <- readIORef (siAsyncViews inst)
-  forM_ (Map.lookup sid views) $ \view -> do
-    c <- deRefStablePtr view
-    handles <- Set.toList <$> readIORef (acLive c)
-    forM_ handles $ \ptr -> do
-      _ <- haskokiAsyncCancel view (castPtrToStablePtr ptr)
-      pure ()
+  forM_ (Map.lookup sid views) $ \view ->
+    liveAsyncJobs view >>= mapM_ (cancelAsync view)
   dropStdAsyncBindings inst sid
 
 -- | Abandon a closing session's async jobs: held joins relinquish
@@ -1188,11 +1177,8 @@ cancelStdAsyncJobs inst sid = mask_ $ do
 abandonStdAsyncJobs :: StdInstance -> SessionId -> IO ()
 abandonStdAsyncJobs inst sid = mask_ $ do
   views <- readIORef (siAsyncViews inst)
-  forM_ (Map.lookup sid views) $ \view -> do
-    c <- deRefStablePtr view
-    handles <- Set.toList <$> readIORef (acLive c)
-    forM_ handles $ \ptr ->
-      haskokiAsyncAbandon view (castPtrToStablePtr ptr)
+  forM_ (Map.lookup sid views) $ \view ->
+    liveAsyncJobs view >>= mapM_ (abandonAsync view)
   dropStdAsyncBindings inst sid
 
 dropStdAsyncBindings :: StdInstance -> SessionId -> IO ()
@@ -1204,18 +1190,9 @@ dropStdAsyncBindings inst sid = mask_ $ do
   atomicModifyIORef' (siAsyncDetached inst) $ \m ->
     (Map.filterWithKey (\(owner, _) _ -> owner /= sid) m, ())
 
-freeStdAsyncView :: StdInstance -> SessionId -> IO ()
-freeStdAsyncView inst sid = mask_ $ do
-  view <- atomicModifyIORef' (siAsyncViews inst) $ \views ->
-    (Map.delete sid views, Map.lookup sid views)
-  -- Retire strictly before free, and defer the free behind the
-  -- entry's borrow count: a caller resuming after the release
-  -- meets the tombstone and refuses instead of dereferencing a
-  -- freed pointer, a caller admitted before it holds its borrow
-  -- across its dereference, and the next owner of a recycled
-  -- index re-registers over the tombstone.
-  forM_ view releaseBorrowedView
-
+dropStdAsyncView :: StdInstance -> SessionId -> IO ()
+dropStdAsyncView inst sid =
+  atomicModifyIORef' (siAsyncViews inst) (\views -> (Map.delete sid views, ()))
 
 -- | Drop one session's find cursor (close/logout paths).
 clearCursor :: StdInstance -> SessionId -> IO ()
@@ -1254,7 +1231,7 @@ requireSession :: StdInstance -> SessionId -> IO (Either CULong ())
 requireSession inst sid = do
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
-    Nothing -> pure (Left (stdRvOf CKR_SESSION_HANDLE_INVALID))
+    Nothing -> pure (Left (rvOf CKR_SESSION_HANDLE_INVALID))
     Just _ -> pure (Right ())
 
 -- | Resolve the session and object for an attribute read over a
@@ -1265,12 +1242,12 @@ requireSession inst sid = do
 -- per-attribute unknown-type arm.
 checkGetAttrHandles :: Model -> SessionId -> ExternalHandle -> Either CULong ()
 checkGetAttrHandles m sid h = case lookupSession m sid of
-  Nothing -> Left (stdRvOf CKR_SESSION_HANDLE_INVALID)
+  Nothing -> Left (rvOf CKR_SESSION_HANDLE_INVALID)
   Just st -> case resolveHandle m h of
-    Nothing -> Left (stdRvOf CKR_OBJECT_HANDLE_INVALID)
+    Nothing -> Left (rvOf CKR_OBJECT_HANDLE_INVALID)
     Just ost
       | objectVisible st ost -> Right ()
-      | otherwise -> Left (stdRvOf CKR_OBJECT_HANDLE_INVALID)
+      | otherwise -> Left (rvOf CKR_OBJECT_HANDLE_INVALID)
 
 -- ---------------------------------------------------------------------------
 -- FFI-only CK_RV values (pinned by spec/vendor/pkcs11.h).
@@ -1280,43 +1257,43 @@ checkGetAttrHandles m sid h = case lookupSession m sid of
 
 -- | @CKR_SLOT_ID_INVALID@ (0x03).
 ckrSlotIdInvalid :: CULong
-ckrSlotIdInvalid = stdRvOf CKR_SLOT_ID_INVALID
+ckrSlotIdInvalid = rvOf CKR_SLOT_ID_INVALID
 
 -- | @CKR_ARGUMENTS_BAD@ (0x07).
 ckrArgsBad :: CULong
-ckrArgsBad = stdRvOf CKR_ARGUMENTS_BAD
+ckrArgsBad = rvOf CKR_ARGUMENTS_BAD
 
 -- | @CKR_BUFFER_TOO_SMALL@ (0x150).
 ckrBufferTooSmall :: CULong
-ckrBufferTooSmall = stdRvOf CKR_BUFFER_TOO_SMALL
+ckrBufferTooSmall = rvOf CKR_BUFFER_TOO_SMALL
 
 -- | @CKR_GENERAL_ERROR@ (0x05).
 ckrGeneralError :: CULong
-ckrGeneralError = stdRvOf CKR_GENERAL_ERROR
+ckrGeneralError = rvOf CKR_GENERAL_ERROR
 
 -- | @CKR_OK@ (0x00).
 ckrOk :: CULong
-ckrOk = stdRvOf CKR_OK
+ckrOk = rvOf CKR_OK
 
 -- | @CKR_ATTRIBUTE_TYPE_INVALID@ (0x12).
 ckrAttrTypeInvalid :: CULong
-ckrAttrTypeInvalid = stdRvOf CKR_ATTRIBUTE_TYPE_INVALID
+ckrAttrTypeInvalid = rvOf CKR_ATTRIBUTE_TYPE_INVALID
 
 -- | @CKR_ATTRIBUTE_SENSITIVE@ (0x11).
 ckrAttrSensitive :: CULong
-ckrAttrSensitive = stdRvOf CKR_ATTRIBUTE_SENSITIVE
+ckrAttrSensitive = rvOf CKR_ATTRIBUTE_SENSITIVE
 
 -- | @CKR_USER_TYPE_INVALID@ (0x103).
 ckrUserTypeInvalid :: CULong
-ckrUserTypeInvalid = stdRvOf CKR_USER_TYPE_INVALID
+ckrUserTypeInvalid = rvOf CKR_USER_TYPE_INVALID
 
 -- | @CKR_SESSION_EXISTS@ (0xB6).
 ckrSessionExists :: CULong
-ckrSessionExists = stdRvOf CKR_SESSION_EXISTS
+ckrSessionExists = rvOf CKR_SESSION_EXISTS
 
 -- | @CKR_PIN_LEN_RANGE@ (0xA2).
 ckrPinLenRange :: CULong
-ckrPinLenRange = stdRvOf CKR_PIN_LEN_RANGE
+ckrPinLenRange = rvOf CKR_PIN_LEN_RANGE
 
 -- | @CKR_TOKEN_NOT_INITIALIZED@, a code of the control layer only.
 ckrTokenNotInitialized :: CULong
@@ -1324,7 +1301,7 @@ ckrTokenNotInitialized = 0x208
 
 -- | @CKR_USER_PIN_NOT_INITIALIZED@ (0x102).
 ckrUserPinNotInitialized :: CULong
-ckrUserPinNotInitialized = stdRvOf CKR_USER_PIN_NOT_INITIALIZED
+ckrUserPinNotInitialized = rvOf CKR_USER_PIN_NOT_INITIALIZED
 
 -- | Which numbering map a key counter uses. Plain counting and a
 -- zero-basis XOR share the identity map; a nonzero XOR basis owns

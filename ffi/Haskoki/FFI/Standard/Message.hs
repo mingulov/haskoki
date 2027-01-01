@@ -47,6 +47,7 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   , CryptoBackend (..)
@@ -219,14 +220,14 @@ runMessageQuery inst sid fam func input pLen mode = do
           Right pc
             | pcCode pc == CKR_BUFFER_TOO_SMALL -> retainShort
             | pcCode pc /= CKR_OK -> reportFailure PathCommit
-                (stdRvOf (pcCode pc))
+                (rvOf (pcCode pc))
             | otherwise -> reportFailure PathReject ckrGeneralError
   case planned of
     Reject _ -> execute
     Execute _ _ -> execute
     Immediate pc
       | pcCode pc /= CKR_OK -> reportFailure PathReject
-          (stdRvOf (pcCode pc))
+          (rvOf (pcCode pc))
       | Just n <- matchingMessageLength fam m sid -> report n
       | messageContinuation fam func input -> report 0
       | otherwise -> reportFailure PathReject ckrGeneralError
@@ -563,7 +564,7 @@ haskokiStdMessageEncryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgEncrypt mech p (fromIntegral pn)
     case frame of
-      Left MsgInitBare -> pure (stdRvOf CKR_MECHANISM_INVALID)
+      Left MsgInitBare -> pure (rvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageEncryptInit (Just sid)
@@ -605,7 +606,7 @@ haskokiStdMessageDecryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgDecrypt mech p (fromIntegral pn)
     case frame of
-      Left MsgInitBare -> pure (stdRvOf CKR_MECHANISM_INVALID)
+      Left MsgInitBare -> pure (rvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageDecryptInit (Just sid)

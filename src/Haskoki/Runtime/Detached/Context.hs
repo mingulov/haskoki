@@ -21,7 +21,6 @@ module Haskoki.Runtime.Detached.Context
   , dcSlot
   , dcClaims
   , dcServed
-  , dcRefused
   , dcMarked
   , dcJoinHook
   ) where
@@ -71,17 +70,14 @@ import Haskoki.Types
 -- arbitrate one persistent id through one claim. The context
 -- itself holds only the set of tables it claimed through (the
 -- scope of its retirement: a context never retires a table it
--- did not serve), the context-local refused set (tables retired
--- through this context before it ever claimed through them: its
--- own later claims through them are refused, while the shared
--- authority and sibling contexts are untouched), the set of
+-- did not serve), the set of
 -- tables it marked opaque through (retiring one of them drops
 -- that table's marks, and only its marks), and the TEST-ONLY
 -- join-transfer hook (a no-op unless a test sets it).
 -- Persistent ids are NOT minted here: every detach reserves its
 -- id from the store ('storeReserveJobId'), so two contexts on
 -- one store never share an id. One context may serve several
--- live tables at once (two FFI contexts on one store box); a
+-- live tables at once; a
 -- restart reopens the store and calls 'openDetached' again;
 -- durable records survive, live attachments do not (a reopened
 -- handle has a fresh, empty authority, so close must retire
@@ -102,7 +98,6 @@ data DetachCtx = DetachCtx
   , dcSlot :: !SlotId
   , dcClaims :: !ClaimAuthority
   , dcServed :: !(TVar (Set AsyncTableId))
-  , dcRefused :: !(TVar (Set AsyncTableId))
   , dcMarked :: !(TVar (Set AsyncTableId))
   , dcJoinHook :: !(TVar (IO ()))
   }
@@ -137,7 +132,6 @@ openDetached store tok = do
           Left err -> pure (Left (OpenJobs err))
           Right _ -> do
             servedVar <- newTVarIO Set.empty
-            refusedVar <- newTVarIO Set.empty
             markedVar <- newTVarIO Set.empty
             hookVar <- newTVarIO (pure ())
             pure (Right DetachCtx
@@ -146,7 +140,6 @@ openDetached store tok = do
               , dcSlot = trSlot trec
               , dcClaims = storeClaims store
               , dcServed = servedVar
-              , dcRefused = refusedVar
               , dcMarked = markedVar
               , dcJoinHook = hookVar
               })
@@ -163,7 +156,6 @@ detachSlot = dcSlot
 sameDetachCtx :: DetachCtx -> DetachCtx -> Bool
 sameDetachCtx a b =
   dcServed a == dcServed b
-    && dcRefused a == dcRefused b
     && dcMarked a == dcMarked b
     && dcJoinHook a == dcJoinHook b
 

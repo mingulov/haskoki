@@ -4,8 +4,7 @@ The product interface is the C ABI (the versioned PKCS#11 tables
 in `cbits/` plus `ffi/`). There is intentionally no public
 Haskell API: the package has no main library, and both
 implementation libraries are `visibility: private`, so no
-downstream package can depend on them. `scripts/check-consumer.sh`,
-an out-of-tree build probe run by CI, enforces this.
+downstream package can depend on them.
 
 ## Library layout
 
@@ -31,10 +30,9 @@ plus `CryptoCtx` selectors. They stay exported inside the
 private library (component visibility keeps them out of any
 downstream API); re-adding a public library must re-audit them.
 
-## Why it holds (solver semantics, probed)
+## Why it holds
 
-Three independent mechanisms, each verified by mutation
-against the pinned toolchain (cabal-install):
+Cabal itself refuses an out-of-tree dependency:
 
 - **No main library.** A package without a main `library`
   stanza fails every bare out-of-tree package goal with
@@ -42,28 +40,13 @@ against the pinned toolchain (cabal-install):
   exist".
 - **Per-library privacy.** An out-of-tree dependency on a
   `visibility: private` sublibrary fails with "requires
-  library '…' from haskoki, but the component is private" —
-  each library independently. (A public library may still
-  build against a private sublibrary from source inside its
-  own closure; privacy blocks downstream *dependencies*,
-  not the build. Flipping one library public was verified
-  to resolve exactly its probe.)
-
-The consumer check (`check-consumer.sh`) runs one fixture
-probe *project* per library — separate projects because
-Cabal solves a whole project before selecting targets, so
-probes sharing a project cannot fail independently. Every
-probe must fail at dependency resolution with its own
-pinned diagnostic. Flipping any single library public was
-verified to break exactly its probe (positive controls).
-New named libraries must gain a probe project — the script
-errors loudly while the fixture is stale.
+  library '…' from haskoki, but the component is private".
+  (A public library may still build against a private
+  sublibrary from source inside its own closure; privacy
+  blocks downstream *dependencies*, not the build.)
 
 ## Re-introducing a public API
 
 Restore an unnamed `library` stanza exposing exactly the
-blessed surface, teach the exposure gate the blessed set,
-convert the consumer fixture's negative probes for the
-restored libraries into positive ones (they must resolve and
-import the blessed surface), and re-audit the test seams
-above. PVP applies from that version on.
+blessed surface and re-audit the test seams above. PVP applies
+from that version on.

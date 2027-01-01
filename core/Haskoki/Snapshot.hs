@@ -14,9 +14,7 @@ that many bytes; @u8@ tags reject any other value):
 > MAGIC    8 bytes "HKSNAP02" (schema id plus format version "02")
 > PROFILE  u8: 0 = 2.40, 1 = 3.0, 2 = 3.1, 3 = 3.2
 > SLOT     u32: token SlotId (< 2^31)
-> BODY     SINGLE | DUAL
->
-> SINGLE   0x00 KIND OPTAG COMMON EXTRA
+> BODY     0x00 KIND OPTAG COMMON EXTRA
 > KIND     u8 SlotKind tag (must match the reconstructed operation)
 > OPTAG    u8: 0 digest, 1 sign, 2 verify, 3 recover, 4 cipher, 5 message,
 >              6 live digest
@@ -46,14 +44,6 @@ that many bytes; @u8@ tags reject any other value):
 >     INNER  u8 0 (idle), or 0x01 MPARAMS AAD MBUF (each len32)
 >     MCSPEC u8 0, or 0x01 BLOCK PAD (u32, u8)
 >     COUNT  u32 delivered messages
->
-> DUAL     0x01 DCOMMON CCOMMON DIR SPEC DSTAGED
->   DCOMMON, CCOMMON: COMMON each
->   DIR      u8 0\/1
->   SPEC     u32 block width, u8 pad flag
->   DSTAGED  u8 0, or 0x01 DSTAGE DSTAGE DDONE CDONE
->     DSTAGE   NAME STBYTES STSTATE (as above)
->     DDONE, CDONE: u8 0\/1
 
 Decoding is strict: truncated input, trailing bytes, unknown tags,
 out-of-range values, incoherent kind\/operation pairs, ill-formed
@@ -83,14 +73,12 @@ module Haskoki.Snapshot
   , keyMaterial
   , checksum
     -- * Save
-  , SaveTarget (..)
   , SaveError (..)
   , saveCode
   , saveOperation
   , saveStreaming
   , sealSnapshot
     -- * Restore
-  , RestoreKeys (..)
   , RestoreError (..)
   , restoreCode
   , restoreOperation
@@ -98,7 +86,7 @@ module Haskoki.Snapshot
   , restoreStreaming
   , attachStream
   , unsealSnapshot
-  , restoreKeysFor
+  , restoreKeyFor
   ) where
 
 import Data.Bits (xor)
@@ -120,8 +108,6 @@ import Haskoki.Operation.State
   , DigestStream (..)
   , CipherDir (..)
   , CipherSpec (..)
-  , DualStaged (..)
-  , DualState (..)
   , MsgFamily (..)
   , MsgInner (..)
   , MsgState (..)
@@ -147,8 +133,6 @@ import Haskoki.Operation.State
   , commonOp
   , commonParams
   , dirKind
-  , dualOf
-  , hasDual
   , holdsKeyOf
   , hmacLiveOf
   , signatureOf
@@ -168,7 +152,6 @@ import Haskoki.Operation.State
   , phaseOf
   , setBuffered
   , setCommon
-  , setDual
   , setLive
   , setMultipartActive
   , setStaged
@@ -208,8 +191,8 @@ data SnapshotQuotas = SnapshotQuotas
   } deriving (Eq, Show)
 
 -- | Default quotas: staged outputs admit anything the output planner can
--- stage ('maxBuffered'); the total admits the worst-case dual state (two
--- buffer-bound sides plus two staged finals) with 64 KiB of header slack.
+-- stage ('maxBuffered'); the total admits four such buffers with 64 KiB of
+-- header slack.
 defaultQuotas :: SnapshotQuotas
 defaultQuotas = SnapshotQuotas
   { sqMaxTotal = 4 * maxBuffered + 65536
@@ -267,17 +250,10 @@ keyIdentityOf mac ost = do
 -- Save
 -- ---------------------------------------------------------------------------
 
--- | Which operation state to save: one slot, or the dual operation.
-data SaveTarget
-  = SaveSlot !SlotKind
-  | SaveDual
-  deriving (Eq, Show)
-
 -- | Why a save was refused. Quota failures name the measured size and the
 -- bound that rejected it.
 data SaveError
   = SaveEmpty !SlotKind
-  | SaveNoDual
   | SaveCorrupt !SlotKind
   | SaveKeyGone !ObjectId
   | SaveKeyNoIdentity !ObjectId
@@ -295,7 +271,6 @@ data SaveError
 saveCode :: SaveError -> ReturnCode
 saveCode e = case e of
   SaveEmpty _ -> CKR_OPERATION_NOT_INITIALIZED
-  SaveNoDual -> CKR_OPERATION_NOT_INITIALIZED
   SaveCorrupt _ -> CKR_GENERAL_ERROR
   SaveKeyGone _ -> CKR_STATE_UNSAVEABLE
   SaveKeyNoIdentity _ -> CKR_STATE_UNSAVEABLE
@@ -308,12 +283,12 @@ saveCode e = case e of
   SaveIvCounter _ -> CKR_STATE_UNSAVEABLE
   SaveStagedCall -> CKR_STATE_UNSAVEABLE
 
--- | Save one slot's operation, or the dual operation, to portable bytes.
+-- | Save one slot's operation to portable bytes.
 -- The session supplies the token identity; the model resolves bound keys
 -- to canonical identities. Quota checks run staged-first (the specific
 -- bound) then total, so a failure names the tightest violated bound.
 saveOperation
-  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SaveTarget
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SlotKind
   -> Either SaveError ByteString
 saveOperation mac quotas model st profile =
   saveStreaming mac quotas model st profile Nothing
@@ -322,9 +297,9 @@ saveOperation mac quotas model st profile =
 -- digest stream, if it could produce one.
 saveStreaming
   :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version
-  -> Maybe ByteString -> SaveTarget -> Either SaveError ByteString
-saveStreaming mac quotas model st profile stream target = case target of
-  SaveSlot kind -> case lookupSingle (ssOps st) kind of
+  -> Maybe ByteString -> SlotKind -> Either SaveError ByteString
+saveStreaming mac quotas model st profile stream kind =
+  case lookupSingle (ssOps st) kind of
     Nothing -> Left (SaveEmpty kind)
     Just active
       | slotOfActive active /= kind -> Left (SaveCorrupt kind)
@@ -337,16 +312,6 @@ saveStreaming mac quotas model st profile stream target = case target of
                 <> common
           checkSaveTotal quotas bytes
           pure bytes
-  SaveDual -> case dualOf (ssOps st) of
-    Nothing -> Left SaveNoDual
-    Just du -> do
-      checkSaveStaged quotas (stagedMaxDual du)
-      body <- encodeDual mac model du
-      slot <- encodeSlot (ssSlot st)
-      let bytes = snapshotMagic <> encodeProfile profile <> slot
-            <> BS.singleton 0x01 <> body
-      checkSaveTotal quotas bytes
-      pure bytes
 
 -- | Reject a staged output past the staged bound.
 checkSaveStaged :: SnapshotQuotas -> Int -> Either SaveError ()
@@ -367,23 +332,9 @@ stagedMaxSingle active = case stagedOf (commonOf active) of
   Nothing -> 0
   Just s -> BS.length (stBytes s)
 
--- | The largest staged output held by one live dual operation.
-stagedMaxDual :: DualState -> Int
-stagedMaxDual du = case duStaged du of
-  Nothing -> 0
-  Just ds -> max (BS.length (stBytes (dsDigest ds)))
-    (BS.length (stBytes (dsCipher ds)))
-
 -- ---------------------------------------------------------------------------
 -- Restore
 -- ---------------------------------------------------------------------------
-
--- | The key arguments a restore binds: one handle for a single operation,
--- one per side for a dual (digest side, cipher side).
-data RestoreKeys
-  = RestoreSingle !(Maybe ExternalHandle)
-  | RestoreDual !(Maybe ExternalHandle) !(Maybe ExternalHandle)
-  deriving (Eq, Show)
 
 -- | Why a restore was refused. 'RestoreMalformed' carries the exact
 -- structural complaint; quota failures name the measured size and bound.
@@ -392,7 +343,6 @@ data RestoreError
   | RestoreProfileMismatch
   | RestoreTokenMismatch
   | RestoreSlotBusy !SlotKind
-  | RestoreDualBusy
   | RestoreKeyMissing
   | RestoreKeyUnexpected
   | RestoreKeyGone
@@ -409,7 +359,6 @@ restoreCode e = case e of
   RestoreProfileMismatch -> CKR_SAVED_STATE_INVALID
   RestoreTokenMismatch -> CKR_SAVED_STATE_INVALID
   RestoreSlotBusy _ -> CKR_OPERATION_ACTIVE
-  RestoreDualBusy -> CKR_OPERATION_ACTIVE
   RestoreKeyMissing -> CKR_KEY_NEEDED
   RestoreKeyUnexpected -> CKR_KEY_NOT_NEEDED
   RestoreKeyGone -> CKR_KEY_CHANGED
@@ -422,10 +371,10 @@ restoreCode e = case e of
 -- quotas, profile, token, slot occupancy, key binding, then grant
 -- binding. Any failure returns 'Left' and the session is untouched.
 restoreOperation
-  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> Maybe ExternalHandle
   -> ByteString -> Either RestoreError SessionState
-restoreOperation mac quotas model st profile keys bytes = do
-  (st', pending) <- restoreStreaming mac quotas model st profile keys bytes
+restoreOperation mac quotas model st profile mh bytes = do
+  (st', pending) <- restoreStreaming mac quotas model st profile mh bytes
   case pending of
     Nothing -> pure st'
     Just _ -> Left (RestoreMalformed "a live digest needs a backend")
@@ -442,38 +391,24 @@ data PendingStream = PendingStream
 -- the caller allocates a context, loads 'psState' into it and
 -- installs it with 'attachStream'.
 restoreStreaming
-  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> RestoreKeys
+  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> Maybe ExternalHandle
   -> ByteString -> Either RestoreError (SessionState, Maybe PendingStream)
-restoreStreaming mac quotas model st profile keys bytes = do
-  Decoded bodyProfile bodySlot body <- decodeSnapshot bytes
+restoreStreaming mac quotas model st profile mh bytes = do
+  Decoded bodyProfile bodySlot ds <- decodeSnapshot bytes
   checkRestoreTotal quotas bytes
-  checkRestoreStaged quotas
-    (either stagedMaxDecodedSingle stagedMaxDecodedDual body)
+  checkRestoreStaged quotas (stagedMaxDecodedSingle ds)
   if bodyProfile /= profile
     then Left RestoreProfileMismatch
     else if bodySlot /= ssSlot st
       then Left RestoreTokenMismatch
       else pure ()
-  case (body, keys) of
-    (Left ds, RestoreSingle mh) -> do
-      checkSingleFree (ssOps st) (dsKind ds)
-      active <- buildSingle mac model st mh ds
-      checkGrantFree st (commonAuth (commonOf active))
-        (RestoreSlotBusy (dsKind ds))
-      case insertChecked (dsKind ds) active (ssOps st) of
-        Left mm -> Left (RestoreMalformed
-          ("slot tag mismatches the restored operation: " ++ show mm))
-        Right ops' -> pure (st { ssOps = ops' }, pendingOf ds)
-    (Right dd, RestoreDual mhd mhc) -> do
-      checkDualFree (ssOps st) (ddDir dd)
-      du <- buildDual mac model st mhd mhc dd
-      checkGrantFree st (commonAuth (duCipher du)) RestoreDualBusy
-      pure (st { ssOps = setDual (Just du) (ssOps st) }, Nothing)
-    (Left _, RestoreDual _ _) ->
-      Left (RestoreMalformed "dual key arguments for a single snapshot")
-    (Right _, RestoreSingle _) ->
-      Left (RestoreMalformed "single key arguments for a dual snapshot")
-
+  checkSingleFree (ssOps st) (dsKind ds)
+  active <- buildSingle mac model st mh ds
+  checkGrantFree st (commonAuth (commonOf active)) (RestoreSlotBusy (dsKind ds))
+  case insertChecked (dsKind ds) active (ssOps st) of
+    Left mm -> Left (RestoreMalformed
+      ("slot tag mismatches the restored operation: " ++ show mm))
+    Right ops' -> pure (st { ssOps = ops' }, pendingOf ds)
   where
     pendingOf ds = fmap
       (\(fed, multi, state) ->
@@ -505,28 +440,22 @@ unsealSnapshot sealed
   where
     body = BS.take (BS.length sealed - 8) sealed
 
--- | Match the caller's encryption and authentication key handles to
--- what a snapshot needs.
-restoreKeysFor
+-- | The one of the caller's encryption and authentication key handles
+-- that a snapshot needs; the other must be absent.
+restoreKeyFor
   :: ByteString -> Maybe ExternalHandle -> Maybe ExternalHandle
-  -> Either RestoreError RestoreKeys
-restoreKeysFor bytes enc auth = do
-  Decoded _ _ body <- decodeSnapshot bytes
-  let (needEnc, needAuth) = case body of
-        Left ds
-          | Nothing <- bcKey (dsCommon ds) -> (False, False)
-          | bcOp (dsCommon ds) `elem`
-              [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt] ->
-              (True, False)
-          | otherwise -> (False, True)
-        Right _ -> (True, False)
+  -> Either RestoreError (Maybe ExternalHandle)
+restoreKeyFor bytes enc auth = do
+  Decoded _ _ ds <- decodeSnapshot bytes
+  let keyed = isJust (bcKey (dsCommon ds))
+      needEnc = keyed && bcOp (dsCommon ds) `elem`
+        [OpEncrypt, OpDecrypt, OpMessageEncrypt, OpMessageDecrypt]
+      needAuth = keyed && not needEnc
   if (needEnc && isNothing enc) || (needAuth && isNothing auth)
     then Left RestoreKeyMissing
     else if (not needEnc && isJust enc) || (not needAuth && isJust auth)
       then Left RestoreKeyUnexpected
-      else Right $ case body of
-        Left _ -> RestoreSingle (if needEnc then enc else auth)
-        Right _ -> RestoreDual Nothing enc
+      else Right (if needEnc then enc else auth)
 
 -- | Reject snapshot bytes past the total bound.
 checkRestoreTotal :: SnapshotQuotas -> ByteString -> Either RestoreError ()
@@ -546,35 +475,16 @@ stagedMaxDecodedSingle ds = case bcStaged (dsCommon ds) of
   Nothing -> 0
   Just s -> BS.length (stBytes s)
 
--- | The largest staged output claimed by one decoded dual.
-stagedMaxDecodedDual :: DecodedDual -> Int
-stagedMaxDecodedDual dd = case ddStaged dd of
-  Nothing -> 0
-  Just ds -> max (BS.length (stBytes (dsDigest ds)))
-    (BS.length (stBytes (dsCipher ds)))
-
--- | The target slot must be free of singles and of any dual overlap.
+-- | The target slot must be free.
 checkSingleFree :: SessionOps -> SlotKind -> Either RestoreError ()
 checkSingleFree ops kind
   | kindOccupied ops kind = Left (RestoreSlotBusy kind)
   | otherwise = Right ()
 
--- | A dual restore needs both of its slots free and no dual active.
-checkDualFree :: SessionOps -> CipherDir -> Either RestoreError ()
-checkDualFree ops dir
-  | hasDual ops = Left RestoreDualBusy
-  | kindOccupied ops SlotDigest = Left (RestoreSlotBusy SlotDigest)
-  | kindOccupied ops ck = Left (RestoreSlotBusy ck)
-  | otherwise = Right ()
-  where
-    ck = dirKind dir
-
 -- | Refuse restored auth-pending work when the target's context grant
 -- already binds to another operation: the same guard ordinary init
 -- applies ('grantAdmitsPending'). The grant's owner keeps it, and -
--- like every restore failure - the target is untouched. Only the
--- dual's cipher side counts: the digest side is unkeyed and never
--- gated, matching the live pending-operation count. The refusal
+-- like every restore failure - the target is untouched. The refusal
 -- reuses the operation-active typed errors, the same code init
 -- reports.
 checkGrantFree :: SessionState -> OpAuth -> RestoreError -> Either RestoreError ()
@@ -622,16 +532,6 @@ buildSingle mac model st mh ds = do
         pure (mkActiveMessage (MsgState fam sc inner mspec count Nothing))
       Nothing -> Left (RestoreMalformed "message shape missing")
     t -> Left (RestoreMalformed ("operation tag out of range: " ++ show t))
-
--- | Build the restored dual operation from its decoded shape.
-buildDual
-  :: KeyMac -> Model -> SessionState -> Maybe ExternalHandle -> Maybe ExternalHandle
-  -> DecodedDual -> Either RestoreError DualState
-buildDual mac model st mhd mhc dd = do
-  dk <- bindKey mac model st (bcKey (ddDigest dd)) mhd
-  ck <- bindKey mac model st (bcKey (ddCipher dd)) mhc
-  pure (DualState (toCommon (ddDigest dd) dk) (toCommon (ddCipher dd) ck)
-    (ddDir dd) (ddSpec dd) (ddStaged dd))
 
 -- ---------------------------------------------------------------------------
 -- Slot kinds and profiles
@@ -708,7 +608,7 @@ encodeAuth a = case a of
   AuthSatisfied -> 2
 
 -- | Staged-output section: presence flag around the shared bare
--- encoding, so single and dual sides refuse staged calls together.
+-- encoding.
 encodeStaged :: Maybe StagedOutput -> Either SaveError ByteString
 encodeStaged Nothing = Right (BS.singleton 0x00)
 encodeStaged (Just s) = (BS.singleton 0x01 <>) <$> encodeStagedOutput s
@@ -825,32 +725,7 @@ encodeInner (MsgOpen p a b) = do
   bBs <- putLen b
   pure (BS.singleton 0x01 <> pBs <> aBs <> bBs)
 
--- | Dual-operation body: both sides plus direction, shape, and staging.
-encodeDual :: KeyMac -> Model -> DualState -> Either SaveError ByteString
-encodeDual mac model du = do
-  dBs <- encodeCommon mac model (duDigest du)
-  cBs <- encodeCommon mac model (duCipher du)
-  staged <- encodeDualStaged (duStaged du)
-  let dirB = case duDir du of
-        DirEncrypt -> 0x00
-        DirDecrypt -> 0x01
-      spec = duCipherSpec du
-  pure (dBs <> cBs <> BS.singleton dirB <> putU32 (csBlock spec)
-    <> BS.singleton (if csPad spec then 0x01 else 0x00) <> staged)
-
--- | Dual staging: both sides' outputs with per-side delivery flags.
-encodeDualStaged :: Maybe DualStaged -> Either SaveError ByteString
-encodeDualStaged Nothing = Right (BS.singleton 0x00)
-encodeDualStaged (Just ds) = do
-  dBs <- encodeStagedOutput (dsDigest ds)
-  cBs <- encodeStagedOutput (dsCipher ds)
-  pure (BS.singleton 0x01 <> dBs <> cBs
-    <> flag (dsDigestDone ds) <> flag (dsCipherDone ds))
-  where
-    flag True = BS.singleton 0x01
-    flag False = BS.singleton 0x00
-
--- | One staged output without the presence flag (dual sides are bare).
+-- | One staged output without the presence flag.
 -- A staged answer to a recorded input refuses: without the input and
 -- the prior operation a restored output would answer the next call,
 -- whatever its input (#98).
@@ -910,20 +785,11 @@ data DecodedSingle = DecodedSingle
   , dsStream :: !(Maybe (Bool, Bool, ByteString))
   } deriving (Eq, Show)
 
--- | A decoded dual-operation body.
-data DecodedDual = DecodedDual
-  { ddDigest :: !BareCommon
-  , ddCipher :: !BareCommon
-  , ddDir :: !CipherDir
-  , ddSpec :: !CipherSpec
-  , ddStaged :: !(Maybe DualStaged)
-  } deriving (Eq, Show)
-
 -- | A fully decoded snapshot.
 data Decoded = Decoded
   { decProfile :: !Pkcs11Version
   , decSlot :: !SlotId
-  , decBody :: !(Either DecodedSingle DecodedDual)
+  , decBody :: !DecodedSingle
   } deriving (Eq, Show)
 
 -- | Strict cursor decoder with exact complaints.
@@ -1005,8 +871,7 @@ getSnapshot = do
       slot <- getSlot
       tag <- getU8
       case tag of
-        0x00 -> Decoded profile slot . Left <$> getSingle
-        0x01 -> Decoded profile slot . Right <$> getDual
+        0x00 -> Decoded profile slot <$> getSingle
         t -> getFail ("body tag out of range: " ++ show t)
 
 -- | Baseline profile tag.
@@ -1197,32 +1062,6 @@ checkMsgSpec fam mspec = case (fam, mspec) of
   (MsgVerify, Nothing) -> pure ()
   _ -> getFail
     ("message cipher-spec presence mismatches the family: " ++ show fam)
-
--- | Dual-operation body.
-getDual :: Get DecodedDual
-getDual = do
-  d <- getCommon
-  c <- getCommon
-  dir <- getCipherDir
-  block <- getU32
-  pad <- getFlag "pad"
-  checkCipherSpec (CipherSpec block (pad == 1))
-  staged <- getDualStaged
-  pure (DecodedDual d c dir (CipherSpec block (pad == 1)) staged)
-
--- | Dual staging section.
-getDualStaged :: Get (Maybe DualStaged)
-getDualStaged = do
-  t <- getU8
-  case t of
-    0 -> pure Nothing
-    1 -> do
-      d <- getStagedOutput
-      c <- getStagedOutput
-      dd <- getFlag "digest-done"
-      cd <- getFlag "cipher-done"
-      pure (Just (DualStaged d c (dd == 1) (cd == 1)))
-    _ -> getFail ("dual-staged tag out of range: " ++ show t)
 
 -- | One shared slot state.
 getCommon :: Get BareCommon

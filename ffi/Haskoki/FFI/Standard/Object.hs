@@ -38,6 +38,7 @@ import Foreign.StablePtr
 import Foreign.Marshal.Array (pokeArray)
 import Foreign.Storable ( peek, poke, peekByteOff, pokeByteOff)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -215,7 +216,7 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
                 Left ferr -> pure (frameErrorRV ferr)
                 Right (Left rej) -> do
                   publishRejection inst rej
-                  pure (stdRvOf (rejCode rej))
+                  pure (rvOf (rejCode rej))
                 Right (Right entries) -> do
                   m0 <- snapshotModel (siEnv inst)
                   -- The decoded frame goes straight to the
@@ -233,10 +234,10 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
                             | pcCode pc == CKR_OK -> do
                                 poke phObj (CULong oh)
                                 pure ckrOk
-                            | otherwise -> pure (stdRvOf (pcCode pc))
+                            | otherwise -> pure (rvOf (pcCode pc))
                     Reject rej -> do
                       publishRejection inst rej
-                      pure (stdRvOf (rejCode rej))
+                      pure (rvOf (rejCode rej))
                     Execute _ _ -> pure ckrGeneralError
     usdtPolicyOnly F_CreateObject usdtRv
 
@@ -274,10 +275,10 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
                             | pcCode pc == CKR_OK -> do
                                 poke phNew (CULong oh)
                                 pure ckrOk
-                            | otherwise -> pure (stdRvOf (pcCode pc))
+                            | otherwise -> pure (rvOf (pcCode pc))
                     Reject rej -> do
                       publishRejection inst rej
-                      pure (stdRvOf (rejCode rej))
+                      pure (rvOf (rejCode rej))
                     Execute _ _ -> pure ckrGeneralError
     usdtPolicyOnly F_CopyObject usdtRv
 
@@ -311,10 +312,10 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
                         Left fault -> pure (faultRv fault)
                         Right ()
                           | pcCode pc == CKR_OK -> pure ckrOk
-                          | otherwise -> pure (stdRvOf (pcCode pc))
+                          | otherwise -> pure (rvOf (pcCode pc))
                 Reject rej -> do
                   publishRejection inst rej
-                  pure (stdRvOf (rejCode rej))
+                  pure (rvOf (rejCode rej))
                 Execute _ _ -> pure ckrGeneralError
     usdtPolicyOnly F_SetAttributeValue usdtRv
 
@@ -337,10 +338,10 @@ haskokiStdDestroyObject ctx (CULong h) (CULong o) =
               Left fault -> pure (faultRv fault)
               Right ()
                 | pcCode pc == CKR_OK -> pure ckrOk
-                | otherwise -> pure (stdRvOf (pcCode pc))
+                | otherwise -> pure (rvOf (pcCode pc))
           Reject rej -> do
             publishRejection inst rej
-            pure (stdRvOf (rejCode rej))
+            pure (rvOf (rejCode rej))
           Execute _ _ -> pure ckrGeneralError
 
 -- | Whole-call precheck for @C_GetAttributeValue@: validate the
@@ -431,7 +432,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
                 either (Left . faultRv) (const (Right (Right native))) <$> publishCommit inst pc
           (code, _) -> do
             _ <- publishCommit inst pc
-            pure (Left (stdRvOf code))
+            pure (Left (rvOf code))
         -- The engine reports per-attribute faults (sensitive,
         -- object-missing) as rejections carrying the code: those
         -- write the @-1@ length. Whole-call failures (bad
@@ -441,7 +442,7 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
           pure $ case rejCode rej of
             CKR_ATTRIBUTE_SENSITIVE -> Right (Left ckrAttrSensitive)
             CKR_ATTRIBUTE_TYPE_INVALID -> Right (Left ckrAttrTypeInvalid)
-            code -> Left (stdRvOf code)
+            code -> Left (rvOf code)
         Execute _ _ -> pure (Left ckrGeneralError)
     -- A template goes into an array of CK_ATTRIBUTE. The caller has set
     -- the pointer and the length of each element, as for the call itself.
@@ -517,10 +518,10 @@ haskokiStdGetObjectSize ctx (CULong h) (CULong o) pSize =
                       pure ckrOk
             (code, _) -> do
               _ <- publishCommit inst pc
-              pure (stdRvOf code)
+              pure (rvOf code)
           Reject rej -> do
             publishRejection inst rej
-            pure (stdRvOf (rejCode rej))
+            pure (rvOf (rejCode rej))
           Execute _ _ -> pure ckrGeneralError
 
 -- | Open a find cursor: a live cursor refuses re-init, then the
@@ -568,7 +569,7 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
     let sid = SessionId (fromIntegral h)
     cursors <- readIORef (siFind inst)
     case Map.lookup sid cursors of
-      Just _ -> pure (stdRvOf CKR_OPERATION_ACTIVE)
+      Just _ -> pure (rvOf CKR_OPERATION_ACTIVE)
       Nothing -> do
         eTmpl <- readFrame pFrame (CULong frameLen)
         case eTmpl of
@@ -590,10 +591,10 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
                           atomicModifyIORef' (siFind inst)
                             (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
                           pure ckrOk
-                      | otherwise -> pure (stdRvOf (pcCode pc))
+                      | otherwise -> pure (rvOf (pcCode pc))
               Reject rej -> do
                 publishRejection inst rej
-                pure (stdRvOf (rejCode rej))
+                pure (rvOf (rejCode rej))
               Execute _ _ -> pure ckrGeneralError
 
 -- | Serve the next page of a find cursor.
@@ -625,7 +626,7 @@ haskokiStdFind ctx (CULong h) (CULong maxCount) pHandles pCount =
                                        (fromIntegral maxCount) hs
                   in (Map.insert sid rest cursors, Just page)
             case mHandles of
-              Nothing -> pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+              Nothing -> pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
               Just page -> do
                 let out = map (CULong . fromIntegral . unExternalHandle) page
                 pokeArray pHandles out
@@ -642,4 +643,4 @@ haskokiStdFindFinal ctx h =
         Just _ -> (Map.delete sid m, True)
     if wasOpen
       then pure ckrOk
-      else pure (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+      else pure (rvOf CKR_OPERATION_NOT_INITIALIZED)

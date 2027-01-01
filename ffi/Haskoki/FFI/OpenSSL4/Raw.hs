@@ -29,7 +29,6 @@ module Haskoki.FFI.OpenSSL4.Raw
   , envCtx
   , envFree
   , envFreeFinalizer
-  , digestFreeFinalizer
   , libVersion
   , lastError
   , probe
@@ -223,9 +222,6 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_import"
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_free"
   c_digest_free :: Ptr DigestHandle -> IO ()
-
-foreign import ccall safe "ossl4_ctx.h &hsk_ossl4_digest_free"
-  c_digest_free_finalizer :: FunPtr (Ptr DigestHandle -> IO ())
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac"
   c_hmac :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
@@ -731,9 +727,6 @@ envFree = c_env_free
 
 envFreeFinalizer :: FunPtr (Ptr OsslEnv -> IO ())
 envFreeFinalizer = c_env_free_finalizer
-
-digestFreeFinalizer :: FunPtr (Ptr DigestHandle -> IO ())
-digestFreeFinalizer = c_digest_free_finalizer
 
 probe :: Ptr OsslLibCtx -> String -> String -> String -> IO Int
 probe ctx kind name propq =

@@ -109,52 +109,51 @@ static void configure(void) {
   snprintf(configPath,sizeof(configPath),"%s",path);
   if (setenv("HASKOKI_CONFIG",configPath,1)!=0) exit(2);
 }
-/* One route-parameterized reader for both table routes: the 3.0 list is
- * a prefix of the 3.2 list (same ordinals, pinned by the layout
- * probes), so the 3.2 call site passes its table with a downcast and
- * only the 3.0-prefix entries are read. */
-static MessageApi read_table(CK_FUNCTION_LIST_3_0 *table) {
-  MessageApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_GetOperationState=table->C_GetOperationState;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_GenerateKeyPair=table->C_GenerateKeyPair;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_Encrypt=table->C_Encrypt;
-  a.C_EncryptUpdate=table->C_EncryptUpdate;
-  a.C_DecryptInit=table->C_DecryptInit;
-  a.C_Decrypt=table->C_Decrypt;
-  a.C_DecryptUpdate=table->C_DecryptUpdate;
-  a.C_SignInit=table->C_SignInit;
-  a.C_Sign=table->C_Sign;
-  a.C_VerifyInit=table->C_VerifyInit;
-  a.C_Verify=table->C_Verify;
-  a.C_MessageEncryptInit=table->C_MessageEncryptInit;
-  a.C_EncryptMessage=table->C_EncryptMessage;
-  a.C_EncryptMessageBegin=table->C_EncryptMessageBegin;
-  a.C_EncryptMessageNext=table->C_EncryptMessageNext;
-  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;
-  a.C_MessageDecryptInit=table->C_MessageDecryptInit;
-  a.C_DecryptMessage=table->C_DecryptMessage;
-  a.C_DecryptMessageBegin=table->C_DecryptMessageBegin;
-  a.C_DecryptMessageNext=table->C_DecryptMessageNext;
-  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;
-  a.C_MessageSignInit=table->C_MessageSignInit;
-  a.C_SignMessage=table->C_SignMessage;
-  a.C_SignMessageBegin=table->C_SignMessageBegin;
-  a.C_SignMessageNext=table->C_SignMessageNext;
-  a.C_MessageSignFinal=table->C_MessageSignFinal;
-  a.C_MessageVerifyInit=table->C_MessageVerifyInit;
-  a.C_VerifyMessage=table->C_VerifyMessage;
-  a.C_VerifyMessageBegin=table->C_VerifyMessageBegin;
-  a.C_VerifyMessageNext=table->C_VerifyMessageNext;
-  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
+/* A macro, so that the 3.0 and the 3.2 list are each read through their
+ * own type. */
+#define READ_TABLE(a,table) do { \
+  (a).C_Initialize=(table)->C_Initialize; \
+  (a).C_Finalize=(table)->C_Finalize; \
+  (a).C_GetSlotList=(table)->C_GetSlotList; \
+  (a).C_OpenSession=(table)->C_OpenSession; \
+  (a).C_CloseSession=(table)->C_CloseSession; \
+  (a).C_CreateObject=(table)->C_CreateObject; \
+  (a).C_GetOperationState=(table)->C_GetOperationState; \
+  (a).C_GetMechanismList=(table)->C_GetMechanismList; \
+  (a).C_GetMechanismInfo=(table)->C_GetMechanismInfo; \
+  (a).C_GenerateKeyPair=(table)->C_GenerateKeyPair; \
+  (a).C_EncryptInit=(table)->C_EncryptInit; \
+  (a).C_Encrypt=(table)->C_Encrypt; \
+  (a).C_EncryptUpdate=(table)->C_EncryptUpdate; \
+  (a).C_DecryptInit=(table)->C_DecryptInit; \
+  (a).C_Decrypt=(table)->C_Decrypt; \
+  (a).C_DecryptUpdate=(table)->C_DecryptUpdate; \
+  (a).C_SignInit=(table)->C_SignInit; \
+  (a).C_Sign=(table)->C_Sign; \
+  (a).C_VerifyInit=(table)->C_VerifyInit; \
+  (a).C_Verify=(table)->C_Verify; \
+  (a).C_MessageEncryptInit=(table)->C_MessageEncryptInit; \
+  (a).C_EncryptMessage=(table)->C_EncryptMessage; \
+  (a).C_EncryptMessageBegin=(table)->C_EncryptMessageBegin; \
+  (a).C_EncryptMessageNext=(table)->C_EncryptMessageNext; \
+  (a).C_MessageEncryptFinal=(table)->C_MessageEncryptFinal; \
+  (a).C_MessageDecryptInit=(table)->C_MessageDecryptInit; \
+  (a).C_DecryptMessage=(table)->C_DecryptMessage; \
+  (a).C_DecryptMessageBegin=(table)->C_DecryptMessageBegin; \
+  (a).C_DecryptMessageNext=(table)->C_DecryptMessageNext; \
+  (a).C_MessageDecryptFinal=(table)->C_MessageDecryptFinal; \
+  (a).C_MessageSignInit=(table)->C_MessageSignInit; \
+  (a).C_SignMessage=(table)->C_SignMessage; \
+  (a).C_SignMessageBegin=(table)->C_SignMessageBegin; \
+  (a).C_SignMessageNext=(table)->C_SignMessageNext; \
+  (a).C_MessageSignFinal=(table)->C_MessageSignFinal; \
+  (a).C_MessageVerifyInit=(table)->C_MessageVerifyInit; \
+  (a).C_VerifyMessage=(table)->C_VerifyMessage; \
+  (a).C_VerifyMessageBegin=(table)->C_VerifyMessageBegin; \
+  (a).C_VerifyMessageNext=(table)->C_VerifyMessageNext; \
+  (a).C_MessageVerifyFinal=(table)->C_MessageVerifyFinal; \
+} while (0)
+static void check_slots(MessageApi a) {
   check("C_MessageEncryptInit","slot-present",a.C_MessageEncryptInit != NULL);
   check("C_EncryptMessage","slot-present",a.C_EncryptMessage != NULL);
   check("C_EncryptMessageBegin","slot-present",a.C_EncryptMessageBegin != NULL);
@@ -178,7 +177,6 @@ static MessageApi read_table(CK_FUNCTION_LIST_3_0 *table) {
   check("C_GetMechanismList","slot-present",a.C_GetMechanismList != NULL);
   check("C_GetMechanismInfo","slot-present",a.C_GetMechanismInfo != NULL);
   check("C_GenerateKeyPair","slot-present",a.C_GenerateKeyPair != NULL);
-  return a;
 }
 static void boundary_legs(MessageApi *a, int lifecycle, const char *phase);
 static void encrypt_legs(MessageApi *a);
@@ -214,12 +212,13 @@ int main(int argc, char **argv) {
     if (minor<2) {
       CK_FUNCTION_LIST_3_0 *table=(CK_FUNCTION_LIST_3_0 *)interface->pFunctionList;
       check("C_GetInterface","version",table->version.major==3 && table->version.minor==minor);
-      a=read_table(table);
+      READ_TABLE(a,table);
     } else {
       CK_FUNCTION_LIST_3_2 *table=(CK_FUNCTION_LIST_3_2 *)interface->pFunctionList;
       check("C_GetInterface","version",table->version.major==3 && table->version.minor==minor);
-      a=read_table((CK_FUNCTION_LIST_3_0 *)table);
+      READ_TABLE(a,table);
     }
+    check_slots(a);
     if (failures) return 1;
     boundary_legs(&a,1,"pre-init");
     result=a.C_Initialize(NULL);

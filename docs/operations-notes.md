@@ -664,23 +664,15 @@ or key byte (`caseCheckNoPins`, `caseMigrateCliNoPins`,
 
 Persisting the catalog's example PINs onto a durable store warns:
 the serving open writes a `demo-pins:` line to stderr when it
-seeds example-PIN credentials, `store migrate` carries the
-same line on stdout when it freezes them, and the standalone
-async store-box open writes it on stderr when it seeds the home
-token; all three name token serials only, never PIN bytes
-(`caseSeedDemoPinsWarns`, `caseMigrateDemoPinsWarns` in
-`tests/storage/StoreCtlSpec.hs`, `caseBoxSeedDemoPinsWarns` in
-`tests/model/FfiAsync/Standalone.hs`).
+seeds example-PIN credentials, and `store migrate` carries the
+same line on stdout when it freezes them; both name token serials
+only, never PIN bytes (`caseSeedDemoPinsWarns`,
+`caseMigrateDemoPinsWarns` in `tests/storage/StoreCtlSpec.hs`).
 A default refusal would contradict the maximal default, so the
 hard gate is opt-in with `refuse_example_pins = true`: it
 refuses the seed at open, the freeze in
 migrate, and the plan in check, all as `store-demo-pins-refused`
 (`caseRestrictedSeedRefuses`, `caseRestrictedFreezeRefuses`).
-The gate covers the config-bearing paths only: the standalone
-store-box open is path-only (no `Config` reaches the seed, and
-the seed PINs are fixed values, not catalog-derived), so it
-always warns instead of refusing
-(`haskokiAsyncStoreOpen` in `ffi/Haskoki/FFI/Async.hs`).
 
 `store check` of a rollback-journal store never writes: it opens
 the database read-only and refuses with `store-live` while any process
@@ -1360,14 +1352,14 @@ handle.
 
 | Runtime | Owner | Close obligation | Serialization |
 |---|---|---|---|
-| Lifecycle interval (`Haskoki.Runtime.Lifecycle`) | The instance owns the interval | Finalize closes every open session, cancels the PKCS#11 surface's attached jobs, retires still-live joined attachments as canceled (best effort; already-terminal ones keep their fate), keeps detached idle records, and never stops the RTS; caller-owned native async contexts are unaffected | State lock; the module stays pinned (`-z nodelete`) |
+| Lifecycle interval (`Haskoki.Runtime.Lifecycle`) | The instance owns the interval | Finalize closes every open session, cancels the PKCS#11 surface's attached jobs, retires still-live joined attachments as canceled (best effort; already-terminal ones keep their fate), keeps detached idle records, and never stops the RTS | State lock; the module stays pinned (`-z nodelete`) |
 | Storage handle (`Haskoki.Runtime.Storage` + backends) | The open handle owns token/object rows; SQLite shares them with other processes, memory has an in-memory ownership token | Close releases the shared lock on the database file or the memory ownership token and drops the handle; the SQLite journal follows the write transaction | One write transaction at a time, over all processes; quarantine refuses until an authoritative reload clears it |
 | Attached async tables (`Haskoki.Runtime.Async`) | The instance owns tables and retained bytes | Attached terminal tombstones are bounded (4096 records, 64 MiB); the just-committed job is always retained and may transiently exceed the byte bound; owners may reap attached tombstones eagerly with `reapJob`; detached terminal records (`Haskoki.Runtime.Detached`) stay stored; submit admits only checked, outer-coherent work, and fixtures use the named test-only admission | STM; no background reaper |
 | Slot service (`Haskoki.Runtime.SlotEvents`) | The interval owns flags and the hub | Close discards pending flags and wakes undecided waiters with `CKR_CRYPTOKI_NOT_INITIALIZED` | One flag has one consumer; no broadcast |
 | Serving backend (`Haskoki.Engine.OpenSSL4`) | The instance binds one backend for serving | Close releases digest contexts and drops the key maps | Backend operations hold the exclusive environment gate (environment-then-registry order), atomic with close; digest contexts are borrowed under the registry lock while used |
 | Trace queue (`Haskoki.Runtime.Trace`) | The `Tracer` owns a bounded STM queue with drop/failure counters; the sink is caller-supplied | Drains write queued lines through the sink; failures counted, never thrown; the serving sink appends per line | Queue operations are STM; concurrent drains share the sink with no ordering across drains |
 | FFI entries (`Haskoki.FFI.Standard`) | Entries borrow the instance; callers own native buffers per the entry contract | Session close, close-all, removal, and finalize retire associations without callbacks | State lock, except blocking waits which park in STM without it; callbacks hold the lock as their lease |
-| Standalone proof APIs (`Haskoki.FFI.Async`, `Haskoki.FFI.Exports`) | The caller owns each standalone context and its store box (serving instead borrows `AsyncCtx` views sharing its backend/table, with no teardown authority); close every context on a box (and join their calls) before closing the box; a Store no caller can receive is recovered by the next standalone open or close that reaches acquisition, and until then its lock stays held | Explicit close per context (`haskoki_hs_async_close`, `haskoki_hs_async_store_close`, `haskoki_hs_crypto_close`); the store box outlives contexts opened on it; a failed or canceled close keeps its slot — a close canceled in the borrower wait reopens the context, while one canceled past it stays owned by its slot in a closing state that admits nothing and the next close resumes it, and a box close keeps its slot until a retry closes the Store | Direct Haskell calls take no C state lock; `AsyncCtx` carries its table and leases; context close is cancellable at every blocking wait but the bounded SQLite busy waits inside FFI calls, and resumable through the slot; borrowed views are internal (installed/retired under the C state lock); an admitted caller runs outside that lock; raw `AsyncTable` methods take no context admission, so callers serialize use with destruction; `CryptoCtx` has no retirement lease, so callers must not use it after close |
+| Async jobs of a session (`Haskoki.FFI.Async`) | The instance owns table, backend and detach state; each open session has one `AsyncCtx` with the set of its live jobs | Session close abandons the live jobs and drops the context; finalize cancels them | State lock |
 
 ## Stubs and contracts
 

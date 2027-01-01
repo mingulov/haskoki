@@ -42,6 +42,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import OwnershipCounters (assertZero, counted)
 import HexBytes (hex)
 import EngineVectors (sha256Abc)
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
@@ -77,7 +78,7 @@ import Haskoki.FFI.Async
   , resolveJobHandle
   , retireCtx
   )
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Standard
   ( StdAcquisition (..)
   , StdAsyncBinding (..)
@@ -89,7 +90,6 @@ import Haskoki.FFI.Standard
   , haskokiStdAsyncJoin
   , haskokiStdSessionCancel
   , haskokiStdTerminateSlot
-  , stdRvOf
   , haskokiStdCloseAllSessions
   , haskokiStdCloseSession
   , haskokiStdDigest
@@ -194,7 +194,7 @@ import Haskoki.Runtime.Lifecycle
   , setEnvTracer
   , snapshotModel
   )
-import Haskoki.Runtime.Trace (drainTracer, newTracer)
+import Haskoki.Runtime.Trace (newTracer)
 import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
@@ -1579,7 +1579,7 @@ withAsyncName :: ByteString -> (Ptr Word8 -> IO a) -> IO a
 withAsyncName name action = BS.useAsCString name (action . castPtr)
 
 expectAsync :: String -> ReturnCode -> IO CULong -> IO ()
-expectAsync label code action = action >>= assertEqual (label ++ ": " ++ show code) (stdRvOf code)
+expectAsync label code action = action >>= assertEqual (label ++ ": " ++ show code) (rvOf code)
 
 startPublicDigest :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Word64 -> IO ()
 startPublicDigest ctx h pOut cap = do

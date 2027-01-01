@@ -52,7 +52,6 @@ import Haskoki.Operation
   , gateDataCall
   , hasAuthPendingOp
   , hasSingleAuthPendingOp
-  , initDualOperation
   , initOperation
   , mkSlotCommon
   , setCommonAuth
@@ -395,8 +394,7 @@ caseGate = do
 -- | Context-grant eligibility over live slots: only an
 -- always-authenticate slot still awaiting its first data call
 -- qualifies - idle sessions, plain digests, satisfied slots, and
--- unrelated active slots do not. Dual cipher sides count (the
--- digest side is unkeyed and never gated). Admission needs exactly
+-- unrelated active slots do not.  Admission needs exactly
 -- one: the grant binds by uniqueness, so two simultaneously
 -- pending slots take no grant until all but one end.
 caseHasAuthPendingOp :: IO ()
@@ -424,15 +422,6 @@ caseHasAuthPendingOp = do
   assertEqual "first update ok" CKR_OK (soCode u1)
   assertEqual "slot satisfied" (Just AuthSatisfied) (slotAuth ops1 SlotEncrypt)
   assertBool "consumed slot is not eligible" (not (hasAuthPendingOp ops1))
-  -- The dual's pending cipher side qualifies; a plain dual does not.
-  let (opsDual, iD) = initDualOperation testEnv emptySessionOps logged
-        digestArgs authArgs
-  assertEqual "dual init ok" CKR_OK (ioCode iD)
-  assertBool "pending dual cipher side is eligible" (hasAuthPendingOp opsDual)
-  assertBool "dual binds singly" (hasSingleAuthPendingOp opsDual)
-  let (opsPlain, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  assertBool "plain dual is not eligible" (not (hasAuthPendingOp opsPlain))
 
 -- | A second always-authenticate init while a context grant is
 -- outstanding refuses: the grant binds by uniqueness to the
@@ -483,15 +472,6 @@ caseCancelDropsPendingAuth = do
   let (opsDigest, _) = initOperation testEnv emptySessionOps testSession digestArgs
   assertBool "plain cancel drops nothing"
     (not (cancelDropsPendingAuth 0 opsDigest))
-  -- Either cancelled dual side ends the one dual operation.
-  let (opsDual, _) = initDualOperation testEnv emptySessionOps logged
-        digestArgs authArgs
-  assertBool "dual digest-side cancel drops the pending grant"
-    (cancelDropsPendingAuth 0x400 opsDual)
-  assertBool "dual cipher-side cancel drops the pending grant"
-    (cancelDropsPendingAuth 0x100 opsDual)
-  assertBool "dual unrelated cancel keeps the pending grant"
-    (not (cancelDropsPendingAuth 0x800 opsDual))
   -- The verdict agrees with the resulting slots.
   assertBool "verdict matches surviving pending slot"
     (hasAuthPendingOp (cancelOps 0x400 opsBoth))

@@ -146,12 +146,8 @@ module Haskoki.Runtime.Async
     -- * Table
   , AsyncTable
   , AsyncTableId
-  , TableIdExhausted
   , asyncTableId
-  , asyncTableSalt
   , newAsyncTable
-  , tryNewAsyncTable
-  , tableSaltFor
   , maxRetainedTombstones
   , maxRetainedBytes
   , retainedBytes
@@ -167,18 +163,6 @@ module Haskoki.Runtime.Async
   , jobFunctionOf
   , sessionJobs
     -- * Close admission (borrowers drain before teardown)
-  , TableClose (..)
-  , Teardown (..)
-  , Closer (..)
-  , enterTableUse
-  , exitTableUse
-  , claimTableClose
-  , beginTableTeardown
-  , releaseTableClose
-  , finishTableClose
-  , awaitTableQuiescent
-  , inspectTableGate
-  , inspectTableClose
     -- * Detach support (snapshots, leases, seeded starts)
   , JobSnapshot
   , jobSnapshotFunction
@@ -218,7 +202,6 @@ import Haskoki.Runtime.Async.Jobs
 import Haskoki.Runtime.Async.Completion
 import Haskoki.Runtime.Async.Outcomes
 import Haskoki.Runtime.Async.Table
-import Haskoki.Runtime.Async.Close
 import Haskoki.Runtime.Async.Operations
 import Haskoki.Runtime.Async.Lease
 import Haskoki.Runtime.Async.Snapshot

@@ -6,7 +6,7 @@ import Test.Tasty.HUnit (testCase)
 
 import OperationTests.Admission
 import OperationTests.CipherSign
-import OperationTests.Dual
+import OperationTests.InputBounds
 
 spec :: TestTree
 spec = testGroup "operation lifecycles"
@@ -74,13 +74,6 @@ spec = testGroup "operation lifecycles"
   , testCase "recover over-capacity block reports len-range" caseRecoverOverCapacity
   , testCase "recover tampered block fails" caseRecoverTampered
   , testCase "recovery slots reject multipart" caseRecoverNoMultipart
-  , testCase "dual init conflicts with singles and itself" caseDualConflicts
-  , testCase "dual update matches separate updates" caseDualUpdate
-  , testCase "dual final equals non-combined outputs" caseDualFinal
-  , testCase "dual decrypt padded tail matches standalone" caseDualDecryptTail
-  , testCase "dual short-output retry replays pending only" caseDualShortRetry
-  , testCase "dual failure terminates" caseDualFailure
-  , testCase "dual consumes the grant at first update" caseDualAuth
   , testCase "preflight admits and rejects from lengths alone" casePreflightLengths
   , testCase "appendBuffered stores admitted bytes, denies past bound" caseAppendBufferedSlot
   , testCase "preflight rejects oversized cipher updates first" casePreflightCipherUpdate
@@ -88,7 +81,6 @@ spec = testGroup "operation lifecycles"
   , testCase "preflight bounds sign updates past the bound" casePreflightSignUpdate
   , testCase "preflight rejects oversized verify one-shot" casePreflightVerifyOneShot
   , testCase "preflight bounds message parts; outer survives" casePreflightMessageNext
-  , testCase "preflight rejects oversized dual update" casePreflightDualUpdate
   , testCase "rsa-pkcs cipher: one-shot plans, multipart refuses" caseRsaPkcsCipher
   , testCase "rsa-pkcs cipher: final retry refuses and terminates" caseRsaPkcsCipherFinalRetry
   , testCase "rsa-pkcs cipher: init enforces the public/private key roles" caseRsaPkcsCipherKeyRoles

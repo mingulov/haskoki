@@ -41,8 +41,6 @@ import Haskoki.Operation
   , activeSlots
   , commonOf
   , emptySessionOps
-  , hasDual
-  , initDualOperation
   , initMessageOperation
   , initOperation
   , insertOp
@@ -93,7 +91,6 @@ spec = testGroup "session cancel"
   , testCase "empty input refuses (strict flags)" caseCancelEmptyRefuses
   , testCase "selective cancel keeps unselected slots" caseSelective
   , testCase "each flag selects only its own operation" caseOwnFlagOnly
-  , testCase "cancel-all clears a dual plus singles" caseCancelDual
   , testCase "cancel releases a live digest stream" caseCancelReleasesStream
   , testCase "cancel on an idle session is a no-op OK" caseCancelIdle
   , testCase "cancel on an unknown session refuses" caseCancelUnknown
@@ -213,16 +210,6 @@ mustInit ops args =
           CKR_OK -> go acc' rest
           code -> error ("mustInit: init failed: " ++ show code)
   in go ops args
-
-mustDual :: SessionOps
-mustDual =
-  let model = opsModel emptySessionOps
-      env = cancelEnv model
-      (ops, outcome) =
-        initDualOperation env emptySessionOps testSession digestArgs encryptArgs
-  in case ioCode outcome of
-    CKR_OK -> ops
-    code -> error ("mustDual: dual init failed: " ++ show code)
 
 -- | Fake stream resource, as in OperationSpec: planner-level tests
 -- bypass the init-alloc finish that records the real one.
@@ -355,22 +342,6 @@ caseOwnFlagOnly = do
       left <- publishedOps (opsModel ops) pc
       assertEqual "own flag cancels" emptySessionOps left)
     [ (signing, ckfSign), (verifying, ckfVerify) ]
-
-caseCancelDual :: IO ()
-caseCancelDual = do
-  assertBool "dual present" (hasDual mustDual)
-  let model = opsModel mustDual
-  -- A single-class mask drops the dual when it covers either side.
-  pc <- expectImmediate "cancel digest side"
-    (planCancel model (encodeCancelInput ckfDigest))
-  ops' <- publishedOps model pc
-  assertEqual "dual dropped" emptySessionOps ops'
-  -- Cancel-all drops the dual plus a coexisting single.
-  let model2 = opsModel (mustInit mustDual [decryptArgs])
-  pc2 <- expectImmediate "cancel all with dual"
-    (planCancel model2 (encodeCancelInput allOpFlags))
-  ops2 <- publishedOps model2 pc2
-  assertEqual "everything cleared" emptySessionOps ops2
 
 caseCancelReleasesStream :: IO ()
 caseCancelReleasesStream = do

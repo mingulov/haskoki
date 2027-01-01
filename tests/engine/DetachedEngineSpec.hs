@@ -33,6 +33,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import EngineVectors (hmacKey1, sha256Abc)
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Engine.Backend
@@ -69,14 +70,13 @@ import Haskoki.FFI.Async
   , haskokiAsyncStoreOpenWith
   , registerBorrowedCtx
   , retireCtx
-  , rvOf
   )
 import Haskoki.FFI.Standard
   ( StdAcquisition (..), StdAsyncBinding (..), StdInstance (..), StdStore (..)
   , haskokiStdAsyncComplete, haskokiStdAsyncGetId, haskokiStdAsyncJoin
   , haskokiStdClose, haskokiStdCloseSession, haskokiStdSessionCancel
   , haskokiStdDigest, haskokiStdDigestInit, haskokiStdOpenSessionWithAsync
-  , lookupStdAsyncBinding, openStdInstanceWith, stdAcquisition, stdRvOf
+  , lookupStdAsyncBinding, openStdInstanceWith, stdAcquisition
   )
 import Haskoki.Model
   ( Model (..)
@@ -1286,7 +1286,7 @@ surfaceName :: ByteString -> (Ptr Word8 -> IO a) -> IO a
 surfaceName name action = BS.useAsCString name (action . castPtr)
 
 surfaceRV :: String -> ReturnCode -> IO CULong -> IO ()
-surfaceRV label code call = call >>= assertEqual (label ++ ": " ++ show code) (stdRvOf code)
+surfaceRV label code call = call >>= assertEqual (label ++ ": " ++ show code) (rvOf code)
 
 surfaceOpen :: StablePtr StdInstance -> CULong -> Bool -> IO CULong
 surfaceOpen ctx slot async = alloca $ \p -> do
@@ -1351,9 +1351,9 @@ surfaceComplete :: StablePtr StdInstance -> CULong -> Ptr Word8 -> IO ()
 surfaceComplete ctx h out = surfaceName "C_Digest" $ \name -> allocaBytes 40 $ \result -> do
   pokeArray (castPtr result) (replicate 40 (0xa5 :: Word8))
   first <- haskokiStdAsyncComplete ctx h name result
-  if first == stdRvOf CKR_PENDING
+  if first == rvOf CKR_PENDING
     then surfaceRV "second completion" CKR_OK (haskokiStdAsyncComplete ctx h name result)
-    else assertEqual "ready completion" (stdRvOf CKR_OK) first
+    else assertEqual "ready completion" (rvOf CKR_OK) first
   peekByteOff result 8 >>= assertEqual "joined output address" out
   (peekByteOff result 0 :: IO CULong) >>= assertEqual "public version" 0
   (peekByteOff result 16 :: IO CULong) >>= assertEqual "public length" 32

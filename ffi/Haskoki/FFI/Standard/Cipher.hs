@@ -32,6 +32,7 @@ import Foreign.StablePtr
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( BackendError (..)
   , CryptoBackend (..)
@@ -184,7 +185,7 @@ runCryptoUpdateQuery inst sid kind func input regionName pLen = do
   case planCall (envRules (siEnv inst)) m req of
     Reject rej -> do
       publishRejection inst rej
-      usdtNonTerminalRV inst m sid kind func Nothing (stdRvOf (rejCode rej))
+      usdtNonTerminalRV inst m sid kind func Nothing (rvOf (rejCode rej))
     Immediate _ -> do
       _ <- encodeLength pLen 0
       pure ckrOk
@@ -359,7 +360,7 @@ refuseDualDecodeTerminate
   -> IO CULong
 refuseDualDecodeTerminate inst sid ka kb tooLarge err =
   terminateSlot inst sid ka >> terminateSlot inst sid kb
-    >> pure (stdRvOf (decodeFailureRv tooLarge err))
+    >> pure (rvOf (decodeFailureRv tooLarge err))
 
 -- | The cipher output bytes of an update commit: exactly the one
 -- byte region updates emit (nothing buffered yields no regions).
@@ -500,7 +501,7 @@ runDualUpdateBuffered
 runDualUpdateBuffered inst sid cKind cFunc cRegion dKind dFunc isDecrypt input pOut pLen cap = do
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
-    Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+    Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
     Just st -> case (lookupSingle (ssOps st) cKind, lookupSingle (ssOps st) dKind) of
       (Just _, Just _) | dualPairEligible (ssOps st) cKind dKind -> do
         let link = isDecrypt && dualLinkAuth (ssOps st) cKind dKind
@@ -529,7 +530,7 @@ runDualUpdateBuffered inst sid cKind cFunc cRegion dKind dFunc isDecrypt input p
                       (if isDecrypt then cBytes else input)
                     usdtNonTerminalRV inst m sid dKind dFunc Nothing peerRv
       _ -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
-        (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+        (rvOf CKR_OPERATION_NOT_INITIALIZED)
 
 -- | Dual size-query dialogue: both sides must hold classic multipart
 -- operations with an unstaged peer ('dualPairEligible' -- a query
@@ -544,12 +545,12 @@ runDualUpdateQuery inst sid cKind cFunc cRegion dKind input pLen = do
   m <- snapshotModel (siEnv inst)
   case lookupSession m sid of
     Nothing -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
-      (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      (rvOf CKR_SESSION_HANDLE_INVALID)
     Just st -> case (lookupSingle (ssOps st) cKind, lookupSingle (ssOps st) dKind) of
       (Just _, Just _) | dualPairEligible (ssOps st) cKind dKind ->
         runCryptoUpdateQuery inst sid cKind cFunc input cRegion pLen
       _ -> usdtNonTerminalRV inst m sid cKind cFunc Nothing
-        (stdRvOf CKR_OPERATION_NOT_INITIALIZED)
+        (rvOf CKR_OPERATION_NOT_INITIALIZED)
 
 -- | Digest+encrypt combined update (digests and encrypts the part).
 haskokiStdDualDigestEncrypt
@@ -670,7 +671,7 @@ haskokiStdGenerateRandom ctx h pOut (CULong len) =
           then pure ckrOk
           else
             if len > fromIntegral generateRandomMaxBytes
-              then pure (stdRvOf CKR_DATA_LEN_RANGE)
+              then pure (rvOf CKR_DATA_LEN_RANGE)
               else do
                 eBs <- randomBytes (siBackend inst) (fromIntegral len)
                 case eBs of

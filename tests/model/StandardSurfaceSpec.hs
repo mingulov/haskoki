@@ -30,6 +30,7 @@ import Foreign.Storable (peek, poke)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertBool, assertFailure, testCase)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.FFI.Async (decodeAsyncFunctionName, jobFunctionCode)
 import Haskoki.FFI.Decode (maxInputBytes)
@@ -60,7 +61,6 @@ import Haskoki.FFI.Standard
   , haskokiStdCreateObject
   , haskokiStdEncryptInit
   , haskokiStdEncrypt
-  , stdRvOf
   , haskokiStdMessageEncryptInit
   , haskokiStdMessageEncrypt
   , haskokiStdMessageEncryptBegin
@@ -205,7 +205,7 @@ caseAsyncSurfaceSessionOrder = bracket (openStdInstance defaultConfig) haskokiSt
   alloca $ \pSession -> alloca $ \pId -> allocaBytes 40 $ \pResult ->
   allocaBytes 32 $ \pData -> do
     assertBool "instance opened" (castStablePtrToPtr ctx /= nullPtr)
-    haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (stdRvOf CKR_OK)
+    haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (rvOf CKR_OK)
     session <- peek pSession
     forM_ [("", CKR_ARGUMENTS_BAD), (BS.replicate 32 120, CKR_ARGUMENTS_BAD),
            ("C_Digest", CKR_OPERATION_NOT_INITIALIZED), ("C_Sign", CKR_OPERATION_NOT_INITIALIZED),
@@ -224,10 +224,10 @@ caseAsyncSurfaceSessionOrder = bracket (openStdInstance defaultConfig) haskokiSt
             getId h = haskokiStdAsyncGetId ctx h (castPtr pName) pId
             join h = haskokiStdAsyncJoin ctx h (castPtr pName) 999 pData 0
         forM_ [complete, getId, join] $ \call ->
-          call 999999 >>= assertEqual "CKR_SESSION_HANDLE_INVALID before name/capacity" (stdRvOf CKR_SESSION_HANDLE_INVALID)
-        complete session >>= assertEqual "exact Complete binding" (stdRvOf expected)
-        getId session >>= assertEqual "exact GetID binding" (stdRvOf expected)
-        join session >>= assertEqual "Join needs no source binding" (stdRvOf
+          call 999999 >>= assertEqual "CKR_SESSION_HANDLE_INVALID before name/capacity" (rvOf CKR_SESSION_HANDLE_INVALID)
+        complete session >>= assertEqual "exact Complete binding" (rvOf expected)
+        getId session >>= assertEqual "exact GetID binding" (rvOf expected)
+        join session >>= assertEqual "Join needs no source binding" (rvOf
           (if name `elem` ["C_Digest", "C_Sign", "C_GenerateKey", "C_GenerateKeyPair"]
            then CKR_GENERAL_ERROR
            else CKR_ARGUMENTS_BAD))
@@ -266,7 +266,7 @@ caseCancelTakesWriteLock :: IO ()
 caseCancelTakesWriteLock =
   bracket (openStdInstance defaultConfig) haskokiStdClose $ \ctx ->
   alloca $ \pSession -> do
-    haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (stdRvOf CKR_OK)
+    haskokiStdOpenSession ctx 0 0 pSession >>= assertEqual "open" (rvOf CKR_OK)
     inst <- deRefStablePtr ctx
     (_world, store0) <- mkFfiStoreWith noFaults
     began <- newIORef (0 :: Int)
@@ -298,7 +298,7 @@ caseCancelTakesWriteLock =
           }
     writeIORef (siAsyncDetached inst') (Map.singleton (SessionId 1, JobDigest) [41, 42])
     rv <- cancelStdAsyncDetached inst' (SessionId 1) JobDigest
-    assertEqual "cancel ok" (stdRvOf CKR_OK) rv
+    assertEqual "cancel ok" (rvOf CKR_OK) rv
     assertEqual "one begin per id" 2 =<< readIORef began
     assertEqual "one end per id" 2 =<< readIORef ended
     eJobs <- storeLoadJobs store
@@ -501,7 +501,7 @@ casePins = do
   assertBool "high bytes differ" (not (pinsMatch "a\255" "a\254"))
 
 expectMessageRv :: String -> ReturnCode -> IO CULong -> IO ()
-expectMessageRv label expected call = call >>= assertEqual label (stdRvOf expected)
+expectMessageRv label expected call = call >>= assertEqual label (rvOf expected)
 
 withMessageBytes :: ByteString -> (Ptr Word8 -> CULong -> IO a) -> IO a
 withMessageBytes bytes action = BS.useAsCStringLen bytes $ \(raw, n) -> action (castPtr raw) (fromIntegral n)

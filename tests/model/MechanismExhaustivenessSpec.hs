@@ -31,9 +31,6 @@ status flips is proven per run by the status-mutation control
 one refused row reinterpreted as allowed, each in memory (the
 catalog file is never touched); each flip must be detected AND
 identify its row, or the control itself fails.
-
-Shared with @haskoki-core-tests@ (pure-core imports only): the
-core suite is in this battery's reporting closure.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module MechanismExhaustivenessSpec (spec) where

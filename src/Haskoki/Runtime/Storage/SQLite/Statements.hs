@@ -22,7 +22,6 @@ module Haskoki.Runtime.Storage.SQLite.Statements
   , execParams
   , queryRows
   , trySQLite
-  , tryStoreIO
   , closeDb
   , changes
   , getAutoCommit
@@ -45,7 +44,6 @@ import Data.Word (Word64)
 import qualified Database.SQLite3 as S
 import qualified Database.SQLite3.Direct as Direct
 import GHC.Exts (noinline)
-import System.IO.Error (tryIOError)
 
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Runtime.Storage
@@ -237,12 +235,6 @@ trySQLite act = do
       | otherwise = StoreIO why
       where why = "SQLite says: " ++ T.unpack (S.sqlErrorDetails err)
               ++ " (" ++ show (S.sqlError err) ++ ", " ++ T.unpack (S.sqlErrorContext err) ++ ")"
-
--- | Run a filesystem action, converting 'IOError' to 'StoreIO'.
-tryStoreIO :: IO a -> IO (Either StoreError a)
-tryStoreIO act = do
-  e <- tryIOError act
-  pure (either (Left . StoreIO . show) Right e)
 
 -- | Three small functions of direct-sqlite that GHC would copy into our
 -- modules. libhaskoki.so then looks for the C functions under their own

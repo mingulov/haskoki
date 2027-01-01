@@ -114,6 +114,7 @@ import qualified Haskoki.Engine.Backend as B
 import OwnershipCounters (assertZero)
 import StormBudget (stormScaleBudget)
 import AcquisitionCounters
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.OpenSSL4
   ( OpenSSL4
   , TestGate
@@ -149,7 +150,6 @@ import Haskoki.FFI.Standard
   ( StdInstance (..)
   , haskokiStdOpenSession
   , openStdInstance
-  , stdRvOf
   )
 import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Model (Model (..))
@@ -496,7 +496,7 @@ openStdSessionView = do
   assertBool "instance opened" (castStablePtrToPtr inst /= nullPtr)
   h <- alloca $ \pSession -> do
     haskokiStdOpenSession inst 0 0 pSession
-      >>= assertEqual "session opened" (stdRvOf CKR_OK)
+      >>= assertEqual "session opened" (rvOf CKR_OK)
     peek pSession
   views <- deRefStablePtr inst >>= readIORef . siAsyncViews
   case Map.lookup (SessionId (fromIntegral h)) views of

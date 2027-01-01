@@ -49,7 +49,6 @@ module Haskoki.Operation
   , OpEnv (..)
   , InitOutcome (..)
   , initOperation
-  , initDualOperation
   , initMessageOperation
   , grantAdmitsPending
     -- * Data-call planning shared machinery
@@ -221,7 +220,7 @@ data ValidInit = ValidInit
 -- | Validate init arguments without allocating: operation-set
 -- membership, source legality, engine capability, init shape, and
 -- the key binding (resolution, visibility, usage permission, login
--- for always-authenticate keys). Shared by single and dual inits.
+-- for always-authenticate keys). Shared by all inits.
 validateInit :: OpEnv -> SessionState -> InitArgs -> Either StepDeny ValidInit
 validateInit = validateInitWith checkMechParams
 
@@ -294,9 +293,9 @@ cipherSpecWhy spec
 -- | The raw PKCS#1 v1.5 row: the only v1.5 mechanism that
 -- serves cipher (the digest rows are signature-only). Single-part
 -- only: one-shots plan one raw effect, multipart updates, finals,
--- message begins and dual admission refuse
--- 'CKR_MECHANISM_INVALID' (see 'Haskoki.Operation.Cipher',
--- 'Haskoki.Operation.Message' and 'initDualOperation').
+-- and message begins refuse
+-- 'CKR_MECHANISM_INVALID' (see 'Haskoki.Operation.Cipher' and
+-- 'Haskoki.Operation.Message').
 isRsaPkcsCipherMech :: MechanismId -> Bool
 isRsaPkcsCipherMech m = m == rsaPkcsMech
 
@@ -772,53 +771,6 @@ initOperation env ops st args =
     reject code why = rejectDeny (mkDeny code why)
     rejectDeny deny = (ops, InitOutcome (sdCode deny) [sdReason deny] (Just (sdDetail deny)))
 
--- | Initialize a dual digest+cipher operation: the digest side must
--- be a digest, the cipher side encrypt or decrypt. Both sides pass
--- the shared validation; the dual occupies both slots and conflicts
--- with any single or dual already there. A dual is multipart by
--- construction, so a single-part-only cipher mechanism (the raw
--- PKCS#1 v1.5 row) cannot join one ('CKR_MECHANISM_INVALID').
-initDualOperation
-  :: OpEnv -> SessionOps -> SessionState -> InitArgs -> InitArgs
-  -> (SessionOps, InitOutcome)
-initDualOperation env ops st dArgs cArgs =
-  case cipherDirOf (iaOp cArgs) of
-    Nothing -> reject CKR_ARGUMENTS_BAD
-      "dual cipher side must be encrypt or decrypt"
-    Just dir
-      | iaOp dArgs /= OpDigest -> reject CKR_ARGUMENTS_BAD
-          "dual digest side must be a digest"
-      | hasDual ops -> reject CKR_OPERATION_ACTIVE
-          "a dual operation is already active"
-      | kindOccupied ops SlotDigest -> reject CKR_OPERATION_ACTIVE
-          "digest slot is already active"
-      | kindOccupied ops (dirKind dir) -> reject CKR_OPERATION_ACTIVE
-          "cipher slot is already active"
-      | isRsaPkcsCipherMech (iaMech cArgs) -> reject CKR_MECHANISM_INVALID
-          "single-part cipher mechanism takes no dual operation"
-      | isJust (muRecipeFor (iaMech dArgs)) -> reject CKR_MECHANISM_INVALID
-          "mu takes no dual operation"
-      | otherwise -> case validateInit env st dArgs of
-          Left deny -> rejectDeny deny
-          Right vd -> case validateInit env st cArgs of
-            Left deny -> rejectDeny deny
-            Right vc -> case viShape vc of
-              ShapeCipher spec -> allocate dir vd vc spec
-              _ -> reject CKR_GENERAL_ERROR "dual cipher shape mismatch"
-  where
-    reject :: ReturnCode -> String -> (SessionOps, InitOutcome)
-    reject code why = rejectDeny (mkDeny code why)
-    rejectDeny deny = (ops, InitOutcome (sdCode deny) [sdReason deny] (Just (sdDetail deny)))
-    allocate dir vd vc spec =
-      let dCommon = mkSlotCommon (iaMech dArgs) (iaOp dArgs) (viKey vd)
-            (iaParams dArgs) (viAuth vd)
-          cCommon = mkSlotCommon (iaMech cArgs) (iaOp cArgs) (viKey vc)
-            (iaParams cArgs) (viAuth vc)
-          du = DualState dCommon cCommon dir spec Nothing
-      in ( setDual (Just du) ops
-         , InitOutcome CKR_OK ["initialized dual digest+" ++ show (iaOp cArgs)] Nothing
-         )
-
 -- | Initialize one outer message context. Check order: the args op
 -- must name the family's classic counterpart (a mismatched bundle
 -- is malformed), then the slot conflict (a doomed call fails before
@@ -998,8 +950,8 @@ maxBuffered = 16 * 1024 * 1024
 -- their accumulating entry points through this one monomorphic
 -- check ('Haskoki.Operation.Cipher.validateCipherIn',
 -- 'Haskoki.Operation.Signature.validateSignatureIn',
--- 'Haskoki.Operation.Message.validateMessageIn'); digest and dual
--- accumulation inherit it through 'appendBuffered'.
+-- 'Haskoki.Operation.Message.validateMessageIn'); digest
+-- accumulation inherits it through 'appendBuffered'.
 validateOperationInWith :: ReturnCode -> ByteString -> ByteString -> Either StepDeny ByteString
 validateOperationInWith rv current incoming
   | curLen > maxBuffered = Left boundDeny

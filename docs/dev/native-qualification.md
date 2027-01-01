@@ -16,23 +16,9 @@ defined, and only the main `library` stanza defines it.
 
 Evidence:
 
-- `scripts/test-ossl4-bounds.sh` compares the exported symbols of the
-  shipped module against `tests/c/ossl4_test_symbols.txt` and fails on any
-  test-hook symbol in the shipped library.
-  - Statically, it fails if `HSK_OSSL4_TEST_HOOKS` appears in `haskoki.cabal`
-    outside the `library` stanza (a common stanza or another component
-    included) or in any `cabal.project*` file. Comment lines are ignored.
-  - Cabal does not recompile a C source when only `cc-options` change, and
-    with no monitored change it skips the component ("Up to date"). So the
-    gate deletes the foreign library's C objects and its build cache before
-    building, then fails unless `cbits/ossl4_ctx.o` was rebuilt.
-  - It also fails if the production-configuration object defines any
-    `hsk_test_`, `hsk_seam` or `hsk_ossl4_test_` symbol, local ones
-    included.
-- Mutation proof: a common stanza carrying the define, imported by the
-  foreign library. The earlier gate passed on the stale module. The current
-  gate fails statically; with the static rule removed it rebuilds and fails
-  on the 36 exported hook symbols. The revert passes.
+- `scripts/make-release.sh --check-hooks-only`, run by
+  `scripts/build-and-test.sh`, refuses a built `libhaskoki.so` or
+  `haskoki-ctl` that has a `hsk_ossl4_test_` or `*_gated` symbol.
 - `nm "$(cabal list-bin exe:haskoki-ctl)" | grep -c hsk_ossl4_` prints 0.
 - `scripts/make-release.sh` refuses a release tree whose `lib/libhaskoki.so`
   or `bin/haskoki-ctl` contains a `hsk_ossl4_test_` or `*_gated` symbol. The
@@ -42,9 +28,9 @@ Evidence:
 
 ## 2. Symbol and behavior inventory
 
-`tests/c/ossl4_test_symbols.txt` is the byte-sorted list of 36 names. The
-shipped library must contain none of them (gated by
-`scripts/test-ossl4-bounds.sh`); the test library contains all of them.
+The test-hook symbols are the 36 names below. The shipped library must
+contain none of them (gated by `check_no_hooks` in
+`scripts/make-release.sh`); the test library contains all of them.
 
 | Group | Count | Shipped `libhaskoki.so` | Test library | Behavior |
 |---|---|---|---|---|

@@ -54,9 +54,7 @@ import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Snapshot
   ( checksum
-  , RestoreKeys (..)
   , SaveError (..)
-  , SaveTarget (..)
   , defaultQuotas
   , restoreOperation
   , saveOperation
@@ -127,7 +125,7 @@ caseLiveRefuses = do
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
   assertEqual "live error"
     (Left (SaveStreamLive SlotDigest))
-    (saveOperation testMac defaultQuotas emptyModel st Pkcs11_3_2 (SaveSlot SlotDigest))
+    (saveOperation testMac defaultQuotas emptyModel st Pkcs11_3_2 SlotDigest)
 
 -- | A buffered (legacy-shaped) digest slot saves and restores
 -- exactly.
@@ -137,11 +135,11 @@ caseBufferedRoundtrip = do
       stA = (mkSession (SessionId 1))
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
   bytes <- case saveOperation testMac defaultQuotas emptyModel stA
-    Pkcs11_3_2 (SaveSlot SlotDigest) of
+    Pkcs11_3_2 SlotDigest of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   stB <- case restoreOperation testMac defaultQuotas emptyModel
-    (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
+    (mkSession (SessionId 2)) Pkcs11_3_2 Nothing bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
@@ -157,18 +155,18 @@ caseStagedRoundtrip = do
       stA = (mkSession (SessionId 1))
         { ssOps = insertOp (mkActiveDigest sc) emptySessionOps }
   bytes1 <- case saveOperation testMac defaultQuotas emptyModel stA
-    Pkcs11_3_2 (SaveSlot SlotDigest) of
+    Pkcs11_3_2 SlotDigest of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   stB <- case restoreOperation testMac defaultQuotas emptyModel
-    (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes1 of
+    (mkSession (SessionId 2)) Pkcs11_3_2 Nothing bytes1 of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
     (lookupSingle (ssOps stA) SlotDigest)
     (lookupSingle (ssOps stB) SlotDigest)
   bytes2 <- case saveOperation testMac defaultQuotas emptyModel stB
-    Pkcs11_3_2 (SaveSlot SlotDigest) of
+    Pkcs11_3_2 SlotDigest of
     Left err -> assertFailure ("re-save failed: " ++ show err) >> undefined
     Right b -> pure b
   assertEqual "re-save is byte-identical" bytes1 bytes2

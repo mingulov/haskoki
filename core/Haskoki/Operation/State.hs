@@ -34,15 +34,11 @@ module Haskoki.Operation.State
   , ActiveOp
   , MsgInner (..)
   , MsgState (..)
-  , DualState (..)
-  , DualStaged (..)
   , StagedOutput (..)
   , StagedCall (..)
   , SessionOps
   , emptySessionOps
   , activeSlots
-  , hasDual
-  , slotView
   , mergeFinishedOps
   , opsActive
   , hasAuthPendingOp
@@ -116,15 +112,11 @@ module Haskoki.Operation.State
   , setLive
   , setHmacLive
   , resetToBuffered
-    -- * Dual-operation access
-  , dualOf
-  , setDual
   ) where
 
-import Data.Bits ((.&.), (.|.))
+import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (sort)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
@@ -378,28 +370,6 @@ data MsgState = MsgState
   , msIv :: !(Maybe IvState)
   } deriving (Eq, Show)
 
--- | One active dual operation: the digest side and the cipher side
--- accumulate the same update stream; the cipher side carries the
--- direction, the padding shape, and the auth requirement (the digest
--- side is unkeyed, hence never auth-gated). At most one staged dual
--- final is retained for retries.
-data DualState = DualState
-  { duDigest :: !SlotCommon
-  , duCipher :: !SlotCommon
-  , duDir :: !CipherDir
-  , duCipherSpec :: !CipherSpec
-  , duStaged :: !(Maybe DualStaged)
-  } deriving (Eq, Show)
-
--- | A staged dual final: both sides' outputs with per-side delivery
--- flags, so a retry replays only the sides still pending.
-data DualStaged = DualStaged
-  { dsDigest :: !StagedOutput
-  , dsCipher :: !StagedOutput
-  , dsDigestDone :: !Bool
-  , dsCipherDone :: !Bool
-  } deriving (Eq, Show)
-
 -- | One staged final output: the region name, the full bytes, and the
 -- output-planner liveness for short-buffer retries.
 data StagedOutput = StagedOutput
@@ -427,17 +397,14 @@ stagedFromOneShot sc = case stagedOf sc of
   Just staged -> isJust (stCall staged)
   Nothing -> False
 
--- | Per-session operation state: the active singles by slot plus at
--- most one dual operation. A dual occupies its digest slot and its
--- cipher-direction slot: singles and duals conflict on either.
-data SessionOps = SessionOps
-  { soSingles :: !(Map SlotKind ActiveOp)
-  , soDual :: !(Maybe DualState)
+-- | Per-session operation state: the active operation of each slot.
+newtype SessionOps = SessionOps
+  { soSingles :: Map SlotKind ActiveOp
   } deriving (Eq, Show)
 
 -- | No active operations.
 emptySessionOps :: SessionOps
-emptySessionOps = SessionOps Map.empty Nothing
+emptySessionOps = SessionOps Map.empty
 
 -- | The slot a cipher direction occupies.
 dirKind :: CipherDir -> SlotKind
@@ -445,40 +412,11 @@ dirKind dir = case dir of
   DirEncrypt -> SlotEncrypt
   DirDecrypt -> SlotDecrypt
 
--- | Active slots, ascending: single slots plus the slots a dual
--- occupies, if any.
+-- | Active slots, ascending.
 activeSlots :: SessionOps -> [SlotKind]
-activeSlots ops =
-  sort (Map.keys (soSingles ops) ++ dualKinds)
-  where
-    dualKinds = case soDual ops of
-      Nothing -> []
-      Just du -> [SlotDigest, dirKind (duDir du)]
+activeSlots = Map.keys . soSingles
 
--- | Whether a dual operation is active.
-hasDual :: SessionOps -> Bool
-hasDual = isJust . soDual
-
--- | What one slot holds: its single entry plus the dual when the
--- dual occupies the slot (the digest side always, the cipher side
--- per direction). The publish diff compares views, so a dual's
--- churn moves its two slots and leaves sign and verify alone.
-slotView :: SessionOps -> SlotKind -> (Maybe ActiveOp, Maybe DualState)
-slotView ops s =
-  ( Map.lookup s (soSingles ops)
-  , case soDual ops of
-      Just du | dualTouches s du -> Just du
-      _ -> Nothing
-  )
-
-dualTouches :: SlotKind -> DualState -> Bool
-dualTouches SlotDigest _ = True
-dualTouches SlotEncrypt du = duDir du == DirEncrypt
-dualTouches SlotDecrypt du = duDir du == DirDecrypt
-dualTouches _ _ = False
-
--- | Overlay a step's change onto fresh state: slots (and the
--- dual) the step moved between its pre-plan base and its
+-- | Overlay a step's change onto fresh state: slots the step moved between its pre-plan base and its
 -- finished map - the plan's changes plus the finisher's - take
 -- the finished value, everything else keeps the fresh value, so
 -- an unrelated slot installed while the job pended survives the
@@ -486,7 +424,7 @@ dualTouches _ _ = False
 -- reservation check, so a slot the step moved cannot also have
 -- changed underneath it.
 mergeFinishedOps :: SessionOps -> SessionOps -> SessionOps -> SessionOps
-mergeFinishedOps base finished fresh = SessionOps singles dual
+mergeFinishedOps base finished fresh = SessionOps singles
   where
     singles = Map.fromList
       [ (s, v)
@@ -498,29 +436,20 @@ mergeFinishedOps base finished fresh = SessionOps singles dual
               | otherwise = Map.lookup s (soSingles fresh)
       , Just v <- [picked]
       ]
-    dual
-      | soDual base /= soDual finished = soDual finished
-      | otherwise = soDual fresh
 
--- | Whether any operation is active (any single slot or the dual).
+-- | Whether any operation is active.
 -- Context-specific login requires one: there must be an operation
 -- to re-authenticate.
 opsActive :: SessionOps -> Bool
 opsActive = not . null . activeSlots
 
 -- | The number of slots still awaiting their context-specific
--- authentication: pending singles plus the dual's cipher side when
--- pending (the digest side is unkeyed and never gated).
+-- authentication.
 authPendingCount :: SessionOps -> Int
-authPendingCount ops = singleCount + dualCount
-  where
-    singleCount = length
-      [ () | active <- Map.elems (soSingles ops)
-           , scAuth (commonOf active) == AuthPending
-      ]
-    dualCount = case soDual ops of
-      Just du | scAuth (duCipher du) == AuthPending -> 1
-      _ -> 0
+authPendingCount ops = length
+  [ () | active <- Map.elems (soSingles ops)
+       , scAuth (commonOf active) == AuthPending
+  ]
 
 -- | Whether any active operation still awaits its context-specific
 -- authentication. A held grant requires one: with none left the
@@ -537,14 +466,8 @@ hasAuthPendingOp = (> 0) . authPendingCount
 hasSingleAuthPendingOp :: SessionOps -> Bool
 hasSingleAuthPendingOp = (== 1) . authPendingCount
 
--- | Whether a slot is occupied by a single or by the dual.
 kindOccupied :: SessionOps -> SlotKind -> Bool
-kindOccupied ops kind =
-  Map.member kind (soSingles ops) || dualOccupies
-  where
-    dualOccupies = case soDual ops of
-      Nothing -> False
-      Just du -> kind == SlotDigest || kind == dirKind (duDir du)
+kindOccupied ops kind = Map.member kind (soSingles ops)
 
 -- | Auth state of one slot, if active.
 slotAuth :: SessionOps -> SlotKind -> Maybe OpAuth
@@ -570,9 +493,6 @@ bufferedLength ops kind =
 sessionOpsBytes :: SessionOps -> Int
 sessionOpsBytes ops =
   sum [slotStructural + activeOpBytes op | op <- Map.elems (soSingles ops)]
-  + case soDual ops of
-    Nothing -> 0
-    Just du -> slotStructural + dualStateBytes du
   where
     slotStructural = 256
     activeOpBytes :: ActiveOp -> Int
@@ -601,11 +521,6 @@ sessionOpsBytes ops =
     msgInnerBytes :: MsgInner -> Int
     msgInnerBytes MsgIdle = 0
     msgInnerBytes (MsgOpen p a b) = BS.length p + BS.length a + BS.length b
-    dualStateBytes :: DualState -> Int
-    dualStateBytes du = slotBytes (duDigest du) + slotBytes (duCipher du)
-      + case duStaged du of
-        Nothing -> 0
-        Just ds -> stagedBytes (dsDigest ds) + stagedBytes (dsCipher ds)
 
 -- | Look up the active operation in one slot.
 lookupSingle :: SessionOps -> SlotKind -> Maybe ActiveOp
@@ -630,43 +545,11 @@ clearLinksTo kind ops =
           setCommon active (setDualLink Nothing (commonOf active))
       | otherwise = active
 
--- | The CKF_* selector bits addressing one slot: the pinned-header
--- mechanism-flag values (spec/vendor/pkcs11.h), reused as the
--- C_SessionCancel operation-class mask. Recovery bits select their
--- shared slot (sign-recover shares 'SlotSign', verify-recover
--- shares 'SlotVerify').
-slotCancelBits :: SlotKind -> Word32
-slotCancelBits kind = case kind of
-  SlotEncrypt -> 0x100
-  SlotDecrypt -> 0x200
-  SlotDigest -> 0x400
-  SlotSign -> 0x800 .|. 0x1000
-  SlotVerify -> 0x2000 .|. 0x4000
-
--- | The slots a cancel mask selects. Only set bits select, so a
--- zero mask leaves the session alone. Unknown bits select nothing.
-cancelSlots :: Word32 -> [SlotKind]
-cancelSlots flags =
-  [ kind | kind <- [minBound .. maxBound], flags .&. slotCancelBits kind /= 0 ]
-
--- | Drop the operations a cancel mask selects. Selected singles
--- are freed; the dual drops when the mask covers either side it
--- occupies (a dual is one operation: half-cancelling it is
--- unrepresentable). Idempotent: cancelling an idle selection is a
--- no-op.
+-- | Drop the operations a cancel mask selects. Cancelling an idle
+-- selection is a no-op. A cancelled peer ends the combined flows
+-- pointing at it, like any other removal.
 cancelOps :: Word32 -> SessionOps -> SessionOps
-cancelOps flags ops =
-  let kinds = cancelSlots flags
-      lost = cancelledSingles flags ops
-      singles' = foldr Map.delete (soSingles ops) lost
-      dual' = case soDual ops of
-        Nothing -> Nothing
-        Just du
-          | SlotDigest `elem` kinds || dirKind (duDir du) `elem` kinds -> Nothing
-          | otherwise -> Just du
-  -- A cancelled peer ends the combined flows pointing at it, like
-  -- any other removal ('removeSingle' shares 'clearLinksTo').
-  in foldr clearLinksTo (SessionOps singles' dual') lost
+cancelOps flags ops = foldr removeSingle ops (cancelledSingles flags ops)
 
 -- | The singles a cancel mask selects: those whose own operation
 -- flag is set. Operations sharing a slot have separate flags.
@@ -713,25 +596,14 @@ cancelOperation op ops = foldr removeSingle ops
   ]
 
 -- | Whether cancelling a mask drops an always-authenticate slot
--- that still awaited its first data call. Selected pending
--- singles count, as does a pending dual cipher side when the mask
--- covers either dual side (a dual is one operation:
--- half-cancelling it is unrepresentable, as in 'cancelOps').
--- Cancelling any such slot invalidates the session's context
--- grant, so a grant for one operation never authorizes the next.
+-- that still awaited its first data call. That invalidates the
+-- session's context grant, so a grant for one operation never
+-- authorizes the next.
 cancelDropsPendingAuth :: Word32 -> SessionOps -> Bool
 cancelDropsPendingAuth flags ops =
-  any singleLost (Map.toList (soSingles ops)) || dualLost
-  where
-    kinds = cancelSlots flags
-    singleLost (kind, active) =
-      kind `elem` cancelledSingles flags ops
-        && scAuth (commonOf active) == AuthPending
-    dualLost = case soDual ops of
-      Just du
-        | scAuth (duCipher du) == AuthPending ->
-            SlotDigest `elem` kinds || dirKind (duDir du) `elem` kinds
-      _ -> False
+  or [ scAuth (commonOf active) == AuthPending
+     | kind <- cancelledSingles flags ops
+     , Just active <- [lookupSingle ops kind] ]
 
 -- | The slot one active operation truly occupies: the kind side of
 -- the validated insertion pair. Total: every constructor names its
@@ -1083,11 +955,3 @@ setHmacLive rid sc = sc { scPhase = PhaseHmac rid }
 -- | Move a slot back to the buffered phase, keeping its bytes.
 resetToBuffered :: SlotCommon -> SlotCommon
 resetToBuffered sc = sc { scPhase = PhaseBuffered }
-
--- | The dual operation a session holds, if any.
-dualOf :: SessionOps -> Maybe DualState
-dualOf = soDual
-
--- | Replace the dual operation a session holds.
-setDual :: Maybe DualState -> SessionOps -> SessionOps
-setDual du ops = ops { soDual = du }

@@ -75,8 +75,6 @@ import Haskoki.Operation
   , activeSlots
   , bufferedLength
   , emptySessionOps
-  , hasDual
-  , initDualOperation
   , initMessageOperation
   , initOperation
   , insertOp
@@ -86,7 +84,6 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Cipher (finishCipher, finishCipherUpdate, planCipherFinal, planCipherOneShot, planCipherUpdate)
 import Haskoki.Operation.Digest (finishDigest, planDigestFinal, planDigestUpdate)
-import Haskoki.Operation.Dual (finishDual, planDualFinal, planDualUpdate)
 import Haskoki.Operation.KeyManagement
   ( ckkRsa
   , ckoPrivateKey
@@ -156,7 +153,6 @@ spec = testGroup "operations over the real backend"
   , testCase "aes-kwp ragged roundtrip through cipher slots" caseAesKwpSlot
   , testCase "aes-xts ragged roundtrip through cipher slots" caseAesXtsSlot
   , testCase "ecdsa sign/verify through slots, DER and RAW" caseEcdsaSlot
-  , testCase "dual digest+encrypt through the real backend" caseDualSlot
   , testCase "denied init plans no crypto" caseDeniedPlansNothing
   , testCase "message aes KAT through message slots" caseMessageAesKat
   , testCase "message hmac sign/verify through slots" caseMessageHmac
@@ -177,9 +173,6 @@ spec = testGroup "operations over the real backend"
 -- ---------------------------------------------------------------------------
 -- Vectors (same independent oracles as OpenSSLSpec)
 -- ---------------------------------------------------------------------------
-
-sha256OfAesPt :: ByteString
-sha256OfAesPt = hex "a063df83a8c28a49daf4aeba0e29ee7b2177e8511072944c3d299cf77dc83e7a"
 
 -- | Fixed RSA-2048 recover fixture (committed DER, generated once
 -- with host OpenSSL): raw-RSA round-trips are deterministic, so
@@ -1145,33 +1138,6 @@ caseEcdsaSlot = withBackend $ \env -> do
       assertEqual "flipped RAW invalid" CKR_SIGNATURE_INVALID
         (soCode fin)
     other -> assertFailure ("expected one verify effect, got " ++ show other)
-
-caseDualSlot :: IO ()
-caseDualSlot = withBackend $ \env -> do
-  let noPad = Just (CipherSpec 16 False)
-      dArgs = InitArgs OpDigest sha256Mech BS.empty Nothing Nothing Nothing
-      eArgs = InitArgs OpEncrypt aesCbcMech aes256Iv (Just aesKeyP) noPad Nothing
-      (ops0, i0) = initDualOperation smokeEnv emptySessionOps smokeSession dArgs eArgs
-  assertEqual "dual init ok" CKR_OK (ioCode i0)
-  let (ops1, _, _) = planDualUpdate ops0 smokeSession aes256Pt
-      (ops2, _, f1) = planDualFinal ops1 smokeSession
-  case soEffects f1 of
-    [fxD@(FxDigest _ _), fxC@(FxCipher DirEncrypt _ _ _ _)] -> do
-      dOut <- expectBytes env fxD
-      cOut <- expectBytes env fxC
-      let (ops3, fin) = finishDual F_DigestEncryptUpdate ops2 "digest" "cipher"
-            (GotBytes dOut) (GotBytes cOut) (IntentBuffer 64) (IntentBuffer 64)
-      assertEqual "dual final ok" CKR_OK (soCode fin)
-      assertBool "dual freed" (not (hasDual ops3))
-      case soPlan fin of
-        Just plan -> case opWrites plan of
-          [ TypedWrite _ _ (PayloadBytes d)
-            , TypedWrite _ _ (PayloadBytes c) ] -> do
-            assertEqual "dual digest matches" sha256OfAesPt d
-            assertEqual "dual cipher matches SP 800-38A" aes256Ct c
-          other -> assertFailure ("expected two writes, got " ++ show other)
-        Nothing -> assertFailure "expected a merged plan"
-    other -> assertFailure ("expected two dual effects, got " ++ show other)
 
 caseDeniedPlansNothing :: IO ()
 caseDeniedPlansNothing = do

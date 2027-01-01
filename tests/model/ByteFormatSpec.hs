@@ -7,8 +7,6 @@ doc and code agree. Round-trip and malformed-input coverage
 already lives in @RoutingSpec@; snapshot goldens in
 @SnapshotSpec@; storage schema + JSON docs in @StoreSpec@ and
 @BytesSpec@ - this spec pins the remaining frame layouts.
-
-Shared with @haskoki-core-tests@ (pure-core imports only).
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module ByteFormatSpec (spec) where

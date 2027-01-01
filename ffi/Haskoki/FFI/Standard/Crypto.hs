@@ -55,7 +55,7 @@ import Control.Exception
   , mask_
   , onException
   )
-import Control.Monad ( forM_, void, when, zipWithM_)
+import Control.Monad (forM_, void, when, zipWithM_)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Unsafe as BSU
@@ -70,14 +70,11 @@ import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr, plusPtr, ptrToWordPtr)
 import Foreign.StablePtr
   ( StablePtr
-  , castPtrToStablePtr
-  , castStablePtrToPtr
-  , deRefStablePtr
   )
-import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -93,9 +90,9 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
-  , haskokiAsyncCancel
-  , haskokiAsyncStart
-  , jobFunctionCode
+  , cancelAsync
+  , liveAsyncJobs
+  , submitAsync
   )
 import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes)
 import Haskoki.FFI.Encode
@@ -105,7 +102,7 @@ import Haskoki.FFI.Encode
   , encodeWrites
   , nativeToWrite
   )
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Notify
 import Haskoki.FFI.NativeParams ( KeyMatSlots (..), normalizeMechParams, normalizePbkd2Params2, normalizePbeParamsMaybeIv)
 import Haskoki.Model
@@ -472,7 +469,7 @@ runCryptoPlanOn :: StdInstance -> Model -> PlanResult -> IO (Either CULong Prepa
 runCryptoPlanOn inst m planned = case planned of
   Reject rej -> do
     publishRejection inst rej
-    pure (Left (stdRvOf (rejCode rej)))
+    pure (Left (rvOf (rejCode rej)))
   Immediate pc -> do
     pr <- publishCommit inst pc
     case pr of
@@ -484,7 +481,7 @@ runCryptoPlanOn inst m planned = case planned of
     case finishEffect (envRules (siEnv inst)) m2 res (encodeResult crypto) of
       Left rej -> do
         publishRejection inst rej
-        pure (Left (stdRvOf (rejCode rej)))
+        pure (Left (rvOf (rejCode rej)))
       Right pc -> do
         pr <- publishCommit inst pc
         case pr of
@@ -583,7 +580,7 @@ encodeSilent epc = case epc of
   Right pc
     | pcCode pc == CKR_OK && null (pcOutputs pc) -> pure ckrOk
     | pcCode pc == CKR_OK -> pure ckrGeneralError
-    | otherwise -> pure (stdRvOf (pcCode pc))
+    | otherwise -> pure (rvOf (pcCode pc))
 
 -- | Encode a buffered one-shot/final commit: BUFFER_TOO_SMALL
 -- with no outputs reports the staged length from live model
@@ -617,9 +614,9 @@ encodeCryptoCommit inst sid kind func mPre mode mArgMech pOut pLen cap pc
   | pcCode pc /= CKR_OK = case mode of
       EncodeTerminal ->
         usdtTerminalRV inst mPre sid kind func ModeSync PathCommit
-          mArgMech (stdRvOf (pcCode pc))
+          mArgMech (rvOf (pcCode pc))
       EncodeUpdate ->
-        usdtNonTerminalRV inst mPre sid kind func Nothing (stdRvOf (pcCode pc))
+        usdtNonTerminalRV inst mPre sid kind func Nothing (rvOf (pcCode pc))
   | otherwise = case traverse nativeToWrite (pcOutputs pc) of
       Nothing -> emitWritebackFailure
       Just [] -> emitWritebackFailure
@@ -742,7 +739,7 @@ runCryptoQuery inst sid kind func input regionName pLen = do
           reportCryptoQuery inst sid kind pLen
       | otherwise ->
           usdtTerminalRV inst m sid kind func ModeSync PathCommit Nothing
-            (stdRvOf (pcCode pc))
+            (rvOf (pcCode pc))
 
 -- ---------------------------------------------------------------------------
 -- digest
@@ -751,17 +748,13 @@ runCryptoQuery inst sid kind func input regionName pLen = do
 -- Look at the borrowed view's live set before running a classic
 -- Digest or Sign plan: any live job on the session blocks the whole
 -- family with OPERATION_ACTIVE.
--- This also permits a Haskell proof caller to finish its private worker before
--- the next classic operation, without consulting a possibly freed token.
 withStdAsyncIdle :: StdInstance -> SessionId -> IO CULong -> IO CULong
 withStdAsyncIdle inst sid action = do
   views <- readIORef (siAsyncViews inst)
   busy <- case Map.lookup sid views of
     Nothing -> pure False
-    Just view -> do
-      c <- deRefStablePtr view
-      not . Set.null <$> readIORef (acLive c)
-  if busy then pure (stdRvOf CKR_OPERATION_ACTIVE) else action
+    Just view -> not . Set.null <$> liveAsyncJobs view
+  if busy then pure (rvOf CKR_OPERATION_ACTIVE) else action
 
 foreign export ccall "haskoki_std_digest_init" haskokiStdDigestInit
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
@@ -850,10 +843,9 @@ runStdDigestBuffered inst sid input pOut pLen cap = do
             case Map.lookup sid views of
               Nothing -> pure ckrGeneralError
               Just view -> do
-                c <- deRefStablePtr view
-                live <- readIORef (acLive c)
+                live <- liveAsyncJobs view
                 if not (Set.null live)
-                  then pure (stdRvOf CKR_OPERATION_ACTIVE)
+                  then pure (rvOf CKR_OPERATION_ACTIVE)
                   else startStdJob inst sid view JobDigest input pOut (min cap maxOutputBytes)
     _ -> synchronous
 
@@ -867,7 +859,7 @@ withDigestSurrender inst sid synchronous = mask $ \restore -> do
   -- deletion, so refusal also releases that stream. CKF_DIGEST selects only
   -- this session's Digest; it does not retire the notification association.
   let terminate = do
-        cancelStdAsyncBinding inst sid JobDigest
+        void (cancelStdAsyncBinding inst sid JobDigest)
         runCryptoSilent inst (Request Pkcs11_3_2 F_SessionCancel (Just sid)
           Nothing (encodeCancelInput 0x400) [])
       cleanup = terminate >> pure ()
@@ -877,8 +869,8 @@ withDigestSurrender inst sid synchronous = mask $ \restore -> do
   decision <- restore (surrenderDigest inst sid) `onException` cleanup
   case decision of
     NotifyContinue -> restore synchronous `onException` cleanup
-    NotifyCancel -> refuse (stdRvOf CKR_FUNCTION_CANCELED)
-    NotifyFailed -> refuse (stdRvOf CKR_FUNCTION_FAILED)
+    NotifyCancel -> refuse (rvOf CKR_FUNCTION_CANCELED)
+    NotifyFailed -> refuse (rvOf CKR_FUNCTION_FAILED)
 
 -- | Pending polls for a fresh attached digest: the live
 -- @async_pending_polls@ for the session's slot, default 1 (#122).
@@ -891,36 +883,23 @@ stdPendingPolls inst sid = do
   settings <- liveSettings inst (ssSlot <$> lookupSession m sid)
   pure (fromMaybe 1 (lsAsyncPendingPolls settings))
 
--- | The worker copies the decoded input. Mask the handle-to-binding handoff;
--- if publication cannot finish, cancel through that same worker before unwind.
+-- | Submit a job and install its binding; a binding that cannot be
+-- installed cancels the job.
 startStdJob
-  :: StdInstance -> SessionId -> StablePtr AsyncCtx -> JobFunction -> ByteString
+  :: StdInstance -> SessionId -> AsyncCtx -> JobFunction -> ByteString
   -> Ptr Word8 -> Word64 -> IO CULong
-startStdJob inst sid view func input pOut cap = mask_ $
-  BS.useAsCStringLen input $ \(pInput, inputLen) -> alloca $ \pHandle -> do
-    poke pHandle (castPtrToStablePtr nullPtr)
-    polls <- stdPendingPolls inst sid
-    rv <- haskokiAsyncStart view (CULong (fromIntegral (unSessionId sid)))
-      (CULong (jobFunctionCode func))
-      (castPtr pInput) (fromIntegral inputLen) (CULong cap) (fromIntegral polls + 1) pHandle
-    handle <- peek pHandle
-    c <- deRefStablePtr view
-    live <- readIORef (acLive c)
-    let isLive = Set.member (castStablePtrToPtr handle) live
-        cancel = when isLive $ do
-          _ <- haskokiAsyncCancel view handle
-          pure ()
-    if rv /= stdRvOf CKR_PENDING
-      then cancel >> pure rv
-      else if not isLive
-        then pure ckrGeneralError
-        else (do
-          -- Atomic with the sibling installs and the GetID effect
-          -- adjust: a stale write-back drops a binding or a flip.
-          atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
-            (Map.insert (sid, func)
-              (StdAsyncBinding func handle pOut cap Nothing False Nothing) bindings, ())
-          pure rv) `onException` cancel
+startStdJob inst sid view func input pOut cap = mask_ $ do
+  polls <- stdPendingPolls inst sid
+  submitted <- submitAsync view func input cap (polls + 1)
+  case submitted of
+    Left rv -> pure rv
+    Right jid -> (do
+      -- Atomic with the sibling installs and the GetID effect
+      -- adjust: a stale write-back drops a binding or a flip.
+      atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
+        (Map.insert (sid, func)
+          (StdAsyncBinding func jid pOut cap Nothing False Nothing) bindings, ())
+      pure (rvOf CKR_PENDING)) `onException` cancelAsync view jid
 
 -- | Digest multipart update.
 haskokiStdDigestUpdate
@@ -957,7 +936,7 @@ haskokiStdDigestKey ctx h (CULong keyH) =
     -- 'terminateSlot' minus its flush, which would consume the
     -- retention out from under the hook and split the op.
     let refuse code = do
-          cancelStdAsyncBinding inst sid JobDigest
+          void (cancelStdAsyncBinding inst sid JobDigest)
           -- Re-snapshot after the cancel (N2): the termination
           -- delta overwrites the session ops, so it must postdate
           -- the cancel exactly like terminateSlot's does.
@@ -968,15 +947,15 @@ haskokiStdDigestKey ctx h (CULong keyH) =
           usdtNonTerminalRV inst mFresh sid SlotDigest F_DigestUpdate
             Nothing code
     case resolveHandle m (ExternalHandle (fromIntegral keyH)) of
-      Nothing -> refuse (stdRvOf CKR_KEY_HANDLE_INVALID)
+      Nothing -> refuse (rvOf CKR_KEY_HANDLE_INVALID)
       Just ost -> case lookupSession m sid of
-        Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+        Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
         Just st
           | not (objectVisible st ost) ->
-              refuse (stdRvOf CKR_KEY_HANDLE_INVALID)
+              refuse (rvOf CKR_KEY_HANDLE_INVALID)
           | Map.lookup AttrClass (osAttrs ost)
               /= Just (ValULong ckoSecretKey) ->
-              refuse (stdRvOf CKR_KEY_INDIGESTIBLE)
+              refuse (rvOf CKR_KEY_INDIGESTIBLE)
           | otherwise -> case keyBytesOf ost of
               Nothing -> refuse ckrGeneralError
               Just mat -> do
@@ -1032,7 +1011,7 @@ publishKeyResult :: StdInstance -> PlanResult -> IO (Either CULong [Word64])
 publishKeyResult inst pr = case pr of
   Reject rej -> do
     publishRejection inst rej
-    pure (Left (stdRvOf (rejCode rej)))
+    pure (Left (rvOf (rejCode rej)))
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
@@ -1041,7 +1020,7 @@ publishKeyResult inst pr = case pr of
         Nothing -> pure (Left ckrGeneralError)
         Just hs
           | pcCode pc == CKR_OK -> pure (Right hs)
-          | otherwise -> pure (Left (stdRvOf (pcCode pc)))
+          | otherwise -> pure (Left (rvOf (pcCode pc)))
   Execute _ _ -> pure (Left ckrGeneralError)
 
 -- | Publish one key-plan result with full outputs (the
@@ -1051,14 +1030,14 @@ publishKeyResultFull :: StdInstance -> PlanResult -> IO (Either CULong [NativeOu
 publishKeyResultFull inst pr = case pr of
   Reject rej -> do
     publishRejection inst rej
-    pure (Left (stdRvOf (rejCode rej)))
+    pure (Left (rvOf (rejCode rej)))
   Immediate pc -> do
     ePub <- publishCommit inst pc
     case ePub of
       Left fault -> pure (Left (faultRv fault))
       Right ()
         | pcCode pc == CKR_OK -> pure (Right (pcOutputs pc))
-        | otherwise -> pure (Left (stdRvOf (pcCode pc)))
+        | otherwise -> pure (Left (rvOf (pcCode pc)))
   Execute _ _ -> pure (Left ckrGeneralError)
 
 -- | Finish key work under the write lock when it makes token objects.
@@ -1078,13 +1057,13 @@ withWriteFor pw inst refuse
 runKeyPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [Word64])
 runKeyPlan inst m st kp = case kp of
-  KeyDenied deny -> pure (Left (stdRvOf (kdCode deny)))
+  KeyDenied deny -> pure (Left (rvOf (kdCode deny)))
   KeyImmediate pr -> publishKeyResult inst pr
   -- Finisher-incoherent pairs refuse BEFORE any effect
   -- runs (same GENERAL_ERROR class as 'finishWork' internals).
   KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (Left (stdRvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
+    | not (keyPairCompatible pw fx) -> pure (Left (rvOf CKR_GENERAL_ERROR))
+    | Left deny <- admitPending m st pw -> pure (Left (rvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst Left $ do
@@ -1105,11 +1084,11 @@ runKeyPlan inst m st kp = case kp of
 runKeyPlanFull
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [NativeOutput])
 runKeyPlanFull inst m st kp = case kp of
-  KeyDenied deny -> pure (Left (stdRvOf (kdCode deny)))
+  KeyDenied deny -> pure (Left (rvOf (kdCode deny)))
   KeyImmediate pr -> publishKeyResultFull inst pr
   KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (Left (stdRvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending m st pw -> pure (Left (stdRvOf (kdCode deny)))
+    | not (keyPairCompatible pw fx) -> pure (Left (rvOf CKR_GENERAL_ERROR))
+    | Left deny <- admitPending m st pw -> pure (Left (rvOf (kdCode deny)))
     | otherwise -> do
     res <- runEffect (siBackend inst) (stdResolver m) fx
     withWriteFor pw inst Left $ do
@@ -1167,7 +1146,7 @@ withSessionState inst (CULong h) k =
   withStdSession inst (CULong h) $ \sid -> do
     m <- snapshotModel (siEnv inst)
     case lookupSession m sid of
-      Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
       Just st -> k st
 
 -- | Generate one secret key from a template frame. The
@@ -1217,7 +1196,7 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
                     (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
                   liveRuleRow inst "C_GenerateKey" (Just (unSlotId (ssSlot st))) 0x70 fr
                 usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
-                  (stdRvOf CKR_MECHANISM_INVALID)
+                  (rvOf CKR_MECHANISM_INVALID)
               else case mIvSlot of
               Just slot -> do
                 eOut <- runKeyPlanFull inst m st
@@ -1287,11 +1266,11 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
                           fr <- mechanismRefusalRow watch (Just (unSlotId (ssSlot st)))
                             (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
                           liveRuleRow inst "C_GenerateKeyPair" (Just (unSlotId (ssSlot st))) 0x70 fr
-                        pure (Left (stdRvOf CKR_MECHANISM_INVALID))
+                        pure (Left (rvOf CKR_MECHANISM_INVALID))
                   -- The planner's denial wins: a malformed template
                   -- keeps its error, and only a clean plan meets the
                   -- allowlist, before either object is made.
-                  (KeyEffect _ _, Just code) -> pure (Left (stdRvOf code))
+                  (KeyEffect _ _, Just code) -> pure (Left (rvOf code))
                   _ -> runKeyPlan inst m st plan
                 case eHs of
                   Left rv ->
@@ -1388,10 +1367,9 @@ runStdSignBuffered inst sid input pSig pLen cap = do
             case Map.lookup sid views of
               Nothing -> pure ckrGeneralError
               Just view -> do
-                c <- deRefStablePtr view
-                live <- readIORef (acLive c)
+                live <- liveAsyncJobs view
                 if not (Set.null live)
-                  then pure (stdRvOf CKR_OPERATION_ACTIVE)
+                  then pure (rvOf CKR_OPERATION_ACTIVE)
                   else startStdJob inst sid view JobSign input pSig (min cap maxOutputBytes)
     _ -> synchronous
 
@@ -1450,7 +1428,7 @@ withStdSession :: StdInstance -> CULong -> (SessionId -> IO CULong) -> IO CULong
 withStdSession inst (CULong h) k = do
   m <- snapshotModel (siEnv inst)
   case lookupSession m (SessionId (fromIntegral h)) of
-    Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+    Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
     Just st -> k (ssId st)
 
 -- | The delta that terminates one session op slot: the slot leaves
@@ -1475,7 +1453,7 @@ decodeFailureRv tooLarge err = case err of
 refuseDecodeTerminate
   :: StdInstance -> SessionId -> SlotKind -> ReturnCode -> DecodeError -> IO CULong
 refuseDecodeTerminate inst sid kind tooLarge err =
-  terminateSlot inst sid kind >> pure (stdRvOf (decodeFailureRv tooLarge err))
+  terminateSlot inst sid kind >> pure (rvOf (decodeFailureRv tooLarge err))
 
 -- | Slot codes mirrored from @HSK_SLOT_*@ (cbits/stdsurf_internal.h,
 -- the single authority for the values).

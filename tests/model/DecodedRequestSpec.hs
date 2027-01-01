@@ -62,7 +62,7 @@ import Haskoki.Outcome
   )
 import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)

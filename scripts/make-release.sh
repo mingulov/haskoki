@@ -181,9 +181,6 @@ mkdir -p "$OUT/lib" "$OUT/bin" "$OUT/smoke/include" "$OUT/closure" \
 cp "$SO" "$OUT/lib/libhaskoki.so" || fail "copy module"
 cp "$CTL" "$OUT/bin/haskoki-ctl" || fail "copy ctl"
 
-# The shipped module must carry exactly the pinned probe manifest.
-python3 scripts/check-usdt-probes.py --so "$OUT/lib/libhaskoki.so" \
-  || fail "shipped libhaskoki.so probe manifest mismatch"
 cp tests/c/release_smoke.c "$OUT/smoke/" || fail "copy smoke"
 cp spec/vendor/pkcs11.h "$OUT/smoke/include/" \
   || fail "copy smoke headers"
@@ -308,6 +305,13 @@ if ldd "$OUT/lib/ossl-modules/legacy.so" | grep "/opt/"; then
 fi
 echo "PROVIDER-ORIGIN: shipped provider modules resolve inside the artifact (no /opt)"
 echo "bundled provider: $PROVIDER_FILES (from $MODDIR)"
+
+# Ship without symbol tables. Only now: the hook check above reads them.
+strip --strip-unneeded "$OUT"/lib/*.so* "$OUT"/lib/ossl-modules/*.so \
+  "$OUT/bin/haskoki-ctl" || fail "strip"
+# The shipped module must carry exactly the pinned probe manifest.
+python3 scripts/check-usdt-probes.py --so "$OUT/lib/libhaskoki.so" \
+  || fail "shipped libhaskoki.so probe manifest mismatch"
 
 # What the bundle asks of the host: glibc, nothing else.
 for f in "$OUT"/lib/*.so* "$OUT"/lib/ossl-modules/*.so "$OUT/bin/haskoki-ctl" "$OUT/smoke/release_smoke"; do

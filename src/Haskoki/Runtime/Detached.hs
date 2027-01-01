@@ -103,7 +103,6 @@ module Haskoki.Runtime.Detached
   , cancelJoined
   , pollJoined
   , retireLiveTable
-  , retireLiveTableFor
     -- * Attachments
   , AttachmentView (..)
   , inspectAttachment

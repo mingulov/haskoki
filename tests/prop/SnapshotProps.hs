@@ -44,9 +44,7 @@ import Haskoki.Operation
   , StepDeny (..)
   , StepOutcome (..)
   , activeDigest
-  , dualOf
   , emptySessionOps
-  , initDualOperation
   , initOperation
   , insertOp
   , lookupSingle
@@ -65,7 +63,6 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Cipher (planCipherFinal, planCipherUpdate)
 import Haskoki.Operation.Digest (finishDigest, planDigestOneShot)
-import Haskoki.Operation.Dual (planDualUpdate)
 import Haskoki.Operation.Signature (planSignRecoverOneShot)
 import Haskoki.Registry
   ( MechanismId (..)
@@ -78,9 +75,7 @@ import Haskoki.Session (SessionLogin (..))
 import Haskoki.Snapshot
   ( checksum
   , RestoreError (..)
-  , RestoreKeys (..)
   , SaveError (SaveEmpty, SaveStreamLive)
-  , SaveTarget (..)
   , defaultQuotas
   , restoreCode
   , restoreOperation
@@ -111,8 +106,7 @@ spec count =
     , testCase "max staged output roundtrips" caseMaxStaged
     , testCase "buffered slots roundtrip" (caseBuffered count)
     , testCase "cipher slots roundtrip" (caseCipher count)
-    , testCase "dual slots roundtrip" (caseDual count)
-    , testCase "sign slots roundtrip" (caseSign count)
+      , testCase "sign slots roundtrip" (caseSign count)
     , testCase "verify slots roundtrip" (caseVerify count)
     , testCase "decrypt slots roundtrip" (caseDecrypt count)
     , testCase "cipher pad values cover 0x00 and 0x01" caseCipherPadCoverage
@@ -216,49 +210,6 @@ encryptArgs =
     , iaRecover = Nothing
     }
 
-otherHandle :: ExternalHandle
-otherHandle = ExternalHandle 4
-
--- | Model holding two AES keys with distinct material (handles 3+4).
-modelWithTwoKeys :: Model
-modelWithTwoKeys =
-  let mkKey oid mat =
-        ObjectState
-          { osId = oid
-          , osRevision = Revision 1
-          , osAttrs =
-              Map.fromList
-                [ (AttrClass, ValULong 4)
-                , (AttrKeyType, ValULong 0x1F)
-                , (AttrPrivate, ValBool False)
-                , (AttrEncrypt, ValBool True)
-                , (AttrDecrypt, ValBool True)
-                , (AttrValue, ValBytes mat)
-                ]
-          , osOwner = Nothing
-          , osSlot = testSlot
-          }
-      ost1 = mkKey (ObjectId 9) "0123456789abcdef0123456789abcdef"
-      ost2 = mkKey (ObjectId 10) "fedcba9876543210fedcba9876543210"
-  in emptyModel
-        { mObjects = Map.fromList [(ObjectId 9, ost1), (ObjectId 10, ost2)]
-        , mHandles =
-            Map.fromList
-              [ (keyHandle, HandleBinding (ObjectId 9))
-              , (otherHandle, HandleBinding (ObjectId 10))
-              ]
-        }
-
-dualEnv :: OpEnv
-dualEnv =
-  OpEnv
-    { oeRegistry = curatedRegistry
-    , oeCaps =
-        mkCapabilities
-          [(sha256Mech, OpDigest), (aesCbcMech, OpEncrypt)]
-    , oeModel = modelWithTwoKeys
-    }
-
 -- ---------------------------------------------------------------------------
 -- Digest helpers
 -- ---------------------------------------------------------------------------
@@ -285,11 +236,11 @@ finishStaged st canned = do
 -- must roundtrip exactly.
 roundtripDigest :: SessionState -> IO ()
 roundtripDigest stA = do
-  bytes <- case saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2 (SaveSlot SlotDigest) of
+  bytes <- case saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2 SlotDigest of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   stB <- case restoreOperation testMac defaultQuotas emptyModel
-    (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle Nothing) bytes of
+    (mkSession (SessionId 2)) Pkcs11_3_2 (Nothing) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
@@ -327,7 +278,7 @@ caseFreedSmall = mapM_ check [0, 1, 2]
       assertEqual ("save empty size=" ++ show size)
         (Left (SaveEmpty SlotDigest))
         (saveOperation testMac defaultQuotas emptyModel (stA { ssOps = ops2 })
-          Pkcs11_3_2 (SaveSlot SlotDigest))
+          Pkcs11_3_2 SlotDigest)
 
 -- | The documented max bound stages and roundtrips (single case).
 caseMaxStaged :: IO ()
@@ -377,46 +328,16 @@ caseCipher count = mapM_ check [1 .. fromIntegral count]
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
       bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
-        Pkcs11_3_2 (SaveSlot SlotEncrypt) of
+        Pkcs11_3_2 SlotEncrypt of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
       stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
-        (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
+        (mkSession (SessionId 2)) Pkcs11_3_2 ((Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
       assertEqual "restored slot equals saved slot"
         (lookupSingle (ssOps stA) SlotEncrypt)
         (lookupSingle (ssOps stB) SlotEncrypt)
-
--- | A dual operation buffering a generated stream roundtrips with
--- both sides and the cipher key binding intact.
-caseDual :: Int -> IO ()
-caseDual count = mapM_ check [1 .. fromIntegral count]
-  where
-    check :: Word64 -> IO ()
-    check seed = do
-      let size = fromIntegral (seed `mod` 65)
-          part = lcgBytes seed size
-          stA0 = mkSession (SessionId 1)
-          (ops1, out1) =
-            initDualOperation dualEnv (ssOps stA0) stA0 digestArgs encryptArgs
-      assertEqual "init code" CKR_OK (ioCode out1)
-      let (ops2, stA2, stepU) =
-            planDualUpdate ops1 (stA0 { ssOps = ops1 }) part
-      assertEqual "update code" CKR_OK (soCode stepU)
-      let stA = stA2 { ssOps = ops2 }
-      bytes <- case saveOperation testMac defaultQuotas modelWithTwoKeys stA
-        Pkcs11_3_2 SaveDual of
-        Left err -> assertFailure ("save failed: " ++ show err) >> undefined
-        Right b -> pure b
-      stB <- case restoreOperation testMac defaultQuotas modelWithTwoKeys
-        (mkSession (SessionId 2)) Pkcs11_3_2
-        (RestoreDual Nothing (Just keyHandle)) bytes of
-        Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
-        Right s -> pure s
-      assertEqual "restored dual equals saved dual"
-        (dualOf (ssOps stA))
-        (dualOf (ssOps stB))
 
 -- ---------------------------------------------------------------------------
 -- Sign / verify / decrypt / recover / message slots
@@ -444,11 +365,11 @@ roundtripKeyed kind active = do
   let stA = (mkSession (SessionId 1))
         { ssOps = insertOp active emptySessionOps }
   bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
-    Pkcs11_3_2 (SaveSlot kind) of
+    Pkcs11_3_2 kind of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
   stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
-    (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
+    (mkSession (SessionId 2)) Pkcs11_3_2 ((Just keyHandle)) bytes of
     Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
     Right s -> pure s
   assertEqual "restored slot equals saved slot"
@@ -528,11 +449,11 @@ caseDecrypt count = mapM_ check [1 .. fromIntegral count]
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
       bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
-        Pkcs11_3_2 (SaveSlot SlotDecrypt) of
+        Pkcs11_3_2 SlotDecrypt of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
       stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
-        (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
+        (mkSession (SessionId 2)) Pkcs11_3_2 ((Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
       assertEqual "restored slot equals saved slot"
@@ -555,7 +476,7 @@ saveCipherBytes env args kind = do
       (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 kind "probe-part" Nothing
   assertEqual "update code" CKR_OK (soCode stepU)
   case saveOperation testMac defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
-    Pkcs11_3_2 (SaveSlot kind) of
+    Pkcs11_3_2 kind of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
 
@@ -599,14 +520,14 @@ caseDecryptPadded count = mapM_ check [1 .. fromIntegral count]
       assertEqual "update code" CKR_OK (soCode stepU)
       let stA = stA2 { ssOps = ops2 }
       bytes <- case saveOperation testMac defaultQuotas modelWithAesKey stA
-        Pkcs11_3_2 (SaveSlot SlotDecrypt) of
+        Pkcs11_3_2 SlotDecrypt of
         Left err -> assertFailure ("save failed: " ++ show err) >> undefined
         Right b -> pure b
       assertEqual "tag-4 wire suffix"
         (BS.pack [0x01, 0x00, 0x00, 0x00, 0x10, 0x01])
         (BS.takeEnd 6 bytes)
       stB <- case restoreOperation testMac defaultQuotas modelWithAesKey
-        (mkSession (SessionId 2)) Pkcs11_3_2 (RestoreSingle (Just keyHandle)) bytes of
+        (mkSession (SessionId 2)) Pkcs11_3_2 ((Just keyHandle)) bytes of
         Left err -> assertFailure ("restore failed: " ++ show err) >> undefined
         Right s -> pure s
       assertEqual "restored slot equals saved slot"
@@ -685,7 +606,7 @@ saveCipherPart part = do
       (ops2, stA2, stepU) = planCipherUpdate ops1 stA1 SlotEncrypt part Nothing
   assertEqual "update code" CKR_OK (soCode stepU)
   case saveOperation testMac defaultQuotas modelWithAesKey (stA2 { ssOps = ops2 })
-      Pkcs11_3_2 (SaveSlot SlotEncrypt) of
+      Pkcs11_3_2 SlotEncrypt of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
 
@@ -699,7 +620,7 @@ caseCipherGeometryRejects count = do
   good <- saveCipherPart (lcgBytes 999 16)
   let target = mkSession (SessionId 2)
   stR <- case restoreOperation testMac defaultQuotas modelWithAesKey target
-      Pkcs11_3_2 (RestoreSingle (Just keyHandle)) good of
+      Pkcs11_3_2 ((Just keyHandle)) good of
     Left err -> assertFailure ("follow-up restore failed: " ++ show err)
       >> undefined
     Right s -> pure s
@@ -715,7 +636,7 @@ caseCipherGeometryRejects count = do
       let bad = badBlocks !! fromIntegral (seed `mod` fromIntegral (length badBlocks))
           mutated = pokeU32 good 5 bad
       case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
-          Pkcs11_3_2 (RestoreSingle (Just keyHandle)) mutated of
+          Pkcs11_3_2 ((Just keyHandle)) mutated of
         Left err@(RestoreMalformed _) ->
           assertEqual "restore code" CKR_SAVED_STATE_INVALID (restoreCode err)
         other -> assertFailure
@@ -731,7 +652,7 @@ saveRecoverPart part rspec = do
             emptySessionOps
         }
   case saveOperation testMac defaultQuotas modelWithAesKey stA
-      Pkcs11_3_2 (SaveSlot SlotSign) of
+      Pkcs11_3_2 SlotSign of
     Left err -> assertFailure ("save failed: " ++ show err) >> undefined
     Right b -> pure b
 
@@ -743,7 +664,7 @@ caseRecoverGeometryRejects count = do
   mapM_ check [1 .. fromIntegral count]
   good <- saveRecoverPart BS.empty (RecoverSpec 128 16)
   stR <- case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
-      Pkcs11_3_2 (RestoreSingle (Just keyHandle)) good of
+      Pkcs11_3_2 ((Just keyHandle)) good of
     Left err -> assertFailure ("follow-up restore failed: " ++ show err)
       >> undefined
     Right s -> pure s
@@ -761,7 +682,7 @@ caseRecoverGeometryRejects count = do
             badShapes !! fromIntegral (seed `mod` fromIntegral (length badShapes))
           mutated = pokeU32 (pokeU32 good 8 cap) 4 tagLen
       case restoreOperation testMac defaultQuotas modelWithAesKey (mkSession (SessionId 2))
-          Pkcs11_3_2 (RestoreSingle (Just keyHandle)) mutated of
+          Pkcs11_3_2 ((Just keyHandle)) mutated of
         Left err@(RestoreMalformed _) ->
           assertEqual "restore code" CKR_SAVED_STATE_INVALID (restoreCode err)
         other -> assertFailure
@@ -782,7 +703,7 @@ caseStreamLive = do
   assertEqual "live stream refuses save"
     (Left (SaveStreamLive SlotDigest))
     (saveOperation testMac defaultQuotas emptyModel stA Pkcs11_3_2
-      (SaveSlot SlotDigest))
+      SlotDigest)
 
 -- | Length-preflight law: admission depends on the two lengths
 -- alone - admitted exactly when the joined bytes fit the bound -

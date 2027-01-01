@@ -13,21 +13,20 @@ cd "$(dirname "$0")/.." || exit 2
 if [ $# -eq 0 ]; then
   set -- test-loader test-c-abi "test-c-abi --negative" test-c-output test-c-mutexes \
     test-consumers test-client test-token-new test-crypto-routed test-sim-threaded test-finalize-race \
-    test-async-attached test-async-detached test-control-events test-lifecycle
+    test-async-attached test-async-detached test-control-events test-lifecycle \
+    test-ossl4-bounds
   if [ -x "${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng}/pkcs11-proxy-ng" ]; then
     set -- "$@" test-proxy-parity
   else
     echo "NOT RUN: test-proxy-parity (no proxy in ${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng})"
   fi
-  # Rebuilds the module from deleted objects, so it runs alone at the end.
-  LAST="test-ossl4-bounds"
 fi
 
 LOGS=${HASKOKI_DRIVER_LOGS:-driver-logs}
 mkdir -p "$LOGS" || exit 2
 LOGS=$(cd "$LOGS" && pwd)
 export LOGS
-export CABAL_FLAGS="--enable-tests --enable-benchmarks"
+export CABAL_FLAGS="--enable-tests"
 # shellcheck disable=SC2086
 cabal build all $CABAL_FLAGS > "$LOGS/build.log" 2>&1 \
   || { tail -40 "$LOGS/build.log"; echo "DRIVERS: build failed"; exit 1; }
@@ -48,6 +47,5 @@ run_one() {
 export -f run_one
 rc=0
 printf '%s\0' "$@" | xargs -0 -P "${HASKOKI_DRIVER_JOBS:-4}" -I{} bash -c 'run_one "$1"' _ {} || rc=1
-if [ -n "${LAST:-}" ]; then run_one "$LAST" || rc=1; fi
 [ "$rc" -eq 0 ] && echo "DRIVERS: all passing" || echo "DRIVERS: failed"
 exit "$rc"

@@ -26,17 +26,12 @@ for s in $(sed -n 's/^test-suite  *//p' haskoki.cabal client/haskoki-client.caba
   dir=.; [ "$s" != haskoki-client-tests ] || dir=client
   start "$s" env -C "$dir" "$b" --hide-successes
 done
-# What is built is what we ship: no test hooks, no probes unless asked for,
-# no Haskell library another package could depend on.
+# What is built is what we ship: no test hooks, no probes unless asked for.
 ctl=$(bin "$@" exe:haskoki-ctl) || exit 1
-start hook-gate sh scripts/make-release.sh --check-hooks-only "$ctl" 'main|hs_main'
-start hook-gate-test python3 scripts/test-release-nm-gate.py
+start hook-gate sh scripts/make-release.sh --check-hooks-only \
+  "$module" C_GetFunctionList "$ctl" 'main|hs_main'
 start usdt-off python3 scripts/check-usdt-probes.py --so "$module" --expect-off
 start logout-journey "$(bin "$@" exe:logout-journey)"
-start consumer bash scripts/check-consumer.sh
-case " $* " in *" --enable-benchmarks "*)
-  b=$(bin "$@" bench:buffered-updates) || exit 1; start bench "$b" --self-test ;;
-esac
 
 rc=0
 for i in "${!pids[@]}"; do

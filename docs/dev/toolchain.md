@@ -47,11 +47,6 @@ docker run --rm -v "$PWD:/work" -w /work \
 Scripts that launch the builder honor `HASKOKI_IMAGE`, defaulting to
 `haskoki-dev`. After a change of the image start
 with empty build directories (`dist-newstyle`, `dist-bundle`).
-The release nm gate compiles its header-dependent fixtures inside that
-image when the host lacks the pinned headers, so no host OpenSSL
-install is required.
-Build before testing so Cabal registers the implementation libraries before running the
-separate core test package.
 
 ## Optional native build
 

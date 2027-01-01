@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IMAGE=${HASKOKI_IMAGE:-haskoki-dev}
-FLAGS="--enable-tests --enable-benchmarks"
+FLAGS="--enable-tests"
 PROXY=${HASKOKI_PROXY_DIR:-/opt/pkcs11-proxy-ng}
 mount=(); [ -d "$PROXY" ] && mount=(-v "$PROXY:/opt/pkcs11-proxy-ng:ro")
 in_image() { docker run --rm --network host -v "$PWD:/work" "${mount[@]}" -w /work "$IMAGE" "$@"; }

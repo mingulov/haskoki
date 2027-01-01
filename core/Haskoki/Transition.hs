@@ -86,7 +86,6 @@ import Haskoki.Operation
   , CryptoEffect (..)
   , CryptoError (..)
   , CryptoResult (..)
-  , DualState (..)
   , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
@@ -108,7 +107,6 @@ import Haskoki.Operation
   , commonKey
   , denyOutcome
   , commonOf
-  , dualOf
   , hasAuthPendingOp
   , hasSingleAuthPendingOp
   , initMessageOperation
@@ -125,7 +123,6 @@ import Haskoki.Operation
   , reopenStaged
   , retryStaged
   , setCommon
-  , setDual
   , setSignature
   , stagedOf
   , stagedFromOneShot
@@ -387,10 +384,8 @@ planCall configured model req = case reqFunction req of
       (Nothing, _) -> badArgs "set-attributes requires an object handle"
       (_, Nothing) -> badArgs "malformed set-attributes template"
   -- Key-management and dual identities never arrive through a
-  -- legacy-bytes 'Request' (dedicated decoded-args entries; dual
-  -- currently test-only - see 'notPlannedHere'): defensive
-  -- totality arms; they reject loudly and change no observable
-  -- behavior.
+  -- legacy-bytes 'Request' (see 'notPlannedHere'): totality arms, they
+  -- reject loudly.
   F_GenerateKey -> withSession $ \_st -> notPlannedHere F_GenerateKey
   F_GenerateKeyPair -> withSession $ \_st -> notPlannedHere F_GenerateKeyPair
   F_DeriveKey -> withSession $ \_st -> notPlannedHere F_DeriveKey
@@ -464,9 +459,8 @@ admissionDenied deny = Reject Rejection
 -- | Reject a function 'planCall' never plans: key-management
 -- functions are planned through dedicated decoded-args entries
 -- (the 'Haskoki.Operation.KeyManagement' planners, called
--- directly by the FFI and Detached layers); dual functions are
--- planned through the 'Haskoki.Operation.Dual' planners
--- (currently test-only, unwired from production entries).
+-- directly by the FFI and Detached layers); the FFI composes a dual
+-- function from two single ones.
 -- Neither arrives through a legacy-bytes 'Request' - no
 -- producer builds one - so this is defensive totality only:
 -- reject loudly instead of crashing, changing no observable
@@ -1125,18 +1119,10 @@ privateHandlesOnSlot model slot =
 -- unresolvable key fails closed - its original classification is
 -- unknowable and its staged bytes may be sensitive). Unkeyed
 -- operations (digest) and live public-key operations survive: logout
--- ends private-key use, nothing else. The dual drops when either
--- side is private-keyed or unresolvable (a dual is one operation:
--- half-retiring it is unrepresentable, as in 'cancelOps').
+-- ends private-key use, nothing else.
 retirePrivateKeyOps :: Model -> SessionOps -> SessionOps
 retirePrivateKeyOps model ops =
-  let singles' = foldr removeSingle ops
-        [ kind | kind <- [minBound .. maxBound], killSingle kind ]
-  in case dualOf singles' of
-    Just du
-      | killKey (duDigest du) || killKey (duCipher du) ->
-          setDual Nothing singles'
-    _ -> singles'
+  foldr removeSingle ops [ kind | kind <- [minBound .. maxBound], killSingle kind ]
   where
     killSingle kind = case lookupSingle ops kind of
       Just active -> killKey (commonOf active)
@@ -1812,9 +1798,9 @@ runFinisher step res = case csFunction step of
   F_MessageSignFinal -> Nothing
   F_MessageVerifyFinal -> Nothing
   F_SessionCancel -> Nothing
-  -- Key-management and dual steps never become 'CryptoStep's
-  -- (key finishers run over 'PendingWork', dual over
-  -- 'finishDual'), so they have no finishing leg here; a step
+  -- Key-management and dual functions never become 'CryptoStep's
+  -- (key finishers run over 'PendingWork', the FFI composes the
+  -- duals), so they have no finishing leg here; a step
   -- carrying one rejects loudly via 'finishStep'.
   F_GenerateKey -> Nothing
   F_GenerateKeyPair -> Nothing

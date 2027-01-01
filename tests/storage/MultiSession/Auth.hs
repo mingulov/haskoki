@@ -47,6 +47,7 @@ import Control.Monad (when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Word (Word8)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Ctl (CtlExit (..), runCtl)
 import Haskoki.FFI.Standard
@@ -64,7 +65,6 @@ import Haskoki.FFI.Standard
   , openStdStoreWith
   , StdStoreError (..)
   , stdAcquisition
-  , stdRvOf
   )
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -138,10 +138,10 @@ caseLoginLockoutDurable mkScope =
     -- freeing the token for the next attempt.
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (rvOf CKR_PIN_INCORRECT)
       loginAs ctx h 1 "1234" >>= assertEqual "reset login" (CULong 0)
       haskokiStdLogout ctx h >>= assertEqual "reset logout" (CULong 0)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 1 again" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1 again" (rvOf CKR_PIN_INCORRECT)
       loginAs ctx h 0 "5678" >>= assertEqual "SO login" (CULong 0)
     -- Phase B: reinitialize. The session opens public (the SO
     -- login was never restored); two more user strikes lock the
@@ -149,8 +149,8 @@ caseLoginLockoutDurable mkScope =
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
       sessionLoginOf ctx h >>= assertEqual "reopened session public" (CULong 0)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (rvOf CKR_PIN_LOCKED)
     authAfterB <- readTokenAuth path
     assertEqual "user strikes" 3 (taUserAttempts authAfterB)
     assertEqual "user locked" True (taUserLocked authAfterB)
@@ -169,8 +169,8 @@ caseLoginLockoutDurable mkScope =
       $ \ph -> do
         awaitHolderExit reaped ph "auth probe"
         out <- readFile resultFile
-        let CULong incorrect = stdRvOf CKR_PIN_INCORRECT
-            CULong locked = stdRvOf CKR_PIN_LOCKED
+        let CULong incorrect = rvOf CKR_PIN_INCORRECT
+            CULong locked = rvOf CKR_PIN_LOCKED
         assertEqual "probe lines"
           [ "info=0"
           , "u-good=" ++ show locked
@@ -183,7 +183,7 @@ caseLoginLockoutDurable mkScope =
     -- role serves and logs out normally.
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "1234" >>= assertEqual "user still locked" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx h 1 "1234" >>= assertEqual "user still locked" (rvOf CKR_PIN_LOCKED)
       loginAs ctx h 0 "5678" >>= assertEqual "SO login" (CULong 0)
       sessionLoginOf ctx h >>= assertEqual "session SO" (CULong 2)
       haskokiStdLogout ctx h >>= assertEqual "SO logout" (CULong 0)
@@ -266,8 +266,8 @@ caseLoginDiskFull =
     inj <- scriptedFaults [FaultFullDisk]
     withAuthInstanceOn (realUnknownAcquisition inj) path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "full disk" (stdRvOf CKR_DEVICE_MEMORY)
-      loginAs ctx h 1 "0000" >>= assertEqual "space again" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "full disk" (rvOf CKR_DEVICE_MEMORY)
+      loginAs ctx h 1 "0000" >>= assertEqual "space again" (rvOf CKR_PIN_INCORRECT)
 
 -- | An auth write that lands but reports unknown reconciles
 -- through the serving instance, against REAL backend faults
@@ -285,9 +285,9 @@ caseLoginUnknownLanded =
     inj <- scriptedFaults [FaultAmbiguousCommit, FaultVerifyReload]
     withAuthInstanceOn (realUnknownAcquisition inj) path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "unknown still incorrect" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "unknown still incorrect" (rvOf CKR_PIN_INCORRECT)
       liveQuarantine ctx >>= assertEqual "reload cleared quarantine" []
-      loginAs ctx h 1 "0000" >>= assertEqual "second strike" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "second strike" (rvOf CKR_PIN_INCORRECT)
     auth <- readTokenAuth path
     assertEqual "both strikes durable, never replayed" 2 (taUserAttempts auth)
 
@@ -316,8 +316,8 @@ caseLoginReloadFailsLanded =
     reloadOnce <- newIORef True
     withAuthInstanceOn (lyingAcquisition once reloadOnce) path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "landed answers" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "second strike" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "landed answers" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "second strike" (rvOf CKR_PIN_INCORRECT)
     auth <- readTokenAuth path
     assertEqual "both strikes durable" 2 (taUserAttempts auth)
 
@@ -359,16 +359,16 @@ caseLoginTokenIndependent =
     withAuthInstanceOnCfg stdAcquisition cfg $ \ctx -> do
       s0 <- openAuthSessionOn ctx 0
       s1 <- openAuthSessionOn ctx 1
-      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 1" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 2" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 1" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 2" (rvOf CKR_PIN_INCORRECT)
       loginAs ctx s1 1 "2345" >>= assertEqual "slot-1 unaffected" (CULong 0)
       haskokiStdLogout ctx s1 >>= assertEqual "slot-1 logout" (CULong 0)
-      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx s0 1 "0000" >>= assertEqual "slot-0 strike 3 locks" (rvOf CKR_PIN_LOCKED)
       loginAs ctx s1 1 "2345" >>= assertEqual "slot-1 still fine" (CULong 0)
     withAuthInstanceOnCfg stdAcquisition cfg $ \ctx -> do
       s0 <- openAuthSessionOn ctx 0
       s1 <- openAuthSessionOn ctx 1
-      loginAs ctx s0 1 "1234" >>= assertEqual "slot-0 lockout durable" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx s0 1 "1234" >>= assertEqual "slot-0 lockout durable" (rvOf CKR_PIN_LOCKED)
       loginAs ctx s1 1 "2345" >>= assertEqual "slot-1 serves" (CULong 0)
 
 -- | AC-04: the serial is the seated slot's durable identity in the
@@ -389,7 +389,7 @@ caseSerialFromIdentity =
       -- the sentinel buffer is untouched.
       tokenSerialOf ctx 7 >>= assertEqual "unknown slot refused first" (CULong 0x03, sentinel16)
       haskokiStdTokenSerial ctx 1 nullPtr
-        >>= assertEqual "null buffer refused" (stdRvOf CKR_ARGUMENTS_BAD)
+        >>= assertEqual "null buffer refused" (rvOf CKR_ARGUMENTS_BAD)
     withAuthInstanceOnCfg stdAcquisition cfg $ \ctx ->
       tokenSerialOf ctx 1 >>= assertEqual "serial survives reopen" (CULong 0, "000000000000001a")
   where
@@ -615,7 +615,7 @@ caseSetPinDurable =
       haskokiStdLogout ctx h >>= assertEqual "logout" (CULong 0)
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "1234" >>= assertEqual "old PIN refused" (stdRvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "1234" >>= assertEqual "old PIN refused" (rvOf CKR_PIN_INCORRECT)
       loginAs ctx h 1 "9999" >>= assertEqual "new PIN serves" (CULong 0)
 
 -- | SO recovery: after the user locks out, an SO login plus
@@ -627,9 +627,9 @@ caseInitPinRecovery =
     let path = dir </> "auth.db"
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (rvOf CKR_PIN_LOCKED)
       loginAs ctx h 0 "5678" >>= assertEqual "SO login" (CULong 0)
       callInitPin ctx h "5555" >>= assertEqual "init-pin" (CULong 0)
       haskokiStdLogout ctx h >>= assertEqual "SO logout" (CULong 0)
@@ -650,9 +650,9 @@ caseUnlockRecoveryTwin =
     let path = dir </> "auth.db"
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (rvOf CKR_PIN_LOCKED)
       haskokiStdCloseSession ctx h >>= assertEqual "close session" (CULong 0)
     eSt <- openSQLiteStore path
     st <- either (assertFailure . show) pure eSt
@@ -704,9 +704,9 @@ caseInitTokenResets =
     let path = dir </> "auth.db"
     withAuthInstance path $ \ctx -> do
       h <- openAuthSession ctx
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (stdRvOf CKR_PIN_INCORRECT)
-      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (stdRvOf CKR_PIN_LOCKED)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 1" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 2" (rvOf CKR_PIN_INCORRECT)
+      loginAs ctx h 1 "0000" >>= assertEqual "strike 3 locks" (rvOf CKR_PIN_LOCKED)
       haskokiStdCloseSession ctx h >>= assertEqual "close session" (CULong 0)
       callInitToken ctx 0 "5678" "haskoki-demo" >>= assertEqual "init-token" (CULong 0)
       h2 <- openAuthSession ctx
@@ -740,7 +740,7 @@ caseSetPinRefusedPreserves =
       before <- liveCredentials ctx
       assertEqual "one credential row" 1 (length before)
       callSetPin ctx h "0000" "1111" >>= assertEqual "wrong old PIN refused"
-        (stdRvOf CKR_PIN_INCORRECT)
+        (rvOf CKR_PIN_INCORRECT)
       after <- liveCredentials ctx
       assertEqual "credential preserved" before after
     auth <- readTokenAuth path
@@ -784,11 +784,11 @@ caseProvisionReadOnly =
       ro <- openAuthSessionRO ctx
       loginAs ctx ro 1 "1234" >>= assertEqual "user login on read-only" (CULong 0)
       callSetPin ctx ro "1234" "9999" >>= assertEqual "logged-in read-only refuses"
-        (stdRvOf CKR_SESSION_READ_ONLY)
+        (rvOf CKR_SESSION_READ_ONLY)
       callInitPin ctx ro "9999" >>= assertEqual "InitPIN on read-only refuses"
-        (stdRvOf CKR_USER_NOT_LOGGED_IN)
+        (rvOf CKR_USER_NOT_LOGGED_IN)
       callInitPin ctx rw "9999" >>= assertEqual "InitPIN on public session refuses"
-        (stdRvOf CKR_USER_NOT_LOGGED_IN)
+        (rvOf CKR_USER_NOT_LOGGED_IN)
     auth <- readTokenAuth path
     assertEqual "no user strike" 0 (taUserAttempts auth)
     assertEqual "no SO strike" 0 (taSoAttempts auth)
@@ -866,9 +866,9 @@ caseUnbackedSlotFailsClosed =
     withAuthInstanceOnCfg stdAcquisition { saOpenStore = dropOps } cfg $ \ctx -> do
       ops <- openAuthSessionOn ctx 1
       loginAs ctx ops 1 "2345" >>= assertEqual "catalog user PIN on the rowless slot fails closed"
-        (stdRvOf CKR_GENERAL_ERROR)
+        (rvOf CKR_GENERAL_ERROR)
       loginAs ctx ops 0 "6789" >>= assertEqual "catalog SO PIN on the rowless slot fails closed"
-        (stdRvOf CKR_GENERAL_ERROR)
+        (rvOf CKR_GENERAL_ERROR)
       demo <- openAuthSessionOn ctx 0
       loginAs ctx demo 1 "1234" >>= assertEqual "the backed home slot still logs in" (CULong 0)
 
@@ -891,7 +891,7 @@ caseRowDeletedLaterFailsClosed =
       assertEqual "ops credential row dropped while serving" Committed r
       atomicModifyIORef' (siDirty inst) (\d -> (SlotId 1 : d, ()))
       loginAs ctx ops 1 "2345" >>= assertEqual "catalog user PIN fails closed after the row is gone"
-        (stdRvOf CKR_GENERAL_ERROR)
+        (rvOf CKR_GENERAL_ERROR)
 
 -- | Seeded tokens keep their durable credentials when the config
 -- PINs are edited: after one open seeds both tokens, a reopen with
@@ -908,14 +908,14 @@ caseConfigPinEditIgnored =
     withAuthInstanceOnCfg stdAcquisition cfgEdited $ \ctx -> do
       ops <- openAuthSessionOn ctx 1
       loginAs ctx ops 1 "9999" >>= assertEqual "edited ops user PIN rejected"
-        (stdRvOf CKR_PIN_INCORRECT)
+        (rvOf CKR_PIN_INCORRECT)
       loginAs ctx ops 1 "2345" >>= assertEqual "seeded ops user PIN accepted" (CULong 0)
       haskokiStdLogout ctx ops >>= assertEqual "ops user logout" (CULong 0)
       loginAs ctx ops 0 "6789" >>= assertEqual "unedited ops SO PIN accepted" (CULong 0)
       haskokiStdLogout ctx ops >>= assertEqual "ops SO logout" (CULong 0)
       demo <- openAuthSessionOn ctx 0
       loginAs ctx demo 0 "1111" >>= assertEqual "edited demo SO PIN rejected"
-        (stdRvOf CKR_PIN_INCORRECT)
+        (rvOf CKR_PIN_INCORRECT)
       loginAs ctx demo 0 "5678" >>= assertEqual "seeded demo SO PIN accepted" (CULong 0)
       haskokiStdLogout ctx demo >>= assertEqual "demo SO logout" (CULong 0)
       loginAs ctx demo 1 "1234" >>= assertEqual "unedited demo user PIN accepted" (CULong 0)

@@ -27,7 +27,6 @@ module Haskoki.Recipe.MuGen
   , muRecipeFor
   , encodeMuParams
   , decodeMuParams
-  , muParamsKey
   , muParamsValid
   , muTrLen
   , muCtxMax
@@ -91,12 +90,6 @@ decodeMuParams bs = do
     splitChecked n rest
       | n < 0 || n > BS.length rest = Nothing
       | otherwise = Just (BS.splitAt n rest)
-
--- | The frame's external key handle, if the frame parses.
-muParamsKey :: ByteString -> Maybe Word64
-muParamsKey bs = case decodeMuParams bs of
-  Just (hKey, _, _) -> Just hKey
-  Nothing -> Nothing
 
 -- | Frame validation: exactly one of a nonzero handle or a
 -- 64-byte TR, and a context of 0..'muCtxMax' bytes.

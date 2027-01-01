@@ -315,7 +315,6 @@ caseFunnel = do
   let routed =
         [ "core/Haskoki/Operation/Cipher.hs"
         , "core/Haskoki/Operation/Digest.hs"
-        , "core/Haskoki/Operation/Dual.hs"
         , "core/Haskoki/Operation/Message.hs"
         , "core/Haskoki/Operation/Signature.hs"
         , "core/Haskoki/Operation/KeyManagement/Currency.hs"

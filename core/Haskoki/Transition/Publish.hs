@@ -25,10 +25,8 @@ import Haskoki.Object
   ( objectToken
   )
 import Haskoki.Operation
-  ( SessionOps
-  , SlotKind (..)
+  ( lookupSingle
   , emptySessionOps
-  , slotView
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -185,7 +183,7 @@ applyOp m op = case op of
       -- a reservation pinned on its own slot.
       let (rev, m1) = nextRevision m
           changed = [s | s <- [minBound .. maxBound]
-                       , slotView (ssOps st) s /= slotView ops s]
+                       , lookupSingle (ssOps st) s /= lookupSingle ops s]
           revs = foldr (\s r -> Map.insert s rev r) (ssOpRevs st) changed
       in Right m1
         { mSessions = Map.insert sid

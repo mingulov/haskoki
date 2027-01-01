@@ -36,6 +36,7 @@ import Foreign.StablePtr
   )
 import Foreign.Storable ( peek)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -381,16 +382,16 @@ runRecoverInit inst sid ifunc mid params key = do
   let h = ExternalHandle (fromIntegral key)
       op = initOperation ifunc
   case resolveHandle m h of
-    Nothing -> pure (stdRvOf CKR_KEY_HANDLE_INVALID)
+    Nothing -> pure (rvOf CKR_KEY_HANDLE_INVALID)
     Just ost -> case lookupSession m sid of
-      Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
       Just st
         | not (objectVisible st ost) ->
-            pure (stdRvOf CKR_KEY_HANDLE_INVALID)
+            pure (rvOf CKR_KEY_HANDLE_INVALID)
         | otherwise -> case recoverModulusWidth ost of
             Nothing
               | recoverRouteServed (rulesRegistry (envRules (siEnv inst))) mid op ->
-                  pure (stdRvOf CKR_KEY_TYPE_INCONSISTENT)
+                  pure (rvOf CKR_KEY_TYPE_INCONSISTENT)
               | otherwise ->
                   -- No route and no width: the planner refuses on
                   -- mechanism grounds before ever reading the

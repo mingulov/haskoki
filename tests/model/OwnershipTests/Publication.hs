@@ -53,6 +53,7 @@ import Test.Tasty.HUnit
   )
 
 import OwnershipCounters (assertCensusZero)
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import qualified Haskoki.Engine.Backend as B
 import Haskoki.Engine.Driver (encodeResult, runEffect, toCryptoError)
@@ -66,7 +67,6 @@ import Haskoki.FFI.Standard
   , openStdInstanceWithSlots
   , setStdTokenPresence
   , stdAcquisition
-  , stdRvOf
   )
 import Haskoki.Model
   ( Model (..)
@@ -684,7 +684,7 @@ caseRivalRefusalPreservesOwner = do
 openStdSession :: StablePtr StdInstance -> Bool -> IO CULong
 openStdSession ctx async = alloca $ \out -> do
   haskokiStdOpenSessionWithAsync ctx 0 0 (if async then 1 else 0) out
-    >>= assertEqual "open session" (stdRvOf CKR_OK)
+    >>= assertEqual "open session" (rvOf CKR_OK)
   peek out
 
 -- | A C session handle as a model session id.
@@ -723,7 +723,7 @@ caseSessionRetirementAccounting =
     isAsyncSession table s2 >>= assertEqual "second sync" False
     isAsyncSession table s3 >>= assertEqual "third async" True
     -- Churn: closing the first async session disables exactly it.
-    haskokiStdCloseSession ctx h1 >>= assertEqual "close ok" (stdRvOf CKR_OK)
+    haskokiStdCloseSession ctx h1 >>= assertEqual "close ok" (rvOf CKR_OK)
     liveSessions inst >>= assertEqual "close retires one" [s2, s3]
     enabledSessionCount table >>= assertEqual "close disables one" 1
     isAsyncSession table s1 >>= assertEqual "retired reads sync" False
@@ -731,7 +731,7 @@ caseSessionRetirementAccounting =
     -- Churn more: open and close another async session.
     h4 <- openStdSession ctx True
     enabledSessionCount table >>= assertEqual "reopen counts" 2
-    haskokiStdCloseSession ctx h4 >>= assertEqual "close ok" (stdRvOf CKR_OK)
+    haskokiStdCloseSession ctx h4 >>= assertEqual "close ok" (rvOf CKR_OK)
     enabledSessionCount table >>= assertEqual "second close disables" 1
     -- Token removal retires every remaining session and disables all.
     setStdTokenPresence inst (SlotId 0) False >>= assertEqual "removal retires"
@@ -759,7 +759,7 @@ caseRetirementRollback = do
         s2 = sidOf h2
     -- Failed close: an unknown handle refuses with nothing retired.
     haskokiStdCloseSession ctx 999999 >>= assertEqual "unknown close refuses"
-      (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      (rvOf CKR_SESSION_HANDLE_INVALID)
     liveSessions inst >>= assertEqual "failed close retires nothing" [s1, s2]
     enabledSessionCount table >>= assertEqual "failed close disables nothing" 1
     isAsyncSession table s1 >>= assertEqual "live session stays async" True

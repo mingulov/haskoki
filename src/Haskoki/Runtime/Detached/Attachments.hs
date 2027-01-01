@@ -102,10 +102,9 @@ setIdle dc pid = atomically $ do
 -- | Take the in-progress join claim for a persistent id in one
 -- STM step, stamping it with the attempt token the caller
 -- minted. Succeeds only from idle or absent on a table whose
--- attachments are not retired (in the shared authority) and that
--- this context has not refused (retired through it before it
--- ever claimed through it); anything else (another claim, an
--- active, a terminal, or a retired or refused table) refuses
+-- attachments are not retired (in the shared authority);
+-- anything else (another claim, an active, a terminal, or a
+-- retired table) refuses
 -- with 'Nothing' and the authority untouched. The claim lives on
 -- the store handle's shared authority, so a claim (or active) taken
 -- through any context over the handle refuses this one. The
@@ -119,8 +118,7 @@ tryClaim
   -> IO (Maybe ClaimPrior)
 tryClaim dc pid tid sid uniq = atomically $ do
   tc <- readClaims dc
-  refused <- readTVar (dcRefused dc)
-  if tid `Set.member` tcRetired tc || tid `Set.member` refused
+  if tid `Set.member` tcRetired tc
     then pure Nothing
     else case Map.lookup pid (tcAttach tc) of
       Just AttIdle -> grant tc ClaimHadIdle

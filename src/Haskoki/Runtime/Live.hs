@@ -635,7 +635,7 @@ effectOf
   -> (forall a. (LiveSettings -> Maybe a) -> String)
   -> Int
   -> String -> Maybe Word64 -> Effect
-effectOf s numberOf originOf revision name mech = Effect
+effectOf s numberOf stoodAt revision name mech = Effect
   { efDelay = maybe 0 fst delay
   , efCrash = isJust crash
   , efFail = (snd . fst <$> failure) <|> (maybe ckrMechanismInvalid (snd . fst) report <$ refused)
@@ -659,13 +659,13 @@ effectOf s numberOf originOf revision name mech = Effect
     -- The answer of a token without the mechanism, before any work.
     refused = case mech of
       Just w | works, mechanismRefused s w ->
-        Just (refusal w (numberOf lsMechanisms name) (originOf lsMechanisms) revision revision)
+        Just (refusal w (numberOf lsMechanisms name) (stoodAt lsMechanisms) revision revision)
       _ -> Nothing
     report = if works then first "report" lsReport (hits . fst) else Nothing
     text = maybe [] (pure . snd)
     first :: String -> (LiveSettings -> Maybe [Rule a]) -> (a -> Int -> Bool) -> Maybe (a, FiredRule)
     first key get fits = listToMaybe
-      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) (Just idx) n (originOf get) revision revision)
+      [ (ruleDoes r, FiredRule key (ruleText r) (ruleFunctions r) (Just idx) n (stoodAt get) revision revision)
       | (idx, r) <- zip [0 ..] (fromMaybe [] (get s)), names (ruleFunctions r) name
       , let n = numberOf get (ruleFunctions r), fits (ruleDoes r) n ]
     hits (Calls low high) n = n >= low && maybe True (n <=) high

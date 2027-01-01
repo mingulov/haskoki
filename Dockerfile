@@ -118,7 +118,7 @@ WORKDIR /tmp/deps
 COPY --chown=$UID:$GID haskoki.cabal cabal.project cabal.project.freeze ./
 COPY --chown=$UID:$GID client/haskoki-client.cabal client/
 RUN cabal update \
- && cabal build all --only-dependencies --enable-tests --enable-benchmarks ${JOBS:+--jobs=$JOBS} \
+ && cabal build all --only-dependencies --enable-tests ${JOBS:+--jobs=$JOBS} \
  && rm ~/.cache/cabal/packages/hackage.haskell.org/01-index.tar.gz
 
 WORKDIR /work

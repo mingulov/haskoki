@@ -87,7 +87,6 @@ module Haskoki.FFI.Standard
   , haskokiStdOpenSessionWithNotifyWithKey
   , haskokiStdClose
   , withStdCtx
-  , stdRvOf
   , prepareStdRemoval
   , setStdTokenPresence
   , setStdTokenPresenceWith

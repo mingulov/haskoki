@@ -41,7 +41,7 @@ import Data.Bits (shiftL, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Maybe (isJust)
-import Data.Word (Word, Word8, Word64)
+import Data.Word (Word8, Word64)
 import Foreign.C.Types (CULong (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peekByteOff, sizeOf)

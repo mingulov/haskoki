@@ -1,22 +1,15 @@
-{- | OperationTests Dual: dual operations, preflight, RSA-PKCS and HMAC.
+{- | Input bounds of every data entry, the raw RSA-PKCS cipher and streamed
+HMAC.
 -}
 {-# LANGUAGE OverloadedStrings #-}
-module OperationTests.Dual
-  ( caseDualConflicts
-  , caseDualUpdate
-  , caseDualFinal
-  , caseDualDecryptTail
-  , caseDualShortRetry
-  , caseDualFailure
-  , caseDualAuth
-  , casePreflightLengths
+module OperationTests.InputBounds
+  ( casePreflightLengths
   , caseAppendBufferedSlot
   , casePreflightCipherUpdate
   , casePreflightCipherOneShot
   , casePreflightSignUpdate
   , casePreflightVerifyOneShot
   , casePreflightMessageNext
-  , casePreflightDualUpdate
   , caseRsaPkcsCipher
   , caseRsaPkcsCipherFinalRetry
   , caseRsaPkcsCipherKeyRoles
@@ -68,8 +61,6 @@ import Haskoki.Operation
   , bufferedOf
   , commonOf
   , emptySessionOps
-  , hasDual
-  , initDualOperation
   , initMessageOperation
   , initOperation
   , insertOp
@@ -92,14 +83,6 @@ import Haskoki.Operation.Cipher
   , planCipherUpdate
   , retryCipherFinal
   , validateCipherIn
-  )
-import Haskoki.Operation.Dual
-  ( dualAuth
-  , dualBuffered
-  , finishDual
-  , planDualFinal
-  , planDualUpdate
-  , retryDualFinal
   )
 import Haskoki.Operation.Digest
   ( finishDigest
@@ -143,271 +126,6 @@ import Haskoki.Types
   )
 import TestSession (testSession)
 import OperationTests.Fixtures
-
--- | Both staged payloads of a merged dual plan, in plan order.
-stagedPair :: StepOutcome -> Maybe (ByteString, ByteString)
-stagedPair out = case soPlan out of
-  Just plan -> case opWrites plan of
-    [TypedWrite _ _ (PayloadBytes a), TypedWrite _ _ (PayloadBytes b)] ->
-      Just (a, b)
-    _ -> Nothing
-  Nothing -> Nothing
-
-caseDualConflicts :: IO ()
-caseDualConflicts = do
-  let (ops0, i0) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  assertEqual "dual init ok" CKR_OK (ioCode i0)
-  assertBool "dual present" (hasDual ops0)
-  assertEqual "dual occupies both slots" [SlotDigest, SlotEncrypt] (activeSlots ops0)
-  let (_, i1) = initOperation testEnv ops0 testSession digestArgs
-  assertEqual "digest conflicts with dual" CKR_OPERATION_ACTIVE (ioCode i1)
-  let (_, i2) = initOperation testEnv ops0 testSession encryptArgs
-  assertEqual "encrypt conflicts with dual" CKR_OPERATION_ACTIVE (ioCode i2)
-  let (_, i3) = initDualOperation testEnv ops0 testSession digestArgs encryptArgs
-  assertEqual "dual conflicts with dual" CKR_OPERATION_ACTIVE (ioCode i3)
-  -- Unoccupied slots still admit singles alongside the dual.
-  let (ops4, i4) = initOperation testEnv ops0 testSession decryptArgs
-  assertEqual "decrypt coexists" CKR_OK (ioCode i4)
-  assertEqual "dual plus decrypt" [SlotDigest, SlotEncrypt, SlotDecrypt]
-    (activeSlots ops4)
-  -- A digest single blocks a later dual init.
-  let (ops5, _) = initOperation testEnv emptySessionOps testSession digestArgs
-  let (_, i5) = initDualOperation testEnv ops5 testSession digestArgs encryptArgs
-  assertEqual "dual needs a free digest slot" CKR_OPERATION_ACTIVE (ioCode i5)
-
-caseDualUpdate :: IO ()
-caseDualUpdate = do
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  let (ops1, _, u1) = planDualUpdate ops0 testSession "part-1"
-  assertEqual "dual update 1 ok" CKR_OK (soCode u1)
-  assertEqual "update plans no crypto" [] (soEffects u1)
-  assertEqual "both sides buffered" (Just (6, 6)) (dualBuffered ops1)
-  let (ops2, _, u2) = planDualUpdate ops1 testSession "part-2!!"
-  assertEqual "dual update 2 ok" CKR_OK (soCode u2)
-  assertEqual "both sides grow together" (Just (14, 14)) (dualBuffered ops2)
-  -- The supported non-combined sequence: the single digest
-  -- streams its parts while the dual buffers both sides.
-  let (dOps0, _) = initOperation testEnv emptySessionOps testSession digestArgs
-  let (dOps1, _, du1) = planDigestUpdate (withDigestStream dOps0) testSession "part-1"
-  let (dOps2, _, du2) = planDigestUpdate dOps1 testSession "part-2!!"
-  let (cOps0, _) = initOperation testEnv emptySessionOps testSession encryptArgs
-  let (cOps1, _, _) = planCipherUpdate cOps0 testSession SlotEncrypt "part-1" Nothing
-  let (cOps2, _, _) = planCipherUpdate cOps1 testSession SlotEncrypt "part-2!!" Nothing
-  assertEqual "single digest streams part 1"
-    [FxDigestFeed streamRid "part-1"] (soEffects du1)
-  assertEqual "single digest streams part 2"
-    [FxDigestFeed streamRid "part-2!!"] (soEffects du2)
-  assertEqual "single digest buffers nothing" (Just 0) (bufferedLength dOps2 SlotDigest)
-  assertEqual "cipher side matches" (Just 14) (bufferedLength cOps2 SlotEncrypt)
-
-caseDualFinal :: IO ()
-caseDualFinal = do
-  let msg = "hello, world, this is padded"
-      -- Bytewise toy: dual buffers everything while the streamed
-      -- single cipher emits per chunk, so only a
-      -- position-independent cipher keeps the pair equal.
-      runStream (FxCipher _ _ _ _ input) =
-        GotBytes (BS.map complement input)
-      runStream fx = GotCryptoError (CryptoFailed ("unexpected effect: " ++ show fx))
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  let (ops1, _, _) = planDualUpdate ops0 testSession "hello, "
-  let (ops2, _, _) = planDualUpdate ops1 testSession "world, this is padded"
-  let (ops3, _, fout) = planDualFinal ops2 testSession
-  assertEqual "dual final plans" CKR_OK (soCode fout)
-  dualPair <- case soEffects fout of
-    [FxDigest dMech dIn, FxCipher DirEncrypt cMech _ _ cIn] -> do
-      assertEqual "digest mechanism" sha256Mech dMech
-      assertEqual "digest input" msg dIn
-      assertEqual "cipher mechanism" aesCbcMech cMech
-      assertEqual "cipher input padded" 32 (BS.length cIn)
-      let (ops4, fin) = finishDual F_DigestEncryptUpdate ops3 "digest" "cipher"
-            (runDigestEffect (FxDigest dMech dIn))
-            (runStream (FxCipher DirEncrypt cMech Nothing BS.empty cIn))
-            (IntentBuffer 64) (IntentBuffer 128)
-      assertEqual "dual final ok" CKR_OK (soCode fin)
-      assertBool "dual freed" (not (hasDual ops4))
-      assertEqual "all slots freed" [] (activeSlots ops4)
-      case stagedPair fin of
-        Just p -> pure p
-        Nothing -> assertFailure "expected two staged outputs"
-    other -> assertFailure ("expected two effects, got " ++ show other)
-  -- The non-combined sequence produces the identical pair.
-  let (dOps0, _) = initOperation testEnv emptySessionOps testSession digestArgs
-  let (dOps1, _, _) = planDigestUpdate (withDigestStream dOps0) testSession "hello, "
-  let (dOps2, _, _) = planDigestUpdate dOps1 testSession "world, this is padded"
-  let (dOps3, _, df) = planDigestFinal dOps2 testSession "digest"
-  dOut <- case soEffects df of
-    [FxDigestConsume rid] -> do
-      assertEqual "single final consumes the stream" streamRid rid
-      let (_, fin) = finishDigest F_DigestFinal dOps3 SlotDigest "digest"
-            (GotBytes (toyDigest msg)) (IntentBuffer 64)
-      case stagedBytes fin of
-        Just b -> pure b
-        Nothing -> assertFailure "expected digest bytes"
-    other -> assertFailure ("expected one consume effect, got " ++ show other)
-  let (cOps0, _) = initOperation testEnv emptySessionOps testSession encryptArgs
-  let (cOps1, _, _) = planCipherUpdate cOps0 testSession SlotEncrypt "hello, " Nothing
-  let (cOps2, _, cu) = planCipherUpdate cOps1 testSession SlotEncrypt "world, this is padded" Nothing
-  streamOut <- case soEffects cu of
-    [fx@(FxCipher DirEncrypt _ _ _ input)] -> do
-      assertEqual "update streams one block" 16 (BS.length input)
-      let (cOpsU, finU) = finishCipherUpdate F_EncryptUpdate cOps2 SlotEncrypt "cipher"
-            (runStream fx) (IntentBuffer 128)
-      assertEqual "update finish ok" CKR_OK (soCode finU)
-      case stagedBytes finU of
-        Just b -> pure (cOpsU, b)
-        Nothing -> assertFailure "expected streamed bytes"
-    other -> assertFailure ("expected one update effect, got " ++ show other)
-  let (cOpsU, updBytes) = streamOut
-  let (cOps3, _, cf) = planCipherFinal cOpsU testSession SlotEncrypt "cipher"
-  cOut <- case soEffects cf of
-    [fx@(FxCipher DirEncrypt _ _ _ _)] -> do
-      let (_, fin) = finishCipher F_EncryptFinal cOps3 SlotEncrypt "cipher"
-            (runStream fx) (IntentBuffer 128)
-      case stagedBytes fin of
-        Just b -> pure (updBytes <> b)
-        Nothing -> assertFailure "expected cipher bytes"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "dual equals non-combined" (dOut, cOut) dualPair
-
-caseDualDecryptTail :: IO ()
-caseDualDecryptTail = do
-  let msg = "dual decrypt tail!"
-  -- Standalone encrypt first, so a real padded tail exists.
-  let (eOps0, _) = initOperation testEnv emptySessionOps testSession encryptArgs
-  let (eOps1, _, eo) = planCipherOneShot eOps0 testSession SlotEncrypt "cipher" msg
-  ct <- case soEffects eo of
-    [fx@(FxCipher DirEncrypt _ _ _ _)] -> do
-      let (_, fin) = finishCipher F_Encrypt eOps1 SlotEncrypt "cipher"
-            (runCipherEffect fx) (IntentBuffer 128)
-      case stagedBytes fin of
-        Just b -> pure b
-        Nothing -> assertFailure "expected ciphertext"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "padded tail present" 32 (BS.length ct)
-  -- Dual digest+decrypt over the ciphertext.
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs decryptArgs
-  let (ops1, _, _) = planDualUpdate ops0 testSession (BS.take 20 ct)
-  let (ops2, _, _) = planDualUpdate ops1 testSession (BS.drop 20 ct)
-  let (ops3, _, fout) = planDualFinal ops2 testSession
-  dualPair <- case soEffects fout of
-    [FxDigest _ dIn, FxCipher DirDecrypt _ _ _ cIn] -> do
-      assertEqual "digest covers all ct" ct dIn
-      assertEqual "decrypt covers all ct" ct cIn
-      let (_, fin) = finishDual F_DecryptDigestUpdate ops3 "digest" "plain"
-            (runDigestEffect (FxDigest sha256Mech dIn))
-            (runCipherEffect (FxCipher DirDecrypt aesCbcMech Nothing BS.empty cIn))
-            (IntentBuffer 64) (IntentBuffer 128)
-      assertEqual "dual decrypt ok" CKR_OK (soCode fin)
-      case stagedPair fin of
-        Just p -> pure p
-        Nothing -> assertFailure "expected two staged outputs"
-    other -> assertFailure ("expected two effects, got " ++ show other)
-  -- Standalone: digest over ct plus decrypt with pad-strip.
-  let (dOps0, _) = initOperation testEnv emptySessionOps testSession digestArgs
-  let (dOps1, _, do_) = planDigestOneShot dOps0 testSession "digest" ct
-  dOut <- case soEffects do_ of
-    [fx@(FxDigest _ _)] -> do
-      let (_, fin) = finishDigest F_Digest dOps1 SlotDigest "digest"
-            (runDigestEffect fx) (IntentBuffer 64)
-      case stagedBytes fin of
-        Just b -> pure b
-        Nothing -> assertFailure "expected digest bytes"
-    other -> assertFailure ("expected one digest effect, got " ++ show other)
-  let (cOps0, _) = initOperation testEnv emptySessionOps testSession decryptArgs
-  let (cOps1, _, co) = planCipherOneShot cOps0 testSession SlotDecrypt "plain" ct
-  cOut <- case soEffects co of
-    [fx@(FxCipher DirDecrypt _ _ _ _)] -> do
-      let (_, fin) = finishCipher F_Decrypt cOps1 SlotDecrypt "plain"
-            (runCipherEffect fx) (IntentBuffer 128)
-      case stagedBytes fin of
-        Just b -> pure b
-        Nothing -> assertFailure "expected plain bytes"
-    other -> assertFailure ("expected one cipher effect, got " ++ show other)
-  assertEqual "padded tail matches standalone" (dOut, cOut) dualPair
-  assertEqual "tail strips to the message" msg cOut
-
-caseDualShortRetry :: IO ()
-caseDualShortRetry = do
-  let msg = "short retry dual output"
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  let (ops1, _, _) = planDualUpdate ops0 testSession msg
-  let (ops2, _, fout) = planDualFinal ops1 testSession
-  (dRes, cRes, expectD, expectC) <- case soEffects fout of
-    [fxD@(FxDigest _ _), fxC@(FxCipher DirEncrypt _ _ _ _)] -> do
-      let dRes = runDigestEffect fxD
-          cRes = runCipherEffect fxC
-      pure (dRes, cRes, expectBytes dRes, expectBytes cRes)
-    other -> assertFailure ("expected two effects, got " ++ show other)
-  -- Digest fits; the cipher tail does not.
-  let (ops3, short) = finishDual F_DigestEncryptUpdate ops2 "digest" "cipher" dRes cRes
-        (IntentBuffer 64) (IntentBuffer 4)
-  assertEqual "short code" CKR_BUFFER_TOO_SMALL (soCode short)
-  assertBool "dual kept" (hasDual ops3)
-  -- Retry replays only the pending cipher side.
-  let (ops4, retry) = retryDualFinal ops3 (IntentBuffer 64) (IntentBuffer 128)
-  assertEqual "retry ok" CKR_OK (soCode retry)
-  assertBool "retry frees the dual" (not (hasDual ops4))
-  case soPlan retry of
-    Just plan -> case opWrites plan of
-      [TypedWrite _ _ (PayloadBytes only)] ->
-        assertEqual "only the pending side replays" expectC only
-      other -> assertFailure ("expected one replayed write, got " ++ show other)
-    Nothing -> assertFailure "expected a retry plan"
-  -- And the first plan already delivered the digest bytes.
-  case soPlan short of
-    Just plan -> case opWrites plan of
-      [TypedWrite _ _ (PayloadBytes d)] ->
-        assertEqual "digest delivered first" expectD d
-      other -> assertFailure ("expected one digest write, got " ++ show other)
-    Nothing -> assertFailure "expected a short plan"
-  where
-    expectBytes (GotBytes b) = b
-    expectBytes r = error ("expected bytes, got " ++ show r)
-
-caseDualFailure :: IO ()
-caseDualFailure = do
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-  let (ops1, _, _) = planDualUpdate ops0 testSession "data"
-  let (ops2, _, fout) = planDualFinal ops1 testSession
-  assertEqual "dual plans two" 2 (length (soEffects fout))
-  let (ops3, failed) = finishDual F_DigestEncryptUpdate ops2 "digest" "cipher"
-        (GotCryptoError (CryptoFailed "boom")) (GotBytes "ct")
-        (IntentBuffer 64) (IntentBuffer 64)
-  assertEqual "digest failure code" CKR_GENERAL_ERROR (soCode failed)
-  assertBool "failure frees the dual" (not (hasDual ops3))
-  -- A corrupt decrypt pad through the dual fails the same way.
-  let (ops4, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs decryptArgs
-  let (ops5, _, _) = planDualUpdate ops4 testSession (BS.replicate 16 0)
-  let (ops6, _, f2) = planDualFinal ops5 testSession
-  assertEqual "dual decrypt plans two" 2 (length (soEffects f2))
-  let (ops7, badPad) = finishDual F_DecryptDigestUpdate ops6 "digest" "plain"
-        (GotBytes "digest") (GotBytes (BS.replicate 15 1 <> BS.singleton 0))
-        (IntentBuffer 64) (IntentBuffer 64)
-  assertEqual "dual bad pad code" CKR_ENCRYPTED_DATA_INVALID (soCode badPad)
-  assertBool "bad pad frees the dual" (not (hasDual ops7))
-
-caseDualAuth :: IO ()
-caseDualAuth = do
-  let authArgs = encryptArgs { iaKey = Just aesKey { kpAlwaysAuth = True } }
-      logged = testSession { ssLogin = LoginUser }
-      granted = testSession { ssLogin = LoginContextUser }
-  let (ops0, i0) = initDualOperation testEnv emptySessionOps logged
-        digestArgs authArgs
-  assertEqual "dual init ok" CKR_OK (ioCode i0)
-  assertEqual "dual pending" (Just AuthPending) (dualAuth ops0)
-  let (ops1, st1, u1) = planDualUpdate ops0 granted "part-1"
-  assertEqual "first dual update ok" CKR_OK (soCode u1)
-  assertEqual "grant consumed" LoginUser (ssLogin st1)
-  assertEqual "dual satisfied" (Just AuthSatisfied) (dualAuth ops1)
-  assertEqual "both buffered" (Just (6, 6)) (dualBuffered ops1)
 
 -- ---------------------------------------------------------------------------
 -- Part D: accumulation length preflight
@@ -580,25 +298,6 @@ casePreflightMessageNext = do
   let (_, _, b2) = planMessageBegin ops3 st3 MsgEncrypt beginA
   assertEqual "begin after overflow" CKR_OK (soCode b2)
 
--- | Dual updates buffer exactly to the bound on both sides; one
--- byte past the bound frees the whole dual with the bound denial.
-casePreflightDualUpdate :: IO ()
-casePreflightDualUpdate = do
-  let (ops0, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-      (ops1, _, u1) = planDualUpdate ops0 testSession
-        (BS.replicate maxBuffered 0x41)
-  assertEqual "boundary dual update ok" CKR_OK (soCode u1)
-  assertEqual "both sides fill together"
-    (Just (maxBuffered, maxBuffered)) (dualBuffered ops1)
-  let (ops2, _) = initDualOperation testEnv emptySessionOps testSession
-        digestArgs encryptArgs
-      (ops3, _, over) = planDualUpdate ops2 testSession
-        (BS.replicate (maxBuffered + 1) 0)
-  assertEqual "oversize dual code" CKR_ARGUMENTS_BAD (soCode over)
-  assertEqual "oversize dual frees" [] (activeSlots ops3)
-  assertEqual "no dual buffered" Nothing (dualBuffered ops3)
-
 -- ---------------------------------------------------------------------------
 -- RSA PKCS#1 v1.5 single-part cipher
 -- ---------------------------------------------------------------------------
@@ -656,11 +355,6 @@ caseRsaPkcsCipher = do
       (ops9, _, finD) = planCipherFinal ops8 testSession SlotDecrypt "cipher"
   assertEqual "pkcs decrypt final code" CKR_MECHANISM_INVALID (soCode finD)
   assertEqual "pkcs decrypt final frees" [] (activeSlots ops9)
-  -- A dual operation is multipart by construction: the raw row
-  -- cannot join one.
-  let (_, iDual) = initDualOperation pkcsEnv emptySessionOps testSession
-        digestArgs pkcsEncArgs
-  assertEqual "pkcs dual init code" CKR_MECHANISM_INVALID (ioCode iDual)
 
 -- | A final recall against staged one-shot output on the raw v1.5
 -- row refuses the single-part shape code and terminates the

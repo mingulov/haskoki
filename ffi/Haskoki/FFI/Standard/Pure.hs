@@ -37,6 +37,7 @@ import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -381,8 +382,8 @@ frameErrorRV :: FrameError -> CULong
 frameErrorRV FrameTruncated = ckrArgsBad
 frameErrorRV FrameTooManyAttrs = ckrArgsBad
 frameErrorRV (FrameUnknownType _) = ckrAttrTypeInvalid
-frameErrorRV (FrameBadValue _) = stdRvOf CKR_ATTRIBUTE_VALUE_INVALID
-frameErrorRV (FrameReadOnly _) = stdRvOf CKR_ATTRIBUTE_READ_ONLY
+frameErrorRV (FrameBadValue _) = rvOf CKR_ATTRIBUTE_VALUE_INVALID
+frameErrorRV (FrameReadOnly _) = rvOf CKR_ATTRIBUTE_READ_ONLY
 
 
 -- | 'readFrame' for a template that creates an object.

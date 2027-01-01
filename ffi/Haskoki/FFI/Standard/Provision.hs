@@ -27,6 +27,7 @@ import Foreign.StablePtr
   ( StablePtr
   )
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
@@ -310,7 +311,7 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                     -- implication) must not
                                     -- answer (the SetPIN shape).
                                     Left fault -> pure (faultRv fault)
-                                    Right () -> pure (stdRvOf (rejCode rej))
+                                    Right () -> pure (rvOf (rejCode rej))
                                 Execute _ _ -> pure ckrGeneralError
 
 -- | Set the user PIN from a read/write SO session (the SO
@@ -374,7 +375,7 @@ haskokiStdInitPin ctx (CULong h) pPin (CULong pinLen) =
                   | otherwise -> pure ckrGeneralError
                 Reject rej -> do
                   publishRejection inst rej
-                  pure (stdRvOf (rejCode rej))
+                  pure (rvOf (rejCode rej))
                 Execute _ _ -> pure ckrGeneralError
 
 -- | Change the session role's own PIN: a read/write SO
@@ -494,5 +495,5 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                         -- remaining-attempts implication) must not
                         -- answer.
                         Left fault -> pure (faultRv fault)
-                        Right () -> pure (stdRvOf (rejCode rej))
+                        Right () -> pure (rvOf (rejCode rej))
                     Execute _ _ -> pure ckrGeneralError

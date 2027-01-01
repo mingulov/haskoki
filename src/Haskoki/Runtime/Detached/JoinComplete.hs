@@ -6,7 +6,6 @@ module Haskoki.Runtime.Detached.JoinComplete
   , cancelJoined
   , pollJoined
   , retireLiveTable
-  , retireLiveTableFor
   , markState
   , markStateCancel
   , setTerminal
@@ -303,110 +302,44 @@ markResolvedWith dc table jid st mark holdOnLookupErr = do
 -- sibling context's tables on the same store - are otherwise
 -- untouched, so a refused (losing) context can never retire the
 -- winner. Returns one entry per retired
--- attachment with its mark error, if any. This is whole-context
--- retirement for single-table owners (the Standard adapter, whose
--- instance owns exactly one table and one detach context);
--- callers sharing one context across tables retire with
--- 'retireLiveTableFor' so a closing table never cancels a
--- sibling's attachments. A synchronous Store throw during the
+-- attachment with its mark error, if any. A synchronous Store throw during the
 -- durable marks reports like a failed load: rows already
 -- committed keep their mark errors and the rest carry the
 -- throw, and every unmarked attachment relinquishes for
 -- adoption instead of settling.
 retireLiveTable :: DetachCtx -> IO [(Word64, Maybe StoreError)]
 retireLiveTable dc = do
-  retireMatching dc Nothing
-
--- | Retire one live table's attachments (context close on a shared
--- store): only actives owned by the retiring table identity
--- resolve canceled, durably and in memory; that table's
--- in-progress claims roll back to what they replaced, and the
--- table records its retirement so their late commits - and any
--- later claim from it - are refused. Sibling tables'
--- attachments - active, idle, terminal, or mid-claim - are
--- untouched. A table this context never claimed through is not
--- this context's to retire in the shared authority (a losing
--- context cannot retire the winner's table): the call returns
--- @[]@ and only records the table in this context's refused
--- set, so this context's own later claims through it are
--- refused while other contexts are unaffected; if this context
--- marked jobs on the table, the table's opaque marks drop too.
--- Returns one entry per retired attachment with its mark error,
--- if any (rolled-back claims are not retired attachments: their
--- durable jobs stand untouched and joinable). The retiring
--- table's opaque marks drop with it whenever this context served
--- or marked it (see 'retireMatching'); sibling tables' marks
--- stay. A synchronous Store throw during the durable marks
--- reports like a failed load: rows already committed keep
--- their mark errors and the rest carry the throw, and every
--- unmarked attachment relinquishes for adoption instead of
--- settling.
-retireLiveTableFor
-  :: DetachCtx -> AsyncTableId -> IO [(Word64, Maybe StoreError)]
-retireLiveTableFor dc tid = retireMatching dc (Just tid)
-
--- | Shared retire worker over the tables this context served or
--- marked: 'Nothing' covers all of them (whole context), @'Just'
--- tid@ only that one. When this context never claimed through
--- @tid@, @tid@ joins this context's refused set (its later claims
--- through @tid@ refuse) and, in the shared authority, at most
--- @tid@'s opaque marks drop (when this context marked it): an
--- unserved table is never written into the shared retired set,
--- which would let a loser defeat the winner's in-flight commit.
--- Served tables, in one STM step on the shared authority: the
--- retiring tables record their identity (so the claims' late
--- commits - and any later claim from those tables - are refused
--- rather than publishing a live binding after the drain), their
--- in-progress claims roll back to exactly what they replaced,
--- their opaque marks drop, and their actives are collected; the
--- same step drops the marks of in-scope tables this context
--- marked but never served. The durable cancel marks run after the
--- STM step, outside it, and only when there are actives to mark.
-retireMatching
-  :: DetachCtx -> Maybe AsyncTableId -> IO [(Word64, Maybe StoreError)]
-retireMatching dc mTid = do
   actives <- atomically $ do
     served <- readTVar (dcServed dc)
     marked <- readTVar (dcMarked dc)
-    let inScope t = maybe True (== t) mTid
-        tids = Set.filter inScope served
-        unmark = Set.union tids (Set.filter inScope marked)
-    case mTid of
-      Just tid | tid `Set.notMember` served -> do
-        refused <- readTVar (dcRefused dc)
-        writeTVar (dcRefused dc) $! Set.insert tid refused
-      _ -> pure ()
-    writeTVar (dcMarked dc) $! Set.difference marked unmark
+    let unmark = Set.union served marked
+    writeTVar (dcMarked dc) $! Set.empty
     if Set.null unmark
       then pure []
       else do
         tc <- readClaims dc
         let attach = tcAttach tc
-            owned owner = owner `Set.member` tids
             opaque' =
               Map.filterWithKey (\(t, _) _ -> t `Set.notMember` unmark) (tcOpaque tc)
-            actives =
-              [ (pid, owner, jid)
-              | (pid, AttActive owner jid) <- Map.toList attach
-              , owned owner
-              ]
             claims =
               [ (pid, prior)
               | (pid, AttClaim owner _ _ prior) <- Map.toList attach
-              , owned owner
+              , owner `Set.member` served
               ]
-        if Set.null tids
-          then
-            -- Marked but never served: drop the marks only; the
-            -- shared retired set and every attachment stay as they are.
-            writeClaims dc tc { tcOpaque = opaque' }
-          else
-            writeClaims dc tc
-              { tcAttach = foldr rollbackClaimed attach claims
-              , tcOpaque = opaque'
-              , tcRetired = Set.union tids (tcRetired tc)
-              }
-        pure actives
+        writeClaims dc $ if Set.null served
+          -- Marked but never served: drop the marks only; the
+          -- shared retired set and every attachment stay as they are.
+          then tc { tcOpaque = opaque' }
+          else tc
+            { tcAttach = foldr rollbackClaimed attach claims
+            , tcOpaque = opaque'
+            , tcRetired = Set.union served (tcRetired tc)
+            }
+        pure
+          [ (pid, owner, jid)
+          | (pid, AttActive owner jid) <- Map.toList attach
+          , owner `Set.member` served
+          ]
   if null actives
     then pure []
     else do
@@ -430,7 +363,7 @@ retireMatching dc mTid = do
     go :: [JobRecord] -> [(Word64, AsyncTableId, JobId)] -> [(Word64, Maybe StoreError)]
       -> IO [(Word64, Maybe StoreError)]
     go _ [] acc = pure (reverse acc)
-    go jobs (triple@(pid, _, _) : rest) acc = do
+    go jobs (triple : rest) acc = do
       r <- try (retireOne jobs triple)
       case r of
         Right out -> go jobs rest (out : acc)

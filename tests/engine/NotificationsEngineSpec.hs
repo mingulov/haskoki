@@ -29,6 +29,7 @@ import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Engine.Backend (BackendError (..), EngineResult (..), CryptoBackend (..), ResourceSaveability (..), UnsaveableReason (..))
@@ -308,7 +309,7 @@ startDigest ctx h output = do
   haskokiStdDigestInit ctx h 0x250 nullPtr 0 >>= assertEqual "actual DigestInit" 0
   alloca $ \len -> BS.useAsCStringLen "abc" $ \(input, n) -> do
     poke len 32
-    haskokiStdDigest ctx h (castPtr input) (fromIntegral n) output len >>= assertEqual "actual attached submission" (stdRvOf CKR_PENDING)
+    haskokiStdDigest ctx h (castPtr input) (fromIntegral n) output len >>= assertEqual "actual attached submission" (rvOf CKR_PENDING)
     peek len >>= assertEqual "submission does not write length" 32
 
 withRemovalFixture :: String -> NotificationHooks -> Word64 -> Bool -> (RemovalFixture -> IO a) -> IO a
@@ -421,7 +422,7 @@ caseRemovalOwnsActualJobs = withRemovalFixture "jobs" (const (pure ())) 0 True $
   readIORef writes >>= assertEqual "zero post-publication sink writes" 0
   withName $ \name -> allocaBytes 40 $ \result -> forM_ (take 2 (rfSessions f)) $ \h -> do
     pokeArray (castPtr result) (replicate 40 (0xa5 :: Word8))
-    haskokiStdAsyncComplete (rfPtr f) h name result >>= assertEqual "old session cannot Complete" (stdRvOf CKR_SESSION_HANDLE_INVALID)
+    haskokiStdAsyncComplete (rfPtr f) h name result >>= assertEqual "old session cannot Complete" (rvOf CKR_SESSION_HANDLE_INVALID)
     peekArray 40 (castPtr result :: Ptr Word8) >>= assertEqual "whole completion struct untouched" (replicate 40 0xa5)
   waitSlot (siSlots inst) DontBlock >>= assertEqual "one indication" (SlotReady (SlotId 0))
   setStdTokenPresence inst (SlotId 0) True >>= assertEqual "reinsert same token" (Right (PresenceChanged 2,0))
@@ -440,7 +441,7 @@ caseRemovalOwnsActualJobs = withRemovalFixture "jobs" (const (pure ())) 0 True $
   -- Complete the other slot through its actual FFI entry and verify the known
   -- digest plus unused tail; removal did not consume its worker or allocation.
   withName $ \name -> allocaBytes 40 $ \result -> do
-    haskokiStdAsyncComplete (rfPtr f) (last (rfSessions f)) name result >>= assertEqual "other slot first poll" (stdRvOf CKR_PENDING)
+    haskokiStdAsyncComplete (rfPtr f) (last (rfSessions f)) name result >>= assertEqual "other slot first poll" (rvOf CKR_PENDING)
     haskokiStdAsyncComplete (rfPtr f) (last (rfSessions f)) name result >>= assertEqual "other slot completes" 0
   peekArray 32 (last (rfBuffers f)) >>= assertEqual "other slot SHA256 abc"
     [0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad]

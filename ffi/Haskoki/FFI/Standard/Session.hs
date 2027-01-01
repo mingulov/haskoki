@@ -34,34 +34,32 @@ module Haskoki.FFI.Standard.Session
   ) where
 
 import Control.Exception
-  ( bracketOnError
-  , evaluate
+  ( evaluate
   , finally
   , mask_
   , onException
   )
-import Control.Monad ( forM, forM_, when)
+import Control.Monad (forM, forM_, void, when)
 import Data.Bits ( (.&.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Data.Char (ord)
-import Data.IORef ( atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef ( readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Maybe ( fromMaybe, isJust, mapMaybe)
-import qualified Data.Set as Set
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
-  , newStablePtr
   )
 import Foreign.Marshal.Array (pokeArray)
 import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   , MacSpec (..)
@@ -72,9 +70,8 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver ( digestAlgFor)
 import Haskoki.Engine.OpenSSL4 ( digestExport, digestImport)
 import Haskoki.FFI.Async
-  ( AsyncCtx (..)
-  , registerBorrowedCtx
-  , releaseBorrowedView
+  ( AsyncCtx
+  , newAsyncCtx
   )
 import Haskoki.FFI.Notify
 import Haskoki.Runtime.Catalog ( tokenSerial)
@@ -93,14 +90,13 @@ import Haskoki.Model
   )
 import Haskoki.Snapshot
   ( PendingStream (..)
-  , SaveTarget (..)
   , SnapshotQuotas (..)
   , attachStream
   , defaultQuotas
   , KeyMac
   , keyMaterial
   , restoreCode
-  , restoreKeysFor
+  , restoreKeyFor
   , restoreStreaming
   , saveCode
   , saveStreaming
@@ -109,16 +105,13 @@ import Haskoki.Snapshot
   )
 import Haskoki.Object ( resolveHandle)
 import Haskoki.Operation
-  ( dualOf
-  , commonKey
+  ( commonKey
   , commonMech
   , DigestStream (..)
-  , DualState (..)
   , activeDigest
   , activeSlots
   , commonOf
   , emptySessionOps
-  , hasDual
   , liveResourceOf
   , lookupSingle
   , streamOf
@@ -297,7 +290,7 @@ haskokiStdOpenSessionWithNotifyWith observe =
 -- needs to be called before any other token related operations can be
 -- completed" (PKCS#11 v3.2 section 5.1.3).
 haskokiStdOpenSessionWithNotifyWithKey
-  :: (SessionOpenPoint -> Maybe (StablePtr AsyncCtx) -> IO ())
+  :: (SessionOpenPoint -> Maybe AsyncCtx -> IO ())
   -> StablePtr StdInstance -> CULong -> CULong -> CULong
   -> Ptr () -> FunPtr NativeNotify -> Ptr CULong -> IO CULong
 haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong async) application callback phSession =
@@ -315,7 +308,6 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
             case planCall (envRules (siEnv inst)) m0 req of
               Immediate pc
                 | pcCode pc == CKR_OK -> mask_ $ do
-                    live <- newIORef Set.empty
                     -- The session borrows its own slot's token view
                     -- (#124); without one the session stays
                     -- attached-only, as non-home sessions did before.
@@ -334,23 +326,12 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
                               _ -> ioError (userError "session rollback refused")
                         rollback = finishAll
                           [ retireSessionNotify inst sid
-                          , atomicModifyIORef' (siAsyncViews inst) (\views -> (Map.delete sid views, ()))
+                          , dropStdAsyncView inst sid
                           , rollbackModel
                           ]
-                    -- The bracket owns the StablePtr until successful output.
-                    -- Rollback only removes its map entry; it never frees twice.
-                    -- The view registers borrowed (admit-only, no teardown
-                    -- authority) with its allocation, before it can escape;
-                    -- every error path retires before it frees, and defers
-                    -- the free behind the entry's borrow count, so a recycled
-                    -- index never carries a stale entry into its next owner.
-                    bracketOnError
-                      (do view <- newStablePtr (AsyncCtx (siEnv inst) (siBackend inst)
-                                sid (siAsyncTable inst) live detached)
-                          registerBorrowedCtx view (siAsyncTable inst)
-                          pure view)
-                      releaseBorrowedView $ \view ->
-                      (do
+                    view <- newAsyncCtx (siEnv inst) (siBackend inst) sid
+                      (siAsyncTable inst) detached
+                    (do
                         views <- readIORef (siAsyncViews inst)
                         installed <- evaluate (Map.insert sid view views)
                         observe BeforeModelAdmission Nothing
@@ -369,10 +350,10 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
                         pure ckrOk) `onException` rollback
                 | otherwise -> do
                     pr <- publishCommit inst pc
-                    pure $ either (const ckrGeneralError) (const (stdRvOf (pcCode pc))) pr
+                    pure $ either (const ckrGeneralError) (const (rvOf (pcCode pc))) pr
               Reject rej -> do
                 publishRejection inst rej
-                pure (stdRvOf (rejCode rej))
+                pure (rvOf (rejCode rej))
               Execute _ _ -> pure ckrGeneralError
   where
     firstUnderLock inst act = do
@@ -431,10 +412,10 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
                     mPost <- snapshotModel (siEnv inst)
                     usdtFlushAbandoned inst m0 mPost sid
                     pure ckrOk
-                | otherwise -> pure (stdRvOf (pcCode pc))
+                | otherwise -> pure (rvOf (pcCode pc))
       Reject rej -> do
         publishRejection inst rej
-        pure (stdRvOf (rejCode rej))
+        pure (rvOf (rejCode rej))
       Execute _ _ -> pure ckrGeneralError
 
 -- | An Init call with a NULL mechanism: end that function's active
@@ -488,9 +469,9 @@ haskokiStdGetOperationState ctx h pOut pLen =
     withStdAsyncIdle inst sid $ do
       m <- snapshotModel (siEnv inst)
       case lookupSession m sid of
-        Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+        Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
         Just st -> saveSessionOps inst m st >>= \case
-          Left code -> pure (stdRvOf code)
+          Left code -> pure (rvOf code)
           Right blob -> do
             let need = fromIntegral (BS.length blob)
             if pOut == nullPtr
@@ -504,7 +485,7 @@ haskokiStdGetOperationState ctx h pOut pLen =
                     copyBytes pOut (castPtr p) n
                     pure ckrOk
 
--- | Serialize the session's one operation (or its dual). Several
+-- | Serialize the session's one operation. Several
 -- independent operations do not fit one saved state.
 saveSessionOps
   :: StdInstance -> Model -> SessionState -> IO (Either ReturnCode ByteString)
@@ -512,7 +493,6 @@ saveSessionOps inst m st = do
   mac <- keyMacFor inst
     [ ost
     | common <- map commonOf (mapMaybe (lookupSingle ops) (activeSlots ops))
-        ++ maybe [] (\du -> [duDigest du, duCipher du]) (dualOf ops)
     , Just oid <- [commonKey common]
     , Just ost <- [Map.lookup oid (mObjects m)]
     ]
@@ -520,12 +500,11 @@ saveSessionOps inst m st = do
         (saveStreaming mac defaultQuotas m st Pkcs11_3_2 state target)
   case activeSlots ops of
     [] -> pure (Left CKR_OPERATION_NOT_INITIALIZED)
-    [_, _] | hasDual ops -> pure (save Nothing SaveDual)
     [kind] -> case liveStream kind of
-      Nothing -> pure (save Nothing (SaveSlot kind))
+      Nothing -> pure (save Nothing kind)
       Just rid -> digestExport (siBackend inst) rid >>= \case
         Nothing -> pure (Left CKR_STATE_UNSAVEABLE)
-        Just state -> pure (save (Just state) (SaveSlot kind))
+        Just state -> pure (save (Just state) kind)
     _ -> pure (Left CKR_STATE_UNSAVEABLE)
   where
     ops = ssOps st
@@ -554,10 +533,10 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     m <- snapshotModel (siEnv inst)
     case lookupSession m sid of
-      Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+      Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
       Just st
         | len > fromIntegral (sqMaxTotal defaultQuotas + 8) ->
-            pure (stdRvOf CKR_SAVED_STATE_INVALID)
+            pure (rvOf CKR_SAVED_STATE_INVALID)
         | otherwise -> do
             sealed <- BS.packCStringLen (castPtr pState, fromIntegral len)
             mac <- keyMacFor inst
@@ -576,18 +555,18 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
                   | otherwise = Just (ExternalHandle (fromIntegral w))
                 restored = do
                   body <- unsealSnapshot sealed
-                  keys <- restoreKeysFor body (handleOf enc) (handleOf auth)
-                  restoreStreaming mac defaultQuotas m cleared Pkcs11_3_2 keys body
+                  mh <- restoreKeyFor body (handleOf enc) (handleOf auth)
+                  restoreStreaming mac defaultQuotas m cleared Pkcs11_3_2 mh body
             case restored of
-              Left e -> pure (stdRvOf (restoreCode e))
+              Left e -> pure (rvOf (restoreCode e))
               Right (st', Nothing)
                 | restoredServed inst st' -> commitRestore inst sid m st st'
-                | otherwise -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                | otherwise -> pure (rvOf CKR_SAVED_STATE_INVALID)
               Right (st', Just pending)
                 | not (restoredServed inst st') ->
-                    pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                    pure (rvOf CKR_SAVED_STATE_INVALID)
                 | otherwise -> allocateStream inst pending >>= \case
-                    Nothing -> pure (stdRvOf CKR_SAVED_STATE_INVALID)
+                    Nothing -> pure (rvOf CKR_SAVED_STATE_INVALID)
                     Just rid -> commitRestore inst sid m st
                       (attachStream rid pending st')
 
@@ -596,16 +575,13 @@ haskokiStdSetOperationState ctx h pState (CULong len) (CULong enc) (CULong auth)
 -- enabled refuses against an opted-out instance instead of
 -- smuggling the operation past the opt-out.
 restoredServed :: StdInstance -> SessionState -> Bool
-restoredServed inst st = all served (singles ++ duals)
+restoredServed inst st = all served singles
   where
     reg = rulesRegistry (envRules (siEnv inst))
     served mech = isJust (lookupBehavior reg mech)
     ops = ssOps st
     singles =
       [commonMech (commonOf a) | k <- activeSlots ops, Just a <- [lookupSingle ops k]]
-    duals = case dualOf ops of
-      Nothing -> []
-      Just d -> [commonMech (duDigest d), commonMech (duCipher d)]
 
 -- | A backend context holding a saved digest's state.
 allocateStream :: StdInstance -> PendingStream -> IO (Maybe EngineResourceId)
@@ -625,8 +601,8 @@ commitRestore
   :: StdInstance -> SessionId -> Model -> SessionState -> SessionState
   -> IO CULong
 commitRestore inst sid m0 old new = do
-  cancelStdAsyncBinding inst sid JobDigest
-  cancelStdAsyncBinding inst sid JobSign
+  void (cancelStdAsyncBinding inst sid JobDigest)
+  void (cancelStdAsyncBinding inst sid JobSign)
   -- The restore replaces every slot: every live backend context
   -- the old ops held, digest or HMAC, drains with the commit.
   let replaced =
@@ -671,7 +647,7 @@ haskokiStdGetSessionInfoWithAsync ctx (CULong h) pSlot pRO pLogin pDevErr pAsync
       else do
         m <- snapshotModel (siEnv inst)
         case lookupSession m (SessionId (fromIntegral h)) of
-          Nothing -> pure (stdRvOf CKR_SESSION_HANDLE_INVALID)
+          Nothing -> pure (rvOf CKR_SESSION_HANDLE_INVALID)
           Just st -> do
             let (slot, ro, login, devErr) = sessionScalars st
             poke pSlot (CULong slot)
@@ -959,7 +935,7 @@ haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
                     Left fault -> pure (faultRv fault)
                     Right ()
                       | pcCode pc == CKR_OK -> pure ckrOk
-                      | otherwise -> pure (stdRvOf (pcCode pc))
+                      | otherwise -> pure (rvOf (pcCode pc))
                 Reject rej -> do
                   pr <- publishRejectionE inst rej
                   case pr of
@@ -976,7 +952,7 @@ haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
                           mPost <- snapshotModel (siEnv inst)
                           forM_ (sessionsOnSlot m0 (ssSlot st)) $
                             usdtFlushAbandoned inst m0 mPost . ssId
-                      pure (stdRvOf (rejCode rej))
+                      pure (rvOf (rejCode rej))
                 Execute _ _ -> pure ckrGeneralError
 
 -- | Log out (refused without a login): publishes the engine's
@@ -1009,8 +985,8 @@ haskokiStdLogout ctx (CULong h) =
                   Just st -> forM_ (sessionsOnSlot m0 (ssSlot st)) $
                     usdtFlushAbandoned inst m0 mPost . ssId
                 pure ckrOk
-            | otherwise -> pure (stdRvOf (pcCode pc))
+            | otherwise -> pure (rvOf (pcCode pc))
       Reject rej -> do
         publishRejection inst rej
-        pure (stdRvOf (rejCode rej))
+        pure (rvOf (rejCode rej))
       Execute _ _ -> pure ckrGeneralError

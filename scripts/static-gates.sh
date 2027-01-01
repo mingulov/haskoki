@@ -25,6 +25,7 @@ check-usdt-redaction.py
 check-test-wiring.py
 test-pkcs11-baseline.py
 test-shell-config.py
+test-firefox-example.py
 "
 
 LOGS=$(mktemp -d) || exit 2

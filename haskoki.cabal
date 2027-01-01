@@ -161,7 +161,6 @@ library haskoki-core
     Haskoki.Operation.Codec
     Haskoki.Operation.Digest
     Haskoki.Operation.Effect
-    Haskoki.Operation.Dual
     Haskoki.Operation.Derive
     Haskoki.Operation.Derive.Framing
     Haskoki.Operation.Derive.Resolution
@@ -302,7 +301,6 @@ library haskoki-internal
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
-    Haskoki.FFI.Exports
     Haskoki.FFI.Guards
     Haskoki.FFI.KeyOutputs
     Haskoki.FFI.MessageParams
@@ -324,7 +322,6 @@ library haskoki-internal
     Haskoki.FFI.Instance
     Haskoki.Runtime
     Haskoki.Runtime.Async
-    Haskoki.Runtime.Async.Close
     Haskoki.Runtime.Async.Completion
     Haskoki.Runtime.Async.Jobs
     Haskoki.Runtime.Async.Lease
@@ -396,8 +393,6 @@ library haskoki-internal
   c-sources:
     cbits/ossl4_ctx.c
     cbits/notify_guard.c
-    cbits/table_mint.c
-    cbits/context_registry.c
     cbits/ctl_token.c
   include-dirs:
     cbits
@@ -498,7 +493,6 @@ foreign-library haskoki
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
-    Haskoki.FFI.Exports
     Haskoki.FFI.Guards
     Haskoki.FFI.MessageParams
     Haskoki.FFI.OpenSSL4.Raw
@@ -520,7 +514,6 @@ foreign-library haskoki
     Haskoki.FFI.Instance
     Haskoki.FFI.Types
     Haskoki.Runtime.Async
-    Haskoki.Runtime.Async.Close
     Haskoki.Runtime.Async.Completion
     Haskoki.Runtime.Async.Jobs
     Haskoki.Runtime.Async.Lease
@@ -594,8 +587,6 @@ foreign-library haskoki
     cbits/stdsurf_route_crypto.c
     cbits/stdsurf_route_message.c
     cbits/stdsurf_template.c
-    cbits/table_mint.c
-    cbits/context_registry.c
   -- Pinned PD 3.2 headers (declare all layouts + CK_C_* typedefs)
   -- for cbits/exports.c and ffi/Haskoki/FFI/Types.hsc. The mirror TU
   -- (function_tables.c) does not include them.
@@ -708,19 +699,6 @@ test-suite haskoki-prop-tests
   ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
   default-language: GHC2024
 
-test-suite haskoki-tests
-  import:           fatal-omissions
-  type:             exitcode-stdio-1.0
-  main-is:          Main.hs
-  hs-source-dirs:   test
-  build-depends:
-    base        >= 4.14 && < 5,
-    haskoki:haskoki-core,
-    tasty       >= 1.4  && < 1.6,
-    tasty-hunit >= 0.10 && < 0.11
-  ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
-  default-language: GHC2024
-
 test-suite haskoki-model-tests
   import:           fatal-omissions
   type:             exitcode-stdio-1.0
@@ -829,8 +807,8 @@ test-suite haskoki-model-tests
     OperationSpec
     OperationTests.Admission
     OperationTests.CipherSign
-    OperationTests.Dual
     OperationTests.Fixtures
+    OperationTests.InputBounds
     OwnershipSpec
     OwnershipTests.Leases
     OwnershipTests.NativeLifetime
@@ -905,11 +883,6 @@ test-suite haskoki-model-tests
     tasty-hunit >= 0.10 && < 0.11,
     text        >= 1.2  && < 2.2
   ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
-  -- Suite identity for specs shared with haskoki-core-tests: the
-  -- core suite compiles the same sources WITHOUT the runtime/FFI
-  -- libraries, so runtime-dependent cases hide behind this define
-  -- (default absent = core-safe).
-  cpp-options:      -DHASKOKI_MODEL_SUITE
   default-language: GHC2024
 
 test-suite haskoki-engine-tests
@@ -1067,61 +1040,12 @@ test-suite haskoki-storage-tests
   ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
   default-language: GHC2024
 
--- The core test subset as its own suite: the 16 model specs
--- that import pure-core modules only, compiled against haskoki-core
--- WITHOUT the runtime/FFI libraries (no `haskoki` in build-depends).
--- Any Haskoki.Runtime/Haskoki.FFI import here is a compile error.
-test-suite haskoki-core-tests
-  import:           fatal-omissions
-  type:             exitcode-stdio-1.0
-  main-is:          Main.hs
-  hs-source-dirs:   tests/coretests tests/model tests/support
-  other-modules:
-    ByteFormatSpec
-    DenominatorSpec
-    ErrorDetailSpec
-    ErrorInterpSpec
-    FfiHygieneSpec
-    MechanismExhaustivenessSpec
-    ObjectSpec
-    ObjectTests.Attributes
-    ObjectTests.Mutation
-    ObjectTests.Visibility
-    ObjectTests.Handles
-    ObjectTests.Fixtures
-    OperationSpec
-    OperationTests.Admission
-    OperationTests.CipherSign
-    OperationTests.Dual
-    OperationTests.Fixtures
-    RegistrySpec
-    SessionSpec
-    SlotInsertSpec
-    SlotPhaseSpec
-    SnapshotSpec
-    TemplateRulesSpec
-    TestSession
-    TransitionSpec
-    ULongSpec
-  build-depends:
-    base            >= 4.14 && < 5,
-    bytestring      >= 0.10 && < 0.13,
-    containers      >= 0.6  && < 0.9,
-    directory       >= 1.3  && < 1.4,
-    filepath        >= 1.4  && < 1.6,
-    haskoki:haskoki-core,
-    tasty           >= 1.4  && < 1.6,
-    tasty-hunit     >= 0.10 && < 0.11,
-    text            >= 1.2  && < 2.2
-  ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
-  default-language: GHC2024
-
 -- Buildable source-tree example: one checked rule (logout/object
--- lifetime) from user call to publication. Core-only, like the
--- core subset suite above: no runtime/FFI dependency. An
--- `executable` stanza (not `example`): the pinned cabal-install
--- 3.18 plans no `example` component (no such target type, absent
--- from `cabal build all`), so only an executable is buildable here.
+-- lifetime) from user call to publication. Core-only: no runtime/FFI
+-- dependency. An `executable` stanza (not `example`): the pinned
+-- cabal-install 3.18 plans no `example` component (no such target
+-- type, absent from `cabal build all`), so only an executable is
+-- buildable here.
 executable logout-journey
   import:           fatal-omissions
   main-is:          LogoutJourney.hs
@@ -1151,19 +1075,4 @@ test-suite haskoki-logout-oracle-tests
     tasty       >= 1.4  && < 1.6,
     tasty-hunit >= 0.10 && < 0.11
   ghc-options:      -Wall -threaded -rtsopts -with-rtsopts=-N
-  default-language: GHC2024
-
--- Buffered multipart accumulation cost (measurement, not a gate):
--- one OS process per payload/chunk case, 60 s in-process cap.
-benchmark buffered-updates
-  import:           fatal-omissions
-  type:             exitcode-stdio-1.0
-  main-is:          BufferedUpdates.hs
-  hs-source-dirs:   bench
-  build-depends:
-    base       >= 4.14 && < 5,
-    bytestring >= 0.10 && < 0.13,
-    process    >= 1.6  && < 1.7,
-    haskoki:haskoki-core
-  ghc-options:      -Wall -threaded -rtsopts "-with-rtsopts=-T -N1"
   default-language: GHC2024

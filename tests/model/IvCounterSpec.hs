@@ -2,11 +2,14 @@
 module IvCounterSpec (spec) where
 
 import Control.Exception (bracket)
+import Control.Monad (replicateM)
 import qualified Data.ByteString as BS
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import System.Directory (getTemporaryDirectory, removeFile)
+import System.IO (hClose, openTempFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
@@ -32,6 +35,7 @@ import Haskoki.Runtime.Storage
   , emptyDelta
   )
 import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Types (Outcome (..))
 
 spec :: TestTree
@@ -47,8 +51,8 @@ spec = testGroup "IV counters"
   , testCase "failed begin still ends the write turn" caseBeginReleases
   ]
 
--- | A live instance with the given store (a memory store in these
--- tests; the reservation path is backend-agnostic).
+-- | A live instance with the given store (a memory store in most of
+-- these tests; the reservation path is backend-agnostic).
 openCounterInstance :: Maybe Store -> IO StdInstance
 openCounterInstance mStore = do
   env <- newEnv defaultRules
@@ -218,20 +222,22 @@ caseReserveDurable = do
     (any (("ivctr." `isPrefixOf`) . fst) meta)
 
 -- | Finding #3: a restart continues the counter instead of skipping
--- an unused batch.
+-- an unused batch. A real database file, closed and opened again: the
+-- row has to survive the disk, not only the instance.
 caseRestartContinues :: IO ()
 caseRestartContinues = do
-  world <- newMemoryWorld
-  store <- openMemoryStore world >>= either (fail . show) pure
-  inst <- openCounterInstance (Just store)
-  let fp = BS.replicate 32 0x43
-      res = reserveIvCounter inst fp False CounterPlain (Just 32)
-  r0 <- res
-  r1 <- res
-  assertEqual "first values" [Just (0, 0), Just (1, 0)] [r0, r1]
-  writeIORef (siIvCounters inst) Map.empty
-  r2 <- res
-  assertEqual "restart continues" (Just (2, 0)) r2
+  dir <- getTemporaryDirectory
+  bracket (openTempFile dir "haskoki-ivctr.db") (removeFile . fst) $ \(path, h) -> do
+    hClose h
+    let fp = BS.replicate 32 0x43
+        withInstance act =
+          bracket (openSQLiteStore path >>= either (fail . show) pure) storeClose $ \store -> do
+            inst <- openCounterInstance (Just store)
+            act (reserveIvCounter inst fp False CounterPlain (Just 32))
+    first <- withInstance (replicateM 2)
+    assertEqual "first values" [Just (0, 0), Just (1, 0)] first
+    again <- withInstance (replicateM 1)
+    assertEqual "restart continues" [Just (2, 0)] again
 
 -- | Finding #4: whatever 'storeBeginWrite' answers, the turn ends.
 caseBeginReleases :: IO ()

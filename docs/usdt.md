@@ -234,20 +234,19 @@ deterministically.
 ## Overhead
 
 Dormant probes (flag on, no consumer) cost a semaphore check plus
-the FFI crossing per emission site. Measured through the real
-`.so` over a warmed AES-CBC workload
-(`scripts/test-usdt-bench.sh`, 300 encrypt+decrypt round-trips per
-leg): ~429us/op off vs ~453us/op unattached, ratio 1.055 — inside
-run-to-run noise on crypto-dominated legs, and the gate fails only
-past a 2x bound (catastrophe detection, not a tight budget).
+the FFI crossing per emission site. Measured once, on 2026-11-26, through
+the real `.so` over a warmed AES-CBC workload (300 encrypt+decrypt
+round-trips per leg): ~429us/op off vs ~453us/op unattached, ratio
+1.055, inside run-to-run noise on crypto-dominated legs. No gate
+checks the overhead.
 
 ## Build and CI shape
 
 - `cabal build --flags=+usdt` enables probes; without the flag the
   shim does not compile and the Haskell side stubs out.
 - CI checks both halves: the `haskell` job proves that a default build has
-  no probes, the `usdt` job runs `scripts/test-usdt-bench.sh` (exact probe
-  manifest and overhead) on a `+usdt` build.
+  no probes, the `bundle` job checks the exact probe manifest of the shipped
+  `+usdt` module.
 - `scripts/test-usdt-live.sh` captures real records under gdb; the weekly
   workflow runs it.
 - `Dockerfile` carries `systemtap-sdt-dev` (probe headers),

@@ -16,7 +16,7 @@ for which sites steer behavior and which merely annotate.
   on it.
 - `reqVersion` (`core/Haskoki/Request.hs`) is carried, never
   dispatched: every FFI constructor passes `Pkcs11_3_2`
-  (`ffi/Haskoki/FFI/Exports.hs`, `Standard.hs`, `Async.hs`), and no
+  (`ffi/Haskoki/FFI/Standard.hs`, `Async.hs`), and no
   case or predicate branches on it.
 - `baseline_versions` is gone from the JSON catalogs per SRC-08
   (write-only metadata, consumed by nothing, unverifiable from one

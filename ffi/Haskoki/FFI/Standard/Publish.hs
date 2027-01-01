@@ -32,7 +32,7 @@ module Haskoki.FFI.Standard.Publish
   , withLiveStdCtx
   , tokenSlot
   , CredentialUpdate (..)
-  , cancelStdAsyncHandle
+  , cancelLiveJob
   , removeStdAsyncBinding
   , slotSnapshot
   ) where
@@ -64,14 +64,13 @@ import Foreign.C.Types (CInt (..), CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr, plusPtr)
 import Foreign.StablePtr
   ( StablePtr
-  , castPtrToStablePtr
-  , castStablePtrToPtr
   , deRefStablePtr
   )
 import Foreign.Marshal.Array (pokeArray)
 import Foreign.Marshal.Utils ( fillBytes)
 import Foreign.Storable ( peek, poke, pokeByteOff)
 
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -83,12 +82,12 @@ import Haskoki.Engine.Computed ( settleComputed)
 import Haskoki.Engine.Driver ( drainReleases)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
-  , JobHandle
+  , cancelAsync
   , canonicalAsyncFunctionName
-  , haskokiAsyncCancel
+  , liveAsyncJobs
   , readAsyncFunctionName
   )
-import Haskoki.FFI.Exports (returnCodeToRV)
+import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotSnapshot (..), PresenceError (..), PresenceChange (..), NotificationPoint (RemovalPrepublication)
   , snapshotSlots, publishPresenceSTM, observeSlotEvents
@@ -192,6 +191,7 @@ import Haskoki.Session
 import Haskoki.Transition ( planCall, planTerminate, publishDelta)
 import Haskoki.Types
   ( Generation (..)
+  , JobId
   , Pkcs11Version (..)
   , ReturnCode (..)
   , SessionId (..)
@@ -338,7 +338,7 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect pSelector 
             -- A refusal ends the operation even when the report hides its
             -- code: the state follows the refusal, only the code is replaced.
             when (kind == 2 && (efRefused effect
-              || code `notElem` [ckrOk, ckrBufferTooSmall, stdRvOf CKR_PENDING])) $
+              || code `notElem` [ckrOk, ckrBufferTooSmall, rvOf CKR_PENDING])) $
               endAfterError inst (SessionId (fromIntegral handle)) name pSelector
             pure code
 
@@ -607,7 +607,7 @@ setStdTokenPresenceWith release inst slot present = mask_ $ do
                     published <- readIORef committed
                     when published $ finishAll
                       (map (retireSessionNotify inst) sessions ++ map (clearCursor inst) sessions
-                        ++ map (freeStdAsyncView inst) sessions
+                        ++ map (dropStdAsyncView inst) sessions
                         ++ map (disableAsyncSession (siAsyncTable inst)) sessions
                         ++ map release releases ++ [syncSessionMarks inst])
               (do
@@ -636,15 +636,14 @@ cancelPresenceSession inst sid = do
       _ -> True)
   views <- readIORef (siAsyncViews inst)
   forM_ (Map.lookup sid views) $ \view -> do
-    context <- deRefStablePtr view
-    handles <- Set.toList <$> readIORef (acLive context)
-    forM_ handles $ \handle -> do
-      rv <- haskokiAsyncCancel view (castPtrToStablePtr handle)
-      live <- readIORef (acLive context)
-      -- The worker frees terminal handles too (possibly returning the existing
-      -- terminal code). Refusal/exception that retains ownership aborts removal.
-      when (Set.member handle live) $
-        ioError (userError ("presence cancellation retained a handle: " ++ show rv))
+    jobsLive <- liveAsyncJobs view
+    forM_ jobsLive $ \jid -> do
+      rv <- cancelAsync view jid
+      -- An ended job retires as well. A refusal that keeps the job live
+      -- stops the removal.
+      kept <- Set.member jid <$> liveAsyncJobs view
+      when kept $
+        ioError (userError ("presence cancellation kept a job: " ++ show rv))
   atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
     (Map.filterWithKey (\(owner, _) _ -> owner /= sid) bindings, ())
   atomicModifyIORef' (siAsyncDetached inst) $ \m ->
@@ -914,8 +913,8 @@ reloadAfterFull store res = case res of
 -- | The return code of a publish that did not land.
 faultRv :: ModelFault -> CULong
 faultRv fault = case fault of
-  FaultStoreFull _ -> stdRvOf CKR_DEVICE_MEMORY
-  FaultAttributeValue _ -> stdRvOf CKR_ATTRIBUTE_VALUE_INVALID
+  FaultStoreFull _ -> rvOf CKR_DEVICE_MEMORY
+  FaultAttributeValue _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
   _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:
@@ -1153,10 +1152,10 @@ haskokiStdCloseSession ctx (CULong h) =
                 usdtFlushAbandoned inst m0 mPost sid
                 usdtPurgeSession inst sid
                 pure ckrOk
-            | otherwise -> pure (stdRvOf (pcCode pc))
+            | otherwise -> pure (rvOf (pcCode pc))
       Reject rej -> do
         publishRejection inst rej
-        pure (stdRvOf (rejCode rej))
+        pure (rvOf (rejCode rej))
       Execute _ _ -> pure ckrGeneralError
 
 
@@ -1177,7 +1176,7 @@ withLiveStdCtx :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULo
 withLiveStdCtx ctx k = withStdCtx ctx $ \inst -> do
   live <- previewPresence (siSlots inst) (SlotId 0) True
   case live of
-    Left PresenceClosed -> pure (stdRvOf CKR_CRYPTOKI_NOT_INITIALIZED)
+    Left PresenceClosed -> pure (rvOf CKR_CRYPTOKI_NOT_INITIALIZED)
     _ -> k inst
 
 
@@ -1192,7 +1191,7 @@ retireClosedSession inst sid = do
   when (isNothing (lookupSession model sid)) $ finishAll
     [ retireSessionNotify inst sid
     , clearCursor inst sid
-    , freeStdAsyncView inst sid
+    , dropStdAsyncView inst sid
     , disableAsyncSession (siAsyncTable inst) sid
     ]
 
@@ -1218,7 +1217,7 @@ terminateOperation inst sid op = do
               pure ckrOk
     Reject rej -> do
       publishRejection inst rej
-      pure (stdRvOf (rejCode rej))
+      pure (rvOf (rejCode rej))
     Execute _ _ -> pure ckrGeneralError
 
 
@@ -1239,8 +1238,8 @@ cancelStdAsyncBinding inst sid function = mask_ $ do
           removeStdAsyncBinding inst sid function
           pure ckrOk
         Just view -> do
-          rv <- cancelStdAsyncHandle view (sabHandle binding)
-          if rv == stdRvOf CKR_OPERATION_CANCEL_FAILED
+          rv <- cancelLiveJob view (sabJob binding)
+          if rv == rvOf CKR_OPERATION_CANCEL_FAILED
             then pure rv
             else do
               removeStdAsyncBinding inst sid function
@@ -1310,7 +1309,7 @@ cancelStdAsyncDetached inst sid function = mask_ $ do
       -- Cancel's published list (v3.2 5.6.5) carries the
       -- cancel-failed code for a cancel that cannot land, not
       -- the protection code.
-      pure (if refused then stdRvOf CKR_OPERATION_CANCEL_FAILED
+      pure (if refused then rvOf CKR_OPERATION_CANCEL_FAILED
             else if null failed then ckrOk else ckrGeneralError)
     cancelOne dc protected blocked pid = do
       eJobs <- storeLoadJobs (dcStore dc)
@@ -1357,20 +1356,13 @@ removeStdAsyncBinding inst sid function =
   atomicModifyIORef' (siAsyncBindings inst) $ \bindings ->
     (Map.delete (sid, function) bindings, ())
 
--- A worker may already have freed its opaque token. Membership is the only
--- permitted liveness test; cancellation goes through the worker (including
--- cancelJoined), never a native-token dereference in this adapter.
-
-
-cancelStdAsyncHandle :: StablePtr AsyncCtx -> StablePtr JobHandle -> IO CULong
-cancelStdAsyncHandle view handle = do
-  c <- deRefStablePtr view
-  live <- readIORef (acLive c)
-  if Set.member (castStablePtrToPtr handle) live
-    then haskokiAsyncCancel view handle
-    else pure ckrOk
+-- | Cancel a job of a binding; one that ended already needs nothing.
+cancelLiveJob :: AsyncCtx -> JobId -> IO CULong
+cancelLiveJob view jid = do
+  live <- liveAsyncJobs view
+  if Set.member jid live then cancelAsync view jid else pure ckrOk
 
 tokenSlot :: [SlotSnapshot] -> CULong -> Either CULong SlotId
 tokenSlot snapshots native = do
   entry <- slotSnapshot snapshots native
-  if ssPresent entry then Right (ssSlotId entry) else Left (stdRvOf CKR_TOKEN_NOT_PRESENT)
+  if ssPresent entry then Right (ssSlotId entry) else Left (rvOf CKR_TOKEN_NOT_PRESENT)

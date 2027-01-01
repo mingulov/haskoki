@@ -48,6 +48,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import OwnershipCounters (assertZero)
 import FfiAsync.Fixtures
+import Haskoki.FFI.Guards (rvOf)
 import Haskoki.FFI.Async
   ( AsyncAcquisition (..)
   , AsyncCtx (..)
@@ -75,7 +76,6 @@ import Haskoki.FFI.Standard
   , haskokiStdCloseSession
   , haskokiStdOpenSessionWithNotifyWithKey
   , openStdInstance
-  , stdRvOf
   )
 import Haskoki.Runtime.Async
   ( CompleteOutcome (..)
@@ -574,7 +574,7 @@ caseSessionCloseDefersViewFree =
         setup <- ctxInspectEntryTest view
         assertEqual "view live under the held borrow" (2, 1, 0) setup
         haskokiStdCloseSession inst h
-          >>= assertEqual "session closed" (stdRvOf CKR_OK)
+          >>= assertEqual "session closed" (rvOf CKR_OK)
         mid <- ctxInspectEntryTest view
         assertEqual "retired view keeps its roots queued under the borrow"
           (3, 1, 2) mid
@@ -610,7 +610,7 @@ caseOpenRollbackDefersViewFree = do
       observe _ _ = pure ()
   flip finally (haskokiStdClose inst) $ alloca $ \pSession -> do
     haskokiStdOpenSessionWithNotifyWithKey observe inst 0 0 0 nullPtr nullFunPtr pSession
-      >>= assertEqual "injected open fault fenced" (stdRvOf CKR_GENERAL_ERROR)
+      >>= assertEqual "injected open fault fenced" (rvOf CKR_GENERAL_ERROR)
     mView <- readIORef keyRef
     view <- case mView of
       Nothing -> assertFailure "seam reached the view-install point"
