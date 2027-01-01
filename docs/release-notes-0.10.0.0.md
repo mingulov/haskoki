@@ -42,6 +42,20 @@ version wrote the store, and leaves it as it is.
 
 See [live control](live-control.md) and [a test token in CI](use-in-ci.md).
 
+### More of the standard
+
+- **ECDH** has the functions of SP 800-56A (`CKD_SHA1_KDF_SP800` to `CKD_SHA3_512_KDF_SP800`)
+  and BLAKE2b, **X9.42 DH** has `CKD_SHA1_KDF_ASN1` and `CKD_SHA1_KDF_CONCATENATE`.
+- **HKDF** takes a key as the salt (`CKF_HKDF_SALT_KEY`) and MD5, RIPEMD-160 and SHA-3 as
+  the hash.
+- **IKE:** `CKM_IKE_PRF_DERIVE` with `bRekey`, `CKM_IKE2_PRF_PLUS_DERIVE` with a seed key.
+- **ChaCha20** in its original form, with a nonce and a counter of 64 bits.
+- **AES-GCM and GMAC** with an IV of any length. The limit was 128 bytes.
+- **OAEP** with SHA-512/224 and SHA-512/256, **SP 800-108** with triple DES CMAC, **PBKDF2**
+  with up to 16,777,216 iterations.
+- `C_WrapKey` takes public keys, `CKM_PUB_KEY_FROM_PRIV_KEY` every EC key, and
+  `CKA_VALUE` of a data object can be changed.
+
 ### OTP keys
 
 HOTP keys can have the class `CKO_OTP_KEY` with the `CKA_OTP_...` attributes. The key keeps
@@ -107,6 +121,20 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   `CKR_DATA_LEN_RANGE` or `CKR_ENCRYPTED_DATA_LEN_RANGE` for CCM data that is not as long
   as `ulDataLen` says, data for HOTP, and no data for `C_SignRecover` with
   `CKM_RSA_X_509`.
+- **Derived keys** follow one rule without `CKA_VALUE_LEN`: a type with one length, such as
+  DES3, takes that; a generic secret or HKDF key takes all that the mechanism gives; AES and
+  HMAC keys need the length. The digest derivations take every secret
+  key as the base.
+- **Missing or wrong parameters** of the derivations are `CKR_MECHANISM_PARAM_INVALID`, not
+  `CKR_ARGUMENTS_BAD`. Shared data with `CKD_NULL` is one of them.
+- **`C_GenerateKeyPair`** for ML-DSA, SLH-DSA and ML-KEM needs `CKA_PARAMETER_SET`:
+  `CKR_TEMPLATE_INCOMPLETE`.
+- **A broken ML-DSA or ML-KEM private key** is refused when it comes in,
+  `CKR_ATTRIBUTE_VALUE_INVALID` or `CKR_WRAPPED_KEY_INVALID`. 0.9 took it, and its first use
+  failed with `CKR_FUNCTION_FAILED`.
+- **An ECDSA signature of an impossible length** is `CKR_SIGNATURE_LEN_RANGE`.
+- **ChaCha20** ends after its last block number, `CKR_DATA_LEN_RANGE`. 0.9 went on with the
+  next nonce.
 - **Async calls** take the exact name of the function that started the job. A refused
   `C_AsyncJoin` answers `CKR_ARGUMENTS_BAD`, `CKR_SAVED_STATE_INVALID` or
   `CKR_BUFFER_TOO_SMALL`, `C_AsyncGetID` without a store `CKR_STATE_UNSAVEABLE`. A closed

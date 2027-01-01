@@ -11,6 +11,9 @@ Answers every open report about 0.9. Detail in
   slot and the rule that was used.
 - `HASKOKI_CALLS` counts every call, `HASKOKI_CALL_LOG` writes each one down.
 - OTP keys: the class `CKO_OTP_KEY` for HOTP, with a counter that the token keeps.
+- ECDH with the SP 800-56A and BLAKE2b functions, X9.42 DH with its two, HKDF with a salt key
+  and SHA-3, IKE rekey and seed key, the original ChaCha20, AES-GCM IVs of any length,
+  OAEP with SHA-512/224 and SHA-512/256, SP 800-108 with triple DES CMAC.
 - `C_Sign` as an async job; saved digest jobs on every token of a SQLite store.
 - `token new --seed-token`, `seed-labels` of the GitHub action, the example `cert-select`.
 - `experimental_mechanisms`: KMAC, two IKEv2 derivations, the external mu producer, the SSH
@@ -21,6 +24,8 @@ Answers every open report about 0.9. Detail in
 - HKDF takes only generic secret and HKDF keys that are as long as the hash.
 - Templates: `CKA_KEY_TYPE` is needed for every key, `CKA_VALUE`, `CKA_MODULUS` and other
   parts of its value are refused when a key is generated or unwrapped, and attributes for the use of a key only belong to keys.
+- ML-DSA, SLH-DSA and ML-KEM pairs need `CKA_PARAMETER_SET`; broken ML-DSA and ML-KEM private
+  keys are refused when they come in.
 - HOTP signatures are a `CK_OTP_SIGNATURE_INFO`.
 - The IV counters of AEAD messages belong to the key and stay over a restart.
 - Several return values, see the notes.

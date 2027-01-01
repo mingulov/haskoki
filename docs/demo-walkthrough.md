@@ -200,15 +200,21 @@ The proxy imposes its own separate request limit.
 
 ## Optional parts that are not served
 
-- IKE derives: no rekey (`bRekey`), no seed key
-  for PRF+, and no AES-XCBC or AES-CMAC as the PRF.
+- AES-GCM and AES-CCM in `C_WrapKey` and `C_UnwrapKey`; the calls with
+  `Authenticated` in the name have them.
+- IKE derives: no AES-XCBC or AES-CMAC as the PRF.
 - SP800-108 KDFs: no key handle in the PRF input; counters and lengths are 8,
   16, 24 or 32 bits wide.
 - A sensitive or unextractable base key: `CKM_EXTRACT_KEY_FROM_KEY` refuses it, and
   `CKM_XOR_BASE_AND_DATA` and the `CKM_CONCATENATE` mechanisms give no shorter key
   and only common key types. Its owner could read it byte by byte otherwise.
-- `CKM_CHACHA20` and `CKM_CHACHA20_POLY1305`: a 32-bit counter and a 96-bit
-  nonce only, no 64-bit ones.
+- `CKM_CHACHA20_POLY1305`: a 96-bit nonce only, no 64-bit one.
+- EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID, and
+  Ed25519ctx with an empty context, which OpenSSL refuses.
+- EC keys with a compressed point (`CKR_TEMPLATE_INCONSISTENT`); the mechanisms have no
+  `CKF_EC_COMPRESS`. ECDH takes a compressed point of the other side.
+- ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
+- PBKDF2 with more than 16,777,216 iterations.
 - `CKA_CHECK_VALUE` is answered for secret keys and certificates only. A block
   cipher key encrypts a block of zeros; for every other secret key it is the start
   of the SHA-1 hash of the value.

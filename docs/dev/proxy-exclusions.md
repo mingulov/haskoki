@@ -39,6 +39,7 @@ The lines start with `topology:` and are not compared.
 | --- | --- | --- | --- |
 | HOTP, `consumer_roundtrip` and `consumer_errors` | [#87](https://github.com/mingulov/pkcs11-proxy-ng/issues/87) | `C_SignInit` answers `CKR_MECHANISM_INVALID`; `C_Verify` works | both work |
 | Extended master secret, `consumer_client_rules` | [#88](https://github.com/mingulov/pkcs11-proxy-ng/issues/88) | `pVersion` is not written | the version in the premaster secret |
+| HKDF with an unknown salt key, `consumer_roundtrip` | [#93](https://github.com/mingulov/pkcs11-proxy-ng/issues/93) | `CKR_OBJECT_HANDLE_INVALID` | `CKR_KEY_HANDLE_INVALID` |
 | `phKey` with TLS key material, `consumer_roundtrip` | none, the standard leaves it open | not written | set to 0 |
 | Restart, `consumer_certificates`, `restart-memory-volatile` | [#27](https://github.com/mingulov/pkcs11-proxy-ng/issues/27) (by design) | the daemon keeps running, so objects in memory outlive the client's `C_Finalize` | they are gone |
 | Restart, `consumer_certificates`, `restart-stale-fault` and `restart-memory-stale-fault` | [#32](https://github.com/mingulov/pkcs11-proxy-ng/issues/32) (closed) | a handle from before the restart names an object found after it | `CKR_OBJECT_HANDLE_INVALID` |

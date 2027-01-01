@@ -51,6 +51,11 @@ their full MAC length and then work as without a parameter.
 ChaCha20-Poly1305 without parameters answer `CKR_MECHANISM_INVALID`, because NSS then
 uses `C_EncryptInit` and `C_DecryptInit`.
 
+A derived key of the type `CKK_GENERIC_SECRET` or `CKK_HKDF` without `CKA_VALUE_LEN`
+takes all that the mechanism gives. The standard wants
+an error for `CKM_CONCATENATE_BASE_AND_KEY` and its like, but NSS joins the two secrets of
+a hybrid TLS handshake this way.
+
 `C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` work with AES-GCM and AES-CCM
 and `CK_GCM_MESSAGE_PARAMS` or `CK_CCM_MESSAGE_PARAMS`: the wrapped key is the
 ciphertext alone, and the tag goes through the structure. The IV can be the caller's,
@@ -182,15 +187,16 @@ These answer `CKR_MECHANISM_PARAM_INVALID` unless noted.
 - EdDSA with a context or prehash for a key whose `CKA_EC_PARAMS` is the OID; the
   standard gives these to keys made with the curve name. pkcs11-provider makes its
   keys with the OID, `pkcs11-tool --key-type EC:edwards25519` with the name.
-- ECDH with the `_SP800` or BLAKE2b key derivation functions. `CKD_NULL` and the
-  X9.63 functions with SHA-1, SHA-2 and SHA-3 work, so `openssl cms` and NSS
-  `cmsutil` decrypt S/MIME mail with an EC key on the token.
 - A message (`C_EncryptMessageBegin` and `Next`) with AES-GCM, AES-CCM or
   ChaCha20-Poly1305 gives all its output with the last part, for decryption
   because the tag is checked first. A buffer that holds only the last part gets
   `CKR_BUFFER_TOO_SMALL`; the call can be repeated with a larger one.
-- An AES-GCM IV longer than 128 bytes.
 - ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
+
+The whole list is in the [walkthrough](demo-walkthrough.md#optional-parts-that-are-not-served).
+
+ECDH has all key derivation functions of the standard, so `openssl cms` and NSS
+`cmsutil` decrypt S/MIME mail with an EC key on the token.
 
 ## A token that can do less
 
