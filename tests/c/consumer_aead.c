@@ -47,37 +47,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-/* Topology-scoped checks: prefixed so the parity script excludes them
- * from its direct-vs-proxied diff; the legs assert strictly per mode. */
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
 
 /* Pinned vector bytes, quoted from tests/engine/OpenSSL/Aead.hs
  * (caseAeadReal, caseAeadEmptyPlaintext; oracle root: Python
@@ -113,32 +85,6 @@ static const CK_BYTE kTagEmptyBare[16] = {
 
 static char g_cfg_path[256];
 
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-aead-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
-
 int main(int argc, char **argv) {
   void *handle;
   CK_C_GetFunctionList pGetList;
@@ -164,7 +110,7 @@ int main(int argc, char **argv) {
   topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   printf("topology: %s\n",
          (topo && strcmp(topo, "proxy") == 0) ? "proxy" : "direct");
-  write_config();
+  hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "aead");
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());

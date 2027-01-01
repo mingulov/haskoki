@@ -30,6 +30,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 #define HANG_GUARD 300
 #define USER_PIN "1234"
 #define SO_PIN "5678"
@@ -41,18 +43,6 @@ static const char *g_so;
 static char g_dir[256];
 static char g_db[300];
 static char g_cfg[300];
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-    }                                                                      \
-    printf(__VA_ARGS__);                                                   \
-    printf("\n");                                                          \
-  } while (0)
 
 static void die(const char *what) {
   perror(what);

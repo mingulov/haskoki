@@ -52,27 +52,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
-
-static void hex_of(const CK_BYTE *b, CK_ULONG n, char *out) {
-  static const char *d = "0123456789abcdef";
-  CK_ULONG i;
-  for (i = 0; i < n; i++) {
-    out[2 * i] = d[(b[i] >> 4) & 0xf];
-    out[2 * i + 1] = d[b[i] & 0xf];
-  }
-  out[2 * n] = '\0';
-}
 
 /* ---- minimal big-integer oracle (independent of the provider) ----
  * Unsigned little-endian 32-bit limbs, fixed 2048-bit width. Only the
@@ -373,10 +356,7 @@ static CK_RV read_guarded(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_CLASS privCls = CKO_PRIVATE_KEY;
   CK_KEY_TYPE dhKt = CKK_DH;
@@ -390,34 +370,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
-    return 1;
-  }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok (rv=0x%lx)", (unsigned long)rv);
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present (rv=0x%lx)",
-        (unsigned long)rv);
-  if (rv != CKR_OK || nslots < 1) {
-    return 1;
-  }
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok (rv=0x%lx)",
-        (unsigned long)rv);
-  if (rv != CKR_OK || sess == 0) {
+  if (hsk_begin_rw(__FILE__, __LINE__, &g_failures, argv[1],
+                   &dl, &f, NULL, &sess) != 0) {
     return 1;
   }
 
@@ -444,8 +398,8 @@ int main(int argc, char **argv) {
   CHECK(dh_oracle(peer_two, sizeof(peer_two), X_PRIV, sizeof(X_PRIV),
                   P_FFDHE2048, sizeof(P_FFDHE2048), s_two, sizeof(s_two)) == 1,
         "oracle peer 2");
-  hex_of(s_full, sizeof(s_full), hx);
-  hex_of(s_two, sizeof(s_two), hx2);
+  hsk_hex_of(s_full, sizeof(s_full), hx);
+  hsk_hex_of(s_two, sizeof(s_two), hx2);
   printf("oracle: full=%s\n", hx);
   printf("oracle: peer2=%s\n", hx2);
   CHECK(memcmp(s_full, s_min, sizeof(s_full)) == 0,
@@ -499,7 +453,7 @@ int main(int argc, char **argv) {
     printf("result: derive(full,256) read rv=0x%lx\n", (unsigned long)rv);
     CHECK(rv == CKR_OK, "read full secret");
     if (rv == CKR_OK) {
-      hex_of(got, sizeof(got), hx);
+      hsk_hex_of(got, sizeof(got), hx);
       printf("result: secret(full)=%s\n", hx);
       CHECK(memcmp(got, s_full, sizeof(got)) == 0,
             "full peer derives the oracle secret");
@@ -548,7 +502,7 @@ int main(int argc, char **argv) {
     printf("result: derive(full,32) read rv=0x%lx\n", (unsigned long)rv);
     CHECK(rv == CKR_OK, "read truncated secret");
     if (rv == CKR_OK) {
-      hex_of(got32, sizeof(got32), hx);
+      hsk_hex_of(got32, sizeof(got32), hx);
       printf("result: secret(full,32)=%s\n", hx);
       CHECK(memcmp(got32, s_full + 224, sizeof(got32)) == 0,
             "truncation keeps the trailing bytes");

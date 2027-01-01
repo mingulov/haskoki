@@ -74,39 +74,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-/* Store-level checks: asserted strictly in direct topology but
- * excluded from the parity diff (the journey does not transport
- * across the proxy - see the header note). Failures still fail
- * the run. */
-#define CHECKM(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("invent: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("invent: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
 
 static char g_mem_cfg[256];
 static char g_sql_cfg[256];
@@ -139,37 +109,8 @@ static void write_mem_config(void) {
 }
 
 static void write_sql_config(void) {
-  char tmpl[] = "/tmp/haskoki-login-reopen-db-XXXXXX";
-  char body[1024];
-  char cfg[] = "/tmp/haskoki-login-reopen-sql-XXXXXX";
-  int fd;
-  size_t want;
-  if (mkdtemp(tmpl) == NULL) {
-    perror("mkdtemp");
-    exit(2);
-  }
-  snprintf(g_sql_dir, sizeof(g_sql_dir), "%s", tmpl);
-  snprintf(g_sql_db, sizeof(g_sql_db), "%s/store.db", tmpl);
-  snprintf(body, sizeof(body),
-           "schema_version = 1\n"
-           "[storage]\n"
-           "kind = \"sqlite\"\n"
-           "path = \"%s\"\n"
-           "[trace]\n"
-           "enabled = false\n",
-           g_sql_db);
-  fd = mkstemp(cfg);
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = strlen(body);
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_sql_cfg, sizeof(g_sql_cfg), "%s", cfg);
+  hsk_new_sql_config("login-reopen", g_sql_dir, sizeof(g_sql_dir), g_sql_db,
+                     sizeof(g_sql_db), g_sql_cfg, sizeof(g_sql_cfg));
 }
 
 static void use_config(const char *path) {

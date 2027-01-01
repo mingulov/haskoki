@@ -601,24 +601,42 @@ static int phase_msg_encrypt_next(void) {
   return 0;
 }
 
-static int phase_msg_abandon(void) {
-  /* A short-buffered message part stages recall metadata; closing
-   * the session kills it (abandoned end). Own session: opened and
-   * closed inside the leg. */
-  CK_RV rv;
-  CK_SESSION_HANDLE msess = 0;
+/* The message legs' own session and AES key; failures name the leg. */
+static int msg_leg_begin(const char *leg, CK_SESSION_HANDLE *msess,
+                         CK_OBJECT_HANDLE *aes) {
   CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
   CK_KEY_TYPE akt = CKK_AES;
   CK_ULONG vlen = 16;
   CK_BBOOL bFalse = CK_FALSE;
-  CK_MECHANISM kgm, cm;
-  CK_OBJECT_HANDLE aes = 0;
+  CK_MECHANISM kgm = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
   CK_ATTRIBUTE tmpl[] = {
     { CKA_CLASS, &ckcls, sizeof(ckcls) },
     { CKA_KEY_TYPE, &akt, sizeof(akt) },
     { CKA_VALUE_LEN, &vlen, sizeof(vlen) },
     { CKA_TOKEN, &bFalse, sizeof(bFalse) },
   };
+  CK_RV rv;
+  if (open_session(msess)) {
+    fprintf(stderr, "FAIL: %s session opens\n", leg);
+    return 1;
+  }
+  rv = T->C_GenerateKey(*msess, &kgm, tmpl, 4, aes);
+  if (rv != CKR_OK) {
+    fprintf(stderr, "FAIL: %s aes mints: rv=0x%lx want 0x0\n", leg,
+            (unsigned long)rv);
+    return 1;
+  }
+  return 0;
+}
+
+static int phase_msg_abandon(void) {
+  /* A short-buffered message part stages recall metadata; closing
+   * the session kills it (abandoned end). Own session: opened and
+   * closed inside the leg. */
+  CK_RV rv;
+  CK_SESSION_HANDLE msess = 0;
+  CK_MECHANISM cm;
+  CK_OBJECT_HANDLE aes = 0;
   static CK_BYTE iv[16] = {
     9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9
   };
@@ -626,12 +644,7 @@ static int phase_msg_abandon(void) {
   CK_BYTE small[4];
   CK_ULONG smallLen;
   PHASE("msg-abandon");
-  if (open_session(&msess)) CHECKM(0, "abandon session opens");
-  kgm.mechanism = CKM_AES_KEY_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
-  rv = T->C_GenerateKey(msess, &kgm, tmpl, 4, &aes);
-  CHECKRV(rv, CKR_OK, "abandon aes mints");
+  if (msg_leg_begin("abandon", &msess, &aes)) return 1;
   cm.mechanism = CKM_AES_CBC;
   cm.pParameter = iv;
   cm.ulParameterLen = sizeof(iv);
@@ -1226,30 +1239,15 @@ static int phase_msg_query_modes(void) {
    * one. Own session. */
   CK_RV rv;
   CK_SESSION_HANDLE msess = 0;
-  CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE akt = CKK_AES;
-  CK_ULONG vlen = 16;
-  CK_BBOOL bFalse = CK_FALSE;
-  CK_MECHANISM kgm, cm;
+  CK_MECHANISM cm;
   CK_OBJECT_HANDLE aes = 0;
-  CK_ATTRIBUTE tmpl[] = {
-    { CKA_CLASS, &ckcls, sizeof(ckcls) },
-    { CKA_KEY_TYPE, &akt, sizeof(akt) },
-    { CKA_VALUE_LEN, &vlen, sizeof(vlen) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-  };
   static CK_BYTE iv[16] = {
     11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11, 11
   };
   static CK_BYTE pt[] = "query-blk-16byte";
   CK_ULONG qLen;
   PHASE("msg-query-modes");
-  if (open_session(&msess)) CHECKM(0, "query session opens");
-  kgm.mechanism = CKM_AES_KEY_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
-  rv = T->C_GenerateKey(msess, &kgm, tmpl, 4, &aes);
-  CHECKRV(rv, CKR_OK, "query aes mints");
+  if (msg_leg_begin("query", &msess, &aes)) return 1;
   cm.mechanism = CKM_AES_CBC;
   cm.pParameter = iv;
   cm.ulParameterLen = sizeof(iv);
@@ -1270,22 +1268,12 @@ static int phase_msg_query_modes(void) {
 
 static int phase_msg_query_staged(void) {
   /* Queries neither disturb nor duplicate staged output: a NULL
-   * query on a staged slot reports its length, and closing still
+   * query with the end flag reports its length, and closing still
    * abandons exactly once. Own session. */
   CK_RV rv;
   CK_SESSION_HANDLE msess = 0;
-  CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE akt = CKK_AES;
-  CK_ULONG vlen = 16;
-  CK_BBOOL bFalse = CK_FALSE;
-  CK_MECHANISM kgm, cm;
+  CK_MECHANISM cm;
   CK_OBJECT_HANDLE aes = 0;
-  CK_ATTRIBUTE tmpl[] = {
-    { CKA_CLASS, &ckcls, sizeof(ckcls) },
-    { CKA_KEY_TYPE, &akt, sizeof(akt) },
-    { CKA_VALUE_LEN, &vlen, sizeof(vlen) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-  };
   static CK_BYTE iv[16] = {
     13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13, 13
   };
@@ -1293,12 +1281,7 @@ static int phase_msg_query_staged(void) {
   CK_BYTE small[4];
   CK_ULONG smallLen, qLen;
   PHASE("msg-query-staged");
-  if (open_session(&msess)) CHECKM(0, "staged session opens");
-  kgm.mechanism = CKM_AES_KEY_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
-  rv = T->C_GenerateKey(msess, &kgm, tmpl, 4, &aes);
-  CHECKRV(rv, CKR_OK, "staged aes mints");
+  if (msg_leg_begin("staged", &msess, &aes)) return 1;
   cm.mechanism = CKM_AES_CBC;
   cm.pParameter = iv;
   cm.ulParameterLen = sizeof(iv);
@@ -1312,7 +1295,7 @@ static int phase_msg_query_staged(void) {
   CHECKRV(rv, CKR_BUFFER_TOO_SMALL, "staged short stages");
   qLen = 0;
   rv = tab32->C_EncryptMessageNext(msess, NULL, 0, pt, sizeof(pt) - 1,
-                                 NULL, &qLen, 0);
+                                 NULL, &qLen, CKF_END_OF_MESSAGE);
   CHECKRV(rv, CKR_OK, "staged query reports length");
   CHECKM(qLen == 16, "staged length 16");
   rv = T->C_CloseSession(msess);
@@ -1334,18 +1317,8 @@ static int phase_msg_recall_nonfinal(void) {
    * the context. Own session. */
   CK_RV rv;
   CK_SESSION_HANDLE msess = 0;
-  CK_OBJECT_CLASS ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE akt = CKK_AES;
-  CK_ULONG vlen = 16;
-  CK_BBOOL bFalse = CK_FALSE;
-  CK_MECHANISM kgm, cm;
+  CK_MECHANISM cm;
   CK_OBJECT_HANDLE aes = 0;
-  CK_ATTRIBUTE tmpl[] = {
-    { CKA_CLASS, &ckcls, sizeof(ckcls) },
-    { CKA_KEY_TYPE, &akt, sizeof(akt) },
-    { CKA_VALUE_LEN, &vlen, sizeof(vlen) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-  };
   static CK_BYTE iv[16] = {
     17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17
   };
@@ -1353,12 +1326,7 @@ static int phase_msg_recall_nonfinal(void) {
   CK_BYTE small[4], out[32], once[32];
   CK_ULONG smallLen, outLen, onceLen, qLen;
   PHASE("msg-recall-nonfinal");
-  if (open_session(&msess)) CHECKM(0, "recall session opens");
-  kgm.mechanism = CKM_AES_KEY_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
-  rv = T->C_GenerateKey(msess, &kgm, tmpl, 4, &aes);
-  CHECKRV(rv, CKR_OK, "recall aes mints");
+  if (msg_leg_begin("recall", &msess, &aes)) return 1;
   cm.mechanism = CKM_AES_CBC;
   cm.pParameter = iv;
   cm.ulParameterLen = sizeof(iv);
@@ -1419,66 +1387,63 @@ static int phase_digestkey_staged_denied(void) {
   return 0;
 }
 
+/* An ML-KEM-768 token-less pair; the public half may or may not
+ * encapsulate. */
+static CK_RV kem_pair(CK_BBOOL encapsulate, CK_OBJECT_HANDLE *pub,
+                      CK_OBJECT_HANDLE *priv) {
+  CK_OBJECT_CLASS pcls = CKO_PUBLIC_KEY, scls = CKO_PRIVATE_KEY;
+  CK_KEY_TYPE kkt = CKK_ML_KEM;
+  CK_ULONG ckp = CKP_ML_KEM_768;
+  CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
+  CK_MECHANISM kgm = { CKM_ML_KEM_KEY_PAIR_GEN, NULL_PTR, 0 };
+  CK_ATTRIBUTE pubT[] = {
+    { CKA_CLASS, &pcls, sizeof(pcls) },
+    { CKA_KEY_TYPE, &kkt, sizeof(kkt) },
+    { CKA_PARAMETER_SET, &ckp, sizeof(ckp) },
+    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+    { CKA_ENCAPSULATE, &encapsulate, sizeof(encapsulate) },
+    { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) }
+  };
+  CK_ATTRIBUTE privT[] = {
+    { CKA_CLASS, &scls, sizeof(scls) },
+    { CKA_KEY_TYPE, &kkt, sizeof(kkt) },
+    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
+    { CKA_DECAPSULATE, &bTrue, sizeof(bTrue) },
+    { CKA_EXTRACTABLE, &bTrue, sizeof(bTrue) },
+    { CKA_SENSITIVE, &bFalse, sizeof(bFalse) }
+  };
+  return T->C_GenerateKeyPair(g_sess, &kgm, pubT, 6, privT, 6, pub, priv);
+}
+
+/* The readable AES secret both KEM calls are asked to make. */
+static CK_OBJECT_CLASS g_kemCls = CKO_SECRET_KEY;
+static CK_KEY_TYPE g_kemKt = CKK_AES;
+static CK_ULONG g_kemLen = 32;
+static CK_BBOOL g_kemNo = CK_FALSE, g_kemYes = CK_TRUE;
+static CK_ATTRIBUTE g_kemSecret[] = {
+  { CKA_CLASS, &g_kemCls, sizeof(g_kemCls) },
+  { CKA_KEY_TYPE, &g_kemKt, sizeof(g_kemKt) },
+  { CKA_VALUE_LEN, &g_kemLen, sizeof(g_kemLen) },
+  { CKA_TOKEN, &g_kemNo, sizeof(g_kemNo) },
+  { CKA_EXTRACTABLE, &g_kemYes, sizeof(g_kemYes) },
+  { CKA_SENSITIVE, &g_kemNo, sizeof(g_kemNo) }
+};
+
 static int phase_encaps_query_denied(void) {
   /* A NULL encapsulate query against a key without the encapsulate
    * flag refuses with KEY_FUNCTION_NOT_PERMITTED (policy). */
   CK_RV rv;
-  CK_OBJECT_CLASS pcls = CKO_PUBLIC_KEY, scls = CKO_PRIVATE_KEY,
-                  ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE kkt = CKK_ML_KEM, akt = CKK_AES;
-  CK_ULONG ckp = CKP_ML_KEM_768, vlen32 = 32;
-  CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
-  CK_MECHANISM kgm, kem;
-  CK_ATTRIBUTE pubT[6], privT[6], secT[6];
+  CK_MECHANISM kem;
   CK_OBJECT_HANDLE pub = 0, priv = 0;
   CK_ULONG ctLen = 0;
   CK_OBJECT_HANDLE secret = 0;
   PHASE("encaps-query-denied");
-  kgm.mechanism = CKM_ML_KEM_KEY_PAIR_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
   kem.mechanism = CKM_ML_KEM;
   kem.pParameter = NULL_PTR;
   kem.ulParameterLen = 0;
-  pubT[0].type = CKA_CLASS; pubT[0].pValue = &pcls;
-  pubT[0].ulValueLen = sizeof(pcls);
-  pubT[1].type = CKA_KEY_TYPE; pubT[1].pValue = &kkt;
-  pubT[1].ulValueLen = sizeof(kkt);
-  pubT[2].type = CKA_PARAMETER_SET; pubT[2].pValue = &ckp;
-  pubT[2].ulValueLen = sizeof(ckp);
-  pubT[3].type = CKA_TOKEN; pubT[3].pValue = &bFalse;
-  pubT[3].ulValueLen = sizeof(bFalse);
-  pubT[4].type = CKA_ENCAPSULATE; pubT[4].pValue = &bFalse;
-  pubT[4].ulValueLen = sizeof(bFalse);
-  pubT[5].type = CKA_EXTRACTABLE; pubT[5].pValue = &bTrue;
-  pubT[5].ulValueLen = sizeof(bTrue);
-  privT[0].type = CKA_CLASS; privT[0].pValue = &scls;
-  privT[0].ulValueLen = sizeof(scls);
-  privT[1].type = CKA_KEY_TYPE; privT[1].pValue = &kkt;
-  privT[1].ulValueLen = sizeof(kkt);
-  privT[2].type = CKA_TOKEN; privT[2].pValue = &bFalse;
-  privT[2].ulValueLen = sizeof(bFalse);
-  privT[3].type = CKA_DECAPSULATE; privT[3].pValue = &bTrue;
-  privT[3].ulValueLen = sizeof(bTrue);
-  privT[4].type = CKA_EXTRACTABLE; privT[4].pValue = &bTrue;
-  privT[4].ulValueLen = sizeof(bTrue);
-  privT[5].type = CKA_SENSITIVE; privT[5].pValue = &bFalse;
-  privT[5].ulValueLen = sizeof(bFalse);
-  rv = T->C_GenerateKeyPair(g_sess, &kgm, pubT, 6, privT, 6, &pub, &priv);
+  rv = kem_pair(CK_FALSE, &pub, &priv);
   CHECKRV(rv, CKR_OK, "denied kem pair mints");
-  secT[0].type = CKA_CLASS; secT[0].pValue = &ckcls;
-  secT[0].ulValueLen = sizeof(ckcls);
-  secT[1].type = CKA_KEY_TYPE; secT[1].pValue = &akt;
-  secT[1].ulValueLen = sizeof(akt);
-  secT[2].type = CKA_VALUE_LEN; secT[2].pValue = &vlen32;
-  secT[2].ulValueLen = sizeof(vlen32);
-  secT[3].type = CKA_TOKEN; secT[3].pValue = &bFalse;
-  secT[3].ulValueLen = sizeof(bFalse);
-  secT[4].type = CKA_EXTRACTABLE; secT[4].pValue = &bTrue;
-  secT[4].ulValueLen = sizeof(bTrue);
-  secT[5].type = CKA_SENSITIVE; secT[5].pValue = &bFalse;
-  secT[5].ulValueLen = sizeof(bFalse);
-  rv = tab32->C_EncapsulateKey(g_sess, &kem, pub, secT, 6, NULL,
+  rv = tab32->C_EncapsulateKey(g_sess, &kem, pub, g_kemSecret, 6, NULL,
                              &ctLen, &secret);
   CHECKRV(rv, CKR_KEY_FUNCTION_NOT_PERMITTED, "sealed query refused");
   return 0;
@@ -1487,66 +1452,21 @@ static int phase_encaps_query_denied(void) {
 static int phase_kem(void) {
   /* ML-KEM-768 round-trip (mirrors the consumer_kem 768 flow). */
   CK_RV rv;
-  CK_OBJECT_CLASS pcls = CKO_PUBLIC_KEY, scls = CKO_PRIVATE_KEY,
-                  ckcls = CKO_SECRET_KEY;
-  CK_KEY_TYPE kkt = CKK_ML_KEM, akt = CKK_AES;
-  CK_ULONG ckp = CKP_ML_KEM_768, vlen32 = 32;
-  CK_BBOOL bFalse = CK_FALSE, bTrue = CK_TRUE;
-  CK_MECHANISM kgm, kem;
-  CK_ATTRIBUTE pubT[6], privT[6], secT[6];
+  CK_MECHANISM kem;
   CK_OBJECT_HANDLE pub = 0, priv = 0, secret = 0, recovered = 0;
   CK_BYTE ct[1600], ss1[32], ss2[32];
   CK_ULONG ctLen;
   CK_ATTRIBUTE getT[1];
   PHASE("kem-keygen");
-  kgm.mechanism = CKM_ML_KEM_KEY_PAIR_GEN;
-  kgm.pParameter = NULL_PTR;
-  kgm.ulParameterLen = 0;
   kem.mechanism = CKM_ML_KEM;
   kem.pParameter = NULL_PTR;
   kem.ulParameterLen = 0;
-  pubT[0].type = CKA_CLASS; pubT[0].pValue = &pcls;
-  pubT[0].ulValueLen = sizeof(pcls);
-  pubT[1].type = CKA_KEY_TYPE; pubT[1].pValue = &kkt;
-  pubT[1].ulValueLen = sizeof(kkt);
-  pubT[2].type = CKA_PARAMETER_SET; pubT[2].pValue = &ckp;
-  pubT[2].ulValueLen = sizeof(ckp);
-  pubT[3].type = CKA_TOKEN; pubT[3].pValue = &bFalse;
-  pubT[3].ulValueLen = sizeof(bFalse);
-  pubT[4].type = CKA_ENCAPSULATE; pubT[4].pValue = &bTrue;
-  pubT[4].ulValueLen = sizeof(bTrue);
-  pubT[5].type = CKA_EXTRACTABLE; pubT[5].pValue = &bTrue;
-  pubT[5].ulValueLen = sizeof(bTrue);
-  privT[0].type = CKA_CLASS; privT[0].pValue = &scls;
-  privT[0].ulValueLen = sizeof(scls);
-  privT[1].type = CKA_KEY_TYPE; privT[1].pValue = &kkt;
-  privT[1].ulValueLen = sizeof(kkt);
-  privT[2].type = CKA_TOKEN; privT[2].pValue = &bFalse;
-  privT[2].ulValueLen = sizeof(bFalse);
-  privT[3].type = CKA_DECAPSULATE; privT[3].pValue = &bTrue;
-  privT[3].ulValueLen = sizeof(bTrue);
-  privT[4].type = CKA_EXTRACTABLE; privT[4].pValue = &bTrue;
-  privT[4].ulValueLen = sizeof(bTrue);
-  privT[5].type = CKA_SENSITIVE; privT[5].pValue = &bFalse;
-  privT[5].ulValueLen = sizeof(bFalse);
-  rv = T->C_GenerateKeyPair(g_sess, &kgm, pubT, 6, privT, 6, &pub, &priv);
+  rv = kem_pair(CK_TRUE, &pub, &priv);
   CHECKRV(rv, CKR_OK, "kem keygen");
   CHECKM(pub != 0 && priv != 0, "kem handles minted");
-  secT[0].type = CKA_CLASS; secT[0].pValue = &ckcls;
-  secT[0].ulValueLen = sizeof(ckcls);
-  secT[1].type = CKA_KEY_TYPE; secT[1].pValue = &akt;
-  secT[1].ulValueLen = sizeof(akt);
-  secT[2].type = CKA_VALUE_LEN; secT[2].pValue = &vlen32;
-  secT[2].ulValueLen = sizeof(vlen32);
-  secT[3].type = CKA_TOKEN; secT[3].pValue = &bFalse;
-  secT[3].ulValueLen = sizeof(bFalse);
-  secT[4].type = CKA_EXTRACTABLE; secT[4].pValue = &bTrue;
-  secT[4].ulValueLen = sizeof(bTrue);
-  secT[5].type = CKA_SENSITIVE; secT[5].pValue = &bFalse;
-  secT[5].ulValueLen = sizeof(bFalse);
   PHASE("encaps");
   ctLen = sizeof(ct);
-  rv = tab32->C_EncapsulateKey(g_sess, &kem, pub, secT, 6, ct, &ctLen, &secret);
+  rv = tab32->C_EncapsulateKey(g_sess, &kem, pub, g_kemSecret, 6, ct, &ctLen, &secret);
   CHECKRV(rv, CKR_OK, "encapsulates");
   CHECKM(ctLen == 1088 && secret != 0, "encaps 1088 bytes plus a secret");
   getT[0].type = CKA_VALUE;
@@ -1555,7 +1475,7 @@ static int phase_kem(void) {
   rv = T->C_GetAttributeValue(g_sess, secret, getT, 1);
   CHECKRV(rv, CKR_OK, "encaps secret reads");
   PHASE("decaps");
-  rv = tab32->C_DecapsulateKey(g_sess, &kem, priv, secT, 6, ct, ctLen, &recovered);
+  rv = tab32->C_DecapsulateKey(g_sess, &kem, priv, g_kemSecret, 6, ct, ctLen, &recovered);
   CHECKRV(rv, CKR_OK, "decapsulates");
   getT[0].type = CKA_VALUE;
   getT[0].pValue = ss2;

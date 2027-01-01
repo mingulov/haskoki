@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include "message_routed.h"
 
+#include "prelude.h"
+
 static int failures, proxy;
 static int directProbe;
 static unsigned minor;
@@ -100,15 +102,6 @@ static int otp_info_ok(const CK_BYTE *sig, CK_ULONG sigLen,
          param->pValue == (const void *)(sig + 40) &&
          memcmp(param->pValue, want, wantLen) == 0;
 }
-static void configure(void) {
-  char path[]="/tmp/haskoki-message-config-XXXXXX";
-  const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
-  int fd=mkstemp(path);
-  if (fd<0 || write(fd,body,sizeof(body)-1)!=(ssize_t)(sizeof(body)-1)) exit(2);
-  close(fd);
-  snprintf(configPath,sizeof(configPath),"%s",path);
-  if (setenv("HASKOKI_CONFIG",configPath,1)!=0) exit(2);
-}
 /* A macro, so that the 3.0 and the 3.2 list are each read through their
  * own type. */
 #define READ_TABLE(a,table) do { \
@@ -197,7 +190,7 @@ int main(int argc, char **argv) {
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
   const char *topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
   proxy=topology && strcmp(topology,"proxy")==0;
-  configure();
+  hsk_write_default_config(configPath, sizeof(configPath), "message-config");
   void *module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
   CK_C_GetInterface getInterface=(CK_C_GetInterface)dlsym(module,"C_GetInterface");

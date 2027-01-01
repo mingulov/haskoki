@@ -86,6 +86,9 @@ static int g_failures = 0;
     }                                                                      \
   } while (0)
 
+/* After the verdict macros: prelude.h keeps these spellings. */
+#include "prelude.h"
+
 #define PRIMARY_CANARY ((CK_OBJECT_HANDLE)0x5ca1ab1eUL)
 #define ADD_CANARY(i) ((CK_OBJECT_HANDLE)(0x0ddba110UL + (CK_ULONG)(i)))
 #define MAX_ADD 3
@@ -93,6 +96,8 @@ static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+
+#include "object_common.h"
 
 static char g_sql_cfg[256];
 static char g_sql_dir[256];
@@ -275,35 +280,6 @@ static CK_RV derive_set(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE base,
   return f->C_DeriveKey(s, &m, base, prim->a, prim->n, hPrim);
 }
 
-static CK_ULONG count_match(CK_SESSION_HANDLE s, CK_ATTRIBUTE *match,
-                            CK_ULONG nmatch) {
-  CK_OBJECT_HANDLE found[64];
-  CK_ULONG n = 0, total = 0;
-  CK_RV rv = f->C_FindObjectsInit(s, match, nmatch);
-  CHECK(rv == CKR_OK, "find init (rv=0x%lx)", (unsigned long)rv);
-  if (rv != CKR_OK) {
-    return 9999;
-  }
-  do {
-    rv = f->C_FindObjects(s, found, 64, &n);
-    CHECK(rv == CKR_OK, "find (rv=0x%lx)", (unsigned long)rv);
-    if (rv != CKR_OK) {
-      break;
-    }
-    total += n;
-  } while (n == 64);
-  rv = f->C_FindObjectsFinal(s);
-  CHECK(rv == CKR_OK, "find final (rv=0x%lx)", (unsigned long)rv);
-  return total;
-}
-
-static CK_ULONG count_label(CK_SESSION_HANDLE s, const char *label) {
-  CK_ATTRIBUTE match[] = {
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) }
-  };
-  return count_match(s, match, 1);
-}
-
 static CK_ULONG count_all(CK_SESSION_HANDLE s) {
   return count_match(s, NULL_PTR, 0);
 }
@@ -311,24 +287,6 @@ static CK_ULONG count_all(CK_SESSION_HANDLE s) {
 static CK_ULONG count_token(CK_SESSION_HANDLE s) {
   CK_ATTRIBUTE match[] = { { CKA_TOKEN, &bTrue, sizeof(bTrue) } };
   return count_match(s, match, 1);
-}
-
-/* A throwaway session data object: its handle samples the
- * object-handle counter (handles are allocated sequentially; the
- * control below pins that token and session objects share it). */
-static CK_OBJECT_HANDLE mkprobe(CK_SESSION_HANDLE s) {
-  CK_OBJECT_CLASS cls = CKO_DATA;
-  CK_BYTE v = 0x42;
-  CK_ATTRIBUTE t[] = {
-    { CKA_CLASS, &cls, sizeof(cls) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-    { CKA_VALUE, &v, sizeof(v) }
-  };
-  CK_OBJECT_HANDLE h = 0;
-  CK_RV rv = f->C_CreateObject(s, t, 3, &h);
-  CHECK(rv == CKR_OK && h != 0, "probe object (rv=0x%lx)",
-        (unsigned long)rv);
-  return h;
 }
 
 /* One mixed request that must refuse as a whole. ds is the deriving
@@ -391,17 +349,6 @@ static void expect_atomic(CK_SESSION_HANDLE ws, CK_SESSION_HANDLE ds,
   f->C_DestroyObject(ws, after);
 }
 
-static CK_ULONG read_ulong(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
-                           CK_ATTRIBUTE_TYPE at, const char *what) {
-  CK_ULONG v = 0xa5a5a5a5UL;
-  CK_ATTRIBUTE q[] = { { at, &v, sizeof(v) } };
-  CK_RV rv = f->C_GetAttributeValue(s, h, q, 1);
-  CHECK(rv == CKR_OK && q[0].ulValueLen == sizeof(v),
-        "%s reads attribute 0x%lx (rv=0x%lx)", what, (unsigned long)at,
-        (unsigned long)rv);
-  return v;
-}
-
 /* The object's type, length, token flag and exact value bytes. */
 static void expect_value(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
                          CK_KEY_TYPE kt, const CK_BYTE *want,
@@ -459,37 +406,8 @@ static CK_OBJECT_HANDLE find_one(CK_SESSION_HANDLE s, const char *label) {
 }
 
 static void write_sql_config(void) {
-  char tmpl[] = "/tmp/haskoki-derive-atomic-db-XXXXXX";
-  char cfg[] = "/tmp/haskoki-derive-atomic-cfg-XXXXXX";
-  char body[1024];
-  size_t want;
-  int fd;
-  if (mkdtemp(tmpl) == NULL) {
-    perror("mkdtemp");
-    exit(2);
-  }
-  snprintf(g_sql_dir, sizeof(g_sql_dir), "%s", tmpl);
-  snprintf(g_sql_db, sizeof(g_sql_db), "%s/store.db", tmpl);
-  snprintf(body, sizeof(body),
-           "schema_version = 1\n"
-           "[storage]\n"
-           "kind = \"sqlite\"\n"
-           "path = \"%s\"\n"
-           "[trace]\n"
-           "enabled = false\n",
-           g_sql_db);
-  fd = mkstemp(cfg);
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = strlen(body);
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_sql_cfg, sizeof(g_sql_cfg), "%s", cfg);
+  hsk_new_sql_config("derive-atomic", g_sql_dir, sizeof(g_sql_dir), g_sql_db,
+                     sizeof(g_sql_db), g_sql_cfg, sizeof(g_sql_cfg));
   if (setenv("HASKOKI_CONFIG", g_sql_cfg, 1) != 0) {
     perror("setenv");
     exit(2);

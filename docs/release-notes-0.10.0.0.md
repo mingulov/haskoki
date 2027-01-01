@@ -7,7 +7,7 @@ try mechanisms that are proposed for PKCS#11 3.3.
 docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.10.0.0
 ```
 
-Stores of 0.9 open without a migration.
+Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
 
 ## New
 
@@ -41,6 +41,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 
 - **Large inputs.** A digest of 16 MiB in one call needs 76 MB of memory, it was 1.2 GB.
   Calls with many parts take time in proportion to the data.
+- **Short calls.** Digests, MACs and ciphers of 1 KiB take about a tenth of the time
+  they took in 0.9, or less. To destroy an object costs the same in a full token as in an empty one.
+- **P-384 and P-521** sign several times faster: OpenSSL is built with its fast code for them.
 - **A store shared by several processes.** A write costs the same in a full store as in an
   empty one, and another process reads only what changed.
 - HMAC in parts has no limit of 16 MiB any more.

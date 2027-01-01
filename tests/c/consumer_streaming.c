@@ -54,52 +54,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-/* Topology-scoped checks: prefixed so the parity script excludes them
- * (handle-carrying calls legitimately diverge: the backend answers
- * from its direct path while the shim rejects unopened handles first). */
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-#define CHECKM(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("invent: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("invent: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
 
 /* KATs: SHA-256 over the deterministic pattern byte[i] = (i*31+7)&0xFF
  * (1 MiB / 8 MiB / 20 MiB), plus SHA-256("hello, world") and
@@ -139,32 +96,6 @@ static CK_BYTE *g_buf8 = NULL;
 static CK_BYTE *g_buf20 = NULL;
 
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-streaming-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 static void fill_pattern(CK_BYTE *buf, size_t len) {
   size_t i;
@@ -807,15 +738,12 @@ static void operation_state_instances(CK_FUNCTION_LIST_PTR f) {
 
 int main(int argc, char **argv) {
   void *handle;
-  CK_C_GetFunctionList pGetList;
-  CK_C_GetInterfaceList pGetInterfaceList;
-  CK_C_GetInterface pGetInterface;
   CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
-  CK_INTERFACE_PTR p32 = NULL_PTR, p31 = NULL_PTR, p30 = NULL_PTR;
   CK_FUNCTION_LIST_3_2_PTR tbl32 = NULL_PTR;
   CK_FUNCTION_LIST_3_0_PTR tbl31 = NULL_PTR, tbl30 = NULL_PTR;
-  CK_VERSION v;
   CK_RV rv;
+  struct hsk_catalog cat;
+  int rc;
   CK_SESSION_HANDLE sess = 0;
   const char *topo;
   int isProxy;
@@ -827,7 +755,7 @@ int main(int argc, char **argv) {
   topo = getenv("HASKOKI_CONSUMER_TOPOLOGY");
   isProxy = topo && strcmp(topo, "proxy") == 0;
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
-  write_config();
+  hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "streaming");
   g_buf8 = (CK_BYTE_PTR)malloc(LEN_8M);
   g_buf20 = (CK_BYTE_PTR)malloc(LEN_20M);
   if (!g_buf8 || !g_buf20) {
@@ -836,54 +764,16 @@ int main(int argc, char **argv) {
   }
   fill_pattern(g_buf8, LEN_8M);
   fill_pattern(g_buf20, LEN_20M);
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
+  rc = hsk_open_catalog(__FILE__, __LINE__, &g_failures, isProxy, argv[1],
+                        &cat);
+  if (rc != 0) {
+    return rc;
   }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  pGetInterfaceList =
-      (CK_C_GetInterfaceList)dlsym(handle, "C_GetInterfaceList");
-  pGetInterface = (CK_C_GetInterface)dlsym(handle, "C_GetInterface");
-  CHECK(pGetList && pGetInterfaceList && pGetInterface,
-        "discovery symbols resolve");
-
-  /* ---- tables (3.1 exists direct-only; the shim has no 3.1) ---- */
-  v.major = 3;
-  v.minor = 2;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p32, 0);
-  CHECK(rv == CKR_OK && p32 != NULL_PTR, "GetInterface selects 3.2");
-  v.minor = 1;
-  p31 = NULL_PTR;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p31, 0);
-  if (!isProxy) {
-    CHECKM(rv == CKR_OK && p31 != NULL_PTR, "GetInterface selects 3.1");
-  } else {
-    /* Backend-published 3.1 is merged into the live catalog. */
-    CHECKM(rv == CKR_OK && p31 != NULL_PTR,
-           "GetInterface selects proxied 3.1");
-  }
-  v.minor = 0;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p30, 0);
-  CHECK(rv == CKR_OK && p30 != NULL_PTR, "GetInterface selects 3.0");
-  if (p32 != NULL_PTR) {
-    tbl32 = (CK_FUNCTION_LIST_3_2_PTR)p32->pFunctionList;
-  }
-  if (p31 != NULL_PTR) {
-    tbl31 = (CK_FUNCTION_LIST_3_0_PTR)p31->pFunctionList;
-  }
-  if (p30 != NULL_PTR) {
-    tbl30 = (CK_FUNCTION_LIST_3_0_PTR)p30->pFunctionList;
-  }
-  rv = pGetList(&legacy);
-  CHECK(rv == CKR_OK && legacy, "legacy GetFunctionList resolves");
-  CHECK(legacy->version.major == 2 && legacy->version.minor == 40,
-        "legacy table version is 2.40");
-  CHECK(tbl32 && tbl30, "3.2 and 3.0 tables selected");
-  if (!tbl32 || !tbl30 || !legacy) {
-    printf("FAIL: required tables missing; aborting\n");
-    return 1;
-  }
+  handle = cat.handle;
+  legacy = cat.legacy;
+  tbl32 = cat.tab32;
+  tbl31 = cat.tab31;
+  tbl30 = cat.tab30;
 
   rv = legacy->C_Initialize(NULL_PTR);
   CHECK(rv == CKR_OK, "legacy C_Initialize ok");

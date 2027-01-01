@@ -371,7 +371,6 @@ static CK_RV gen_aes_key(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
 
 int main(int argc, char **argv) {
   void *handle;
-  CK_C_GetFunctionList pGetList;
   CK_FUNCTION_LIST_PTR f = NULL_PTR;
   CK_RV rv;
   CK_SLOT_ID slots[16];
@@ -407,19 +406,7 @@ int main(int argc, char **argv) {
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "consumer",
                    HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (handle == NULL) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
-  }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  if (pGetList == NULL) {
-    fprintf(stderr, "dlsym C_GetFunctionList failed: %s\n", dlerror());
-    return 2;
-  }
-  rv = pGetList(&f);
-  if (rv != CKR_OK || f == NULL_PTR) {
-    fprintf(stderr, "C_GetFunctionList failed: 0x%lx\n", (unsigned long)rv);
+  if (hsk_load_plain(argv[1], &handle, &f) != 0) {
     return 2;
   }
   for (i = 0; i < sizeof(key16); i++) key16[i] = (CK_BYTE)i;

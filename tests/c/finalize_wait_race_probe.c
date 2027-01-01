@@ -32,10 +32,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
+#include "race_common.h"
+
 static CK_FUNCTION_LIST_PTR g_f = NULL_PTR;
 static atomic_int g_stop = 0;
-static atomic_long g_bad = 0;
-static atomic_long g_prints = 0;
 static atomic_long g_waits = 0;
 static atomic_long g_cycles = 0;
 
@@ -44,16 +46,6 @@ static atomic_long g_cycles = 0;
  * anything else - garbage included. */
 static int legal_rv(CK_RV rv, int blocking) {
   return rv == CKR_CRYPTOKI_NOT_INITIALIZED || (!blocking && rv == CKR_NO_EVENT);
-}
-
-static void note_bad(const char *what, CK_RV rv) {
-  long n;
-  atomic_fetch_add(&g_bad, 1);
-  n = atomic_fetch_add(&g_prints, 1);
-  if (n < 20) {
-    printf("ILLEGAL %s: got 0x%lx\n", what, (unsigned long)rv);
-    fflush(stdout);
-  }
 }
 
 static void msleep(long ms) {
@@ -125,54 +117,11 @@ static void *closer_main(void *arg) {
 
 static char g_cfg_path[4096];
 
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[4096];
-  const char *scratch = getenv("TMPDIR");
-  if (!scratch) scratch = "/tmp";
-  if (snprintf(tmpl, sizeof(tmpl), "%s/haskoki-finalize-race-probe-XXXXXX", scratch) >= (int)sizeof(tmpl)) exit(2);
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
-
 static int bounded_join(pthread_t thread) {
   struct timespec until;
   if (clock_gettime(CLOCK_REALTIME, &until)) return -1;
   until.tv_sec += 100;
   return pthread_timedjoin_np(thread, NULL, &until);
-}
-
-static long env_long(const char *name, long dflt) {
-  const char *v = getenv(name);
-  char *end = NULL;
-  long n;
-  if (v == NULL || *v == '\0') {
-    return dflt;
-  }
-  n = strtol(v, &end, 10);
-  if (end == v || n <= 0 || n > 10000000L) {
-    return dflt;
-  }
-  return n;
 }
 
 int main(int argc, char **argv) {
@@ -197,7 +146,8 @@ int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   cycles = env_long("HASKOKI_FINALIZE_WAIT_CYCLES", 50);
   printf("race-probe: cycles=%ld\n", cycles);
-  write_config();
+  hsk_write_tmpdir_config(g_cfg_path, sizeof(g_cfg_path),
+                          "finalize-race-probe");
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());

@@ -10,6 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 /* Recover composition proof: the four sign/verify-recover entrypoints
  * route C -> FFI -> planner -> engine on every versioned table for
  * the two raw-RSA mechanisms, and each run round-trips at the C
@@ -82,79 +84,32 @@ static void x509_input(CK_BYTE *out, const char *msg) {
   memcpy(out + 3 + pad, msg, n);
 }
 
-static void configure(void) {
-  char path[]="/tmp/haskoki-recover-config-XXXXXX";
-  const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
-  int fd=mkstemp(path);
-  if (fd<0 || write(fd,body,sizeof(body)-1)!=(ssize_t)(sizeof(body)-1)) exit(2);
-  close(fd);
-  snprintf(configPath,sizeof(configPath),"%s",path);
-  if (setenv("HASKOKI_CONFIG",configPath,1)!=0) exit(2);
+/* Every table version names these entries alike. */
+#define READ_API(name, Table)                                               \
+static RecoverApi name(Table *table) {                                      \
+  RecoverApi a;                                                             \
+  a.C_Initialize=table->C_Initialize;                                       \
+  a.C_Finalize=table->C_Finalize;                                           \
+  a.C_GetSlotList=table->C_GetSlotList;                                     \
+  a.C_GetMechanismList=table->C_GetMechanismList;                           \
+  a.C_GetMechanismInfo=table->C_GetMechanismInfo;                           \
+  a.C_OpenSession=table->C_OpenSession;                                     \
+  a.C_CloseSession=table->C_CloseSession;                                   \
+  a.C_CreateObject=table->C_CreateObject;                                   \
+  a.C_GenerateKeyPair=table->C_GenerateKeyPair;                             \
+  a.C_SignRecoverInit=table->C_SignRecoverInit;                             \
+  a.C_SignRecover=table->C_SignRecover;                                     \
+  a.C_VerifyRecoverInit=table->C_VerifyRecoverInit;                         \
+  a.C_VerifyRecover=table->C_VerifyRecover;                                 \
+  check("C_SignRecoverInit","slot-present",a.C_SignRecoverInit != NULL);    \
+  check("C_SignRecover","slot-present",a.C_SignRecover != NULL);            \
+  check("C_VerifyRecoverInit","slot-present",a.C_VerifyRecoverInit != NULL);\
+  check("C_VerifyRecover","slot-present",a.C_VerifyRecover != NULL);        \
+  return a;                                                                 \
 }
-
-static RecoverApi read_legacy(CK_FUNCTION_LIST *table) {
-  RecoverApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_GenerateKeyPair=table->C_GenerateKeyPair;
-  a.C_SignRecoverInit=table->C_SignRecoverInit;
-  a.C_SignRecover=table->C_SignRecover;
-  a.C_VerifyRecoverInit=table->C_VerifyRecoverInit;
-  a.C_VerifyRecover=table->C_VerifyRecover;
-  check("C_SignRecoverInit","slot-present",a.C_SignRecoverInit != NULL);
-  check("C_SignRecover","slot-present",a.C_SignRecover != NULL);
-  check("C_VerifyRecoverInit","slot-present",a.C_VerifyRecoverInit != NULL);
-  check("C_VerifyRecover","slot-present",a.C_VerifyRecover != NULL);
-  return a;
-}
-static RecoverApi read_common(CK_FUNCTION_LIST_3_0 *table) {
-  RecoverApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_GenerateKeyPair=table->C_GenerateKeyPair;
-  a.C_SignRecoverInit=table->C_SignRecoverInit;
-  a.C_SignRecover=table->C_SignRecover;
-  a.C_VerifyRecoverInit=table->C_VerifyRecoverInit;
-  a.C_VerifyRecover=table->C_VerifyRecover;
-  check("C_SignRecoverInit","slot-present",a.C_SignRecoverInit != NULL);
-  check("C_SignRecover","slot-present",a.C_SignRecover != NULL);
-  check("C_VerifyRecoverInit","slot-present",a.C_VerifyRecoverInit != NULL);
-  check("C_VerifyRecover","slot-present",a.C_VerifyRecover != NULL);
-  return a;
-}
-static RecoverApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
-  RecoverApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_GenerateKeyPair=table->C_GenerateKeyPair;
-  a.C_SignRecoverInit=table->C_SignRecoverInit;
-  a.C_SignRecover=table->C_SignRecover;
-  a.C_VerifyRecoverInit=table->C_VerifyRecoverInit;
-  a.C_VerifyRecover=table->C_VerifyRecover;
-  check("C_SignRecoverInit","slot-present",a.C_SignRecoverInit != NULL);
-  check("C_SignRecover","slot-present",a.C_SignRecover != NULL);
-  check("C_VerifyRecoverInit","slot-present",a.C_VerifyRecoverInit != NULL);
-  check("C_VerifyRecover","slot-present",a.C_VerifyRecover != NULL);
-  return a;
-}
+READ_API(read_legacy, CK_FUNCTION_LIST)
+READ_API(read_common, CK_FUNCTION_LIST_3_0)
+READ_API(read_newest, CK_FUNCTION_LIST_3_2)
 
 /* One RSA-2048 recovery pair per leg: the public half carries
  * CKA_VERIFY_RECOVER, the private half CKA_SIGN_RECOVER, and
@@ -706,7 +661,7 @@ int main(int argc, char **argv) {
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
   topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
   printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
-  configure();
+  hsk_write_default_config(configPath, sizeof(configPath), "recover-config");
   module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
   getList=(CK_C_GetFunctionList)dlsym(module,"C_GetFunctionList");

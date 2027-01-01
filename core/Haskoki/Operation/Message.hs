@@ -677,7 +677,7 @@ runSignatureNext
 runSignatureNext ops st fam params part kind = case openMessage ops fam of
   Left d -> (ops, st, denyOutcome d)
   Right (ms, _, _, _)
-    | VerifyEnd signature <- kind, BS.null signature ->
+    | VerifyEnd given <- kind, BS.null given ->
         (storeMessage ops (abortMessage ms), st, emptySignature)
   Right (ms, storedPa, _, buf) -> case gateMessage ops st ms of
     Left denied -> denied

@@ -10,6 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 /* CFB64 kept-refusal proof: CKM_AES_CFB64 (0x00002105) stays
  * unadvertised and refused on every versioned table. List legs pin
  * its absence from C_GetMechanismList; info legs pin the
@@ -53,67 +55,28 @@ static void rv(const char *entry, const char *leg, CK_RV got, CK_RV want) {
   if (got != want) ++failures;
 }
 
-static void configure(void) {
-  char path[]="/tmp/haskoki-cfb64-config-XXXXXX";
-  const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
-  int fd=mkstemp(path);
-  if (fd<0 || write(fd,body,sizeof(body)-1)!=(ssize_t)(sizeof(body)-1)) exit(2);
-  close(fd);
-  snprintf(configPath,sizeof(configPath),"%s",path);
-  if (setenv("HASKOKI_CONFIG",configPath,1)!=0) exit(2);
+/* Every table version names these entries alike. */
+#define READ_API(name, Table)                                               \
+static KeptApi name(Table *table) {                                         \
+  KeptApi a;                                                                \
+  a.C_Initialize=table->C_Initialize;                                       \
+  a.C_Finalize=table->C_Finalize;                                           \
+  a.C_GetSlotList=table->C_GetSlotList;                                     \
+  a.C_GetMechanismList=table->C_GetMechanismList;                           \
+  a.C_GetMechanismInfo=table->C_GetMechanismInfo;                           \
+  a.C_OpenSession=table->C_OpenSession;                                     \
+  a.C_CloseSession=table->C_CloseSession;                                   \
+  a.C_CreateObject=table->C_CreateObject;                                   \
+  a.C_EncryptInit=table->C_EncryptInit;                                     \
+  a.C_DecryptInit=table->C_DecryptInit;                                     \
+  check("C_GetMechanismInfo","slot-present",a.C_GetMechanismInfo != NULL);  \
+  check("C_EncryptInit","slot-present",a.C_EncryptInit != NULL);            \
+  check("C_DecryptInit","slot-present",a.C_DecryptInit != NULL);            \
+  return a;                                                                 \
 }
-
-static KeptApi read_legacy(CK_FUNCTION_LIST *table) {
-  KeptApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_DecryptInit=table->C_DecryptInit;
-  check("C_GetMechanismInfo","slot-present",a.C_GetMechanismInfo != NULL);
-  check("C_EncryptInit","slot-present",a.C_EncryptInit != NULL);
-  check("C_DecryptInit","slot-present",a.C_DecryptInit != NULL);
-  return a;
-}
-static KeptApi read_common(CK_FUNCTION_LIST_3_0 *table) {
-  KeptApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_DecryptInit=table->C_DecryptInit;
-  check("C_GetMechanismInfo","slot-present",a.C_GetMechanismInfo != NULL);
-  check("C_EncryptInit","slot-present",a.C_EncryptInit != NULL);
-  check("C_DecryptInit","slot-present",a.C_DecryptInit != NULL);
-  return a;
-}
-static KeptApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
-  KeptApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_GetMechanismList=table->C_GetMechanismList;
-  a.C_GetMechanismInfo=table->C_GetMechanismInfo;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_DecryptInit=table->C_DecryptInit;
-  check("C_GetMechanismInfo","slot-present",a.C_GetMechanismInfo != NULL);
-  check("C_EncryptInit","slot-present",a.C_EncryptInit != NULL);
-  check("C_DecryptInit","slot-present",a.C_DecryptInit != NULL);
-  return a;
-}
+READ_API(read_legacy, CK_FUNCTION_LIST)
+READ_API(read_common, CK_FUNCTION_LIST_3_0)
+READ_API(read_newest, CK_FUNCTION_LIST_3_2)
 
 /* One session plus one AES-256 usage key per fixture (encrypt and
  * decrypt permitted, so the legs prove mechanism refusal rather
@@ -211,7 +174,7 @@ int main(int argc, char **argv) {
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
   topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
   printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
-  configure();
+  hsk_write_default_config(configPath, sizeof(configPath), "cfb64-config");
   module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
   getList=(CK_C_GetFunctionList)dlsym(module,"C_GetFunctionList");

@@ -31,21 +31,9 @@
 #include <time.h>
 #include <unistd.h>
 
-static int g_failures = 0;
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 typedef struct waiter_arg {
   CK_C_WaitForSlotEvent fn;

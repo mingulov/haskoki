@@ -24,8 +24,10 @@
  * Success output is byte-identical to the historical pasted prelude.
  *
  * Define HSK_PRELUDE_CRYPTO_CHECK before including to get the
- * "crypto:"-prefixed CHECK spelling (template_attrs, termination);
- * the default CHECK is the plain "ok:"/"FAIL" spelling.
+ * "crypto:"-prefixed CHECK spelling, or HSK_PRELUDE_QUIET_CHECK for
+ * a CHECK that prints only failures; the default CHECK is the plain
+ * "ok:"/"FAIL" spelling. A consumer with a verdict line of its own
+ * defines CHECK before including (CHECKC and CHECKM likewise).
  */
 #ifndef HASKOKI_CONSUMER_PRELUDE_H
 #define HASKOKI_CONSUMER_PRELUDE_H
@@ -38,7 +40,19 @@
 #include <string.h>
 #include <unistd.h>
 
-#ifdef HSK_PRELUDE_CRYPTO_CHECK
+#if defined(CHECK)
+/* The consumer's own spelling. */
+#elif defined(HSK_PRELUDE_QUIET_CHECK)
+#define CHECK(cond, ...)                                                   \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
+      printf(__VA_ARGS__);                                                 \
+      printf("\n");                                                        \
+      g_failures++;                                                        \
+    }                                                                      \
+  } while (0)
+#elif defined(HSK_PRELUDE_CRYPTO_CHECK)
 #define CHECK(cond, ...)                                                   \
   do {                                                                     \
     if (!(cond)) {                                                         \
@@ -68,6 +82,7 @@
   } while (0)
 #endif
 
+#ifndef CHECKC
 #define CHECKC(cond, ...)                                                  \
   do {                                                                     \
     if (!(cond)) {                                                         \
@@ -81,7 +96,9 @@
       printf("\n");                                                        \
     }                                                                      \
   } while (0)
+#endif
 
+#ifndef CHECKM
 #define CHECKM(cond, ...)                                                  \
   do {                                                                     \
     if (!(cond)) {                                                         \
@@ -95,6 +112,7 @@
       printf("\n");                                                        \
     }                                                                      \
   } while (0)
+#endif
 
 /* The default hermetic config body every plain consumer wrote. A
  * string-literal macro (not a static array) so TUs that only write
@@ -120,6 +138,10 @@ struct hsk_mod {
 static inline void hsk_report(int *failures, const char *file, int line,
                               char kind, int cond, const char *fmt, ...) {
   va_list ap;
+#ifdef HSK_PRELUDE_QUIET_CHECK
+  if (cond && kind == ' ')
+    return;
+#endif
   if (cond) {
     if (kind == 'c')
       printf("crypto: ok: ");
@@ -211,6 +233,80 @@ static inline void hsk_write_config(char *path, size_t pathlen,
   }
 }
 
+/* The default config in a new file; path must be empty on entry. */
+static inline void hsk_write_default_config(char *path, size_t pathlen,
+                                            const char *tag) {
+  hsk_write_config(path, pathlen, tag, HSK_DEFAULT_CONFIG,
+                   sizeof(HSK_DEFAULT_CONFIG) - 1);
+}
+
+/* The default config in a new file under TMPDIR (else /tmp). */
+static inline void hsk_write_tmpdir_config(char *path, size_t pathlen,
+                                           const char *tag) {
+  const char *dir = getenv("TMPDIR");
+  int fd;
+  if (dir == NULL || dir[0] == '\0')
+    dir = "/tmp";
+  if (snprintf(path, pathlen, "%s/haskoki-%s-XXXXXX", dir, tag) >=
+      (int)pathlen)
+    exit(2);
+  fd = mkstemp(path);
+  if (fd < 0) {
+    perror("mkstemp");
+    exit(2);
+  }
+  close(fd);
+  hsk_write_config(path, pathlen, tag, HSK_DEFAULT_CONFIG,
+                   sizeof(HSK_DEFAULT_CONFIG) - 1);
+}
+
+/* Lower-case hex; out holds 2n+1 bytes. */
+static inline void hsk_hex_of(const CK_BYTE *b, CK_ULONG n, char *out) {
+  static const char *d = "0123456789abcdef";
+  CK_ULONG i;
+  for (i = 0; i < n; i++) {
+    out[2 * i] = d[(b[i] >> 4) & 0xf];
+    out[2 * i + 1] = d[b[i] & 0xf];
+  }
+  out[2 * n] = '\0';
+}
+
+/* A config over a new SQLite store in a new directory. The names are
+ * filled in; HASKOKI_CONFIG stays as it is. */
+static inline void hsk_new_sql_config(const char *tag, char *dir,
+                                      size_t dirlen, char *db, size_t dblen,
+                                      char *cfg, size_t cfglen) {
+  char dirtmpl[128], cfgtmpl[128], body[1024];
+  int fd;
+  snprintf(dirtmpl, sizeof(dirtmpl), "/tmp/haskoki-%s-db-XXXXXX", tag);
+  snprintf(cfgtmpl, sizeof(cfgtmpl), "/tmp/haskoki-%s-cfg-XXXXXX", tag);
+  if (mkdtemp(dirtmpl) == NULL) {
+    perror("mkdtemp");
+    exit(2);
+  }
+  snprintf(dir, dirlen, "%s", dirtmpl);
+  snprintf(db, dblen, "%s/store.db", dirtmpl);
+  snprintf(body, sizeof(body),
+           "schema_version = 1\n"
+           "[storage]\n"
+           "kind = \"sqlite\"\n"
+           "path = \"%s\"\n"
+           "[trace]\n"
+           "enabled = false\n",
+           db);
+  fd = mkstemp(cfgtmpl);
+  if (fd < 0) {
+    perror("mkstemp");
+    exit(2);
+  }
+  if (write(fd, body, strlen(body)) != (ssize_t)strlen(body)) {
+    perror("write");
+    exit(2);
+  }
+  close(fd);
+  snprintf(cfg, cfglen, "%s", cfgtmpl);
+}
+
 /* First token slot, or ~0UL when none is listed. */
 static inline CK_SLOT_ID hsk_pick_slot(CK_FUNCTION_LIST_3_2_PTR f) {
   CK_SLOT_ID slots[8];
@@ -241,6 +337,30 @@ static inline int hsk_list_has(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
   for (i = 0; i < n; i++) {
     if (list[i] == want)
       return 1;
+  }
+  return 0;
+}
+
+/* dlopen the module and fetch its legacy list, for the drivers that
+ * print nothing on success. Returns 0, else 2. */
+static inline int hsk_load_plain(const char *path, void **handle,
+                                 CK_FUNCTION_LIST_PTR *f) {
+  CK_C_GetFunctionList pGetList;
+  CK_RV rv;
+  *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (*handle == NULL) {
+    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    return 2;
+  }
+  pGetList = (CK_C_GetFunctionList)dlsym(*handle, "C_GetFunctionList");
+  if (pGetList == NULL) {
+    fprintf(stderr, "dlsym C_GetFunctionList failed: %s\n", dlerror());
+    return 2;
+  }
+  rv = pGetList(f);
+  if (rv != CKR_OK || *f == NULL_PTR) {
+    fprintf(stderr, "C_GetFunctionList failed: 0x%lx\n", (unsigned long)rv);
+    return 2;
   }
   return 0;
 }
@@ -393,6 +513,142 @@ static inline int hsk_optin(const char *file, int line, int *failures,
   if (*sess == 0) {
     hsk_report(failures, file, line, 'c', 0, "opt-in session opens");
     return 2;
+  }
+  return 0;
+}
+
+/* dlopen the module and fetch its legacy function list. Returns 0, else
+ * 1 (the caller returns 1) after printing through the failing stage. */
+static inline int hsk_load_list(const char *file, int line, int *failures,
+                                const char *path, void **dl,
+                                CK_FUNCTION_LIST_PTR *f) {
+  CK_C_GetFunctionList getList;
+  CK_RV rv;
+  *dl = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  hsk_report(failures, file, line, ' ', *dl != NULL, "dlopen %s", path);
+  if (*dl == NULL)
+    return 1;
+  getList = (CK_C_GetFunctionList)dlsym(*dl, "C_GetFunctionList");
+  hsk_report(failures, file, line, ' ', getList != NULL,
+             "dlsym C_GetFunctionList");
+  if (getList == NULL)
+    return 1;
+  rv = getList(f);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && *f != NULL,
+             "C_GetFunctionList ok");
+  return rv == CKR_OK && *f != NULL ? 0 : 1;
+}
+
+/* hsk_load_list, C_Initialize and an RW session on the first slot, which
+ * *slot receives unless it is NULL. */
+static inline int hsk_begin_rw(const char *file, int line, int *failures,
+                               const char *path, void **dl,
+                               CK_FUNCTION_LIST_PTR *f,
+                               CK_SLOT_ID *slot, CK_SESSION_HANDLE *sess) {
+  CK_SLOT_ID slots[8];
+  CK_ULONG nslots = 8;
+  CK_RV rv;
+  if (hsk_load_list(file, line, failures, path, dl, f) != 0)
+    return 1;
+  rv = (*f)->C_Initialize(NULL_PTR);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK,
+             "C_Initialize ok (rv=0x%lx)", (unsigned long)rv);
+  rv = (*f)->C_GetSlotList(CK_FALSE, slots, &nslots);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && nslots >= 1,
+             "slot present (rv=0x%lx)", (unsigned long)rv);
+  if (rv != CKR_OK || nslots < 1)
+    return 1;
+  if (slot != NULL)
+    *slot = slots[0];
+  rv = (*f)->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+                           NULL_PTR, NULL_PTR, sess);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && *sess != 0,
+             "OpenSession RW ok (rv=0x%lx)", (unsigned long)rv);
+  return rv == CKR_OK && *sess != 0 ? 0 : 1;
+}
+
+/* hsk_begin_rw, logged in as the default user. */
+static inline int hsk_begin_user(const char *file, int line, int *failures,
+                                 const char *path, void **dl,
+                                 CK_FUNCTION_LIST_PTR *f,
+                                 CK_SLOT_ID *slot, CK_SESSION_HANDLE *sess) {
+  CK_RV rv;
+  if (hsk_begin_rw(file, line, failures, path, dl, f, slot, sess) != 0)
+    return 1;
+  rv = (*f)->C_Login(*sess, CKU_USER, (CK_UTF8CHAR_PTR) "1234", 4);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK, "Login user ok");
+  return 0;
+}
+
+/* Every table of the serving catalog. */
+struct hsk_catalog {
+  void *handle;
+  CK_FUNCTION_LIST_PTR legacy;
+  CK_FUNCTION_LIST_3_2_PTR tab32;
+  CK_FUNCTION_LIST_3_0_PTR tab31, tab30;
+};
+
+/* dlopen the module, select 3.2, 3.1 and 3.0 by GetInterface and fetch
+ * the legacy list. 3.1 exists direct-only; behind the proxy the
+ * backend-published one is merged into the live catalog. Returns 0, 2
+ * when the module does not load, 1 when a required table is missing. */
+static inline int hsk_open_catalog(const char *file, int line, int *failures,
+                                   int isProxy, const char *path,
+                                   struct hsk_catalog *c) {
+  CK_C_GetFunctionList pGetList;
+  CK_C_GetInterfaceList pGetInterfaceList;
+  CK_C_GetInterface pGetInterface;
+  CK_INTERFACE_PTR p32 = NULL_PTR, p31 = NULL_PTR, p30 = NULL_PTR;
+  CK_VERSION v;
+  CK_RV rv;
+  c->legacy = NULL_PTR;
+  c->tab32 = NULL_PTR;
+  c->tab31 = NULL_PTR;
+  c->tab30 = NULL_PTR;
+  c->handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!c->handle) {
+    fprintf(stderr, "dlopen failed: %s\n", dlerror());
+    return 2;
+  }
+  pGetList = (CK_C_GetFunctionList)dlsym(c->handle, "C_GetFunctionList");
+  pGetInterfaceList =
+      (CK_C_GetInterfaceList)dlsym(c->handle, "C_GetInterfaceList");
+  pGetInterface = (CK_C_GetInterface)dlsym(c->handle, "C_GetInterface");
+  hsk_report(failures, file, line, ' ',
+             pGetList && pGetInterfaceList && pGetInterface,
+             "discovery symbols resolve");
+
+  v.major = 3;
+  v.minor = 2;
+  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p32, 0);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && p32 != NULL_PTR,
+             "GetInterface selects 3.2");
+  v.minor = 1;
+  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p31, 0);
+  hsk_report(failures, file, line, 'm', rv == CKR_OK && p31 != NULL_PTR,
+             isProxy ? "GetInterface selects proxied 3.1"
+                     : "GetInterface selects 3.1");
+  v.minor = 0;
+  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p30, 0);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && p30 != NULL_PTR,
+             "GetInterface selects 3.0");
+  if (p32 != NULL_PTR)
+    c->tab32 = (CK_FUNCTION_LIST_3_2_PTR)p32->pFunctionList;
+  if (p31 != NULL_PTR)
+    c->tab31 = (CK_FUNCTION_LIST_3_0_PTR)p31->pFunctionList;
+  if (p30 != NULL_PTR)
+    c->tab30 = (CK_FUNCTION_LIST_3_0_PTR)p30->pFunctionList;
+  rv = pGetList(&c->legacy);
+  hsk_report(failures, file, line, ' ', rv == CKR_OK && c->legacy,
+             "legacy GetFunctionList resolves");
+  hsk_report(failures, file, line, ' ',
+             c->legacy->version.major == 2 && c->legacy->version.minor == 40,
+             "legacy table version is 2.40");
+  hsk_report(failures, file, line, ' ', c->tab32 && c->tab30,
+             "3.2 and 3.0 tables selected");
+  if (!c->tab32 || !c->tab30 || !c->legacy) {
+    printf("FAIL: required tables missing; aborting\n");
+    return 1;
   }
   return 0;
 }

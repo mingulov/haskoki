@@ -34,29 +34,7 @@
 
 static int g_failures = 0;
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-static char g_cfg[64], g_live[80];
-
-static void write_file(const char *path, const char *text) {
-  FILE *f = fopen(path, "w");
-  if (!f || fputs(text, f) < 0 || fclose(f) != 0) {
-    perror(path);
-    exit(2);
-  }
-}
+#include "live_common.h"
 
 typedef struct gen_arg {
   CK_FUNCTION_LIST_PTR fns;
@@ -121,8 +99,8 @@ static void poke(CK_FUNCTION_LIST_PTR fns) {
 }
 
 int main(int argc, char **argv) {
-  void *handle;
-  CK_C_GetFunctionList pGetList;
+  struct live l;
+  int rc;
   CK_FUNCTION_LIST_PTR fns = 0;
   CK_RV rv;
 
@@ -131,56 +109,18 @@ int main(int argc, char **argv) {
     return 2;
   }
 
-  char tmpl[] = "/tmp/haskoki-keygen-gate-XXXXXX";
-  int fd = mkstemp(tmpl);
-  if (fd < 0) {
-    perror("mkstemp");
-    return 2;
-  }
-  close(fd);
-  snprintf(g_cfg, sizeof(g_cfg), "%s", tmpl);
-  snprintf(g_live, sizeof(g_live), "%s.live", tmpl);
-  char body[256];
-  snprintf(body, sizeof(body),
-           "schema_version = 1\n[control]\nfile = \"%s\"\n"
-           "[trace]\nenabled = true\n",
-           g_live);
-  write_file(g_cfg, body);
-  setenv("HASKOKI_CONFIG", g_cfg, 1);
   /* Revision 1: the mechanism is there, but only 2048-bit keys. */
-  write_file(g_live,
-             "mechanisms = [\"CKM_RSA_PKCS_KEY_PAIR_GEN\"]\n"
-             "gen_rsa_sizes = [\"2048\"]\n"
-             "delay_ms = [\"C_GenerateKeyPair:2000\"]\n");
-
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(handle != 0, "dlopen module");
-  if (!handle) {
-    fprintf(stderr, "dlerror: %s\n", dlerror());
-    return 1;
+  rc = live_begin(&l, argv[1], "keygen-gate",
+                  "mechanisms = [\"CKM_RSA_PKCS_KEY_PAIR_GEN\"]\n"
+                  "gen_rsa_sizes = [\"2048\"]\n"
+                  "delay_ms = [\"C_GenerateKeyPair:2000\"]\n");
+  if (rc != 0) {
+    return rc;
   }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  CHECK(pGetList != 0, "dlsym C_GetFunctionList");
-  if (!pGetList) {
-    return 1;
-  }
-
-  rv = pGetList(&fns);
-  CHECK(rv == CKR_OK && fns != 0, "C_GetFunctionList ok");
-  rv = fns->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok (rv=%lu)", rv);
-
-  CK_SLOT_ID slots[16];
-  CK_ULONG slot_count = 16;
-  rv = fns->C_GetSlotList(CK_TRUE, slots, &slot_count);
-  CHECK(rv == CKR_OK && slot_count > 0, "discover one slot");
-  if (rv != CKR_OK || !slot_count) {
-    fns->C_Finalize(NULL_PTR);
-    return 1;
-  }
+  fns = l.fns;
 
   CK_SESSION_HANDLE session = CK_INVALID_HANDLE;
-  rv = fns->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+  rv = fns->C_OpenSession(l.slot, CKF_SERIAL_SESSION | CKF_RW_SESSION,
                           NULL_PTR, NULL_PTR, &session);
   CHECK(rv == CKR_OK, "open session");
   if (rv != CKR_OK) {
@@ -198,10 +138,10 @@ int main(int argc, char **argv) {
   /* Let the generation enter and sleep; the delay overlaps the edit. */
   usleep(500000);
   /* Revision 2: 3072 bits allowed, but the mechanism is gone. */
-  write_file(g_live,
-             "mechanisms = []\n"
-             "gen_rsa_sizes = [\"3072\"]\n"
-             "delay_ms = [\"C_GenerateKeyPair:2000\"]\n");
+  write_file(l.rules,
+                  "mechanisms = []\n"
+                  "gen_rsa_sizes = [\"3072\"]\n"
+                  "delay_ms = [\"C_GenerateKeyPair:2000\"]\n");
   /* A poke call loads revision 2 before the generation wakes. */
   poke(fns);
   pthread_join(th, NULL);
@@ -211,9 +151,9 @@ int main(int argc, char **argv) {
 
   /* The same shape for symmetric keys: an AES generation enters
    * while its mechanism stands and wakes after its removal. */
-  write_file(g_live,
-             "mechanisms = [\"CKM_AES_KEY_GEN\"]\n"
-             "delay_ms = [\"C_GenerateKey:2000\"]\n");
+  write_file(l.rules,
+                  "mechanisms = [\"CKM_AES_KEY_GEN\"]\n"
+                  "delay_ms = [\"C_GenerateKey:2000\"]\n");
   poke(fns);
   CK_ULONG before_sym = object_count(fns, session);
   sym_arg sa = {fns, session, CKR_OK};
@@ -223,26 +163,14 @@ int main(int argc, char **argv) {
     return 2;
   }
   usleep(500000);
-  write_file(g_live,
-             "mechanisms = []\n"
-             "delay_ms = [\"C_GenerateKey:2000\"]\n");
+  write_file(l.rules,
+                  "mechanisms = []\n"
+                  "delay_ms = [\"C_GenerateKey:2000\"]\n");
   poke(fns);
   pthread_join(th_sym, NULL);
   CHECK(sa.rv == CKR_MECHANISM_INVALID,
         "delayed symmetric generation refused (rv=%lu)", sa.rv);
   CHECK(object_count(fns, session) == before_sym, "nothing was created");
 
-  rv = fns->C_Finalize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Finalize ok (rv=%lu)", rv);
-
-  unlink(g_cfg);
-  unlink(g_live);
-  dlclose(handle);
-
-  if (g_failures == 0) {
-    printf("PASS: live_keygen_gate (%s)\n", argv[1]);
-    return 0;
-  }
-  printf("FAIL: live_keygen_gate (%d failures)\n", g_failures);
-  return 1;
+  return live_end(&l, "live_keygen_gate", argv[1]);
 }

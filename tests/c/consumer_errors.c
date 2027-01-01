@@ -619,13 +619,10 @@ static void refusal_code_legs(CK_FUNCTION_LIST_3_0_PTR T) {
 
 int main(int argc, char **argv) {
   void *handle;
-  CK_C_GetFunctionList pGetList;
-  CK_C_GetInterfaceList pGetInterfaceList;
-  CK_C_GetInterface pGetInterface;
   CK_FUNCTION_LIST_PTR legacy = NULL_PTR;
-  CK_INTERFACE_PTR p32 = NULL_PTR, p31 = NULL_PTR, p30 = NULL_PTR;
-  CK_VERSION v;
   CK_RV rv;
+  struct hsk_catalog cat;
+  int rc;
   CK_SESSION_HANDLE lsess = 0;
   const char *topo;
   int isProxy;
@@ -640,54 +637,17 @@ int main(int argc, char **argv) {
   printf("topology: %s\n", isProxy ? "proxy" : "direct");
   hsk_write_config(g_cfg_path, sizeof(g_cfg_path), "errors",
                    HSK_DEFAULT_CONFIG, sizeof(HSK_DEFAULT_CONFIG) - 1);
-  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  if (!handle) {
-    fprintf(stderr, "dlopen failed: %s\n", dlerror());
-    return 2;
+  rc = hsk_open_catalog(__FILE__, __LINE__, &g_failures, isProxy, argv[1],
+                        &cat);
+  if (rc != 0) {
+    return rc;
   }
-  pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
-  pGetInterfaceList =
-      (CK_C_GetInterfaceList)dlsym(handle, "C_GetInterfaceList");
-  pGetInterface = (CK_C_GetInterface)dlsym(handle, "C_GetInterface");
-  CHECK(pGetList && pGetInterfaceList && pGetInterface,
-        "discovery symbols resolve");
-
-  v.major = 3;
-  v.minor = 2;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p32, 0);
-  CHECK(rv == CKR_OK && p32 != NULL_PTR, "GetInterface selects 3.2");
-  v.minor = 1;
-  p31 = NULL_PTR;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p31, 0);
-  if (!isProxy) {
-    CHECKM(rv == CKR_OK && p31 != NULL_PTR, "GetInterface selects 3.1");
-  } else {
-    /* Backend-published 3.1 is merged into the live catalog. */
-    CHECKM(rv == CKR_OK && p31 != NULL_PTR,
-           "GetInterface selects proxied 3.1");
-  }
-  v.minor = 0;
-  rv = pGetInterface((CK_UTF8CHAR_PTR) "PKCS 11", &v, &p30, 0);
-  CHECK(rv == CKR_OK && p30 != NULL_PTR, "GetInterface selects 3.0");
-  if (p32 != NULL_PTR) {
-    g_t32 = (CK_FUNCTION_LIST_3_2_PTR)p32->pFunctionList;
-  }
-  if (p31 != NULL_PTR) {
-    g_t31 = (CK_FUNCTION_LIST_3_0_PTR)p31->pFunctionList;
-  }
-  if (p30 != NULL_PTR) {
-    g_t30 = (CK_FUNCTION_LIST_3_0_PTR)p30->pFunctionList;
-  }
-  rv = pGetList(&legacy);
-  CHECK(rv == CKR_OK && legacy, "legacy GetFunctionList resolves");
-  CHECK(legacy->version.major == 2 && legacy->version.minor == 40,
-        "legacy table version is 2.40");
+  handle = cat.handle;
+  legacy = cat.legacy;
+  g_t32 = cat.tab32;
+  g_t31 = cat.tab31;
+  g_t30 = cat.tab30;
   g_legacy = legacy;
-  CHECK(g_t32 && g_t30, "3.2 and 3.0 tables selected");
-  if (!g_t32 || !g_t30 || !legacy) {
-    printf("FAIL: required tables missing; aborting\n");
-    return 1;
-  }
 
   rv = legacy->C_Initialize(NULL_PTR);
   CHECK(rv == CKR_OK, "legacy C_Initialize ok");

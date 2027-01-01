@@ -35,6 +35,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 typedef int (*fn_ensure)(void);
 
 #define NTHREADS 8
@@ -42,57 +44,11 @@ typedef int (*fn_ensure)(void);
 
 static int g_failures = 0;
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
 /* Hermetic config (consumer_rts_caps.c precedent): real-crypto
  * engine, trace off (no stray files), memory storage. The parent
  * writes it once; children inherit HASKOKI_CONFIG across exec. The
  * parent unlinks it after the last child is reaped. */
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  const char *tmpd = getenv("TMPDIR");
-  char tmpl[256];
-  int fd;
-  size_t want;
-  if (tmpd == NULL || tmpd[0] == '\0') {
-    tmpd = "/tmp";
-  }
-  snprintf(tmpl, sizeof(tmpl), "%s/haskoki-rts-race-XXXXXX", tmpd);
-  fd = mkstemp(tmpl);
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 static CK_FUNCTION_LIST_PTR g_fl;
 static fn_ensure g_ensure;
@@ -217,7 +173,7 @@ static int run_parent(const char *self, const char *mod) {
   int i;
   int failed = 0;
 
-  write_config();
+  hsk_write_tmpdir_config(g_cfg_path, sizeof(g_cfg_path), "rts-race");
   for (i = 0; i < NPROCS; i++) {
     char tag[32];
     pid_t pid;

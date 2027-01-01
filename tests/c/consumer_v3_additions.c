@@ -49,28 +49,15 @@ static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
     printf("\n");                                                          \
   } while (0)
 
+/* After the verdict macros: prelude.h keeps these spellings. */
+#include "prelude.h"
+
 #define EXPECT(call, want, tag, msg)                                       \
   do {                                                                     \
     CK_RV rv_ = (call);                                                    \
     CHECK(rv_ == (CK_RV)(want), "%s: %s (want 0x%lx, got 0x%lx)", tag,     \
           msg, (unsigned long)(want), (unsigned long)rv_);                 \
   } while (0)
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  int fd;
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "/tmp/haskoki-v3-add-XXXXXX");
-  fd = mkstemp(g_cfg_path);
-  if (fd < 0 || write(fd, body, sizeof(body) - 1) != (ssize_t)sizeof(body) - 1
-      || close(fd) != 0 || setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("config");
-    exit(2);
-  }
-}
 
 static CK_SESSION_HANDLE open_session(void) {
   CK_SESSION_HANDLE s = 0;
@@ -463,7 +450,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  write_config();
+  hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "v3-add");
   dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   getInterface = dl ? (CK_C_GetInterface)dlsym(dl, "C_GetInterface") : NULL;
   if (getInterface == NULL ||

@@ -44,27 +44,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
-
-static void hex_of(const CK_BYTE *b, CK_ULONG n, char *out) {
-  static const char *d = "0123456789abcdef";
-  CK_ULONG i;
-  for (i = 0; i < n; i++) {
-    out[2 * i] = d[(b[i] >> 4) & 0xf];
-    out[2 * i + 1] = d[b[i] & 0xf];
-  }
-  out[2 * n] = '\0';
-}
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
@@ -233,10 +216,8 @@ static CK_RV encrypt_one(CK_SESSION_HANDLE s, CK_MECHANISM_TYPE mech,
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
+  CK_SLOT_ID slot = 0;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE hdes = 0, hseed = 0, hpwd = 0, haes = 0;
   CK_BYTE deskey[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -254,28 +235,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_rw(__FILE__, __LINE__, &g_failures, argv[1],
+                   &dl, &f, &slot, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
 
   hdes = mkbase(sess, CKK_DES, deskey, sizeof(deskey));
   hseed = mkbase(sess, CKK_SEED, seedkey, sizeof(seedkey));
@@ -292,8 +255,8 @@ int main(int argc, char **argv) {
     CK_BYTE got[8], ct[16];
     CK_ULONG gotLen = 0, ctLen = sizeof(ct);
     char hx[17];
-    check_ranges(slots[0]);
-    check_advertised(slots[0], CKM_DES_CBC_ENCRYPT_DATA, "CKM_DES_CBC_ENCRYPT_DATA");
+    check_ranges(slot);
+    check_advertised(slot, CKM_DES_CBC_ENCRYPT_DATA, "CKM_DES_CBC_ENCRYPT_DATA");
     memcpy(p.iv, iv, sizeof(iv));
     p.pData = data;
     p.length = sizeof(data);
@@ -307,7 +270,7 @@ int main(int argc, char **argv) {
                      data, sizeof(data), ct, &ctLen);
     CHECK(rv == CKR_OK && ctLen == 8 && memcmp(ct, got, 8) == 0,
           "DES-CBC derive == DES-CBC encrypt");
-    hex_of(got, 8, hx);
+    hsk_hex_of(got, 8, hx);
     printf("derive: des_cbc=%s\n", hx);
     p.length = 5;
     {
@@ -347,7 +310,7 @@ int main(int argc, char **argv) {
     CK_BYTE got[8], ct[16];
     CK_ULONG gotLen = 0, ctLen = sizeof(ct);
     char hx[17];
-    check_advertised(slots[0], CKM_DES_ECB_ENCRYPT_DATA, "CKM_DES_ECB_ENCRYPT_DATA");
+    check_advertised(slot, CKM_DES_ECB_ENCRYPT_DATA, "CKM_DES_ECB_ENCRYPT_DATA");
     p.pData = data;
     p.ulLen = sizeof(data);
     m.mechanism = CKM_DES_ECB_ENCRYPT_DATA;
@@ -360,7 +323,7 @@ int main(int argc, char **argv) {
                      data, sizeof(data), ct, &ctLen);
     CHECK(rv == CKR_OK && ctLen == 8 && memcmp(ct, got, 8) == 0,
           "DES-ECB derive == DES-ECB encrypt");
-    hex_of(got, 8, hx);
+    hsk_hex_of(got, 8, hx);
     printf("derive: des_ecb=%s\n", hx);
   }
 
@@ -380,7 +343,7 @@ int main(int argc, char **argv) {
     CK_BYTE got[16], ct[32];
     CK_ULONG gotLen = 0, ctLen = sizeof(ct);
     char hx[33];
-    check_advertised(slots[0], CKM_SEED_CBC_ENCRYPT_DATA, "CKM_SEED_CBC_ENCRYPT_DATA");
+    check_advertised(slot, CKM_SEED_CBC_ENCRYPT_DATA, "CKM_SEED_CBC_ENCRYPT_DATA");
     memcpy(p.iv, iv, sizeof(iv));
     p.pData = data;
     p.length = sizeof(data);
@@ -394,7 +357,7 @@ int main(int argc, char **argv) {
                      data, sizeof(data), ct, &ctLen);
     CHECK(rv == CKR_OK && ctLen == 16 && memcmp(ct, got, 16) == 0,
           "SEED-CBC derive == SEED-CBC encrypt");
-    hex_of(got, 16, hx);
+    hsk_hex_of(got, 16, hx);
     printf("derive: seed_cbc=%s\n", hx);
   }
 
@@ -410,7 +373,7 @@ int main(int argc, char **argv) {
     CK_BYTE got[16], ct[32];
     CK_ULONG gotLen = 0, ctLen = sizeof(ct);
     char hx[33];
-    check_advertised(slots[0], CKM_SEED_ECB_ENCRYPT_DATA, "CKM_SEED_ECB_ENCRYPT_DATA");
+    check_advertised(slot, CKM_SEED_ECB_ENCRYPT_DATA, "CKM_SEED_ECB_ENCRYPT_DATA");
     p.pData = data;
     p.ulLen = sizeof(data);
     m.mechanism = CKM_SEED_ECB_ENCRYPT_DATA;
@@ -423,7 +386,7 @@ int main(int argc, char **argv) {
                      data, sizeof(data), ct, &ctLen);
     CHECK(rv == CKR_OK && ctLen == 16 && memcmp(ct, got, 16) == 0,
           "SEED-ECB derive == SEED-ECB encrypt");
-    hex_of(got, 16, hx);
+    hsk_hex_of(got, 16, hx);
     printf("derive: seed_ecb=%s\n", hx);
   }
 
@@ -441,7 +404,7 @@ int main(int argc, char **argv) {
     CK_BYTE got[20], got2[20];
     CK_ULONG gotLen = 0, got2Len = 0;
     char hx[41];
-    check_advertised(slots[0], CKM_PKCS5_PBKD2, "CKM_PKCS5_PBKD2");
+    check_advertised(slot, CKM_PKCS5_PBKD2, "CKM_PKCS5_PBKD2");
     p.saltSource = CKZ_SALT_SPECIFIED;
     p.pSaltSourceData = salt;
     p.ulSaltSourceDataLen = sizeof(salt);
@@ -459,7 +422,7 @@ int main(int argc, char **argv) {
           "PBKD2 derives (rv=0x%lx)", (unsigned long)rv);
     CHECK(gotLen == 20 && memcmp(got, rfc, 20) == 0,
           "PBKD2 derive matches RFC 6070 c=1");
-    hex_of(got, 20, hx);
+    hsk_hex_of(got, 20, hx);
     printf("derive: pbkd2=%s\n", hx);
     rv = derive_one(sess, &m, hpwd, 20, &dh2, got2, sizeof(got2), &got2Len);
     CHECK(rv == CKR_OK && dh2 != 0 && dh2 != dh &&

@@ -18,19 +18,9 @@
 #include <string.h>
 #include <unistd.h>
 
-static int g_failures = 0;
+#include "prelude.h"
 
-#define CHECK(cond, ...)                            \
-  do {                                              \
-    if (!(cond)) {                                  \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__); \
-      g_failures++;                                 \
-    } else {                                        \
-      printf("ok: ");                               \
-    }                                               \
-    printf(__VA_ARGS__);                            \
-    printf("\n");                                   \
-  } while (0)
+static int g_failures = 0;
 
 static CK_FUNCTION_LIST_3_2 *g_api;
 static CK_SLOT_ID g_slots[2];

@@ -39,61 +39,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
 
-static CK_OBJECT_HANDLE mksecret(CK_SESSION_HANDLE s, const char *label,
-                                 CK_BYTE *val, CK_ULONG vlen,
-                                 CK_BBOOL sens, CK_BBOOL extr) {
-  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
-  CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
-  CK_ATTRIBUTE t[] = {
-    { CKA_CLASS, &cls, sizeof(cls) },
-    { CKA_KEY_TYPE, &kt, sizeof(kt) },
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-    { CKA_PRIVATE, &bTrue, sizeof(bTrue) },
-    { CKA_DERIVE, &bTrue, sizeof(bTrue) },
-    { CKA_SENSITIVE, &sens, sizeof(sens) },
-    { CKA_EXTRACTABLE, &extr, sizeof(extr) },
-    { CKA_VALUE, val, vlen }
-  };
-  CK_OBJECT_HANDLE h = 0;
-  CK_RV rv = f->C_CreateObject(s, t, 9, &h);
-  CHECK(rv == CKR_OK && h != 0, "import %s (rv=0x%lx)",
-        label, (unsigned long)rv);
-  return h;
-}
-
-static CK_ULONG count_label(CK_SESSION_HANDLE s, const char *label) {
-  CK_ATTRIBUTE match[] = {
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) }
-  };
-  CK_OBJECT_HANDLE found[8];
-  CK_ULONG n = 0;
-  CK_RV rv = f->C_FindObjectsInit(s, match, 1);
-  CHECK(rv == CKR_OK, "find init %s", label);
-  if (rv != CKR_OK) {
-    return 999;
-  }
-  rv = f->C_FindObjects(s, found, 8, &n);
-  CHECK(rv == CKR_OK, "find %s", label);
-  rv = f->C_FindObjectsFinal(s);
-  CHECK(rv == CKR_OK, "find final %s", label);
-  return n;
-}
+#include "object_common.h"
 
 /* Expect sealed flags with exact lengths. */
 static void expect_flags(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
@@ -131,19 +85,6 @@ static void expect_sealed(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
     }
   }
   CHECK(intact, "%s sealed buffer untouched", what);
-}
-
-/* Expect the exact readable bytes. */
-static void expect_bytes(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
-                         CK_BYTE *want, CK_ULONG wantLen, const char *what) {
-  CK_BYTE got[96];
-  CK_ATTRIBUTE g[] = { { CKA_VALUE, got, sizeof(got) } };
-  memset(got, 0, sizeof(got));
-  g[0].ulValueLen = sizeof(got);
-  CK_RV rv = f->C_GetAttributeValue(s, h, g, 1);
-  CHECK(rv == CKR_OK && g[0].ulValueLen == wantLen &&
-        memcmp(got, want, wantLen) == 0,
-        "%s reads exact bytes (rv=0x%lx)", what, (unsigned long)rv);
 }
 
 /* Downgrade leg: primary expectation is the pinned refusal with no
@@ -289,10 +230,7 @@ static CK_RV downgrade_matrix(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE base,
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE pbase = 0, paux = 0, qbase = 0, qaux = 0;
   CK_OBJECT_HANDLE sobase = 0, uobase = 0;
@@ -306,30 +244,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_user(__FILE__, __LINE__, &g_failures, argv[1],
+                     &dl, &f, NULL, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
-  rv = f->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4);
-  CHECK(rv == CKR_OK, "Login user ok");
 
   for (i = 0; i < 32; i++) {
     base[i] = (CK_BYTE)i;

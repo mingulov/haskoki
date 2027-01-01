@@ -558,6 +558,28 @@ done:
 /* Cross-process cancel vs join, and cancel retries (#97 follow-up).
  * The hold files live next to the restart handoff but never touch it. */
 
+/* An AES encrypt key of its own, beside a pending sign. */
+static int generate_enckey(CK_SESSION_HANDLE session, const char *leg,
+                           CK_OBJECT_HANDLE *enckey) {
+  CK_MECHANISM genmech = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
+  CK_OBJECT_CLASS skc = CKO_SECRET_KEY;
+  CK_KEY_TYPE akt = CKK_AES;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_ULONG keylen = 16;
+  CK_ATTRIBUTE tmpl[] = {
+    { CKA_CLASS, &skc, sizeof(skc) },
+    { CKA_KEY_TYPE, &akt, sizeof(akt) },
+    { CKA_TOKEN, &no, sizeof(no) },
+    { CKA_PRIVATE, &no, sizeof(no) },
+    { CKA_VALUE_LEN, &keylen, sizeof(keylen) },
+    { CKA_ENCRYPT, &yes, sizeof(yes) }
+  };
+  return expect_rv("C_GenerateKey", leg,
+                   api->C_GenerateKey(session, &genmech, tmpl, 6, enckey),
+                   CKR_OK) &&
+         *enckey != CK_INVALID_HANDLE;
+}
+
 void pending_polls_matrix(void) {  static const unsigned counts[] = {0, 1, 3};
   for (size_t i = 0; i < ARRAY_COUNT(counts); ++i) {
     char leg[64], setting[64];
@@ -707,28 +729,13 @@ void pending_polls_matrix(void) {  static const unsigned counts[] = {0, 1, 3};
       SigOutput sout;
       if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
                       "unrelated-sign")) {
-        CK_MECHANISM genmech = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
         CK_MECHANISM emech = { CKM_AES_ECB, NULL_PTR, 0 };
-        CK_OBJECT_CLASS skc = CKO_SECRET_KEY;
-        CK_KEY_TYPE akt = CKK_AES;
-        CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
-        CK_ULONG keylen = 16;
-        CK_ATTRIBUTE tmpl[] = {
-          { CKA_CLASS, &skc, sizeof(skc) },
-          { CKA_KEY_TYPE, &akt, sizeof(akt) },
-          { CKA_TOKEN, &no, sizeof(no) },
-          { CKA_PRIVATE, &no, sizeof(no) },
-          { CKA_VALUE_LEN, &keylen, sizeof(keylen) },
-          { CKA_ENCRYPT, &yes, sizeof(yes) }
-        };
         CK_OBJECT_HANDLE enckey = CK_INVALID_HANDLE;
         CK_BYTE plain[16] = { 0 };
         CK_BYTE cipher[16];
         CK_ULONG cipherlen = sizeof(cipher);
         Result result;
-        if (expect_rv("C_GenerateKey", "unrelated-enckey",
-                      api->C_GenerateKey(session, &genmech, tmpl, 6, &enckey),
-                      CKR_OK) && enckey != CK_INVALID_HANDLE) {
+        if (generate_enckey(session, "unrelated-enckey", &enckey)) {
           expect_rv("C_EncryptInit", "unrelated-encryptinit",
                     api->C_EncryptInit(session, &emech, enckey), CKR_OK);
           expect_rv("C_Encrypt", "unrelated-encrypt",
@@ -760,20 +767,7 @@ void pending_polls_matrix(void) {  static const unsigned counts[] = {0, 1, 3};
       SigOutput sout;
       if (sign_submit(session, CKM_SHA256_HMAC, key, &sout, 32,
                       "mergekeep-sign")) {
-        CK_MECHANISM genmech = { CKM_AES_KEY_GEN, NULL_PTR, 0 };
         CK_MECHANISM emech = { CKM_AES_ECB, NULL_PTR, 0 };
-        CK_OBJECT_CLASS skc = CKO_SECRET_KEY;
-        CK_KEY_TYPE akt = CKK_AES;
-        CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
-        CK_ULONG keylen = 16;
-        CK_ATTRIBUTE tmpl[] = {
-          { CKA_CLASS, &skc, sizeof(skc) },
-          { CKA_KEY_TYPE, &akt, sizeof(akt) },
-          { CKA_TOKEN, &no, sizeof(no) },
-          { CKA_PRIVATE, &no, sizeof(no) },
-          { CKA_VALUE_LEN, &keylen, sizeof(keylen) },
-          { CKA_ENCRYPT, &yes, sizeof(yes) }
-        };
         CK_OBJECT_HANDLE enckey = CK_INVALID_HANDLE;
         CK_BYTE plain[16] = { 0 };
         CK_BYTE upd[16];
@@ -781,9 +775,7 @@ void pending_polls_matrix(void) {  static const unsigned counts[] = {0, 1, 3};
         CK_BYTE fin[16];
         CK_ULONG finlen = sizeof(fin);
         Result result;
-        if (expect_rv("C_GenerateKey", "mergekeep-enckey",
-                      api->C_GenerateKey(session, &genmech, tmpl, 6, &enckey),
-                      CKR_OK) && enckey != CK_INVALID_HANDLE) {
+        if (generate_enckey(session, "mergekeep-enckey", &enckey)) {
           expect_rv("C_EncryptInit", "mergekeep-encryptinit",
                     api->C_EncryptInit(session, &emech, enckey), CKR_OK);
           expect_rv("C_EncryptUpdate", "mergekeep-encryptupdate",

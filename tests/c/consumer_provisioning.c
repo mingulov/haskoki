@@ -62,37 +62,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("ok: ");                                                      \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
-
-/* Scenario lines (direct-only; excluded from the parity transcript
- * exactly like the stub-beats-args pins). */
-#define CHECKC(cond, ...)                                                  \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("crypto: FAIL [%s:%d]: ", __FILE__, __LINE__);                \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    } else {                                                               \
-      printf("crypto: ok: ");                                              \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-    }                                                                      \
-  } while (0)
 
 static CK_FUNCTION_LIST_PTR g_api = NULL_PTR;
 static char g_dir[256];
@@ -675,21 +647,29 @@ static int rendezvous_wait(void);
 
 static void *stale_worker(void *arg);
 
+/* A worker's own session, then the start line. 0 means give up. */
+static int race_enter(CK_SESSION_HANDLE *sess) {
+  CK_RV rv = open_rw(0, sess);
+  if (rv != CKR_OK || *sess == 0) {
+    race_note_bad();
+    rendezvous_fail();
+    return 0;
+  }
+  if (rendezvous_wait() != 0) {
+    race_note_bad();
+    g_api->C_CloseSession(*sess);
+    return 0;
+  }
+  return 1;
+}
+
 static void *race_worker(void *arg) {
   long id = (long)arg;
   int iter;
   CK_RV rv;
   CK_SESSION_HANDLE sess = 0;
   (void)id;
-  rv = open_rw(0, &sess);
-  if (rv != CKR_OK || sess == 0) {
-    race_note_bad();
-    rendezvous_fail();
-    return NULL;
-  }
-  if (rendezvous_wait() != 0) {
-    race_note_bad();
-    g_api->C_CloseSession(sess);
+  if (!race_enter(&sess)) {
     return NULL;
   }
   /* The logins serialize: exactly one grants, the rest observe
@@ -811,15 +791,7 @@ static void *stale_worker(void *arg) {
   CK_RV rv;
   CK_SESSION_HANDLE sess = 0;
   (void)id;
-  rv = open_rw(0, &sess);
-  if (rv != CKR_OK || sess == 0) {
-    race_note_bad();
-    rendezvous_fail();
-    return NULL;
-  }
-  if (rendezvous_wait() != 0) {
-    race_note_bad();
-    g_api->C_CloseSession(sess);
+  if (!race_enter(&sess)) {
     return NULL;
   }
   for (iter = 0; iter < STALE_ITERS; iter++) {

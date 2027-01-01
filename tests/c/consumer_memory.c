@@ -126,7 +126,7 @@ int main(int argc, char **argv) {
   CK_VERSION v = {3, 2};
   CK_SESSION_HANDLE s = 0;
   CK_BYTE *input = calloc(16, MIB);
-  char cfg[256];
+  char cfg[256] = "";
   void *handle;
 
   if (argc != 2 || !input) {
@@ -134,8 +134,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   memset(input, 0x5a, 16 * MIB);
-  hsk_write_config(cfg, sizeof cfg, "memory", HSK_DEFAULT_CONFIG,
-                   sizeof(HSK_DEFAULT_CONFIG) - 1);
+  hsk_write_default_config(cfg, sizeof cfg, "memory");
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   get = handle ? (CK_C_GetInterface)dlsym(handle, "C_GetInterface") : NULL;
   if (!get || get((CK_UTF8CHAR_PTR) "PKCS 11", &v, &face, 0) != CKR_OK) {

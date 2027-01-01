@@ -27,17 +27,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 #define CHECK_RV(got, want, ...)                                           \
   do {                                                                     \

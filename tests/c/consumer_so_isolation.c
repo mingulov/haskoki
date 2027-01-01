@@ -41,32 +41,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
+
 static int g_failures = 0;
-
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
-
-static void hex_of(const CK_BYTE *b, CK_ULONG n, char *out) {
-  static const char *d = "0123456789abcdef";
-  CK_ULONG i;
-  for (i = 0; i < n; i++) {
-    out[2 * i] = d[(b[i] >> 4) & 0xf];
-    out[2 * i + 1] = d[b[i] & 0xf];
-  }
-  out[2 * n] = '\0';
-}
 
 int main(int argc, char **argv) {
   CK_RV rv;
   CK_FUNCTION_LIST_PTR f = NULL;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
   CK_SLOT_ID slots[8];
   CK_ULONG nslots = 8;
@@ -82,19 +64,8 @@ int main(int argc, char **argv) {
   for (i = 0; i < sizeof(keyBytes); i++) {
     keyBytes[i] = (CK_BYTE)(0x10 + i);
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
-    return 1;
-  }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
+  if (hsk_load_list(__FILE__, __LINE__, &g_failures, argv[1],
+                    &dl, &f) != 0) {
     return 1;
   }
   rv = f->C_Initialize(NULL_PTR);
@@ -149,7 +120,7 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_OK, "user SignInit ok");
     rv = f->C_Sign(sess, (CK_BYTE_PTR) "f1-bytes", 8, sig, &sigLen);
     CHECK(rv == CKR_OK && sigLen == 32, "user sign yields 32 bytes");
-    hex_of(sig, sigLen, sigHex);
+    hsk_hex_of(sig, sigLen, sigHex);
     printf("user: sign=OK siglen=%lu sig=%s\n", (unsigned long)sigLen, sigHex);
     /* Leave a second sign initialized: logout must retire it, so the
      * SO leg's C_Sign cannot drive init-before-logout key use. No

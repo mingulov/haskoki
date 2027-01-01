@@ -56,9 +56,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "race_common.h"
+
 static CK_FUNCTION_LIST_PTR g_f = NULL_PTR;
-static atomic_long g_bad = 0;
-static atomic_long g_prints = 0;
 static atomic_long g_calls = 0;
 static atomic_long g_opens = 0;
 static atomic_long g_closes = 0;
@@ -91,23 +91,7 @@ static int legal_rv(CK_RV rv) {
 static void note_rv(const char *what, CK_RV rv) {
   atomic_fetch_add(&g_calls, 1);
   if (!legal_rv(rv)) {
-    long n;
-    atomic_fetch_add(&g_bad, 1);
-    n = atomic_fetch_add(&g_prints, 1);
-    if (n < 20) {
-      printf("ILLEGAL %s: got 0x%lx\n", what, (unsigned long)rv);
-      fflush(stdout);
-    }
-  }
-}
-
-static void note_bad(const char *what, CK_RV rv) {
-  long n;
-  atomic_fetch_add(&g_bad, 1);
-  n = atomic_fetch_add(&g_prints, 1);
-  if (n < 20) {
-    printf("ILLEGAL %s: got 0x%lx\n", what, (unsigned long)rv);
-    fflush(stdout);
+    note_bad(what, rv);
   }
 }
 
@@ -333,20 +317,6 @@ static int bounded_join(pthread_t thread) {
   if (clock_gettime(CLOCK_REALTIME, &until)) return -1;
   until.tv_sec += 120;
   return pthread_timedjoin_np(thread, NULL, &until);
-}
-
-static long env_long(const char *name, long dflt) {
-  const char *v = getenv(name);
-  char *end = NULL;
-  long n;
-  if (v == NULL || *v == '\0') {
-    return dflt;
-  }
-  n = strtol(v, &end, 10);
-  if (end == v || n <= 0 || n > 10000000L) {
-    return dflt;
-  }
-  return n;
 }
 
 int main(int argc, char **argv) {

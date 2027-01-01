@@ -10,6 +10,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 /* Dual-function wiring proof: the four combined-update entrypoints
  * route C -> FFI -> planner -> engine on every versioned table, and
  * each dual run equals its separate-sequences run at the C boundary
@@ -137,44 +139,59 @@ static Fixture fixture(DualApi *a) {
   return f;
 }
 static void close_fixture(DualApi *a, Fixture f) { rv("fixture","close",a->C_CloseSession(f.session),CKR_OK); }
-static void configure(void) {
-  char path[]="/tmp/haskoki-dual-config-XXXXXX";
-  const char body[]="schema_version = 1\n[storage]\nkind = \"memory\"\n[trace]\nenabled = false\n";
-  int fd=mkstemp(path);
-  if (fd<0 || write(fd,body,sizeof(body)-1)!=(ssize_t)(sizeof(body)-1)) exit(2);
-  close(fd);
-  snprintf(configPath,sizeof(configPath),"%s",path);
-  if (setenv("HASKOKI_CONFIG",configPath,1)!=0) exit(2);
+/* The table versions differ in type but name their entries alike. */
+#define READ_CORE(a, table)                                                 \
+  a.C_Initialize=table->C_Initialize;                                       \
+  a.C_Finalize=table->C_Finalize;                                           \
+  a.C_GetSlotList=table->C_GetSlotList;                                     \
+  a.C_OpenSession=table->C_OpenSession;                                     \
+  a.C_CloseSession=table->C_CloseSession;                                   \
+  a.C_CreateObject=table->C_CreateObject;                                   \
+  a.C_Digest=table->C_Digest;                                               \
+  a.C_DigestInit=table->C_DigestInit;                                       \
+  a.C_DigestUpdate=table->C_DigestUpdate;                                   \
+  a.C_DigestFinal=table->C_DigestFinal;                                     \
+  a.C_SignInit=table->C_SignInit;                                           \
+  a.C_SignUpdate=table->C_SignUpdate;                                       \
+  a.C_SignFinal=table->C_SignFinal;                                         \
+  a.C_VerifyInit=table->C_VerifyInit;                                       \
+  a.C_VerifyUpdate=table->C_VerifyUpdate;                                   \
+  a.C_VerifyFinal=table->C_VerifyFinal;                                     \
+  a.C_EncryptInit=table->C_EncryptInit;                                     \
+  a.C_Encrypt=table->C_Encrypt;                                             \
+  a.C_EncryptUpdate=table->C_EncryptUpdate;                                 \
+  a.C_EncryptFinal=table->C_EncryptFinal;                                   \
+  a.C_DecryptInit=table->C_DecryptInit;                                     \
+  a.C_DecryptUpdate=table->C_DecryptUpdate;                                 \
+  a.C_DecryptFinal=table->C_DecryptFinal;                                   \
+  a.C_DigestEncryptUpdate=table->C_DigestEncryptUpdate;                     \
+  a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;                     \
+  a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;                         \
+  a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
+#define READ_MESSAGE(a, table)                                              \
+  a.C_MessageEncryptInit=table->C_MessageEncryptInit;                       \
+  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;                     \
+  a.C_MessageDecryptInit=table->C_MessageDecryptInit;                       \
+  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;                     \
+  a.C_MessageSignInit=table->C_MessageSignInit;                             \
+  a.C_MessageSignFinal=table->C_MessageSignFinal;                           \
+  a.C_MessageVerifyInit=table->C_MessageVerifyInit;                         \
+  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
+static void check_dual_slots(const DualApi *a) {
+  check("C_DigestEncryptUpdate","slot-present",a->C_DigestEncryptUpdate != NULL);
+  check("C_DecryptDigestUpdate","slot-present",a->C_DecryptDigestUpdate != NULL);
+  check("C_SignEncryptUpdate","slot-present",a->C_SignEncryptUpdate != NULL);
+  check("C_DecryptVerifyUpdate","slot-present",a->C_DecryptVerifyUpdate != NULL);
+}
+static void check_message_slots(const DualApi *a) {
+  check("C_MessageSignInit","slot-present",a->C_MessageSignInit != NULL);
+  check("C_MessageVerifyInit","slot-present",a->C_MessageVerifyInit != NULL);
+  check("C_MessageEncryptInit","slot-present",a->C_MessageEncryptInit != NULL);
+  check("C_MessageDecryptInit","slot-present",a->C_MessageDecryptInit != NULL);
 }
 static DualApi read_legacy(CK_FUNCTION_LIST *table) {
   DualApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_Digest=table->C_Digest;
-  a.C_DigestInit=table->C_DigestInit;
-  a.C_DigestUpdate=table->C_DigestUpdate;
-  a.C_DigestFinal=table->C_DigestFinal;
-  a.C_SignInit=table->C_SignInit;
-  a.C_SignUpdate=table->C_SignUpdate;
-  a.C_SignFinal=table->C_SignFinal;
-  a.C_VerifyInit=table->C_VerifyInit;
-  a.C_VerifyUpdate=table->C_VerifyUpdate;
-  a.C_VerifyFinal=table->C_VerifyFinal;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_Encrypt=table->C_Encrypt;
-  a.C_EncryptUpdate=table->C_EncryptUpdate;
-  a.C_EncryptFinal=table->C_EncryptFinal;
-  a.C_DecryptInit=table->C_DecryptInit;
-  a.C_DecryptUpdate=table->C_DecryptUpdate;
-  a.C_DecryptFinal=table->C_DecryptFinal;
-  a.C_DigestEncryptUpdate=table->C_DigestEncryptUpdate;
-  a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
-  a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
-  a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
+  READ_CORE(a, table);
   a.C_MessageEncryptInit=NULL;
   a.C_MessageEncryptFinal=NULL;
   a.C_MessageDecryptInit=NULL;
@@ -183,57 +200,15 @@ static DualApi read_legacy(CK_FUNCTION_LIST *table) {
   a.C_MessageSignFinal=NULL;
   a.C_MessageVerifyInit=NULL;
   a.C_MessageVerifyFinal=NULL;
-  check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
-  check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
-  check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
-  check("C_DecryptVerifyUpdate","slot-present",a.C_DecryptVerifyUpdate != NULL);
+  check_dual_slots(&a);
   return a;
 }
 static DualApi read_common(CK_FUNCTION_LIST_3_0 *table) {
   DualApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_Digest=table->C_Digest;
-  a.C_DigestInit=table->C_DigestInit;
-  a.C_DigestUpdate=table->C_DigestUpdate;
-  a.C_DigestFinal=table->C_DigestFinal;
-  a.C_SignInit=table->C_SignInit;
-  a.C_SignUpdate=table->C_SignUpdate;
-  a.C_SignFinal=table->C_SignFinal;
-  a.C_VerifyInit=table->C_VerifyInit;
-  a.C_VerifyUpdate=table->C_VerifyUpdate;
-  a.C_VerifyFinal=table->C_VerifyFinal;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_Encrypt=table->C_Encrypt;
-  a.C_EncryptUpdate=table->C_EncryptUpdate;
-  a.C_EncryptFinal=table->C_EncryptFinal;
-  a.C_DecryptInit=table->C_DecryptInit;
-  a.C_DecryptUpdate=table->C_DecryptUpdate;
-  a.C_DecryptFinal=table->C_DecryptFinal;
-  a.C_DigestEncryptUpdate=table->C_DigestEncryptUpdate;
-  a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
-  a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
-  a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
-  a.C_MessageEncryptInit=table->C_MessageEncryptInit;
-  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;
-  a.C_MessageDecryptInit=table->C_MessageDecryptInit;
-  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;
-  a.C_MessageSignInit=table->C_MessageSignInit;
-  a.C_MessageSignFinal=table->C_MessageSignFinal;
-  a.C_MessageVerifyInit=table->C_MessageVerifyInit;
-  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
-  check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
-  check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
-  check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
-  check("C_DecryptVerifyUpdate","slot-present",a.C_DecryptVerifyUpdate != NULL);
-  check("C_MessageSignInit","slot-present",a.C_MessageSignInit != NULL);
-  check("C_MessageVerifyInit","slot-present",a.C_MessageVerifyInit != NULL);
-  check("C_MessageEncryptInit","slot-present",a.C_MessageEncryptInit != NULL);
-  check("C_MessageDecryptInit","slot-present",a.C_MessageDecryptInit != NULL);
+  READ_CORE(a, table);
+  READ_MESSAGE(a, table);
+  check_dual_slots(&a);
+  check_message_slots(&a);
   return a;
 }
 /* Route legs live after the newest reader; declared here so each
@@ -263,49 +238,10 @@ static void neg_sign_msgcipher(DualApi *a);
 static void neg_verify_msgcipher(DualApi *a);
 static DualApi read_newest(CK_FUNCTION_LIST_3_2 *table) {
   DualApi a;
-  a.C_Initialize=table->C_Initialize;
-  a.C_Finalize=table->C_Finalize;
-  a.C_GetSlotList=table->C_GetSlotList;
-  a.C_OpenSession=table->C_OpenSession;
-  a.C_CloseSession=table->C_CloseSession;
-  a.C_CreateObject=table->C_CreateObject;
-  a.C_Digest=table->C_Digest;
-  a.C_DigestInit=table->C_DigestInit;
-  a.C_DigestUpdate=table->C_DigestUpdate;
-  a.C_DigestFinal=table->C_DigestFinal;
-  a.C_SignInit=table->C_SignInit;
-  a.C_SignUpdate=table->C_SignUpdate;
-  a.C_SignFinal=table->C_SignFinal;
-  a.C_VerifyInit=table->C_VerifyInit;
-  a.C_VerifyUpdate=table->C_VerifyUpdate;
-  a.C_VerifyFinal=table->C_VerifyFinal;
-  a.C_EncryptInit=table->C_EncryptInit;
-  a.C_Encrypt=table->C_Encrypt;
-  a.C_EncryptUpdate=table->C_EncryptUpdate;
-  a.C_EncryptFinal=table->C_EncryptFinal;
-  a.C_DecryptInit=table->C_DecryptInit;
-  a.C_DecryptUpdate=table->C_DecryptUpdate;
-  a.C_DecryptFinal=table->C_DecryptFinal;
-  a.C_DigestEncryptUpdate=table->C_DigestEncryptUpdate;
-  a.C_DecryptDigestUpdate=table->C_DecryptDigestUpdate;
-  a.C_SignEncryptUpdate=table->C_SignEncryptUpdate;
-  a.C_DecryptVerifyUpdate=table->C_DecryptVerifyUpdate;
-  a.C_MessageEncryptInit=table->C_MessageEncryptInit;
-  a.C_MessageEncryptFinal=table->C_MessageEncryptFinal;
-  a.C_MessageDecryptInit=table->C_MessageDecryptInit;
-  a.C_MessageDecryptFinal=table->C_MessageDecryptFinal;
-  a.C_MessageSignInit=table->C_MessageSignInit;
-  a.C_MessageSignFinal=table->C_MessageSignFinal;
-  a.C_MessageVerifyInit=table->C_MessageVerifyInit;
-  a.C_MessageVerifyFinal=table->C_MessageVerifyFinal;
-  check("C_DigestEncryptUpdate","slot-present",a.C_DigestEncryptUpdate != NULL);
-  check("C_DecryptDigestUpdate","slot-present",a.C_DecryptDigestUpdate != NULL);
-  check("C_SignEncryptUpdate","slot-present",a.C_SignEncryptUpdate != NULL);
-  check("C_DecryptVerifyUpdate","slot-present",a.C_DecryptVerifyUpdate != NULL);
-  check("C_MessageSignInit","slot-present",a.C_MessageSignInit != NULL);
-  check("C_MessageVerifyInit","slot-present",a.C_MessageVerifyInit != NULL);
-  check("C_MessageEncryptInit","slot-present",a.C_MessageEncryptInit != NULL);
-  check("C_MessageDecryptInit","slot-present",a.C_MessageDecryptInit != NULL);
+  READ_CORE(a, table);
+  READ_MESSAGE(a, table);
+  check_dual_slots(&a);
+  check_message_slots(&a);
   return a;
 }
 /* Route legs: each dual entrypoint executes through the table (one
@@ -1754,7 +1690,7 @@ int main(int argc, char **argv) {
   if (setvbuf(stdout,NULL,_IOLBF,0)!=0) return 2;
   topology=getenv("HASKOKI_CONSUMER_TOPOLOGY");
   printf("topology: %s\n",topology && strcmp(topology,"proxy")==0 ? "proxy" : "direct");
-  configure();
+  hsk_write_default_config(configPath, sizeof(configPath), "dual-config");
   module=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
   if (!module) { fprintf(stderr,"module could not load\n"); return 2; }
   getList=(CK_C_GetFunctionList)dlsym(module,"C_GetFunctionList");

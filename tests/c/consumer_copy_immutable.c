@@ -31,78 +31,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
 
-/* Handles minted by refused copies (only when the refusal is
- * missing): tracked so cleanup stays complete either way. */
-static CK_OBJECT_HANDLE g_leaked[32];
-static int g_nleaked = 0;
-
-static void track(CK_OBJECT_HANDLE h) {
-  if (h != 0 && g_nleaked < 32) {
-    g_leaked[g_nleaked++] = h;
-  }
-}
-
-static CK_ULONG count_all(CK_SESSION_HANDLE s, const char *what) {
-  CK_OBJECT_HANDLE found[64];
-  CK_ULONG total = 0, n = 0;
-  CK_RV rv = f->C_FindObjectsInit(s, NULL_PTR, 0);
-  CHECK(rv == CKR_OK, "find-all init %s (rv=0x%lx)", what, (unsigned long)rv);
-  if (rv != CKR_OK) {
-    return 9999;
-  }
-  do {
-    n = 0;
-    rv = f->C_FindObjects(s, found, 64, &n);
-    CHECK(rv == CKR_OK, "find-all %s (rv=0x%lx)", what, (unsigned long)rv);
-    if (rv != CKR_OK) {
-      break;
-    }
-    total += n;
-  } while (n == 64);
-  rv = f->C_FindObjectsFinal(s);
-  CHECK(rv == CKR_OK, "find-all final %s (rv=0x%lx)", what, (unsigned long)rv);
-  return total;
-}
-
-static void check_refused(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE src,
-                          CK_ATTRIBUTE *over, CK_ULONG nover,
-                          const char *what) {
-  CK_ULONG before = count_all(s, what);
-  CK_OBJECT_HANDLE h2 = 0;
-  CK_ULONG after = 0;
-  CK_RV rv = f->C_CopyObject(s, src, over, nover, &h2);
-  if (h2 != 0) {
-    track(h2);
-  }
-  CHECK(rv == CKR_ATTRIBUTE_READ_ONLY && h2 == 0,
-        "%s refused read-only (rv=0x%lx h=%lu)", what, (unsigned long)rv,
-        (unsigned long)h2);
-  after = count_all(s, what);
-  CHECK(after == before, "%s leaves the count unchanged (%lu -> %lu)", what,
-        (unsigned long)before, (unsigned long)after);
-}
+#include "copy_common.h"
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_CLASS privcls = CKO_PRIVATE_KEY, pubcls = CKO_PUBLIC_KEY;
   CK_OBJECT_CLASS seckls = CKO_SECRET_KEY, datacls = CKO_DATA;
@@ -127,30 +68,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_user(__FILE__, __LINE__, &g_failures, argv[1],
+                     &dl, &f, NULL, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
-  rv = f->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4);
-  CHECK(rv == CKR_OK, "Login user ok");
 
   /* Sealed RSA private, stored sensitive. */
   {

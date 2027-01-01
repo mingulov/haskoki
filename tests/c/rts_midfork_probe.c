@@ -42,6 +42,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "prelude.h"
+
 /* Rts.h is the toolchain header for the interposed init signature;
  * pkcs11.h is the pinned interface family. */
 typedef int (*int_fn)(void);
@@ -60,38 +62,6 @@ static atomic_int g_interposed;
  * engine, trace off (no stray files), memory storage. Written once
  * here; unlinked before return. */
 static char g_cfg_path[256];
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  const char *tmpd = getenv("TMPDIR");
-  char tmpl[256];
-  int fd;
-  size_t want;
-  if (tmpd == NULL || tmpd[0] == '\0') {
-    tmpd = "/tmp";
-  }
-  snprintf(tmpl, sizeof(tmpl), "%s/haskoki-rts-midfork-XXXXXX", tmpd);
-  fd = mkstemp(tmpl);
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
-}
 
 /* Interposed hs_init_ghc: park the winning thread inside "init"
  * until the probe releases it, then run the module's own init.
@@ -190,7 +160,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   alarm(60);
-  write_config();
+  hsk_write_tmpdir_config(g_cfg_path, sizeof(g_cfg_path), "rts-midfork");
   g_h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (g_h == NULL) {
     printf("dlopen failed: %s\n", dlerror());

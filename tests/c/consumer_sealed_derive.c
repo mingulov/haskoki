@@ -48,63 +48,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+
+#include "object_common.h"
 static CK_OBJECT_CLASS seccls = CKO_SECRET_KEY;
 static CK_KEY_TYPE genkt = CKK_GENERIC_SECRET;
-
-static CK_OBJECT_HANDLE mksecret(CK_SESSION_HANDLE s, const char *label,
-                                 CK_BYTE *val, CK_ULONG vlen,
-                                 CK_BBOOL sens, CK_BBOOL extr,
-                                 CK_BBOOL derive) {
-  CK_ATTRIBUTE t[] = {
-    { CKA_CLASS, &seccls, sizeof(seccls) },
-    { CKA_KEY_TYPE, &genkt, sizeof(genkt) },
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-    { CKA_PRIVATE, &bTrue, sizeof(bTrue) },
-    { CKA_DERIVE, &derive, sizeof(derive) },
-    { CKA_SENSITIVE, &sens, sizeof(sens) },
-    { CKA_EXTRACTABLE, &extr, sizeof(extr) },
-    { CKA_VALUE, val, vlen }
-  };
-  CK_OBJECT_HANDLE h = 0;
-  CK_RV rv = f->C_CreateObject(s, t, 9, &h);
-  CHECK(rv == CKR_OK && h != 0, "import %s (rv=0x%lx)",
-        label, (unsigned long)rv);
-  return h;
-}
-
-/* Objects carrying this label: the no-object proof after a refusal. */
-static CK_ULONG count_label(CK_SESSION_HANDLE s, const char *label) {
-  CK_ATTRIBUTE match[] = {
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) }
-  };
-  CK_OBJECT_HANDLE found[8];
-  CK_ULONG n = 0;
-  CK_RV rv = f->C_FindObjectsInit(s, match, 1);
-  CHECK(rv == CKR_OK, "find init %s", label);
-  if (rv != CKR_OK) {
-    return 999;
-  }
-  rv = f->C_FindObjects(s, found, 8, &n);
-  CHECK(rv == CKR_OK, "find %s", label);
-  rv = f->C_FindObjectsFinal(s);
-  CHECK(rv == CKR_OK, "find final %s", label);
-  return n;
-}
 
 /* FIPS 46-3 odd parity: set the low bit when the upper seven bits
  * hold an even number of ones, else clear it. Mirrors the token's
@@ -120,19 +74,6 @@ static CK_BYTE des_parity(CK_BYTE b) {
     return (CK_BYTE)(b | 1u);
   }
   return (CK_BYTE)(b & 0xFEu);
-}
-
-/* Expect the exact readable bytes. */
-static void expect_bytes(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
-                         CK_BYTE *want, CK_ULONG wantLen, const char *what) {
-  CK_BYTE got[96];
-  CK_ATTRIBUTE g[] = { { CKA_VALUE, got, sizeof(got) } };
-  memset(got, 0, sizeof(got));
-  g[0].ulValueLen = sizeof(got);
-  CK_RV rv = f->C_GetAttributeValue(s, h, g, 1);
-  CHECK(rv == CKR_OK && g[0].ulValueLen == wantLen &&
-        memcmp(got, want, wantLen) == 0,
-        "%s reads exact bytes (rv=0x%lx)", what, (unsigned long)rv);
 }
 
 /* Expect sealed flags and an unreadable value. */
@@ -172,10 +113,8 @@ static void refuse_leg(CK_SESSION_HANDLE s, CK_MECHANISM *m,
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
+  CK_SLOT_ID slot = 0;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE sealed = 0, sealedAux = 0, open = 0, openAux = 0;
   CK_OBJECT_HANDLE lateH = 0, hmacBase = 0;
@@ -190,30 +129,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_user(__FILE__, __LINE__, &g_failures, argv[1],
+                     &dl, &f, &slot, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
-  rv = f->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4);
-  CHECK(rv == CKR_OK, "Login user ok");
 
   for (i = 0; i < 16; i++) {
     sval[i] = (CK_BYTE)(0x30 + i);
@@ -249,11 +168,11 @@ int main(int argc, char **argv) {
     CHECK(rv == CKR_OK && der == CK_FALSE, "generated DERIVE defaults false");
   }
 
-  sealed = mksecret(sess, "sealed-base", sval, 16, CK_TRUE, CK_FALSE, CK_TRUE);
-  sealedAux = mksecret(sess, "sealed-aux", auxval, 16, CK_TRUE, CK_FALSE,
+  sealed = mksecret_derive(sess, "sealed-base", sval, 16, CK_TRUE, CK_FALSE, CK_TRUE);
+  sealedAux = mksecret_derive(sess, "sealed-aux", auxval, 16, CK_TRUE, CK_FALSE,
                        CK_TRUE);
-  open = mksecret(sess, "open-base", oval, 16, CK_FALSE, CK_TRUE, CK_TRUE);
-  openAux = mksecret(sess, "open-aux", oauxval, 16, CK_FALSE, CK_TRUE,
+  open = mksecret_derive(sess, "open-base", oval, 16, CK_FALSE, CK_TRUE, CK_TRUE);
+  openAux = mksecret_derive(sess, "open-aux", oauxval, 16, CK_FALSE, CK_TRUE,
                      CK_TRUE);
 
   /* Extract chain: the recovery's step A refuses outright. */
@@ -480,7 +399,7 @@ int main(int argc, char **argv) {
   }
 
   /* HMAC-oracle chain: the 1-byte SIGN child never mints. */
-  hmacBase = mksecret(sess, "hmac-base", hmacval, 4, CK_TRUE, CK_FALSE,
+  hmacBase = mksecret_derive(sess, "hmac-base", hmacval, 4, CK_TRUE, CK_FALSE,
                       CK_TRUE);
   {
     CK_ULONG off = 0, one = 1;
@@ -923,7 +842,7 @@ int main(int argc, char **argv) {
           (unsigned long)rv);
     rv = f->C_Logout(sess);
     CHECK(rv == CKR_OK, "logout for nopin (rv=0x%lx)", (unsigned long)rv);
-    rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
+    rv = f->C_OpenSession(slot, CKF_SERIAL_SESSION | CKF_RW_SESSION,
                           NULL_PTR, NULL_PTR, &pub);
     CHECK(rv == CKR_OK && pub != 0, "nopin public session (rv=0x%lx)",
           (unsigned long)rv);

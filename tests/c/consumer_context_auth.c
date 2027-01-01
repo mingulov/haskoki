@@ -112,6 +112,9 @@ static const char *g_pfx = "";
     }                                                                      \
   } while (0)
 
+/* After the verdict macros: prelude.h keeps these spellings. */
+#include "prelude.h"
+
 /* Expect an exact CKR; the message carries the observed code on failure. */
 #define EXPECT_RV(call, want, msg)                                         \
   do {                                                                     \
@@ -158,32 +161,6 @@ static int untouched(const CK_BYTE *b, size_t n) {
     }
   }
   return 1;
-}
-
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
-  char tmpl[] = "/tmp/haskoki-ctxauth-XXXXXX";
-  int fd = mkstemp(tmpl);
-  size_t want;
-  if (fd < 0) {
-    perror("mkstemp");
-    exit(2);
-  }
-  want = sizeof(body) - 1;
-  if (write(fd, body, want) != (ssize_t)want) {
-    perror("write");
-    exit(2);
-  }
-  close(fd);
-  snprintf(g_cfg_path, sizeof(g_cfg_path), "%s", tmpl);
-  if (setenv("HASKOKI_CONFIG", g_cfg_path, 1) != 0) {
-    perror("setenv");
-    exit(2);
-  }
 }
 
 static CK_SESSION_HANDLE open_rw(const char *tag) {
@@ -639,7 +616,7 @@ int main(int argc, char **argv) {
   for (i = 0; i < sizeof(g_keyB); i++) {
     g_keyB[i] = (CK_BYTE)(0x5b ^ i);
   }
-  write_config();
+  hsk_write_default_config(g_cfg_path, sizeof(g_cfg_path), "ctxauth");
   dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!dl) {
     fprintf(stderr, "dlopen failed: %s\n", dlerror());

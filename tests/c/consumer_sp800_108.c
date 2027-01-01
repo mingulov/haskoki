@@ -36,17 +36,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
@@ -205,10 +198,7 @@ int main(int argc, char **argv) {
     0x7e, 0xb9, 0xdc, 0x0d, 0x3a, 0x6c, 0xab, 0x97, 0xf6, 0x4f,
     0xd2, 0x8d, 0x78, 0xbd };
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE base = 0;
   CK_BYTE val[32], zero = 0;
@@ -229,30 +219,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_user(__FILE__, __LINE__, &g_failures, argv[1],
+                     &dl, &f, NULL, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
-  rv = f->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4);
-  CHECK(rv == CKR_OK, "Login user ok");
 
   for (i = 0; i < 32; i++) {
     val[i] = (CK_BYTE)i;

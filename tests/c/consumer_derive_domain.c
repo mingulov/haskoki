@@ -51,17 +51,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int g_failures = 0;
+#define HSK_PRELUDE_QUIET_CHECK
+#include "prelude.h"
 
-#define CHECK(cond, ...)                                                   \
-  do {                                                                     \
-    if (!(cond)) {                                                         \
-      printf("FAIL [%s:%d]: ", __FILE__, __LINE__);                        \
-      printf(__VA_ARGS__);                                                 \
-      printf("\n");                                                        \
-      g_failures++;                                                        \
-    }                                                                      \
-  } while (0)
+static int g_failures = 0;
 
 #define CANARY ((CK_OBJECT_HANDLE)0x5ca1ab1eUL)
 #define NO_LEN ((CK_ULONG)-1)
@@ -69,6 +62,8 @@ static int g_failures = 0;
 
 static CK_FUNCTION_LIST_PTR f = NULL;
 static CK_BBOOL bTrue = CK_TRUE, bFalse = CK_FALSE;
+
+#include "object_common.h"
 
 /* FIPS-197 Appendix C plaintext and ciphertexts for the keys
  * 000102..0f / ..17 / ..1f. */
@@ -110,29 +105,6 @@ static CK_BYTE sha_ct256[16] = {
   0xe9, 0x80, 0xcf, 0x18, 0x2b, 0x43, 0x9d, 0xc0
 };
 
-static CK_OBJECT_HANDLE mksecret(CK_SESSION_HANDLE s, const char *label,
-                                 CK_BYTE *val, CK_ULONG vlen,
-                                 CK_BBOOL sens, CK_BBOOL extr) {
-  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
-  CK_KEY_TYPE kt = CKK_GENERIC_SECRET;
-  CK_ATTRIBUTE t[] = {
-    { CKA_CLASS, &cls, sizeof(cls) },
-    { CKA_KEY_TYPE, &kt, sizeof(kt) },
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-    { CKA_PRIVATE, &bTrue, sizeof(bTrue) },
-    { CKA_DERIVE, &bTrue, sizeof(bTrue) },
-    { CKA_SENSITIVE, &sens, sizeof(sens) },
-    { CKA_EXTRACTABLE, &extr, sizeof(extr) },
-    { CKA_VALUE, val, vlen }
-  };
-  CK_OBJECT_HANDLE h = 0;
-  CK_RV rv = f->C_CreateObject(s, t, 9, &h);
-  CHECK(rv == CKR_OK && h != 0, "import %s (rv=0x%lx)",
-        label, (unsigned long)rv);
-  return h;
-}
-
 /* A typed secret base with the derive mark (HKDF base-type legs). */
 static CK_OBJECT_HANDLE mktyped(CK_SESSION_HANDLE s, const char *label,
                                 CK_KEY_TYPE kt, CK_BYTE *val, CK_ULONG vlen) {
@@ -153,52 +125,6 @@ static CK_OBJECT_HANDLE mktyped(CK_SESSION_HANDLE s, const char *label,
   CHECK(rv == CKR_OK && h != 0, "import %s (rv=0x%lx)",
         label, (unsigned long)rv);
   return h;
-}
-
-/* A throwaway data object: its handle samples the object-handle
- * counter (handles are allocated sequentially). */
-static CK_OBJECT_HANDLE mkprobe(CK_SESSION_HANDLE s) {
-  CK_OBJECT_CLASS cls = CKO_DATA;
-  CK_BYTE v = 0x42;
-  CK_ATTRIBUTE t[] = {
-    { CKA_CLASS, &cls, sizeof(cls) },
-    { CKA_TOKEN, &bFalse, sizeof(bFalse) },
-    { CKA_VALUE, &v, sizeof(v) }
-  };
-  CK_OBJECT_HANDLE h = 0;
-  CK_RV rv = f->C_CreateObject(s, t, 3, &h);
-  CHECK(rv == CKR_OK && h != 0, "probe object (rv=0x%lx)",
-        (unsigned long)rv);
-  return h;
-}
-
-static CK_ULONG count_match(CK_SESSION_HANDLE s, CK_ATTRIBUTE *match,
-                            CK_ULONG nmatch) {
-  CK_OBJECT_HANDLE found[64];
-  CK_ULONG n = 0, total = 0;
-  CK_RV rv = f->C_FindObjectsInit(s, match, nmatch);
-  CHECK(rv == CKR_OK, "find init");
-  if (rv != CKR_OK) {
-    return 9999;
-  }
-  do {
-    rv = f->C_FindObjects(s, found, 64, &n);
-    CHECK(rv == CKR_OK, "find");
-    if (rv != CKR_OK) {
-      break;
-    }
-    total += n;
-  } while (n == 64);
-  rv = f->C_FindObjectsFinal(s);
-  CHECK(rv == CKR_OK, "find final");
-  return total;
-}
-
-static CK_ULONG count_label(CK_SESSION_HANDLE s, const char *label) {
-  CK_ATTRIBUTE match[] = {
-    { CKA_LABEL, (CK_VOID_PTR)label, (CK_ULONG)strlen(label) }
-  };
-  return count_match(s, match, 1);
 }
 
 static CK_ULONG count_all(CK_SESSION_HANDLE s) {
@@ -264,17 +190,6 @@ static void expect_refused(CK_SESSION_HANDLE s, CK_MECHANISM *m,
   }
   f->C_DestroyObject(s, before);
   f->C_DestroyObject(s, after);
-}
-
-static CK_ULONG read_ulong(CK_SESSION_HANDLE s, CK_OBJECT_HANDLE h,
-                           CK_ATTRIBUTE_TYPE at, const char *what) {
-  CK_ULONG v = 0xa5a5a5a5UL;
-  CK_ATTRIBUTE q[] = { { at, &v, sizeof(v) } };
-  CK_RV rv = f->C_GetAttributeValue(s, h, q, 1);
-  CHECK(rv == CKR_OK && q[0].ulValueLen == sizeof(v),
-        "%s reads attribute 0x%lx (rv=0x%lx)", what, (unsigned long)at,
-        (unsigned long)rv);
-  return v;
 }
 
 /* AES-ECB one block under h must equal want. */
@@ -375,10 +290,7 @@ static void negative_matrix(CK_SESSION_HANDLE s, CK_MECHANISM *m,
 
 int main(int argc, char **argv) {
   CK_RV rv;
-  CK_C_GetFunctionList getList = NULL;
   void *dl = NULL;
-  CK_SLOT_ID slots[8];
-  CK_ULONG nslots = 8;
   CK_SESSION_HANDLE sess = 0;
   CK_OBJECT_HANDLE cbase = 0, pbase = 0, sbase = 0;
   CK_BYTE kb[16], dat[17], concat[33], abc[3] = { 'a', 'b', 'c' };
@@ -390,30 +302,10 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  dl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
-  CHECK(dl != NULL, "dlopen %s", argv[1]);
-  if (dl == NULL) {
+  if (hsk_begin_user(__FILE__, __LINE__, &g_failures, argv[1],
+                     &dl, &f, NULL, &sess) != 0) {
     return 1;
   }
-  getList = (CK_C_GetFunctionList)dlsym(dl, "C_GetFunctionList");
-  CHECK(getList != NULL, "dlsym C_GetFunctionList");
-  if (getList == NULL) {
-    return 1;
-  }
-  rv = getList(&f);
-  CHECK(rv == CKR_OK && f != NULL, "C_GetFunctionList ok");
-  if (rv != CKR_OK || f == NULL) {
-    return 1;
-  }
-  rv = f->C_Initialize(NULL_PTR);
-  CHECK(rv == CKR_OK, "C_Initialize ok");
-  rv = f->C_GetSlotList(CK_FALSE, slots, &nslots);
-  CHECK(rv == CKR_OK && nslots >= 1, "slot present");
-  rv = f->C_OpenSession(slots[0], CKF_SERIAL_SESSION | CKF_RW_SESSION,
-                        NULL_PTR, NULL_PTR, &sess);
-  CHECK(rv == CKR_OK && sess != 0, "OpenSession RW ok");
-  rv = f->C_Login(sess, CKU_USER, (CK_UTF8CHAR_PTR)"1234", 4);
-  CHECK(rv == CKR_OK, "Login user ok");
 
   /* base 00..0f ++ data 10..20: the concatenation is 00..20, so the
    * 16/24/32-byte prefixes are the FIPS-197 Appendix C keys. */

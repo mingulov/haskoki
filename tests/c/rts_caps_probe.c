@@ -31,6 +31,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "rts_leg.h"
+
 /* From cbits/rts_bootstrap.c (test define on): the init entry and
  * the TEST-ONLY capability-count accessor. */
 extern int haskoki_rts_ensure(void);
@@ -71,7 +73,6 @@ static int run_parent(const char *self) {
   for (i = 0; i < sizeof(leg_names) / sizeof(leg_names[0]); i++) {
     const char *leg = leg_names[i];
     pid_t pid;
-    int st;
     pid = fork();
     if (pid < 0) {
       perror("fork");
@@ -88,20 +89,7 @@ static int run_parent(const char *self) {
       perror("execv");
       _exit(2);
     }
-    while (waitpid(pid, &st, 0) < 0) {
-    }
-    if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
-      printf("leg %s: PASS\n", leg);
-    } else if (WIFEXITED(st)) {
-      printf("leg %s: FAIL (exit %d)\n", leg, WEXITSTATUS(st));
-      failed = 1;
-    } else if (WIFSIGNALED(st)) {
-      printf("leg %s: FAIL (signal %d)\n", leg, WTERMSIG(st));
-      failed = 1;
-    } else {
-      printf("leg %s: FAIL (unknown wait status)\n", leg);
-      failed = 1;
-    }
+    rts_await_leg(pid, leg, &failed);
   }
   if (failed) {
     printf("FAIL: RTS bootstrap probe\n");
