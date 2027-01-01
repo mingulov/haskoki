@@ -5,7 +5,7 @@
  * the caller asks here first. The cost is one short system call per page.
  *
  * What nobody can see is a length that is too long for its buffer while
- * the memory after it is mapped too.
+ * the memory after it is mapped too, or a callback that is other code.
  */
 #ifndef HASKOKI_CALLER_MEMORY_H
 #define HASKOKI_CALLER_MEMORY_H
@@ -19,6 +19,9 @@
 /* Whether all bytes can be read, or written. NULL has no bytes. */
 int haskoki_readable(const void *at, uint64_t size);
 int haskoki_writable(void *at, uint64_t size);
+
+/* Whether a callback points to code. What the code does is the caller's. */
+int haskoki_callable(const void *function);
 
 /* Whether a name can be read up to its end, or up to 32 bytes, which is
  * longer than every name that we know. */

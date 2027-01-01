@@ -371,7 +371,8 @@ static CK_RV find_Interface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVers
  * (PKCS#11 v3.2 section 5.4.3). */
 static CK_RV info_of(CK_INFO_PTR info, unsigned char minor) {
   CK_RV rv = served_C_GetInfo(info);
-  if (rv == CKR_OK) {
+  /* A rule of the control file can make CKR_OK of any answer. */
+  if (rv == CKR_OK && !NO_PLACE(info)) {
     info->cryptokiVersion.major = 3;
     info->cryptokiVersion.minor = minor;
   }

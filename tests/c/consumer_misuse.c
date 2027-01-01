@@ -51,7 +51,7 @@ typedef CK_RV (*any_call)(W, W, W, W, W, W, W, W, W, W, W, W);
 #define AREAS 5
 
 static CK_FUNCTION_LIST_3_2_PTR f;
-static W g_false[6]; /* addresses: see map_memory */
+static W g_false[7]; /* addresses: see map_memory */
 static W g_read_only;
 static W g_keys[16], g_mechanisms[600], g_sessions[3];
 static int g_key_count;
@@ -97,6 +97,7 @@ static int map_memory(void) {
   g_false[3] = 1UL << 62;                /* no address of a process */
   g_false[4] = (W)p + page - 1;          /* ends after one byte */
   g_false[5] = ~0UL;                     /* the last address */
+  g_false[6] = CKM_RSA_PKCS;             /* a number below one word */
   g_read_only = (W)p + 2 * page;
   return 0;
 }
@@ -361,6 +362,29 @@ static int false_addresses(void) {
   return f->C_Finalize(NULL_PTR) != CKR_OK;
 }
 
+static void refused(const char *what, CK_RV rv) {
+  shared->done++;
+  if (rv == CKR_ARGUMENTS_BAD) return;
+  printf("not ok - %s -> 0x%lx\n", what, rv);
+  shared->failures++;
+}
+
+/* Data is no function, although it can be read. */
+static void false_functions(void) {
+  CK_C_INITIALIZE_ARGS args = {(CK_CREATEMUTEX)GOOD, (CK_DESTROYMUTEX)GOOD,
+                               (CK_LOCKMUTEX)GOOD, (CK_UNLOCKMUTEX)GOOD, 0,
+                               NULL_PTR};
+  (void)snprintf(shared->call, sizeof shared->call, "C_Initialize, data as functions");
+  refused(shared->call, f->C_Initialize(&args));
+}
+
+static void false_notify(void) {
+  CK_SESSION_HANDLE s = 0;
+  (void)snprintf(shared->call, sizeof shared->call, "C_OpenSession, data as Notify");
+  refused(shared->call, f->C_OpenSession(0, CKF_SERIAL_SESSION, NULL_PTR,
+                                         (CK_NOTIFY)GOOD, &s));
+}
+
 /* ---------- pointers inside parameters ---------- */
 
 enum { ENCRYPT, SIGN, DERIVE, GENERATE, MESSAGE };
@@ -465,7 +489,9 @@ static int parameters(void) {
   CK_ATTRIBUTE priv_t[] = {{CKA_DERIVE, &derive, 1}};
   CK_MECHANISM pair = {CKM_EC_KEY_PAIR_GEN, NULL_PTR, 0};
   int i;
+  false_functions();
   if (start()) return 2;
+  false_notify();
   memset((void *)GOOD, 3, 4096);
   aes = secret_key(CKK_AES, 32);
   generic = secret_key(CKK_GENERIC_SECRET, 32);
@@ -497,6 +523,15 @@ static int parameters(void) {
   TRY(DERIVE, CKM_HKDF_DERIVE, generic, 0x0101, CKM_SHA256,
       CKF_HKDF_SALT_DATA, d, 20, 0, d, 20);
   TRY(DERIVE, CKM_CONCATENATE_BASE_AND_DATA, generic, d, 20);
+  for (i = 0; i <= COUNT(g_false); i++) {
+    W *place = (W *)(i < COUNT(g_false) ? g_false[i] : g_read_only);
+    CK_MECHANISM m = {CKM_CONCATENATE_BASE_AND_DATA, WORDS(d, 20), 16};
+    (void)snprintf(shared->call, sizeof shared->call, "C_DeriveKey, phKey %p",
+                   (void *)place);
+    refused(shared->call,
+            f->C_DeriveKey(g_sessions[0], &m, generic, NULL_PTR, 0, place));
+  }
+  g_next = area(0);
   TRY(DERIVE, CKM_AES_CBC_ENCRYPT_DATA, aes, 1, 2, d, 32);
   TRY(DERIVE, CKM_IKE_PRF_DERIVE, generic, CKM_SHA256_HMAC, 0x01, d, 16, d, 16,
       0);

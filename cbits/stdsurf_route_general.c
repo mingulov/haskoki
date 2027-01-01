@@ -360,7 +360,7 @@ CK_RV std_GetMechanismInfo(CK_SLOT_ID slotID, CK_MECHANISM_TYPE type, CK_MECHANI
 CK_RV std_OpenSession(CK_SLOT_ID slotID, CK_FLAGS flags, CK_VOID_PTR pApplication, CK_NOTIFY Notify,
                       CK_SESSION_HANDLE_PTR phSession) {
   STD_ENTER();
-  if (NO_PLACE(phSession) || (Notify != NULL_PTR && !haskoki_readable((void *)Notify, 1))) {
+  if (NO_PLACE(phSession) || (Notify != NULL_PTR && !haskoki_callable((void *)Notify))) {
     return CKR_ARGUMENTS_BAD;
   }
   /* Both native values may independently be null. Standard retains the pair

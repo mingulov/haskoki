@@ -207,16 +207,15 @@ static void log_call(const call_mark *mark, const char *name, unsigned long rv,
       at += (size_t)snprintf(to, room, "%s%lu", sep, va_arg(args, unsigned long));
     } else {
       const void *p = va_arg(args, const void *);
-      if (*shape == 'm' && word_at(p) == NULL && p != NULL) p = NULL;
-      if (p == NULL)
+      const unsigned long *word = p != NULL && *shape != 'p' ? word_at(p) : NULL;
+      if (p == NULL || (*shape == 'm' && word == NULL))
         at += (size_t)snprintf(to, room, "%snull", sep);
       else if (*shape == 'm')
-        at += (size_t)snprintf(to, room, "%s{\"mechanism\":%lu}", sep,
-                               *(const unsigned long *)p);
-      else if (rv == CKR_OK ? *shape == 'o' || *shape == 'l'
-                            : rv == CKR_BUFFER_TOO_SMALL && *shape == 'l')
-        at += (size_t)snprintf(to, room, "%s%lu", sep,
-                               *(const unsigned long *)p);
+        at += (size_t)snprintf(to, room, "%s{\"mechanism\":%lu}", sep, *word);
+      else if (word != NULL &&
+               (rv == CKR_OK ? *shape == 'o' || *shape == 'l'
+                             : rv == CKR_BUFFER_TOO_SMALL && *shape == 'l'))
+        at += (size_t)snprintf(to, room, "%s%lu", sep, *word);
       else
         at += (size_t)snprintf(to, room, "%s\"ptr\"", sep);
     }

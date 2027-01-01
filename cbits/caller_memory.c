@@ -9,12 +9,15 @@
  *                   as they are, atomically, and wakes nobody
  *
  * Both are everyday calls, which a sandbox does not forbid. An answer
- * other than EFAULT counts as "there".
+ * other than EFAULT counts as "there". Nothing is there below one page:
+ * these are numbers, and a word at NULL would mean "no mask".
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <linux/futex.h>
 #include <signal.h>
+#include <stdio.h>
+#include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -23,6 +26,7 @@
 #define STEP 4096UL /* no page is smaller */
 
 static int can_read(uintptr_t at) {
+  if (at < STEP) return 0;
   return syscall(SYS_rt_sigprocmask, -1, at & ~(uintptr_t)7, NULL, 8) == 0 || errno != EFAULT;
 }
 
@@ -53,6 +57,24 @@ static int there(const void *p, uint64_t size, int (*at_the_ends)(uintptr_t)) {
 int haskoki_readable(const void *p, uint64_t size) { return there(p, size, can_read); }
 
 int haskoki_writable(void *p, uint64_t size) { return there(p, size, can_write); }
+
+int haskoki_callable(const void *p) {
+  uintptr_t at = (uintptr_t)p;
+  unsigned long from, to;
+  char line[512], rights[8];
+  int kept = errno, good = 0, starts = 1;
+  FILE *maps = fopen("/proc/self/maps", "re");
+  if (maps == NULL) good = haskoki_readable(p, 1);
+  while (maps != NULL && !good && fgets(line, sizeof line, maps) != NULL) {
+    /* A long path comes in parts; only the first has the addresses. */
+    if (starts && sscanf(line, "%lx-%lx %7s", &from, &to, rights) == 3)
+      good = at >= from && at < to && rights[2] == 'x';
+    starts = strchr(line, '\n') != NULL;
+  }
+  if (maps != NULL) (void)fclose(maps);
+  errno = kept;
+  return good;
+}
 
 int haskoki_readable_name(const void *p) {
   const char *name = p;

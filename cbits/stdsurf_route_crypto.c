@@ -548,7 +548,9 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_OBJECT_HANDLE hBaseKey, CK_ATTRIBUTE_PTR pTemplate,
                     CK_ULONG ulAttributeCount, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  if (no_mechanism(pMechanism) || no_input(pTemplate, ulAttributeCount)) {
+  /* No phKey: some mechanisms give their keys in the parameter. */
+  if (no_mechanism(pMechanism) || no_input(pTemplate, ulAttributeCount) ||
+      (phKey != NULL_PTR && NO_PLACE(phKey))) {
     return CKR_ARGUMENTS_BAD;
   }
   STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_derive_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,

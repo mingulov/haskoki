@@ -226,6 +226,14 @@ static void failures(void) {
     CHECK(g_api->C_AsyncGetID(h, (CK_UTF8CHAR *)"C_Digest", &n) == CKR_VENDOR_DEFINED,
           "fail: C_AsyncGetID");
 
+  /* CKR_OK from a rule makes no false pointer good. */
+  if (!g_proxied) {
+    live("report = [\"C_GetInfo:*:CKR_OK\", \"C_GetSlotList:*:CKR_OK\"]\n");
+    CHECK(g_api->C_GetInfo(NULL_PTR) == CKR_OK, "report: C_GetInfo without a place");
+    CHECK(g_api->C_GetSlotList(CK_FALSE, NULL_PTR, (CK_ULONG_PTR)16) == CKR_OK,
+          "report: C_GetSlotList with a false address");
+  }
+
   if (unlink(g_live) != 0) die("unlink");
   CHECK(g_api->C_GetInfo(&info) == CKR_OK && slots(CK_FALSE) == 1,
         "fail: no file, no failures");
@@ -1727,6 +1735,7 @@ int main(int argc, char **argv) {
   if (argc != 2 && argc != 3) die("usage");
   alarm(300); /* hang guard */
   setup();
+  setenv("HASKOKI_CALL_LOG", "/dev/null", 1); /* the log looks at every call */
   so = dlopen(argv[1], RTLD_NOW);
   if (!so) die(dlerror());
   *(void **)&get_interface = dlsym(so, "C_GetInterface");

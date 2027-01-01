@@ -547,10 +547,10 @@ CK_RV on_Initialize(CK_VOID_PTR pInitArgs) {
     }
     use_callbacks = (ncb == 4);
     if (use_callbacks &&
-        (!haskoki_readable((void *)a->CreateMutex, 1) ||
-         !haskoki_readable((void *)a->DestroyMutex, 1) ||
-         !haskoki_readable((void *)a->LockMutex, 1) ||
-         !haskoki_readable((void *)a->UnlockMutex, 1))) {
+        (!haskoki_callable((void *)a->CreateMutex) ||
+         !haskoki_callable((void *)a->DestroyMutex) ||
+         !haskoki_callable((void *)a->LockMutex) ||
+         !haskoki_callable((void *)a->UnlockMutex))) {
       return CKR_ARGUMENTS_BAD;
     }
   }
