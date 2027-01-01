@@ -25,14 +25,13 @@ import Data.Word (Word64, Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model (..), ObjectState (..), SessionState)
-import Haskoki.Object (objectVisible, resolveHandle)
+import Haskoki.Object (objectVisible, resolveHandle, isSecretKey)
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
   , ckkEcMontgomery
   , ckkGenericSecret
   , ckkHkdf
   , ckoData
-  , ckoSecretKey
   , keyBytesOf
   , mechAllowed
   )
@@ -137,7 +136,7 @@ ikeBaseOk ost = case Map.lookup AttrKeyType (osAttrs ost) of
 -- contradiction).
 hkdfBaseOk :: ObjectState -> Bool
 hkdfBaseOk ost =
-  Map.lookup AttrClass (osAttrs ost) == Just (ValULong ckoSecretKey) &&
+  isSecretKey ost &&
   case Map.lookup AttrKeyType (osAttrs ost) of
     Just (ValULong kty) ->
       kty == ckkGenericSecret || kty == ckkHkdf
@@ -197,7 +196,7 @@ resolvePrevKey model st prevN =
     Just ost
       | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
           "previous key not visible in this session")
-      | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoSecretKey) ->
+      | not (isSecretKey ost) ->
           Left (KeyDeny CKR_KEY_TYPE_INCONSISTENT
             "previous key is not a secret key")
       | otherwise -> case keyBytesOf ost of

@@ -14,9 +14,11 @@ module Haskoki.Object.TemplateValidation
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isNothing)
+import Data.Text (Text)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
+  , isSecretClass
   , shapeMatches
   )
 import Haskoki.Attribute.Generated (classNameById, keyTypeNameById, mustClassId)
@@ -86,13 +88,12 @@ validateTemplate entries = case checkDuplicates entries of
       | unknown classNameById AttrClass -> Left (TemplateBadValue AttrClass)
       | unknown keyTypeName AttrKeyType -> Left (TemplateBadValue AttrKeyType)
       | not (Map.member AttrClass m) -> Left TemplateIncomplete
-      | Map.lookup AttrClass m == Just (ValULong (mustClassId "CKO_SECRET_KEY"))
+      | secret m
       , t : _ <- filter (`Map.member` m) keyPairMaterial ->
           Left (TemplateContradiction t)
       -- Only a private or a secret key has it.
       | Map.lookup AttrWrapWithTrusted m == Just (ValBool True)
-      , Map.lookup AttrClass m `notElem`
-          map (Just . ValULong . mustClassId) ["CKO_PRIVATE_KEY", "CKO_SECRET_KEY"] ->
+      , not (secret m), not (hasClass "CKO_PRIVATE_KEY" m) ->
           Left (TemplateContradiction AttrWrapWithTrusted)
       -- Only DH key pair generation takes it (and consumes it);
       -- no object stores it.
@@ -147,5 +148,12 @@ dropUnkept object = Map.filterWithKey
 
 -- | Secret keys and certificates have a @CKA_CHECK_VALUE@.
 ownsCheckValue :: Map AttributeType AttributeValue -> Bool
-ownsCheckValue attrs = Map.lookup AttrClass attrs `elem`
-  map (Just . ValULong . mustClassId) ["CKO_SECRET_KEY", "CKO_CERTIFICATE"]
+ownsCheckValue attrs = secret attrs || hasClass "CKO_CERTIFICATE" attrs
+
+hasClass :: Text -> Map AttributeType AttributeValue -> Bool
+hasClass name attrs = Map.lookup AttrClass attrs == Just (ValULong (mustClassId name))
+
+secret :: Map AttributeType AttributeValue -> Bool
+secret attrs = case Map.lookup AttrClass attrs of
+  Just (ValULong c) -> isSecretClass c
+  _ -> False

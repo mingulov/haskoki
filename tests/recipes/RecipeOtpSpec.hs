@@ -26,6 +26,7 @@ consumers:
 module RecipeOtpSpec (spec) where
 
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
@@ -35,6 +36,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (u64be)
 import Haskoki.Engine.Driver (hotpParamsFor)
 import Haskoki.Model (emptyModel)
+import Haskoki.Object.Otp (OtpUse (..), otpDefaults, otpUse)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , InitArgs (..)
@@ -58,7 +60,10 @@ import Haskoki.Operation.KeyManagement
 import Haskoki.FFI.NativeParams (OtpEntry (..), otpEntriesToCanonical)
 import Haskoki.Recipe.Otp
   ( OtpRecipe (..)
+  , OtpRequest (..)
   , decodeHotpParams
+  , decodeOtpRequest
+  , encodeOtpRequest
   , encodeHotpCounter
   , encodeHotpParams
   , hotpCodec
@@ -92,6 +97,7 @@ spec = testGroup "OTP recipe"
   , testCase "params: layout and round-trip" caseParamsCodec
   , testCase "params: validity" caseParamsValid
   , testCase "native CK_OTP_PARAMS entries translate" caseNativeEntries
+  , testCase "a request against the attributes of the key" caseOtpUse
   , testCase "truncate: RFC 4226 pins" caseTruncate
   , testCase "keygen geometry" caseKeygenGeometry
   , testCase "init enforces parameters" caseInitParams
@@ -324,32 +330,60 @@ caseKeygenRefuse = do
       , (AttrValueLen, ValULong 20)
       ])
 
--- | The standard CK_OTP_PARAMS entries map onto the canonical
--- image (stateless profile): the counter entry (8 bytes,
--- big-endian) is required, the output length is optional (6-8,
--- default 6); other types, duplicates and bad values refuse.
+-- | The entries of CK_OTP_PARAMS become one request: each type at most
+-- once, a counter of 8 bytes (big endian), and no type that is not an
+-- input. What the key makes of it is 'caseOtpUse'.
 caseNativeEntries :: IO ()
 caseNativeEntries = do
   let ctr n = OtpCounter (encodeHotpCounter n)
-  assertEqual "counter only, default 6 digits"
-    (Just (encodeHotpParams 0 6)) (otpEntriesToCanonical [ctr 0])
-  assertEqual "counter and output length"
-    (Just (encodeHotpParams 0x0102030405060708 8))
-    (otpEntriesToCanonical [OtpOutputLength 8, ctr 0x0102030405060708])
-  assertEqual "translated image decodes"
-    (Just (7, 7)) (otpEntriesToCanonical [ctr 7, OtpOutputLength 7] >>= decodeHotpParams)
-  assertEqual "no counter refuses" Nothing (otpEntriesToCanonical [OtpOutputLength 6])
-  assertEqual "empty array refuses" Nothing (otpEntriesToCanonical [])
-  assertEqual "short counter refuses" Nothing
-    (otpEntriesToCanonical [OtpCounter (BS.replicate 4 0)])
-  assertEqual "long counter refuses" Nothing
-    (otpEntriesToCanonical [OtpCounter (BS.replicate 9 0)])
-  assertEqual "duplicate counter refuses" Nothing (otpEntriesToCanonical [ctr 1, ctr 2])
-  assertEqual "duplicate length refuses" Nothing
-    (otpEntriesToCanonical [ctr 1, OtpOutputLength 6, OtpOutputLength 6])
-  assertEqual "5 digits refuse" Nothing (otpEntriesToCanonical [ctr 1, OtpOutputLength 5])
-  assertEqual "9 digits refuse" Nothing (otpEntriesToCanonical [ctr 1, OtpOutputLength 9])
-  -- CK_OTP_PIN (1), CK_OTP_CHALLENGE (2), CK_OTP_TIME (3),
-  -- CK_OTP_FLAGS (5): outside the stateless profile.
-  mapM_ (\t -> assertEqual ("type " ++ show t ++ " refuses") Nothing
-          (otpEntriesToCanonical [ctr 1, OtpOther t])) [0, 1, 2, 3, 5, 7]
+      none = OtpRequest Nothing Nothing 0 Nothing []
+      request = (>>= decodeOtpRequest) . otpEntriesToCanonical
+  assertEqual "no entries" (Just none) (request [])
+  assertEqual "a counter" (Just none { orCounter = Just 0 }) (request [ctr 0])
+  assertEqual "every entry"
+    (Just (OtpRequest (Just 0x0102030405060708) (Just 8) 0x20 (Just 1) [1, 2, 3]))
+    (request [ OtpOther 3, OtpOutputLength 8, OtpOther 1, ctr 0x0102030405060708
+             , OtpFlags 0x20, OtpOutputFormat 1, OtpOther 2 ])
+  mapM_ (\(tag, entries) -> assertEqual tag Nothing (request entries))
+    [ ("short counter", [OtpCounter (BS.replicate 4 0)])
+    , ("long counter", [OtpCounter (BS.replicate 9 0)])
+    , ("two counters", [ctr 1, ctr 2])
+    , ("two lengths", [OtpOutputLength 6, OtpOutputLength 6])
+    , ("two PINs", [OtpOther 1, OtpOther 1])
+    , ("CK_OTP_VALUE", [ctr 1, OtpOther 0])
+    , ("an unknown type", [ctr 1, OtpOther 8]) ]
+
+-- | What a request means for a key: the recipe's parameters, and the
+-- counter when it is the one of the key.
+caseOtpUse :: IO ()
+caseOtpUse = do
+  let key more = Map.fromList more `Map.union` Map.insert AttrOtpCounter
+        (ValBytes (encodeHotpCounter 41)) otpDefaults
+      none = OtpRequest Nothing Nothing 0 Nothing []
+      given = none { orCounter = Just 7 }
+      ask verify k req = let u = otpUse verify k (encodeOtpRequest req)
+        in (decodeHotpParams (ouParams u), ouCounter u)
+      refused = (Nothing, Nothing)
+      rule n = [(AttrOtpCounterRequirement, ValULong n)]
+  assertEqual "the counter of the key" (Just (41, 6), Just 41) (ask False (key []) none)
+  assertEqual "a given counter" (Just (7, 6), Nothing) (ask False (key []) given)
+  assertEqual "ignored" (Just (41, 6), Just 41) (ask False (key (rule 0)) given)
+  assertEqual "mandatory" (Just (7, 6), Nothing) (ask False (key (rule 2)) given)
+  assertEqual "mandatory and missing" refused (ask False (key (rule 2)) none)
+  assertEqual "verify takes the given one" (Just (7, 6), Nothing) (ask True (key (rule 0)) given)
+  assertEqual "verify without one" refused (ask True (key []) none)
+  assertEqual "the length of the key" (Just (7, 8), Nothing)
+    (ask False (key [(AttrOtpLength, ValULong 8)]) given)
+  assertEqual "the length of the caller" (Just (7, 7), Nothing)
+    (ask False (key [(AttrOtpLength, ValULong 8)]) given { orDigits = Just 7 })
+  assertEqual "a length that HOTP has not" refused (ask False (key []) none { orDigits = Just 9 })
+  assertEqual "a huge length" refused (ask False (key []) given { orDigits = Just maxBound })
+  -- A key of the class CKO_SECRET_KEY has no OTP attributes.
+  assertEqual "a key without a counter" refused (ask False Map.empty none)
+  assertEqual "it takes a given one" (Just (7, 6), Nothing) (ask False Map.empty given)
+  mapM_ (\p -> assertEqual ("no attribute ignores parameter " ++ show p) refused
+          (ask False Map.empty given { orOthers = [p] })) [1, 2, 3]
+  mapM_ (\p -> assertEqual ("an OTP key ignores parameter " ++ show p) (Just (7, 6), Nothing)
+          (ask False (key []) given { orOthers = [p] })) [1, 2, 3]
+  assertEqual "parameters of the recipe stay" (OtpUse (encodeHotpParams 3 8) Nothing)
+    (otpUse False (key []) (encodeHotpParams 3 8))

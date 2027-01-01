@@ -154,9 +154,9 @@ def main():
     # Template-rule refs: 8 CKA (required), 4 CKO (class), 4 CKK (key_type).
     # Reviewed attribute rows add 10 CKO applies_to refs (LOCAL 3,
     # KEY_GEN_MECHANISM 3, ALWAYS_SENSITIVE 2, NEVER_EXTRACTABLE 2).
-    check_counting_discipline(ATTR_PATH, "CKA_", 158, 170, allow_rules=True)
-    check_counting_discipline(ATTR_PATH, "CKO_", 13, 27, allow_rules=True)
-    check_counting_discipline(ATTR_PATH, "CKK_", 67, 73, allow_rules=True)
+    check_counting_discipline(ATTR_PATH, "CKA_", 158, 172, allow_rules=True)
+    check_counting_discipline(ATTR_PATH, "CKO_", 13, 28, allow_rules=True)
+    check_counting_discipline(ATTR_PATH, "CKK_", 67, 74, allow_rules=True)
 
     # --- Generated.hs closure ---
     if not HS_PATH.exists():

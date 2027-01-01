@@ -112,7 +112,7 @@ import Haskoki.Model
   , SessionState (..)
   , lookupSession
   )
-import Haskoki.Object ( objectVisible, resolveHandle)
+import Haskoki.Object ( objectVisible, resolveHandle, isSecretKey)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , commonKey
@@ -140,7 +140,6 @@ import Haskoki.Operation.KeyManagement
   , KeyPlan (..)
   , PendingWork
   , admitPending
-  , ckoSecretKey
   , finishWork
   , keyBytesOf
   , keyPairCompatible
@@ -960,8 +959,7 @@ haskokiStdDigestKey ctx h (CULong keyH) =
         Just st
           | not (objectVisible st ost) ->
               refuse (rvOf CKR_KEY_HANDLE_INVALID)
-          | Map.lookup AttrClass (osAttrs ost)
-              /= Just (ValULong ckoSecretKey) ->
+          | not (isSecretKey ost) ->
               refuse (rvOf CKR_KEY_INDIGESTIBLE)
           | otherwise -> case keyBytesOf ost of
               Nothing -> refuse ckrGeneralError

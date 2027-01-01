@@ -17,6 +17,7 @@ module Haskoki.Attribute
   , sealedAttrs
   , historyAttrs
   , keyUsageAttrs
+  , isSecretClass
   , stampKeyDefaults
   , stampHistory
   , encodeValue
@@ -142,6 +143,19 @@ data AttributeType
   | AttrMechanismType
   | AttrFlags
   | AttrSupportedParameterSets
+  | AttrOtpFormat
+  | AttrOtpLength
+  | AttrOtpUserFriendlyMode
+  | AttrOtpChallengeRequirement
+  | AttrOtpTimeRequirement
+  | AttrOtpCounterRequirement
+  | AttrOtpPinRequirement
+  | AttrOtpCounter
+  | AttrOtpTime
+  | AttrOtpUserIdentifier
+  | AttrOtpServiceIdentifier
+  | AttrOtpServiceLogo
+  | AttrOtpServiceLogoType
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Owned attribute values. The semantic value stays separate
@@ -258,6 +272,12 @@ keyUsageAttrs =
   , AttrDecapsulate
   ]
 
+-- | The classes of secret keys. An OTP key has all attributes of a secret
+-- key and more (PKCS#11 v3.2 section 6.53.2), so what holds for one holds
+-- for the other.
+isSecretClass :: Word64 -> Bool
+isSecretClass c = c == mustClassId "CKO_SECRET_KEY" || c == mustClassId "CKO_OTP_KEY"
+
 -- | The protection that a new key takes when its template says nothing:
 -- not sensitive, and extractable only when it is public (public material
 -- is always readable). Objects that are not keys stay as they are. Here
@@ -265,7 +285,7 @@ keyUsageAttrs =
 stampKeyDefaults :: Word64 -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 stampKeyDefaults cls attrs
   | cls == mustClassId "CKO_PUBLIC_KEY" = fill [(AttrSensitive, False), (AttrExtractable, True)] attrs
-  | cls == mustClassId "CKO_PRIVATE_KEY" || cls == mustClassId "CKO_SECRET_KEY" =
+  | cls == mustClassId "CKO_PRIVATE_KEY" || isSecretClass cls =
       fill [(AttrSensitive, False), (AttrExtractable, False)] attrs
   | otherwise = attrs
   where
@@ -415,6 +435,19 @@ shapeOf t = case t of
   AttrMechanismType -> ShapeULong
   AttrFlags -> ShapeULong
   AttrSupportedParameterSets -> ShapeBytes
+  AttrOtpFormat -> ShapeULong
+  AttrOtpLength -> ShapeULong
+  AttrOtpUserFriendlyMode -> ShapeBool
+  AttrOtpChallengeRequirement -> ShapeULong
+  AttrOtpTimeRequirement -> ShapeULong
+  AttrOtpCounterRequirement -> ShapeULong
+  AttrOtpPinRequirement -> ShapeULong
+  AttrOtpCounter -> ShapeBytes
+  AttrOtpTime -> ShapeBytes
+  AttrOtpUserIdentifier -> ShapeBytes
+  AttrOtpServiceIdentifier -> ShapeBytes
+  AttrOtpServiceLogo -> ShapeBytes
+  AttrOtpServiceLogoType -> ShapeBytes
 
 -- | The attributes whose value is a template. The model keeps it as the
 -- bytes of 'Haskoki.Object.encodeTemplate', sorted by attribute.
@@ -559,6 +592,19 @@ attributeName t = case t of
   AttrMechanismType -> "CKA_MECHANISM_TYPE"
   AttrFlags -> "CKA_FLAGS"
   AttrSupportedParameterSets -> "CKA_SUPPORTED_PARAMETER_SETS"
+  AttrOtpFormat -> "CKA_OTP_FORMAT"
+  AttrOtpLength -> "CKA_OTP_LENGTH"
+  AttrOtpUserFriendlyMode -> "CKA_OTP_USER_FRIENDLY_MODE"
+  AttrOtpChallengeRequirement -> "CKA_OTP_CHALLENGE_REQUIREMENT"
+  AttrOtpTimeRequirement -> "CKA_OTP_TIME_REQUIREMENT"
+  AttrOtpCounterRequirement -> "CKA_OTP_COUNTER_REQUIREMENT"
+  AttrOtpPinRequirement -> "CKA_OTP_PIN_REQUIREMENT"
+  AttrOtpCounter -> "CKA_OTP_COUNTER"
+  AttrOtpTime -> "CKA_OTP_TIME"
+  AttrOtpUserIdentifier -> "CKA_OTP_USER_IDENTIFIER"
+  AttrOtpServiceIdentifier -> "CKA_OTP_SERVICE_IDENTIFIER"
+  AttrOtpServiceLogo -> "CKA_OTP_SERVICE_LOGO"
+  AttrOtpServiceLogoType -> "CKA_OTP_SERVICE_LOGO_TYPE"
 
 -- | The attribute with this name.
 attributeTypeByName :: Text -> Maybe AttributeType

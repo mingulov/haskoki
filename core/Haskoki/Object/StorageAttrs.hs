@@ -5,6 +5,7 @@ module Haskoki.Object.StorageAttrs
   ( flagOr
   , isStorageObject
   , isKeyClass
+  , isSecretKey
   , isPublicKeyClass
   , keyDefaults
   , stampUsageDefaults
@@ -35,6 +36,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
+  , isSecretClass
   )
 import Haskoki.Attribute.Generated
   (mustClassId, mustKeyTypeId)
@@ -43,6 +45,7 @@ import Haskoki.Model
   , SessionState (..)
   )
 import Haskoki.Session (SessionLogin (LoginContextUser, LoginUser))
+import Haskoki.Object.Otp (otpDefaults)
 import Haskoki.Object.PlanCerts
 import Haskoki.Object.TemplateValidation (trustAttrs)
 import Haskoki.Registry.KeyMatrix (keyTypeServes)
@@ -103,11 +106,17 @@ isStorageObject attrs = case Map.lookup AttrClass attrs of
   Just (ValULong c) -> c `notElem` nonStorageClasses
   _ -> False
 
--- | Whether stored attributes describe a key object: the secret,
--- private and public key classes. A map without a class is not one.
+-- | Whether stored attributes describe a key object: the secret
+-- (OTP keys too), private and public key classes. A map without a class is not one.
 isKeyClass :: Map AttributeType AttributeValue -> Bool
 isKeyClass attrs = case Map.lookup AttrClass attrs of
-  Just (ValULong c) -> c == ckoSecretKey || c == ckoPrivateKey || c == ckoPublicKey
+  Just (ValULong c) -> isSecretClass c || c == ckoPrivateKey || c == ckoPublicKey
+  _ -> False
+
+-- | Whether an object is a secret key, OTP keys included.
+isSecretKey :: ObjectState -> Bool
+isSecretKey ost = case Map.lookup AttrClass (osAttrs ost) of
+  Just (ValULong c) -> isSecretClass c
   _ -> False
 
 -- | Whether stored attributes describe a public key object. A map
@@ -135,7 +144,7 @@ classUsage c
       [ (AttrDecrypt, OpDecrypt), (AttrSign, OpSign)
       , (AttrSignRecover, OpSignRecover), (AttrUnwrap, OpUnwrap)
       , (AttrDecapsulate, OpDecapsulate) ]
-  | c == ckoSecretKey =
+  | isSecretClass c =
       [ (AttrEncrypt, OpEncrypt), (AttrDecrypt, OpDecrypt)
       , (AttrSign, OpSign), (AttrVerify, OpVerify)
       , (AttrWrap, OpWrap), (AttrUnwrap, OpUnwrap) ]
@@ -254,6 +263,8 @@ effectiveAttrs attrs
   | isPublicKeyClass attrs = attrs `Map.union` storageDefaults `Map.union` publicKeyDefaultMap
   | hasClass ckoPrivateKey = attrs `Map.union` storageDefaults `Map.union` privateKeyDefaultMap
   | hasClass ckoSecretKey = attrs `Map.union` storageDefaults `Map.union` secretKeyDefaultMap
+  | hasClass (mustClassId "CKO_OTP_KEY") =
+      attrs `Map.union` storageDefaults `Map.union` secretKeyDefaultMap `Map.union` otpDefaults
   | hasClass (mustClassId "CKO_DOMAIN_PARAMETERS") =
       attrs `Map.union` storageDefaults `Map.union` Map.singleton AttrLocal (ValBool False)
   | hasClass (mustClassId "CKO_CERTIFICATE") =
@@ -333,7 +344,7 @@ valueLenConflict :: Map AttributeType AttributeValue -> Maybe String
 valueLenConflict m =
   case (Map.lookup AttrClass m, Map.lookup AttrValueLen m, Map.lookup AttrValue m) of
     (Just (ValULong c), Just (ValULong want), Just (ValBytes bs))
-      | c == ckoSecretKey, want /= fromIntegral (BS.length bs) ->
+      | isSecretClass c, want /= fromIntegral (BS.length bs) ->
           Just "CKA_VALUE_LEN does not match the value length"
     _ -> Nothing
 

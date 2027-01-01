@@ -17,6 +17,7 @@ import Haskoki.Attribute
   , keyUsageAttrs
   , payloadSealed
   , sealedAttrs
+  , payloadSealed
   )
 import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Model
@@ -42,6 +43,7 @@ import Haskoki.Types
   )
 import Haskoki.Object.Handles
 import Haskoki.Object.NewKey (templateFault)
+import Haskoki.Object.Otp (otpValueFault)
 import Haskoki.Object.PlanCerts
 import Haskoki.Object.PlanQuery
 import Haskoki.Object.PlanReject
@@ -125,11 +127,14 @@ setAttributePolicy cur t v
       "CKA_DESTROYABLE can only change true->false"
   | t == AttrTrusted = Nothing
   | t == AttrWrapWithTrusted
-  , Map.lookup AttrClass cur `elem`
-      map (Just . ValULong . mustClassId) ["CKO_PRIVATE_KEY", "CKO_SECRET_KEY"] =
+  , isKeyClass cur, not (isPublicKeyClass cur) =
       ratchet (flagOr False AttrWrapWithTrusted cur) True
         "CKA_WRAP_WITH_TRUSTED can only change false->true"
   | t `elem` certModifiable cur = Nothing
+  -- The standard leaves it to the token: here the counter of a key that
+  -- nobody can read only goes forward, by signing.
+  | t == AttrOtpCounter, Map.lookup AttrClass cur == Just (ValULong (mustClassId "CKO_OTP_KEY"))
+  , not (payloadSealed (effectiveAttrs cur)) = otpValueFault t v
   -- The token computes it, and compares a value from outside.
   | t == AttrPublicKeyInfo, Map.lookup AttrClass cur == Just (ValULong ckoPrivateKey) =
       if Map.lookup t cur == Just v || v == ValBytes BS.empty then Nothing

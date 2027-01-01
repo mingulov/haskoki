@@ -30,6 +30,7 @@ module Haskoki.Object
   , resolveHandle
   , isStorageObject
   , isKeyClass
+  , isSecretKey
   , keyDefaults
   , stampUsageDefaults
   , effectiveAttrs

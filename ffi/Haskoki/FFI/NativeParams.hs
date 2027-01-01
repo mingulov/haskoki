@@ -99,7 +99,7 @@ import Control.Monad (guard, replicateM)
 import Data.Bits ((.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (find)
+import Data.List (find, nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust)
@@ -108,6 +108,7 @@ import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong)
 import Foreign.Ptr (Ptr, nullPtr)
 
+import Haskoki.Bytes (foldBE)
 import Haskoki.FFI.Memory (writable)
 import Haskoki.FFI.NativeTemplates (chaseAttrRecords)
 import Haskoki.FFI.Struct
@@ -127,7 +128,14 @@ import Haskoki.Recipe.Ike2 (Ike2Kind (..), Ike2Recipe (..), encodeIke2MultiParam
 import Haskoki.Recipe.Kdf (KdfRecipe (..), encodePbkd2Params, hkdfPrfCodeFor, kdfRecipeFor, maxPbkd2Iters)
 import Haskoki.Recipe.Kmac (encodeKmacParams, kmacRecipeFor)
 import Haskoki.Recipe.MuGen (encodeMuParams, muRecipeFor, muTrLen)
-import Haskoki.Recipe.Otp (encodeHotpParams, hotpRecipeFor)
+import Haskoki.Recipe.Otp
+  ( OtpRequest (..)
+  , encodeOtpRequest
+  , hotpRecipeFor
+  , otpParamChallenge
+  , otpParamPin
+  , otpParamTime
+  )
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.PqcSign
 import Haskoki.Recipe.RsaOaep (encodeOaepParams, rsaOaepRecipeFor)
@@ -338,35 +346,45 @@ kmacStruct :: Struct ByteString
 kmacStruct = canonical <$> word <*> word <*> blob
   where canonical key macLen = encodeKmacParams key (fromIntegral macLen)
 
--- | One element of the @CK_OTP_PARAM@ array.
+-- | One element of the @CK_OTP_PARAM@ array. The value of another type is
+-- not read: HOTP has no use for it.
 data OtpEntry
   = OtpCounter !ByteString
   | OtpOutputLength !Word64
+  | OtpFlags !Word64
+  | OtpOutputFormat !Word64
   | OtpOther !Word64
   deriving (Eq, Show)
 
 otpStruct :: Struct ByteString
-otpStruct = refine otpEntriesToCanonical (arrayOf 1 8 entry)
+otpStruct = refine otpEntriesToCanonical (arrayOf 0 8 entry)
   where
     entry = chased value ((,,) <$> word <*> pointer <*> word)
     value (typ, p, len) = case typ of
       4 -> fmap OtpCounter <$> chaseBytes p len
+      5 -> fmap OtpFlags <$> readStruct word p len
       6 -> fmap OtpOutputLength <$> readStruct word p len
+      7 -> fmap OtpOutputFormat <$> readStruct word p len
       _ -> pure (Just (OtpOther typ))
 
--- | One 8-byte big-endian counter, and 6 to 8 digits (6 when they are not
--- given).
+-- | The parameters as an 'OtpRequest': each type at most once, a counter
+-- of 8 bytes (big endian), and no type that is not an input.
 otpEntriesToCanonical :: [OtpEntry] -> Maybe ByteString
 otpEntriesToCanonical entries = do
-  guard (null [t | OtpOther t <- entries])
-  counter <- case [c | OtpCounter c <- entries] of
-    [c] | BS.length c == 8 -> Just (BS.foldl' (\a b -> a * 256 + fromIntegral b) 0 c)
-    _ -> Nothing
-  digits <- case [d | OtpOutputLength d <- entries] of
-    [] -> Just 6
-    [d] | d >= 6 && d <= 8 -> Just (fromIntegral d)
-    _ -> Nothing
-  pure (encodeHotpParams counter digits)
+  counter <- one [c | OtpCounter c <- entries]
+  guard (maybe True ((== 8) . BS.length) counter)
+  digits <- one [d | OtpOutputLength d <- entries]
+  flags <- one [f | OtpFlags f <- entries]
+  format <- one [f | OtpOutputFormat f <- entries]
+  let others = [t | OtpOther t <- entries]
+  guard (all (`elem` [otpParamPin, otpParamChallenge, otpParamTime]) others
+    && length (nub others) == length others)
+  pure (encodeOtpRequest (OtpRequest (fromInteger . foldBE <$> counter) digits
+    (fromMaybe 0 flags) format others))
+  where
+    one [] = Just Nothing
+    one [x] = Just (Just x)
+    one _ = Nothing
 
 muStruct :: Struct ByteString
 muStruct = orRefuse (muToCanonical <$> word <*> optionalBlob <*> blob)

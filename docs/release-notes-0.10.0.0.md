@@ -7,7 +7,9 @@ try mechanisms that are proposed for PKCS#11 3.3.
 docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.10.0.0
 ```
 
-Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
+Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote,
+unless an OTP key with its `CKA_OTP_...` attributes is in it: then 0.9 says that a newer
+version wrote the store, and leaves it as it is.
 
 ## New
 
@@ -39,6 +41,12 @@ Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
   makes a token with a current, an expired and an unpaired certificate.
 
 See [live control](live-control.md) and [a test token in CI](use-in-ci.md).
+
+### OTP keys
+
+HOTP keys can have the class `CKO_OTP_KEY` with the `CKA_OTP_...` attributes. The key keeps
+its counter: each `C_Sign` without a counter of the caller gets the next value of RFC 4226,
+also across threads, processes and restarts. See [clients](clients.md).
 
 ### Proposed for PKCS#11 3.3
 
@@ -77,6 +85,7 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **Dates of keys** must be empty or have 8 digits, also when a key is generated, derived or unwrapped:
   `CKR_ATTRIBUTE_VALUE_INVALID`.
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
+  `CKM_HOTP_KEY_GEN` makes a key of the class `CKO_OTP_KEY` when the template names no class.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
 - **More than 16 MiB** in one call, or in the parts of an operation that has to keep them

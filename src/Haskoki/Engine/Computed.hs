@@ -13,7 +13,7 @@ import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..), isSecretClass)
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Engine.Backend
 import Haskoki.Model (ObjectState (..))
@@ -106,7 +106,7 @@ checkValue be attrs = case (ownsCheckValue attrs, Map.lookup AttrValue attrs) of
       EngineFail _ -> Nothing
     cipherOf v = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
       (Just (ValULong c), Just (ValULong k))
-        | c == mustClassId "CKO_SECRET_KEY" -> blockCipher k (BS.length v)
+        | isSecretClass c -> blockCipher k (BS.length v)
       _ -> Nothing
 
 -- | The ECB cipher of a key type (or CBC, which is the same for one

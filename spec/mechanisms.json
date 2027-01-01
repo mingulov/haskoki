@@ -13457,7 +13457,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: RSA SecurID key generation (pkcs11-curr 2.53.8.2) mints keys for the proprietary RSA SecurID time-based OTP algorithm (CKO_OTP_KEY/CKK_SECURID objects, CKA_OTP_* attributes) -- no public construction, no OpenSSL 4.1 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
+      "notes": "Catalog-only: RSA SecurID key generation (pkcs11-curr 2.53.8.2) mints keys for the proprietary RSA SecurID time-based OTP algorithm (CKO_OTP_KEY/CKK_SECURID objects, CKA_OTP_* attributes) -- no public construction and no OpenSSL 4.1 primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
       "numeric_id": "0x00000280",
       "routes": [],
       "source_refs": [
@@ -13491,7 +13491,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: RSA SecurID OTP retrieval/verification (pkcs11-curr 2.53.8.3) runs the proprietary RSA SecurID algorithm over token clock state via C_Sign/C_Verify with CK_OTP_PARAMS (pData NULL) -- no public construction, no OpenSSL 4.1 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: RSA SecurID OTP retrieval/verification (pkcs11-curr 2.53.8.3) runs the proprietary RSA SecurID algorithm over token clock state via C_Sign/C_Verify with CK_OTP_PARAMS (pData NULL) -- no public construction, no OpenSSL 4.1 primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit probed 0x70 in 11n).",
       "numeric_id": "0x00000282",
       "routes": [],
       "source_refs": [
@@ -13527,7 +13527,7 @@
         "max_key_size": 64,
         "min_key_size": 16
       },
-      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (16-64 bytes). Real execution here (was synthetic-only like CKM_AES_KEY_GEN). Deterministic per (seed, operation) stream, domain-separated from AES. Real execution pinned (OpenSSLSpec caseSymKeygen: fresh HOTP-20 DRBG bytes via hsk_ossl4_rand_bytes).",
+      "notes": "Reviewed: mechanism parameters are NULL; the length arrives via the CKA_VALUE_LEN template attribute (16-64 bytes); the key is a CKO_OTP_KEY unless the template names CKO_SECRET_KEY. Real execution here (was synthetic-only like CKM_AES_KEY_GEN). Deterministic per (seed, operation) stream, domain-separated from AES. Real execution pinned (OpenSSLSpec caseSymKeygen: fresh HOTP-20 DRBG bytes via hsk_ossl4_rand_bytes).",
       "numeric_id": "0x00000290",
       "routes": [
         {
@@ -13596,7 +13596,7 @@
         "max_key_size": 0,
         "min_key_size": 0
       },
-      "notes": "OTP recipe (core/Haskoki/Recipe/Otp.hs): HOTP (RFC 4226) as a keyed sign/verify MAC over HMAC-SHA1 with hotp-params/1 (counter:u64be digits:u64be, 6-8 digits); native callers pass the standard CK_OTP_PARAMS (stateless profile: a CK_OTP_COUNTER entry of 8 big-endian bytes is required for sign and verify, CK_OTP_OUTPUT_LENGTH 6-8 is optional with default 6, any other entry (refused rather than ignored: no CKA_OTP_*_REQUIREMENT attribute is served, so none is declared IGNORED), a duplicate or a short or zero-length parameter refuses CKR_MECHANISM_PARAM_INVALID (NULL with a nonzero length is CKR_ARGUMENTS_BAD); no token counter, GAP-OTP-STATEFUL), which the FFI translates into that image (NativeParams otpEntriesToCanonical; consumer_roundtrip HOTP legs); empty input only, zero-padded ASCII digit output. Real KATs pinned (RoutingE2ESpec caseDriverHotp: full RFC 4226 Appendix D set + oracle 7/8-digit pins); constructions pinned (SyntheticSpec caseHotp); params/truncate/init/keygen pinned (RecipeOtpSpec). No message API (v0.5): PKCS#11 v3.2 defines no per-message parameter shape for HOTP, so the message-sign/verify routes and CKF_MESSAGE_SIGN/VERIFY are withdrawn and C_MessageSignInit/C_MessageVerifyInit refuse CKR_MECHANISM_INVALID (message_routed hotp-message).",
+      "notes": "OTP recipe (core/Haskoki/Recipe/Otp.hs): HOTP (RFC 4226) as a keyed sign/verify MAC over HMAC-SHA1 with hotp-params/1 (counter:u64be digits:u64be, 6-8 digits); native callers pass the standard CK_OTP_PARAMS, which the FFI turns into otp-request/1 (NativeParams otpEntriesToCanonical) and the planner into hotp-params/1 with the attributes of the key (Haskoki.Object.Otp otpUse): a CKO_OTP_KEY key has a default length, parameter requirements and a counter that each C_SignInit without CK_OTP_COUNTER takes and moves on; a CKO_SECRET_KEY key needs the counter in every call, and so does every verification. A duplicate, a counter that is not 8 bytes, a length outside 6-8 or a format other than decimal refuses CKR_MECHANISM_PARAM_INVALID (consumer_otp_keys, consumer_roundtrip HOTP legs); empty input only, zero-padded ASCII digit output. Real KATs pinned (RoutingE2ESpec caseDriverHotp: full RFC 4226 Appendix D set + oracle 7/8-digit pins); constructions pinned (SyntheticSpec caseHotp); params/truncate/init/keygen pinned (RecipeOtpSpec). No message API (v0.5): PKCS#11 v3.2 defines no per-message parameter shape for HOTP, so the message-sign/verify routes and CKF_MESSAGE_SIGN/VERIFY are withdrawn and C_MessageSignInit/C_MessageVerifyInit refuse CKR_MECHANISM_INVALID (message_routed hotp-message).",
       "numeric_id": "0x00000291",
       "routes": [
         {
@@ -13675,7 +13675,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: ActivIdentity ACTI OTP retrieval/verification (pkcs11-curr 2.53.10.3) runs the proprietary ACTI algorithm via C_Sign/C_Verify with CK_OTP_PARAMS -- same position as SecurID: no public construction, no OpenSSL 4.1 primitive, no OTP object support, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit and VerifyInit probed 0x70 in 11n).",
+      "notes": "Catalog-only: ActivIdentity ACTI OTP retrieval/verification (pkcs11-curr 2.53.10.3) runs the proprietary ACTI algorithm via C_Sign/C_Verify with CK_OTP_PARAMS -- same position as SecurID: no public construction, no OpenSSL 4.1 primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42; native SignInit and VerifyInit probed 0x70 in 11n).",
       "numeric_id": "0x000002a0",
       "routes": [],
       "source_refs": [
@@ -13709,7 +13709,7 @@
         "min_key_size": 0,
         "max_key_size": 0
       },
-      "notes": "Catalog-only: ActivIdentity ACTI key generation (pkcs11-curr 2.53.10.2) mints keys for the proprietary ACTI OTP algorithm (CKO_OTP_KEY/CKK_ACTI objects) -- no public construction, no OpenSSL 4.1 primitive, and the provider implements no OTP object framework, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
+      "notes": "Catalog-only: ActivIdentity ACTI key generation (pkcs11-curr 2.53.10.2) mints keys for the proprietary ACTI OTP algorithm (CKO_OTP_KEY/CKK_ACTI objects) -- no public construction and no OpenSSL 4.1 primitive, so no behavior, synthetic, or real route is offered. Unadvertised; refused CKR_MECHANISM_INVALID (A42 pins the classic funnel; native GenerateKey probed 0x70 in 11n).",
       "numeric_id": "0x000002a1",
       "routes": [],
       "source_refs": [

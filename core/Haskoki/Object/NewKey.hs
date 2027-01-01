@@ -21,6 +21,7 @@ import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 
 import Haskoki.Attribute
+import Haskoki.Object.Otp (otpTemplateFault)
 import Haskoki.Object.PlanCerts (checkCertificateDates)
 import Haskoki.Object.StorageAttrs
 import Haskoki.Object.TemplateValidation
@@ -47,6 +48,7 @@ readTemplate implied tmpl = do
   for_ (find (`elem` historyAttrs) (map fst tmpl)) $ \t ->
     Left (CKR_ATTRIBUTE_READ_ONLY, "only the token writes this attribute: " ++ show t)
   attrs <- first templateFault (validateTemplate classed)
+  for_ (otpTemplateFault attrs) Left
   first (\e -> (CKR_ATTRIBUTE_VALUE_INVALID, "date: " ++ show e)) (checkCertificateDates attrs)
   when (not (isKeyClass attrs)) $
     for_ (find (`elem` keyUsageAttrs) (Map.keys attrs)) $ \t ->

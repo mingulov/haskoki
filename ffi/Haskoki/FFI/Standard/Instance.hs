@@ -37,6 +37,7 @@ module Haskoki.FFI.Standard.Instance
   , rejectionLoggedOut
   , syncSessionMarks
   , withStdWrite
+  , withStdChange
   , withWriteLock
   , checkGetAttrHandles
   , ckrAttrSensitive
@@ -72,6 +73,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Either (fromRight, isRight)
 import Data.List (isPrefixOf)
+import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
@@ -227,6 +229,8 @@ data StdInstance = StdInstance
   -- AEAD counter generators (memory backend; the store path keeps
   -- its own rows).
   , siIvCounters :: !(IORef (Map ByteString KeyCounter))
+  -- | Held by 'withStdChange'.
+  , siTurn :: !(MVar ())
   }
 
 -- | The control file's watch, and the configured switches that apply
@@ -303,6 +307,11 @@ withStdCtx ctx k = guarded $ do
 -- | 'withStdCtx' for a call that may change the token.
 withStdWrite :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
 withStdWrite ctx k = withStdCtx ctx $ \inst -> withWriteLock inst id (k inst)
+
+-- | 'withStdWrite' for a call whose change depends on what the object
+-- holds: also without a store, no other such call comes in between.
+withStdChange :: StablePtr StdInstance -> (StdInstance -> IO CULong) -> IO CULong
+withStdChange ctx k = withStdWrite ctx $ \inst -> withMVar (siTurn inst) (\() -> k inst)
 
 -- | Hold the store's write lock from the look at the token to the
 -- commit, so that no other process changes it in between. Failing that,
@@ -529,9 +538,10 @@ assembleStdInstance env be opened cfg slots release invoker = do
     (`LiveControl` switches)
       <$> newWatch path (map unSlotId (Map.keys (effectiveCatalog cfg)))
   ivCounters <- newIORef Map.empty
+  turn <- newMVar ()
   pure (StdInstance env be cursors mStore (effectiveCatalog cfg)
     (seatedIdentities mStore cfg)
-    serving dirty slots release table detach views bindings detached notify invoker Nothing usdtRetain secret live ivCounters)
+    serving dirty slots release table detach views bindings detached notify invoker Nothing usdtRetain secret live ivCounters turn)
 
 -- | With a store, session objects take their ids from a range that
 -- starts at a random place, so that one that becomes a token object

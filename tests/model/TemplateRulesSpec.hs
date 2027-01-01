@@ -282,11 +282,11 @@ caseCodesMatch = do
 
 caseRulesConsistent :: IO ()
 caseRulesConsistent = do
-  -- Exactly the four reviewed constraining rules (three
-  -- key-management, one HOTP); every cited name maps into the model
+  -- Exactly the five reviewed constraining rules (three
+  -- key-management, two for HOTP keys: secret key and OTP key); every cited name maps into the model
   -- AttributeType inventory (unmappable names would make
   -- enforcement vacuous or fail-closed).
-  assertEqual "rule count" 4 (length generatedTemplateRules)
+  assertEqual "rule count" 5 (length generatedTemplateRules)
   mapM_ checkRule generatedTemplateRules
   where
     checkRule (cls, keyType, req, frb) = do

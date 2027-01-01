@@ -46,10 +46,12 @@ import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   , encodeValue
+  , isSecretClass
   )
 import Haskoki.Attribute.Generated
   ( classNameById
   , keyTypeNameById
+  , mustClassId
   )
 import Haskoki.Model (ObjectState (..), SessionState (..))
 import Haskoki.Object
@@ -88,8 +90,8 @@ import Haskoki.Types (ReturnCode (..))
 checkKeyTemplate
   :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
-checkKeyTemplate wantClass wantKey tmpl
-  | wantClass == ckoSecretKey && isAsymmetricKeyType wantKey =
+checkKeyTemplate theClass wantKey tmpl
+  | isSecretClass wantClass && isAsymmetricKeyType wantKey =
       inconsistent "asymmetric key type on a secret template"
   | otherwise = do
       attrs <- readNew wantClass tmpl
@@ -101,17 +103,28 @@ checkKeyTemplate wantClass wantKey tmpl
       when (k /= wantKey) $ inconsistent
         ("template key type " ++ show k ++ " is not " ++ show wantKey)
       Right typed
+  where
+    wantClass = if wantKey == ckkHotp then secretClassOf theClass tmpl else theClass
+
+-- | A HOTP key is an OTP key or, as older clients make it, a secret key:
+-- the class that the template names, or else the given one.
+secretClassOf :: Word64 -> [(AttributeType, AttributeValue)] -> Word64
+secretClassOf theClass tmpl = case lookup AttrClass tmpl of
+  Just (ValULong c) | isSecretClass theClass, isSecretClass c -> c
+  _ -> theClass
 
 -- | Check the template of a key whose type the template may choose, as
 -- for derived and unwrapped keys; the given type is the default.
 checkKeyTemplateAny
   :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
-checkKeyTemplateAny wantClass defaultKey tmpl = do
+checkKeyTemplateAny theClass defaultKey tmpl = do
+  let wantClass = secretClassOf theClass tmpl
   attrs <- readNew wantClass tmpl
   ofClass CKR_TEMPLATE_INCONSISTENT wantClass attrs
-  (k, typed) <- keyTypeOr defaultKey attrs
-  when (wantClass == ckoSecretKey && Map.member AttrKeyType attrs && isAsymmetricKeyType k) $
+  (k, typed) <- keyTypeOr
+    (if wantClass == mustClassId "CKO_OTP_KEY" then ckkHotp else defaultKey) attrs
+  when (isSecretClass wantClass && Map.member AttrKeyType attrs && isAsymmetricKeyType k) $
     inconsistent "asymmetric key type on a secret template"
   Right typed
 
@@ -237,7 +250,7 @@ derivedObjectDomain
 derivedObjectDomain attrs = case Map.lookup AttrClass attrs of
   Just (ValULong c)
     | c == ckoData -> Right DomainAnyLength
-    | c == ckoSecretKey -> case Map.lookup AttrKeyType attrs of
+    | isSecretClass c -> case Map.lookup AttrKeyType attrs of
         Just (ValULong kt) -> case secretKeyDomain kt of
           Just d -> Right d
           Nothing -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -447,7 +460,7 @@ keyClassCompatible mech op ost = case matrixKeyTypes mech op of
   Nothing -> True
   Just _ -> case (Map.lookup AttrClass (osAttrs ost), Map.lookup AttrKeyType (osAttrs ost)) of
     (Just (ValULong c), Just (ValULong k))
-      | c == ckoSecretKey -> not (isAsymmetricKeyType k)
+      | isSecretClass c -> not (isAsymmetricKeyType k)
       | c == ckoPublicKey || c == ckoPrivateKey -> isAsymmetricKeyType k
       | otherwise -> True
     _ -> True

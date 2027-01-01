@@ -596,7 +596,7 @@ planSymKeygen
   :: SessionState -> SymKeygen -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (PendingWork, CryptoEffect)
 planSymKeygen st row tmpl = do
-  attrs <- checkKeyTemplate ckoSecretKey (skKeyType row) tmpl
+  attrs <- checkKeyTemplate (skClass row) (skKeyType row) tmpl
   len <- case (Map.lookup AttrValueLen attrs, skLens row) of
     (Just (ValULong n), lens)
       | n <= 65535, lenOk lens (fromIntegral n) -> Right (fromIntegral n)

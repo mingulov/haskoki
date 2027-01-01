@@ -59,9 +59,25 @@ ciphertext alone, and the tag goes through the structure. The IV can be the call
 without `CKA_KEY_TYPE` makes a generic secret key.
 `C_WrapKey` does not take AES-GCM or AES-CCM, so they do not have `CKF_WRAP`.
 
-HOTP keys are secret keys (`CKO_SECRET_KEY`, `CKK_HOTP`), and every `C_Sign` or `C_Verify`
-names its counter in `CK_OTP_PARAMS`. The class `CKO_OTP_KEY` and the `CKA_OTP_...`
-attributes, which would keep the counter in the token, are not served.
+HOTP keys have the class `CKO_OTP_KEY` and the `CKA_OTP_...` attributes of the standard.
+The key keeps its counter in `CKA_OTP_COUNTER`:
+
+- `C_SignInit` without `CK_OTP_COUNTER` takes the counter of the key and moves it on. So no
+  two signatures use the same counter, also with several threads or processes on one store
+  and after a restart. A signature that you start and do not finish skips its value. A
+  write-protected token answers `CKR_TOKEN_WRITE_PROTECTED`, and after the last counter
+  comes `CKR_KEY_EXHAUSTED`.
+- A `CK_OTP_COUNTER` of the caller is used as it is and leaves the key alone. With
+  `CKA_OTP_COUNTER_REQUIREMENT` the key can insist on one (`CK_OTP_PARAM_MANDATORY`) or
+  ignore it (`CK_OTP_PARAM_IGNORED`).
+- `C_VerifyInit` always needs a `CK_OTP_COUNTER`, as the standard says.
+- `CKA_OTP_LENGTH` is the default length, 6 to 8 digits. The values are decimal; another
+  format, `CKF_NEXT_OTP` and `CKF_EXCLUDE_COUNTER` are refused.
+- `C_SetAttributeValue` can set the counter, but not for a sensitive or unextractable key.
+
+`CKM_HOTP_KEY_GEN` makes such a key, or one of the class `CKO_SECRET_KEY` if the template
+says so. HOTP keys of that class work as in 0.9: they have no counter, so every call names
+one.
 
 ## Experimental mechanisms proposed for PKCS #11 v3.3
 

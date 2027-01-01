@@ -10,6 +10,7 @@ Answers every open report about 0.9. Detail in
 - Control file: `async_pending_polls`, `gen_rsa_sizes`, `gen_ec_curves`; the trace names the
   slot and the rule that was used.
 - `HASKOKI_CALLS` counts every call, `HASKOKI_CALL_LOG` writes each one down.
+- OTP keys: the class `CKO_OTP_KEY` for HOTP, with a counter that the token keeps.
 - `C_Sign` as an async job; saved digest jobs on every token of a SQLite store.
 - `token new --seed-token`, `seed-labels` of the GitHub action, the example `cert-select`.
 - `experimental_mechanisms`: KMAC, two IKEv2 derivations, the external mu producer, the SSH

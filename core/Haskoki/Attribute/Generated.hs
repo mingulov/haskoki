@@ -291,6 +291,7 @@ generatedTemplateRules =
   , ("CKO_PUBLIC_KEY", Just "CKK_EC", ["CKA_CLASS", "CKA_EC_PARAMS"], [])
   , ("CKO_PUBLIC_KEY", Just "CKK_RSA", ["CKA_CLASS", "CKA_MODULUS_BITS"], [])
   , ("CKO_SECRET_KEY", Just "CKK_HOTP", ["CKA_CLASS", "CKA_VALUE_LEN"], [])
+  , ("CKO_OTP_KEY", Just "CKK_HOTP", ["CKA_CLASS", "CKA_VALUE_LEN"], [])
   ]
 
 attributeIdByName :: Text -> Maybe Word64

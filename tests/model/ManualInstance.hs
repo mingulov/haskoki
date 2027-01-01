@@ -1,10 +1,12 @@
 {- | A live provider instance seated by hand, for the C-adapter cases.
 -}
 module ManualInstance
-  ( openManualInstance
+  ( manualInstance
+  , openManualInstance
   , withManualInstance
   ) where
 
+import Control.Concurrent.MVar (newMVar)
 import Control.Exception (bracket)
 import Data.IORef (newIORef)
 import qualified Data.Map.Strict as Map
@@ -17,7 +19,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.Notify (invokeNativeNotify)
-import Haskoki.FFI.Standard (StdInstance (..), haskokiStdClose)
+import Haskoki.FFI.Standard (StdInstance (..), StdStore (..), haskokiStdClose, homeTokenId)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
 import Haskoki.Runtime.Async (newAsyncTable)
@@ -25,15 +27,20 @@ import Haskoki.Runtime.Lifecycle
   ( newEnv
   , seatToken
   )
+import Haskoki.Runtime.Storage (Store)
 import Haskoki.Types (SlotId (..))
 
--- | Open a live instance with exactly the given slots seated (fresh
--- Env, provider init, per-slot 'seatToken', live OpenSSL4 backend,
--- empty find cursors, no store). Catalog lookups fall back to the
--- home entry (no catalog data): manual instances test slot
--- mechanics, catalog-driven opens test catalog data.
+-- | 'manualInstance' without a store, as the C adapters take it.
 openManualInstance :: [SlotId] -> IO (StablePtr StdInstance)
-openManualInstance slots = do
+openManualInstance slots = manualInstance slots Nothing >>= newStablePtr
+
+-- | A live instance with exactly the given slots seated and the given
+-- store (fresh Env, provider init, per-slot 'seatToken', live OpenSSL4
+-- backend, empty find cursors). Catalog lookups fall back to the home
+-- entry (no catalog data): manual instances test slot mechanics,
+-- catalog-driven opens test catalog data.
+manualInstance :: [SlotId] -> Maybe Store -> IO StdInstance
+manualInstance slots store = do
   env <- newEnv defaultRules
   mapM_ (seatOne env) slots
   eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
@@ -52,9 +59,11 @@ openManualInstance slots = do
   dirty <- newIORef []
   usdtRetain <- newIORef Map.empty
   ivCounters <- newIORef Map.empty
-  newStablePtr (StdInstance env be cursors Nothing Map.empty Map.empty
+  turn <- newMVar ()
+  let std = (\s -> StdStore s homeTokenId Map.empty) <$> store
+  pure (StdInstance env be cursors std Map.empty Map.empty
     serving dirty hub (closeBackend be) table Map.empty views bindings
-    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing ivCounters)
+    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing ivCounters turn)
   where
     seatOne env slot = do
       eSeat <- seatToken env slot

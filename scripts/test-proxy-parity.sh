@@ -146,7 +146,10 @@ SCEN_LIST=$(
 # consumer_memory reads the peak of its own process, and
 # consumer_call_record what Haskoki writes about the calls of its process.
 # consumer_misuse: the proxy client reads the false addresses itself.
-RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c' | grep -vx 'tests/c/consumer_memory.c' | grep -vx 'tests/c/consumer_call_record.c' | grep -vx 'tests/c/consumer_misuse.c')
+# consumer_otp_keys loads the module in several processes, as
+# consumer_processes does; the HOTP legs of consumer_roundtrip and
+# consumer_errors stand for it here.
+RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c' | grep -vx 'tests/c/consumer_memory.c' | grep -vx 'tests/c/consumer_call_record.c' | grep -vx 'tests/c/consumer_misuse.c' | grep -vx 'tests/c/consumer_otp_keys.c')
 POLICY_SCEN=tests/c/consumer_policy_metadata.c
 [ -f "$POLICY_SCEN" ] || fail "policy consumer missing"
 [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx "$POLICY_SCEN")" -eq 1 ] \

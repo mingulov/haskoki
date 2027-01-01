@@ -26,6 +26,7 @@ module Haskoki.FFI.Standard.Sign
   ) where
 
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, nullPtr)
@@ -48,6 +49,7 @@ import Haskoki.Operation.Codec ( encodeVerifyInput)
 import Haskoki.Operation.KeyManagement
   ( rsaModulusBytes
   )
+import Haskoki.Recipe.Otp (hotpRecipeFor)
 import Haskoki.Registry
   ( Descriptor (..)
   , MechanismId (..)
@@ -137,10 +139,14 @@ runKeyedInitParams inst sid ifunc (CULong mech) pParams (CULong paramsLen) (CULo
 haskokiStdSignInit
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> IO CULong
-haskokiStdSignInit ctx h mech pParams paramsLen key =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
+haskokiStdSignInit ctx h mech@(CULong m) pParams paramsLen key =
+  enter ctx $ \inst -> withStdSession inst h $ \sid ->
     withStdAsyncIdle inst sid $
       runKeyedInitParams inst sid InitSign mech pParams paramsLen key
+  where
+    -- An OTP signature moves the counter of its key.
+    enter = if isJust (hotpRecipeFor (MechanismId (fromIntegral m)))
+      then withStdChange else withStdCtx
 
 -- | Sign one-shot (size-query and short-buffer recall per the
 -- shared dialogue; fresh full-buffer HMAC/RSA calls go pending on

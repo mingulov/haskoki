@@ -261,7 +261,7 @@ haskokiStdSetAttributeValue
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
   -> IO CULong
 haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
-  withStdWrite ctx $ \inst -> do
+  withStdChange ctx $ \inst -> do
     usdtRv <- do
       eW <- requireSession inst (SessionId (fromIntegral h))
       case eW of

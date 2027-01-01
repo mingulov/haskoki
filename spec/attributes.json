@@ -3242,6 +3242,16 @@
         "CKA_CLASS",
         "CKA_VALUE_LEN"
       ]
+    },
+    {
+      "class": "CKO_OTP_KEY",
+      "forbidden": [],
+      "key_type": "CKK_HOTP",
+      "notes": "HOTP keygen: VALUE_LEN required (OTP key table, footnote 3).",
+      "required": [
+        "CKA_CLASS",
+        "CKA_VALUE_LEN"
+      ]
     }
   ],
   "schema_version": 1,

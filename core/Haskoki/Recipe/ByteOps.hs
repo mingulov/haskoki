@@ -37,7 +37,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
-import Haskoki.Attribute.Generated (mustClassId)
+import Haskoki.Attribute (isSecretClass)
 import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -109,7 +109,7 @@ byteOpsParamsValid r bs = case decodeByteOpsParams bs of
 -- | Base\/aux object class: any secret key. The byte ops work on
 -- secret values whatever their key type (PKCS#11 v3.2 6.43).
 byteOpsBaseClassOk :: Word64 -> Bool
-byteOpsBaseClassOk cls = cls == mustClassId "CKO_SECRET_KEY"
+byteOpsBaseClassOk = isSecretClass
 
 -- | The five covered mechanisms.
 byteOpsRecipes :: [ByteOpsRecipe]

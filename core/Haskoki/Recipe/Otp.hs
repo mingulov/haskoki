@@ -41,17 +41,25 @@ module Haskoki.Recipe.Otp
   , encodeHotpParams
   , decodeHotpParams
   , hotpParamsValid
+  , OtpRequest (..)
+  , encodeOtpRequest
+  , decodeOtpRequest
+  , otpParamPin
+  , otpParamChallenge
+  , otpParamTime
   , hotpTruncate
   , hotpKeygenMinBytes
   , hotpKeygenMaxBytes
   , encodeOtpSignatureInfo
   ) where
 
-import Data.Bits ((.&.), shiftL, shiftR, (.|.))
+import Control.Monad (guard)
+import Data.Bits (bit, testBit, (.&.), shiftL, shiftR, (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.ByteString.Builder (toLazyByteString, word64LE)
 import qualified Data.ByteString.Lazy as BL
+import Data.Maybe (fromMaybe, isJust)
 import Data.Word (Word64, Word8)
 
 import Haskoki.Bytes (foldBE)
@@ -101,6 +109,50 @@ decodeHotpParams bs
       in if digits >= 6 && digits <= 8
            then Just (fromInteger (foldBE bCounter), fromInteger digits)
            else Nothing
+
+-- | What a caller asks for in @CK_OTP_PARAMS@, before the key is known:
+-- the counter, the output length, the flags, the output format, and which
+-- other parameters are there.
+data OtpRequest = OtpRequest
+  { orCounter :: !(Maybe Word64)
+  , orDigits :: !(Maybe Word64)
+  , orFlags :: !Word64
+  , orFormat :: !(Maybe Word64)
+  , orOthers :: ![Word64]
+  } deriving (Eq, Show)
+
+-- | @CK_OTP_PIN@, @CK_OTP_CHALLENGE@ and @CK_OTP_TIME@.
+otpParamPin, otpParamChallenge, otpParamTime :: Word64
+otpParamPin = 1
+otpParamChallenge = 2
+otpParamTime = 3
+
+-- | @otp-request\/1@: @given:u64be counter:u64be digits:u64be
+-- flags:u64be format:u64be@. Bit n of the first word says that the
+-- parameter of type n is there. At Init the planner turns it into
+-- @hotp-params\/1@ with the attributes of the key
+-- ('Haskoki.Object.Otp.otpUse'); the lengths differ, so neither reads as
+-- the other.
+encodeOtpRequest :: OtpRequest -> ByteString
+encodeOtpRequest r = BS.concat (map encodeHotpCounter
+  [ foldr (\n acc -> acc .|. bit (fromIntegral n)) 0
+      (orOthers r ++ [4 | isJust (orCounter r)] ++ [6 | isJust (orDigits r)]
+        ++ [7 | isJust (orFormat r)])
+  , fromMaybe 0 (orCounter r), fromMaybe 0 (orDigits r), orFlags r
+  , fromMaybe 0 (orFormat r) ])
+
+decodeOtpRequest :: ByteString -> Maybe OtpRequest
+decodeOtpRequest bs
+  | BS.length bs /= 40 = Nothing
+  | otherwise = Just OtpRequest
+      { orCounter = counter <$ guard (testBit given 4)
+      , orDigits = digits <$ guard (testBit given 6)
+      , orFlags = flags
+      , orFormat = format <$ guard (testBit given 7)
+      , orOthers = [n | n <- [otpParamPin .. otpParamTime], testBit given (fromIntegral n)] }
+  where
+    word i = fromInteger (foldBE (BS.take 8 (BS.drop (8 * i) bs))) :: Word64
+    (given, counter, digits, flags, format) = (word 0, word 1, word 2, word 3, word 4)
 
 -- | HOTP parameter validation: the strict decode accepts.
 hotpParamsValid :: OtpRecipe -> ByteString -> Bool

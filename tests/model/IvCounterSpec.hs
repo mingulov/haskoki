@@ -13,20 +13,11 @@ import System.IO (hClose, openTempFile)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
-import Haskoki.Engine.Backend (BackendEnv, CryptoBackend (..), EngineResult (..))
-import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.FFI.MessageParams (CounterUse (..), NoIv (..))
-import Haskoki.FFI.Notify (invokeNativeNotify)
 import Haskoki.FFI.Standard
   ( StdInstance (..)
-  , StdStore (..)
-  , homeTokenId
   , reserveIvCounter
   )
-import Haskoki.Rules (defaultRules)
-import Haskoki.Runtime.Async (newAsyncTable)
-import Haskoki.Runtime.Lifecycle (newEnv)
-import Haskoki.Runtime.SlotEvents (newSlotEvents)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , Store (..)
@@ -34,6 +25,7 @@ import Haskoki.Runtime.Storage
   , StoreError (..)
   , emptyDelta
   )
+import ManualInstance (manualInstance)
 import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 
@@ -60,27 +52,7 @@ cannotKeep = Left . IvUnavailable . ("the IV counter cannot be kept: " ++)
 -- | A live instance with the given store (a memory store in most of
 -- these tests; the reservation path is backend-agnostic).
 openCounterInstance :: Maybe Store -> IO StdInstance
-openCounterInstance mStore = do
-  env <- newEnv defaultRules
-  eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
-  be <- case eBe of
-    EngineFail err -> fail ("counter backend failed: " ++ show err)
-    EngineOk b -> pure b
-  cursors <- newIORef Map.empty
-  table <- newAsyncTable 8
-  views <- newIORef Map.empty
-  bindings <- newIORef Map.empty
-  detached <- newIORef Map.empty
-  notify <- newIORef Map.empty
-  hub <- newSlotEvents [] >>= either (fail . show) pure
-  serving <- newIORef Map.empty
-  dirty <- newIORef []
-  usdtRetain <- newIORef Map.empty
-  ivCounters <- newIORef Map.empty
-  let mStd = (\s -> StdStore s homeTokenId Map.empty) <$> mStore
-  pure (StdInstance env be cursors mStd Map.empty Map.empty
-    serving dirty hub (closeBackend be) table Map.empty views bindings
-    detached notify invokeNativeNotify Nothing usdtRetain mempty Nothing ivCounters)
+openCounterInstance = manualInstance []
 
 -- | Round 2 finding #1: numbering maps never mix. Plain 0, 1, 2
 -- followed by a basis-2 XOR would take 2 ^ 3 = 1, the second IV

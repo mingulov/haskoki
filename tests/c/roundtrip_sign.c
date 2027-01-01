@@ -532,8 +532,8 @@ void roundtrip_sign_legs(struct rt_fixture *fx) {
         CHECKC(rv == CKR_OK && otp_info_ok(sig, sigLen, "94287082", 8),
                "HOTP counter 1, 8 digits yields 94287082");
         /* Verify needs the counter (6.53.9.3): the counter-free array
-         * (output length only) refuses, and so does sign, since this
-         * stateless profile keeps no token counter. */
+         * (output length only) refuses, and so does sign, since a
+         * key of the class CKO_SECRET_KEY has no counter. */
         hotpp.pParams = &hotpent[1];
         hotpp.ulCount = 1;
         rv = f->C_VerifyInit(ssess, &hotpm, hotpk);

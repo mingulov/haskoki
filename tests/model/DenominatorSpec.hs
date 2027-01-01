@@ -17,14 +17,14 @@ collation):
   (underscore-insensitive collation). Byte collation gives 160
   distinct header names, and all 160 are catalogued (reproduce
   with @LC_ALL=C@ byte collation). Template rules add 6 quoted
-  required-refs and the HOTP rule 2 more, so the quoted total
-  is 168.
-* 13 @CKO_*@ classes (no aliases) in @spec/attributes.json@, plus 4
+  required-refs and 2 forbidden ones, the two HOTP rules 2 each,
+  so the quoted total is 172.
+* 13 @CKO_*@ classes (no aliases) in @spec/attributes.json@, plus 5
   rule class refs and 10 reviewed-row @applies_to@ refs (quoted
-  total 27).
+  total 28).
 * 69 @CKK_*@ names: 67 canonical + 2 aliases (ECDSA\/EC, CAST5\/CAST128)
-  in @spec/attributes.json@, plus 4 rule key-type refs (quoted
-  total 73).
+  in @spec/attributes.json@, plus 5 rule key-type refs (quoted
+  total 74).
 
 The generator keeps quoted @CKX_*@ sequences out of every field
 except @canonical_name@\/@aliases@\/@applies_to@, so counting those
@@ -47,7 +47,7 @@ import Test.Tasty.HUnit (assertEqual, testCase)
 spec :: TestTree
 spec = testGroup "Denominators"
   [ testCase "mechanisms.json holds 465+16 CKM names" caseMechanisms
-  , testCase "attributes.json holds 158+2+10/13+4+10/67+2+4 refs" caseAttributes
+  , testCase "attributes.json holds 158+2+12/13+5+10/67+2+5 refs" caseAttributes
   ]
 
 countTag :: T.Text -> T.Text -> Int
@@ -63,20 +63,20 @@ caseMechanisms = do
 
 caseAttributes :: IO ()
 caseAttributes = do
-  -- Totals include template-rule references (8 CKA
-  -- required refs, 2 CKA forbidden refs, 4 CKO class refs, 4 CKK
+  -- Totals include template-rule references (10 CKA
+  -- required refs, 2 CKA forbidden refs, 5 CKO class refs, 5 CKK
   -- key-type refs) and reviewed-row applies_to references (10
   -- CKO); canonical counts pin the header populations exactly.
   content <- TIO.readFile "spec/attributes.json"
   assertEqual "CKA canonical entries" 158
     (countTag "\"canonical_name\": \"CKA_" content)
-  assertEqual "CKA total quoted names" 170
+  assertEqual "CKA total quoted names" 172
     (countTag "\"CKA_" content)
   assertEqual "CKO canonical entries" 13
     (countTag "\"canonical_name\": \"CKO_" content)
-  assertEqual "CKO total quoted names" 27
+  assertEqual "CKO total quoted names" 28
     (countTag "\"CKO_" content)
   assertEqual "CKK canonical entries" 67
     (countTag "\"canonical_name\": \"CKK_" content)
-  assertEqual "CKK total quoted names" 73
+  assertEqual "CKK total quoted names" 74
     (countTag "\"CKK_" content)

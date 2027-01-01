@@ -64,7 +64,7 @@ import Haskoki.Recipe.Gcm
   , gcmRecipeFor
   )
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
-import Haskoki.Recipe.Otp (encodeHotpParams)
+import Haskoki.Recipe.Otp (OtpRequest (..), encodeHotpParams, encodeOtpRequest)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams)
 import Haskoki.Recipe.RsaPss (encodePssParams)
 import Haskoki.Registry (MechanismId (..), Operation (..))
@@ -191,8 +191,8 @@ caseTemplate :: IO ()
 caseTemplate = guarded "template" $ do
   -- Tag order is the AttributeType enumerant order, pinned stable.
   let tags = [minBound .. maxBound] :: [AttributeType]
-  assertEqual "tag count" 88 (length tags)
-  assertEqual "tag order" [0 .. 87] (map fromEnum tags)
+  assertEqual "tag count" 101 (length tags)
+  assertEqual "tag order" [0 .. 100] (map fromEnum tags)
   assertEqual "class tag" 0 (fromEnum AttrClass)
   assertEqual "label tag" 3 (fromEnum AttrLabel)
   assertEqual "value tag" 5 (fromEnum AttrValue)
@@ -239,6 +239,9 @@ caseTemplate = guarded "template" $ do
   assertEqual "mechanism-type tag" 85 (fromEnum AttrMechanismType)
   assertEqual "flags tag" 86 (fromEnum AttrFlags)
   assertEqual "supported-parameter-sets tag" 87 (fromEnum AttrSupportedParameterSets)
+  assertEqual "otp-format tag" 88 (fromEnum AttrOtpFormat)
+  assertEqual "otp-counter tag" 95 (fromEnum AttrOtpCounter)
+  assertEqual "otp-service-logo-type tag" 100 (fromEnum AttrOtpServiceLogoType)
   -- entry: tag:u8 vlen:u32 value:vlen.
   let tmpl = [(AttrClass, ValULong 4), (AttrLabel, ValBytes "ab")]
       blob = encodeTemplate tmpl
@@ -247,7 +250,7 @@ caseTemplate = guarded "template" $ do
   assertEqual "template round-trip" (Just tmpl) (parseTemplate blob)
   assertEqual "template truncated" Nothing (parseTemplate (BS.take 9 blob))
   assertEqual "template unknown tag" Nothing
-    (parseTemplate (u8 99 <> w32 1 <> "x"))
+    (parseTemplate (u8 199 <> w32 1 <> "x"))
   -- Past-bound entry counts refuse (65 > maxTemplateEntries 64).
   let big = encodeTemplate (replicate 65 (AttrClass, ValULong 1))
   assertEqual "template over bound" Nothing (parseTemplate big)
@@ -256,7 +259,7 @@ caseTemplate = guarded "template" $ do
     (encodeWanted [AttrClass, AttrValue])
   assertEqual "wanted round-trip" (Just [AttrClass, AttrValue])
     (parseWanted (BS.pack [0, 5]))
-  assertEqual "wanted unknown tag" Nothing (parseWanted (BS.pack [0, 99]))
+  assertEqual "wanted unknown tag" Nothing (parseWanted (BS.pack [0, 199]))
   -- Handles are 8-byte big-endian words.
   assertEqual "handle golden" (w64 3) (encodeHandle (ExternalHandle 3))
   assertEqual "handle round-trip" (Just (ExternalHandle 3))
@@ -295,6 +298,8 @@ caseParams = guarded "params" $ do
   assertEqual "mac-general golden" (w64le 8) (encodeMacGeneral 8)
   -- hotp-params: counter, digit count.
   assertEqual "hotp golden" (w64 0 <> w64 6) (encodeHotpParams 0 6)
+  assertEqual "otp request golden" (w64 0xd2 <> w64 5 <> w64 8 <> w64 0x20 <> w64 1)
+    (encodeOtpRequest (OtpRequest (Just 5) (Just 8) 0x20 (Just 1) [1]))
   -- oaep-params: digest code, MGF code, label.
   assertEqual "oaep golden" (w64 2 <> w64 2)
     (encodeOaepParams "SHA_1" "SHA_1" "")

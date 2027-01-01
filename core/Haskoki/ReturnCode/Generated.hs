@@ -88,6 +88,7 @@ data ReturnCode
   | CKR_AEAD_DECRYPT_FAILED
   | CKR_PARAMETER_SET_NOT_SUPPORTED
   | CKR_OPERATION_CANCEL_FAILED
+  | CKR_KEY_EXHAUSTED
   deriving (Eq, Show, Enum, Bounded)
 
 returnCodeToRV :: ReturnCode -> Word32
@@ -170,6 +171,7 @@ returnCodeToRV code = case code of
   CKR_AEAD_DECRYPT_FAILED -> 0x00000042
   CKR_PARAMETER_SET_NOT_SUPPORTED -> 0x00000209
   CKR_OPERATION_CANCEL_FAILED -> 0x00000202
+  CKR_KEY_EXHAUSTED -> 0x00000203
 
 -- | Every return code the header names, served or not.
 standardReturnCodes :: [(String, Word32)]

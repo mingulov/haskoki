@@ -13,6 +13,7 @@ module Haskoki.Registry.SymKeygen
   , symKeygenDescs
   , skMech
   , skKeyType
+  , skClass
   , lenOk
   , lenDesc
   ) where
@@ -22,7 +23,7 @@ import Data.Text (Text)
 import Data.Word (Word64)
 
 import Haskoki.Registry.KeySizes (aesKeyLens)
-import Haskoki.Attribute.Generated (mustKeyTypeId)
+import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.TableBuilders
@@ -54,6 +55,12 @@ skMech = MechanismId . mustGeneratedId . skName
 
 skKeyType :: SymKeygen -> Word64
 skKeyType = mustKeyTypeId . skKeyTypeName
+
+-- | The class of the keys it makes.
+skClass :: SymKeygen -> Word64
+skClass s
+  | skKeyTypeName s == "CKK_HOTP" = mustClassId "CKO_OTP_KEY"
+  | otherwise = mustClassId "CKO_SECRET_KEY"
 
 symKeygens :: [SymKeygen]
 symKeygens =

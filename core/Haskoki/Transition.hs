@@ -32,7 +32,9 @@ module Haskoki.Transition
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Foldable (find)
+import Data.Maybe (fromMaybe, isJust, isNothing, maybeToList)
+import Data.Word (Word64)
 
 import Haskoki.CallWork (runFinisher)
 import Haskoki.Model
@@ -42,7 +44,11 @@ import Haskoki.Model
   , liveRules
   , pinExpired
   , slotRevision
+  , ObjectState (..)
+  , tokenProtected
   )
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Object.Otp (OtpUse (..), otpDefaults, otpUse)
 import Haskoki.Outcome
   ( CryptoStep (..)
   , DeltaOp (..)
@@ -68,6 +74,10 @@ import Haskoki.Object
   , planGetAttributes
   , planGetObjectSize
   , planSetAttributes
+  , effectiveAttrs
+  , objectToken
+  , objectVisible
+  , resolveHandle
   )
 import Haskoki.Operation
   ( ActiveOp
@@ -134,6 +144,7 @@ import Haskoki.Operation.Digest
 import Haskoki.Operation.Effect
   ( mkDeny
   )
+import Haskoki.Operation.KeyManagement.Template (keyTypeCompatible)
 import Haskoki.Operation.Message
   ( AbortInput (..)
   , abortMessageFor
@@ -160,6 +171,7 @@ import Haskoki.Operation.Signature
   )
 import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Recipe.MuGen (muRecipeFor)
+import Haskoki.Recipe.Otp (encodeHotpCounter, hotpRecipeFor)
 import Haskoki.Registry (MechanismId, Operation (..))
 import Haskoki.Request
   ( DecodedRequest (..)
@@ -447,11 +459,17 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
     withSessionSid model sid $ \st ->
       let op = Req.initOperation ifunc
           func = initFunctionId ifunc
+          keyState = find (objectVisible st) (mkey >>= resolveHandle model)
+          use = maybe (OtpUse params Nothing) (const (otpUse (op == OpVerify) otpKey params))
+            (hotpRecipeFor mech)
+          -- A handle that names no HOTP key is refused below, as such.
+          otpKey = maybe otpDefaults (effectiveAttrs . osAttrs)
+            (find (keyTypeCompatible mech op) keyState)
       in case cipherShapeArg op mech of
         Nothing -> Reject (refusal CKR_MECHANISM_INVALID ["no cipher shape for mechanism"])
         Just cshape ->
           let key = fmap (\h -> KeyPolicy h permits auth) mkey
-              args = InitArgs op mech params key cshape recover
+              args = InitArgs op mech (ouParams use) key cshape recover
               env = OpEnv (rulesRegistry rules) (rulesCaps rules) model
               (ops', outcome) = initOperation env (ssOps st) st args
           in if ioCode outcome /= CKR_OK
@@ -465,7 +483,23 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
                       (IntentBuffer 0) Nothing ops' st (ssOps st))
                   })
                 (EffectCrypto (FxDigestInit mech))
-              else Immediate (success [DeltaSetSessionOps (ssId st) (complete ops')] (ioReasons outcome))
+              else case sequenceA (takeCounter model st <$> keyState <*> ouCounter use) of
+                Left rejection -> Reject rejection
+                Right taken -> Immediate (success
+                  (maybeToList taken ++ [DeltaSetSessionOps (ssId st) (complete ops')])
+                  (ioReasons outcome))
+
+-- | Take the counter of an OTP key for one signature: the key goes on to
+-- the next value, whatever becomes of the signature, so no two have the
+-- same one. The last value stays, because no other could follow it.
+takeCounter :: Model -> SessionState -> ObjectState -> Word64 -> Either Rejection DeltaOp
+takeCounter model st ost counter
+  | counter == maxBound = refuse CKR_KEY_EXHAUSTED "the counter of the key is used up"
+  | objectToken ost && tokenProtected model (ssSlot st) =
+      refuse CKR_TOKEN_WRITE_PROTECTED "the token cannot keep the counter of the key"
+  | otherwise = Right (DeltaSetAttributes (osId ost)
+      (Map.singleton AttrOtpCounter (ValBytes (encodeHotpCounter (counter + 1)))))
+  where refuse code why = Left (refusal code [why])
 
 -- | Legacy-bytes compat for one classic init shape: the
 -- ONE decode of 'reqInput' for byte-carrying callers, then dispatch

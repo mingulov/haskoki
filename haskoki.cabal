@@ -153,6 +153,7 @@ library haskoki-core
     Haskoki.Object.StorageAttrs
     Haskoki.Object.PlanReject
     Haskoki.Object.NewKey
+    Haskoki.Object.Otp
     Haskoki.Object.PlanCerts
     Haskoki.Object.Profiles
     Haskoki.Object.Mechanisms

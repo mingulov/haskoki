@@ -20,6 +20,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
+  , isSecretClass
   )
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der.Primitives (seqTop, whole)
@@ -332,14 +333,14 @@ importMaterial attrs = case (classOf, keyTypeOf) of
     | c == ckoPublicKey && k == ckkSlhDsa -> signaturePublic "SLH-DSA" slhdsaTable
     | c == ckoPrivateKey && k == ckkMlKem -> mlkemPrivate
     | c == ckoPublicKey && k == ckkMlKem -> mlkemPublic
-    | c == ckoSecretKey -> secretKey k
+    | isSecretClass c -> secretKey k
     | c == ckoPublicKey || c == ckoPrivateKey, not (isAsymmetricKeyType k) ->
         Left (CKR_TEMPLATE_INCONSISTENT, "symmetric key type on an asymmetric object")
   -- Every key names its type at creation (PKCS#11 v3.2 common
   -- key attributes, footnote 1); without it the object would
   -- answer CKR_ATTRIBUTE_TYPE_INVALID for CKA_KEY_TYPE.
   (Just c, Nothing)
-    | c == ckoSecretKey || c == ckoPublicKey || c == ckoPrivateKey ->
+    | isSecretClass c || c == ckoPublicKey || c == ckoPrivateKey ->
         Left (CKR_TEMPLATE_INCOMPLETE, "missing component: AttrKeyType")
   _ -> Right attrs
   where

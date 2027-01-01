@@ -70,6 +70,10 @@ TEMPLATE_RULES = [
      "required": ["CKA_CLASS", "CKA_VALUE_LEN"], "forbidden": [],
      "notes": "HOTP keygen: VALUE_LEN required "
               "(planGenerateKey, RecipeOtpSpec caseKeygenPlan)."},
+    {"class": "CKO_OTP_KEY", "key_type": "CKK_HOTP",
+     "required": ["CKA_CLASS", "CKA_VALUE_LEN"], "forbidden": [],
+     "notes": "HOTP keygen: VALUE_LEN required (OTP key table, "
+              "footnote 3)."},
     # No ML-KEM rule: CKA_DERIVE defaults FALSE (not absent) on
     # KEM pairs (kemNoDerive), and a forbidden flag may never be
     # stored (presence-based re-validation would poison it).
