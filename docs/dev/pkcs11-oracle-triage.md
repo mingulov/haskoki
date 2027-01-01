@@ -50,8 +50,9 @@ its own selection over fetched data — compare counters within each mode.
 
 ## Current demo findings
 
-The full profile has no findings with checker 0.5.1, direct or through the
-proxy. Releases before 0.7.1.0 had 24: twenty key values that were read back as
+The full profile has one finding with checker 0.5.1, an error of the checker: it
+expects another class than `CKO_OTP_KEY` for a generated HOTP key
+([#662](https://github.com/mingulov/pkcs11-check/issues/662)). Releases before 0.7.1.0 had 24: twenty key values that were read back as
 DER instead of the raw value, and four BLAKE2b cases where the checker itself was
 wrong.
 
@@ -60,8 +61,8 @@ with the native message structures. The AES-GMAC message flags were withdrawn
 because the standard has no message parameters for it. HOTP also advertises no message
 flags (no per-message parameter shape is defined; message init refuses
 `CKR_MECHANISM_INVALID`, and classic init takes the standard `CK_OTP_PARAMS`
-with its `CK_OTP_COUNTER` entry required because Haskoki keeps no token
-counter). The four message-init lines left the finding set differently per
+where only a key of the class `CKO_OTP_KEY` can do without a `CK_OTP_COUNTER`
+entry). The four message-init lines left the finding set differently per
 mechanism. AES-GMAC's ten message test ids were not collected in the re-freeze
 run; why the checker does not collect them is not established here. HOTP's message tests are still
 collected and are now expected failures in both lanes, because HOTP has no

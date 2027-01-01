@@ -1,4 +1,6 @@
 {
  "min_passed": 8288,
- "findings": []
+ "findings": [
+  "test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]"
+ ]
 }

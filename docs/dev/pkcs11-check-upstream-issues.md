@@ -30,9 +30,9 @@ checker fix.
 ## Pending upstream reports
 
 Recorded for filing against the checker. The finding stays in the frozen
-shared set until the checker pin changes. Both entries below resolved in
-checker 0.3.0 (all 19 cases pass on re-run 2026-11-19, CI run 44530783308);
-their ledger rows retired with the 0.3.0 re-freeze.
+shared set until the checker pin changes. #651 and #662 are open and listed in
+`spec/pkcs11-check/`. The two others were resolved in checker 0.3.0 (all 19
+cases pass on re-run 2026-11-19, CI run 44530783308).
 
 **Cross-test "same request" comparison ignores the HKDF PRF.**
 `test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc66..tc84-valid]`
@@ -46,6 +46,13 @@ accept necessarily differed (length == hash length there); both verdicts are
 correct and equating them is not. Suggested correction: include the PRF and
 stage in the sameness key. Filed upstream as [cross-test comparison ignores
 the HKDF PRF, #651](https://github.com/mingulov/pkcs11-check/issues/651).
+
+**The class of a generated HOTP key.**
+`test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]`
+(1 case) expects another class than `CKO_OTP_KEY` when the template names
+none. PKCS#11 3.2 gives HOTP keys this class (6.53.9.1), and the mechanism
+contributes `CKA_CLASS` (6.53.9.2). Filed upstream as
+[#662](https://github.com/mingulov/pkcs11-check/issues/662).
 
 **BLAKE2B HMAC wrong-key-type tests use a valid key type.**
 `test_registry_message_{sign,verify}_wrong_key_type[BLAKE2B_*_HMAC{,_GENERAL}]`
@@ -97,7 +104,7 @@ All three reports were closed on October 5, 2026. Their public threads
 retain the original inputs and comparisons. They describe historical
 checker versions, not unresolved findings in every later release.
 
-No open reports remain. [Async child results,
+Resolved as well: [Async child results,
 #49](https://github.com/mingulov/pkcs11-check/issues/49): the
 `ckr_v32_raw` async probes passed a ctypes character buffer where the
 binding declares unsigned bytes, so they failed before `C_AsyncGetID` was
@@ -111,9 +118,8 @@ The raw RSA X9.31 recipe needs prehashed input rather than the generic
 is a separate provider issue; changing that code alone does not repair the
 input. This was recorded as P11C-011.
 
-HOTP message-init probes still omit the `CK_OTP_COUNTER` entry that
-Haskoki's stateless profile requires (P11C-012). Since v0.5 HOTP
-advertises no message flags, so those probes target an unadvertised
+HOTP message-init probes omit the `CK_OTP_COUNTER` entry (P11C-012).
+Since v0.5 HOTP advertises no message flags, so those probes target an unadvertised
 operation. Earlier CBC message recipes omitted IVs (P11C-013), and RSA
 recover recipes omitted `CKA_SIGN_RECOVER`/`CKA_VERIFY_RECOVER` permissions
 (P11C-014). The latter CBC/recover findings left the demo baseline when
