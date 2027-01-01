@@ -54,7 +54,8 @@ static int mapped(const char *name) {
 int main(int argc, char **argv) {
   static const char *const legacy[] = {
       "/opt/openssl/lib64/ossl-modules/legacy.so",
-      "/opt/openssl/lib/ossl-modules/legacy.so"};
+      "/opt/openssl/lib/ossl-modules/legacy.so",
+      "/usr/lib64/ossl-modules/legacy.so"};
   char dir[] = "/tmp/haskoki-conf-XXXXXX";
   char marker[256], conf[256];
   void *handle;
@@ -74,7 +75,8 @@ int main(int argc, char **argv) {
   }
   snprintf(marker, sizeof marker, "%s/marker.so", dir);
   snprintf(conf, sizeof conf, "%s/openssl.cnf", dir);
-  if (!copy_file(legacy[0], marker) && !copy_file(legacy[1], marker)) {
+  if (!copy_file(legacy[0], marker) && !copy_file(legacy[1], marker) &&
+      !copy_file(legacy[2], marker)) {
     fprintf(stderr, "no legacy.so to copy\n");
     return 2;
   }
