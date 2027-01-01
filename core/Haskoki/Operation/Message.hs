@@ -31,6 +31,7 @@ module Haskoki.Operation.Message
   , aeadMessageLength
   , lookupMessage
   , messageBuffered
+  , messageKeyRefusal
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -50,7 +51,7 @@ import Data.ByteString (ByteString)
 import Data.Maybe (isJust, isNothing)
 
 import Haskoki.ByteBuffer (ByteBuffer, bufferBytes, bufferFrom, bufferLength, emptyBuffer)
-import Haskoki.Model (SessionState)
+import Haskoki.Model (ObjectState, SessionState)
 import Haskoki.Operation
   ( SlotCommon
   , CipherDir (..)
@@ -93,6 +94,7 @@ import Haskoki.Operation
   , mkActiveMessage
   , resetToBuffered
   , growBuffer
+  , paramsFitKey
   , paramsServed
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
@@ -118,7 +120,7 @@ import Haskoki.Recipe.RsaOaep (rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509RecipeFor)
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Types (ReturnCode (..))
+import Haskoki.Types (ObjectId, ReturnCode (..))
 
 -- ---------------------------------------------------------------------------
 -- Per-message codecs
@@ -339,6 +341,21 @@ checkMsgCipherParams mech params
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
         "message parameters rejected by the recipe")
   | otherwise = Right ()
+
+-- | Why the parameters of this message do not fit the key of its operation.
+-- The operation goes on, as after every wrong parameter of a message.
+messageKeyRefusal
+  :: (ObjectId -> Maybe ObjectState) -> SessionOps -> MsgFamily -> ByteString
+  -> Maybe StepDeny
+messageKeyRefusal object ops fam params
+  | BS.null params = Nothing
+  | otherwise = do
+      ms <- either (const Nothing) Just (withMessageSlot ops fam)
+      key <- commonKey (msCommon ms) >>= object
+      if paramsFitKey (commonMech (msCommon ms)) params key
+        then Nothing
+        else Just (mkDeny CKR_MECHANISM_PARAM_INVALID
+          "message parameters do not fit the key")
 
 -- | Check the parameters a message starts with. An AEAD message gets its
 -- IV here, and the parameters that are kept name that IV. The new state

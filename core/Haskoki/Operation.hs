@@ -49,6 +49,8 @@ module Haskoki.Operation
   , OpEnv (..)
   , InitOutcome (..)
   , paramsServed
+  , paramsFitKey
+  , keySizeServed
   , initOperation
   , initMessageOperation
   , grantAdmitsPending
@@ -534,12 +536,9 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (mechAllowed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
             "mechanism is not in the key's allowed list")
-      | not (pssSaltServed (iaMech args) (iaParams args) ost) ->
+      | not (paramsFitKey (iaMech args) (iaParams args) ost) ->
           Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-            "RSA-PSS salt is too long for the key")
-      | not (eddsaParamsServed (iaMech args) (iaParams args) ost) ->
-          Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-            "EdDSA parameters do not fit the form of the key's CKA_EC_PARAMS")
+            "mechanism parameters do not fit the key")
       | not (keySizeServed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_SIZE_RANGE
             "key length is not served by this mechanism")
@@ -594,6 +593,12 @@ muDigestBinding env st args _ = case decodeMuParams (iaParams args) of
               Left (mkDeny CKR_KEY_FUNCTION_NOT_PERMITTED
                 "mechanism is not in the key's allowed list")
           | otherwise -> Right (Just (osId ost), AuthNone)
+
+-- | Whether the key takes these parameters. Init asks for its own, and a
+-- message for those that it brings.
+paramsFitKey :: MechanismId -> ByteString -> ObjectState -> Bool
+paramsFitKey mech params ost =
+  pssSaltServed mech params ost && eddsaParamsServed mech params ost
 
 -- | Whether the RSA-PSS salt fits the modulus of the key.
 pssSaltServed :: MechanismId -> ByteString -> ObjectState -> Bool

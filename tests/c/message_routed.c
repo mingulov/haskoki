@@ -1464,6 +1464,28 @@ static void hotp_message_legs(MessageApi *a) {
   rv("hotp-message","close",a->C_CloseSession(s),CKR_OK);
 }
 
+/* What does not fit the key is refused for a message as it is at Init. */
+static void sweep_key_rule(MessageApi *a, CK_SESSION_HANDLE session, const char *label, CK_MECHANISM *m, CK_MECHANISM *wrong, CK_OBJECT_HANDLE priv, CK_OBJECT_HANDLE pub) {
+  static CK_BYTE in[16], sig[512];
+  CK_ULONG n=sizeof(sig);
+  char leg[96];
+#define KEY_RULE(what, call, want) do { snprintf(leg,sizeof(leg),"%s-%s",label,what); rv("key-rule",leg,call,want); } while (0)
+  KEY_RULE("sign-init",a->C_SignInit(session,wrong,priv),CKR_MECHANISM_PARAM_INVALID);
+  KEY_RULE("message-init",a->C_MessageSignInit(session,m,priv),CKR_OK);
+  KEY_RULE("message",a->C_SignMessage(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,&n),CKR_MECHANISM_PARAM_INVALID);
+  KEY_RULE("begin",a->C_SignMessageBegin(session,wrong->pParameter,wrong->ulParameterLen),CKR_MECHANISM_PARAM_INVALID);
+  KEY_RULE("begin-good",a->C_SignMessageBegin(session,NULL,0),CKR_OK);
+  n=sizeof(sig);
+  KEY_RULE("next",a->C_SignMessageNext(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,&n),CKR_MECHANISM_PARAM_INVALID);
+  n=sizeof(sig);
+  KEY_RULE("next-good",a->C_SignMessageNext(session,NULL,0,in,16,sig,&n),CKR_OK);
+  KEY_RULE("final",a->C_MessageSignFinal(session),CKR_OK);
+  KEY_RULE("verify-init",a->C_MessageVerifyInit(session,m,pub),CKR_OK);
+  KEY_RULE("verify",a->C_VerifyMessage(session,wrong->pParameter,wrong->ulParameterLen,in,16,sig,64),CKR_MECHANISM_PARAM_INVALID);
+  KEY_RULE("verify-final",a->C_MessageVerifyFinal(session),CKR_OK);
+#undef KEY_RULE
+}
+
 static void sweep_ecdsa_msg(MessageApi *a, CK_SESSION_HANDLE session, CK_OBJECT_HANDLE priv, CK_OBJECT_HANDLE pub) {
   static CK_BYTE data[32] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1a,0x1b,0x1c,0x1d,0x1e,0x1f};
   static CK_BYTE sig[256];
@@ -1625,12 +1647,22 @@ static void sweep_legs(MessageApi *a) {
     sweep_sign(a,s,"rsa-x931",&mX931,rsaPriv,rsaPub);
     sweep_flags(a,CKM_SHA256_RSA_PKCS_PSS,"rsa-pss",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"rsa-pss",&mPss,rsaPriv,rsaPub);
+    {
+      CK_RSA_PKCS_PSS_PARAMS longSalt={CKM_SHA256,CKG_MGF1_SHA256,223};
+      CK_MECHANISM wrong={CKM_SHA256_RSA_PKCS_PSS,(CK_VOID_PTR)&longSalt,sizeof(longSalt)};
+      sweep_key_rule(a,s,"rsa-pss",&mPss,&wrong,rsaPriv,rsaPub);
+    }
     sweep_flags(a,CKM_RSA_PKCS_OAEP,"rsa-oaep",CKF_MESSAGE_ENCRYPT|CKF_MESSAGE_DECRYPT);
     sweep_cipher(a,s,"rsa-oaep",&mOaep,rsaPub,rsaPriv);
     sweep_flags(a,CKM_ECDSA_SHA256,"ecdsa-sha256",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"ecdsa-sha256",&mEcdsa,ecPriv,ecPub);
     sweep_flags(a,CKM_EDDSA,"eddsa",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"eddsa",&mEd,edPriv,edPub);
+    {
+      CK_EDDSA_PARAMS prehash={CK_TRUE,0,NULL};
+      CK_MECHANISM wrong={CKM_EDDSA,(CK_VOID_PTR)&prehash,sizeof(prehash)};
+      sweep_key_rule(a,s,"eddsa",&mEd,&wrong,edPriv,edPub);
+    }
     sweep_flags(a,CKM_ML_DSA,"ml-dsa",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"ml-dsa",&mMl,mlPriv,mlPub);
     sweep_flags(a,CKM_SLH_DSA,"slh-dsa",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
