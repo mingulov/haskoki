@@ -571,9 +571,9 @@ keyMatSizes mac key iv export = do
 -- HKDF
 
 -- | A salt or an info string belongs to its stage; without the stage it is
--- ignored. A call that contradicts itself is a bad argument. A salt that
--- is a key, and a hash outside SHA-1 and SHA-2, are well formed but not
--- served.
+-- ignored. A salt without its bytes or its key is a bad argument. A salt
+-- that is a key, and a hash outside SHA-1 and SHA-2, are well formed but
+-- not served.
 hkdfStruct :: MechanismId -> Struct (Either ReturnCode ByteString)
 hkdfStruct mid = chased params $
   (,,,,) <$> flags2 <*> word <*> word <*> ((,,) <$> pointer <*> word <*> word) <*> ((,) <$> pointer <*> word)
@@ -585,7 +585,7 @@ hkdfStruct mid = chased params $
       pure $ do
         guard (extract || expand)
         guard (not extract || (saltType `elem` [saltIsNull, saltIsData, saltIsKey]
-          && (saltType == saltIsKey) == (saltKey /= 0)))
+          && isJust (optionalKey (saltType == saltIsKey) saltKey)))
         salt <- mSalt
         info <- mInfo
         Just $ case hkdfPrfCodeFor (MechanismId prf) (mid == hkdfDataMech) of
@@ -596,6 +596,13 @@ hkdfStruct mid = chased params $
     bit on b = if on then b else 0
     (saltIsNull, saltIsData, saltIsKey) = (1, 2, 4)
 
+-- | The handle of an optional key counts only when the struct says that the
+-- key is there; then it must not be zero. Otherwise it is ignored.
+optionalKey :: Bool -> Word64 -> Maybe Word64
+optionalKey present key
+  | present = key <$ guard (key /= 0)
+  | otherwise = Just 0
+
 -- ---------------------------------------------------------------------------
 -- IKE and SSH
 
@@ -604,8 +611,8 @@ ikePrfPlusStruct, ikePrfStruct, ike1PrfStruct, ike1ExtStruct, ike2MultiStruct, i
 -- | A seed key is not served.
 ikePrfPlusStruct = orRefuse (canonical <$> word <*> flag <*> word <*> blob)
   where
-    canonical prf hasSeedKey seedKey seed =
-      ikePrfPlusToCanonical prf seed <$ guard (not hasSeedKey && seedKey == 0)
+    canonical prf hasSeedKey _seedKey seed =
+      ikePrfPlusToCanonical prf seed <$ guard (not hasSeedKey)
 ikePrfStruct = orRefuse
   ((\prf (dataAsKey, rekey) -> ikePrfToCanonical prf dataAsKey rekey)
     <$> word <*> flags2 <*> blob <*> blob <*> word)
@@ -624,20 +631,20 @@ ikePrfPlusToCanonical prf seed = encodeIkeParams (ikePrf prf) 0 0 0 seed BS.empt
 
 -- | The rekey form takes a second key and is not served.
 ikePrfToCanonical :: Word64 -> Bool -> Bool -> ByteString -> ByteString -> Word64 -> Maybe ByteString
-ikePrfToCanonical prf dataAsKey rekey ni nr newKey = do
-  guard (not rekey && newKey == 0)
+ikePrfToCanonical prf dataAsKey rekey ni nr _newKey = do
+  guard (not rekey)
   Just (encodeIkeParams (ikePrf prf) (if dataAsKey then 1 else 0) 0 0 ni nr 0)
 
 ike1PrfToCanonical
   :: Word64 -> Bool -> Word64 -> Word64 -> ByteString -> ByteString -> Word8 -> Maybe ByteString
 ike1PrfToCanonical prf hasPrev keyGxy prevKey cookieI cookieR number = do
-  guard (keyGxy /= 0 && hasPrev == (prevKey /= 0))
-  Just (encodeIkeParams (ikePrf prf) 0 number keyGxy cookieI cookieR prevKey)
+  guard (keyGxy /= 0)
+  encodeIkeParams (ikePrf prf) 0 number keyGxy cookieI cookieR <$> optionalKey hasPrev prevKey
 
 ike1ExtToCanonical :: Word64 -> Bool -> Word64 -> ByteString -> Maybe ByteString
 ike1ExtToCanonical prf hasKeyGxy keyGxy extra = do
-  guard (hasKeyGxy == (keyGxy /= 0))
-  Just (encodeIkeParams (ikePrf prf) 0 0 keyGxy extra BS.empty 0)
+  key <- optionalKey hasKeyGxy keyGxy
+  Just (encodeIkeParams (ikePrf prf) 0 0 key extra BS.empty 0)
 
 ike2MultiToCanonical
   :: Word64 -> Bool -> [Word64] -> ByteString -> ByteString -> Maybe ByteString

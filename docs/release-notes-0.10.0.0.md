@@ -135,6 +135,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - `C_Initialize` on a new empty store and `C_AsyncGetID` wait up to a minute for another
   process that writes, as all other calls do. They gave up after 5 seconds.
 - A part after a last part that did not fit goes on with the message.
+- HKDF and the IKE derivations ignore the handle of a salt key, seed key, new key, previous
+  key or `g^xy` key when the structure says that there is none. A number left in such a field
+  answered `CKR_ARGUMENTS_BAD`.
 - `C_GetMechanismInfo` sets `CKF_MULTI_MESSAGE` for the 173 mechanisms that take a message in
   parts (`C_EncryptMessageBegin`, `C_SignMessageBegin` and the others).
 - `C_SignFinal` and the calls like it while a message operation runs answer

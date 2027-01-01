@@ -1193,7 +1193,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (8 * w) (1 :: Word8)
           readStruct ike1PrfStruct p (fromIntegral (structSize ike1PrfStruct))
       lbl "missing-keygxy" noKeygxy
-      mismatch <- BS.useAsCStringLen seed $ \(sp, slen) ->
+      unused <- BS.useAsCStringLen seed $ \(sp, slen) ->
         allocaBytes (structSize ike1ExtStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (0 :: Word8)
@@ -1201,7 +1201,8 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
           readStruct ike1ExtStruct p (fromIntegral (structSize ike1ExtStruct))
-      lbl "flag-handle-mismatch" mismatch
+      assertEqual "a handle that the flag leaves out is ignored"
+        (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0)) unused
   , testCase "ike non-0/1 flag byte refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
@@ -1748,7 +1749,10 @@ spec = testGroup "native mechanism params"
       expect "no stage" Nothing (call derive (0, 0) ckm_SHA256 1 noSalt noInfo)
       expect "null salt with a length" Nothing (call derive (1, 0) ckm_SHA256 1 (True, 3, 0) noInfo)
       expect "data salt without bytes" Nothing (call derive (1, 0) ckm_SHA256 2 (False, 3, 0) noInfo)
-      expect "data salt and a salt key" Nothing (call derive (1, 0) ckm_SHA256 2 (True, 3, 5) noInfo)
+      expect "data salt ignores the salt key" (good 4 1 salt BS.empty)
+        (call derive (1, 0) ckm_SHA256 2 (True, 3, 5) noInfo)
+      expect "null salt ignores the salt key" (good 4 1 BS.empty BS.empty)
+        (call derive (1, 0) ckm_SHA256 1 (False, 0, 5) noInfo)
       expect "key salt without a key" Nothing (call derive (1, 0) ckm_SHA256 4 noSalt noInfo)
       expect "unknown salt kind" Nothing (call derive (1, 0) ckm_SHA256 3 noSalt noInfo)
       expect "info without bytes" Nothing (call derive (0, 1) ckm_SHA256 1 noSalt (False, 2))

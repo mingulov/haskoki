@@ -242,6 +242,63 @@ static void ike(void) {
   }
 }
 
+/* The handle of an optional key counts only when its flag says so: the
+ * key is the same with any number in an unused field. */
+static void unused_handles(void) {
+  static const CK_OBJECT_HANDLE stray[2] = {0, 0x7fffffff};
+  CK_BYTE key[32], salt[4] = {1, 2, 3, 4}, out[2][64];
+  CK_OBJECT_HANDLE base, h;
+  CK_IKE2_PRF_PLUS_DERIVE_PARAMS plus = {CKM_SHA256_HMAC, CK_FALSE, 0, salt, 4};
+  CK_IKE_PRF_DERIVE_PARAMS prf = {CKM_SHA256_HMAC, CK_TRUE, CK_FALSE, salt, 4,
+                                  salt, 4, 0};
+  CK_IKE1_PRF_DERIVE_PARAMS prf1 = {CKM_SHA256_HMAC, CK_FALSE, 0, 0, salt, 4,
+                                    salt, 4, 0};
+  CK_IKE1_EXTENDED_DERIVE_PARAMS ext = {CKM_SHA256_HMAC, CK_FALSE, 0, salt, 4};
+  CK_HKDF_PARAMS data = {CK_TRUE, CK_TRUE, CKM_SHA256, CKF_HKDF_SALT_DATA,
+                         salt, 4, 0, NULL, 0};
+  CK_HKDF_PARAMS null = {CK_TRUE, CK_TRUE, CKM_SHA256, CKF_HKDF_SALT_NULL,
+                         NULL, 0, 0, NULL, 0};
+  struct {
+    const char *name;
+    CK_MECHANISM m;
+    CK_OBJECT_HANDLE *unused;
+  } rows[] = {
+      {"ike2 prf+", {CKM_IKE2_PRF_PLUS_DERIVE, &plus, sizeof(plus)},
+       &plus.hSeedKey},
+      {"ike prf", {CKM_IKE_PRF_DERIVE, &prf, sizeof(prf)}, &prf.hNewKey},
+      {"ike1 prf", {CKM_IKE1_PRF_DERIVE, &prf1, sizeof(prf1)}, &prf1.hPrevKey},
+      {"ike1 extended", {CKM_IKE1_EXTENDED_DERIVE, &ext, sizeof(ext)},
+       &ext.hKeygxy},
+      {"hkdf data salt", {CKM_HKDF_DERIVE, &data, sizeof(data)},
+       &data.hSaltKey},
+      {"hkdf null salt", {CKM_HKDF_DERIVE, &null, sizeof(null)},
+       &null.hSaltKey},
+  };
+  CK_KEY_TYPE generic = CKK_GENERIC_SECRET;
+  CK_ULONG len = 32;
+  CK_ATTRIBUTE t[] = {{CKA_SENSITIVE, &bFalse, sizeof(bFalse)},
+                      {CKA_EXTRACTABLE, &bTrue, sizeof(bTrue)},
+                      {CKA_CLASS, &secret, sizeof(secret)},
+                      {CKA_KEY_TYPE, &generic, sizeof(generic)},
+                      {CKA_VALUE_LEN, &len, sizeof(len)}};
+
+  memset(key, 'k', sizeof(key));
+  base = import_key(CKK_GENERIC_SECRET, key, sizeof(key));
+  prf1.hKeygxy = base;
+  for (size_t i = 0; i < COUNT(rows); i++) {
+    for (size_t j = 0; j < 2; j++) {
+      *rows[i].unused = stray[j];
+      h = 0;
+      CHECK_RV(f->C_DeriveKey(s, &rows[i].m, base, t, COUNT(t), &h), CKR_OK,
+               rows[i].name);
+      CHECK(read_attr(h, CKA_VALUE, out[j], sizeof(out[j])) == 32,
+            "%s: key length", rows[i].name);
+    }
+    CHECK(memcmp(out[0], out[1], 32) == 0,
+          "%s: the unused handle changes the key", rows[i].name);
+  }
+}
+
 /* A private key that leaves the token wrapped comes back usable, and
  * its type must be the one that the template names. */
 static void unwrap_private(void) {
@@ -1320,6 +1377,7 @@ int main(int argc, char **argv) {
   }
   tls_master();
   ike();
+  unused_handles();
   unwrap_private();
   rsa_pair();
   rsa_empty_data();
