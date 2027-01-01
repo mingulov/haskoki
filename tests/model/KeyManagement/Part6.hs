@@ -1,12 +1,8 @@
-{- | KeyManagement Part 6: key-output codecs and PBE.
+{- | KeyManagement Part 6: PBE.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module KeyManagement.Part6
-  ( caseHandleWriteback
-  , caseWrappedWriteback
-  , caseCiphertextWriteback
-  , caseKeyInputDecode
-  , pbeDes3Mech
+  ( pbeDes3Mech
   , pbeDes2Mech
   , pbeSha1Cast128Mech
   , pbeSha1Rc4_128Mech
@@ -27,23 +23,11 @@ module KeyManagement.Part6
 
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
-import Data.Word (Word64, Word8)
-import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.Marshal.Array (pokeArray)
-import Foreign.Ptr (Ptr, nullPtr)
+import Data.Word (Word64)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  )
-import Haskoki.FFI.Decode (maxInputBytes)
-import Haskoki.FFI.KeyOutputs
-  ( KeyOutputError (..)
-  , decodeKemCiphertext
-  , decodeWrappedInput
-  , planCiphertextWriteback
-  , planHandleWriteback
-  , planWrappedWriteback
   )
 import Haskoki.Model
   ( Model (..)
@@ -73,7 +57,6 @@ import Haskoki.Outcome
   ( NativeOutput (..)
   , PreparedCommit (..)
   )
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Recipe.Pbe (encodePbeParams, maxPbeIters)
 import Haskoki.Registry.Generated
@@ -89,80 +72,10 @@ import Haskoki.Registry.Generated
   , ckm_PBE_MD5_CAST3_CBC
   , ckm_PBE_MD5_CAST128_CBC
   )
-import Haskoki.Request (OutputIntent (..), OutputRegion (..))
-import Haskoki.Rules (defaultRules)
+import Haskoki.Request (OutputRegion (..))
 import Haskoki.Transition (publishDelta)
-import Haskoki.Types
-  ( ExternalHandle (..)
-  , ReturnCode (..)
-  )
+import Haskoki.Types (ReturnCode (..))
 import KeyManagement.Fixtures
-
--- ---------------------------------------------------------------------------
--- Part 6: key-output codecs
--- ---------------------------------------------------------------------------
-
--- | Fill a fresh buffer with the given bytes and hand its pointer on.
-withInputBytes :: [Word8] -> (Ptr Word8 -> Word64 -> IO a) -> IO a
-withInputBytes bytes k =
-  allocaBytes (length bytes) $ \ptr -> do
-    pokeArray ptr bytes
-    k ptr (fromIntegral (length bytes))
-
-caseHandleWriteback :: IO ()
-caseHandleWriteback = do
-  let plan = planHandleWriteback "key" (ExternalHandle 7)
-  assertEqual "handle code" CKR_OK (opCode plan)
-  assertEqual "one handle write"
-    [TypedWrite ["key"] (RegionHandle "key") (PayloadHandle (ExternalHandle 7))]
-    (opWrites plan)
-  assertEqual "handle length" [(["key"], 8)] (opLengths plan)
-
-caseWrappedWriteback :: IO ()
-caseWrappedWriteback = do
-  let blob = BS.pack [1 .. 32]
-      query = planWrappedWriteback "wrapped" blob IntentNull
-  assertEqual "query code" CKR_OK (opCode query)
-  assertEqual "query writes nothing" [] (opWrites query)
-  assertEqual "query length" [(["wrapped"], 32)] (opLengths query)
-  let short = planWrappedWriteback "wrapped" blob (IntentBuffer 16)
-  assertEqual "short code" CKR_BUFFER_TOO_SMALL (opCode short)
-  assertEqual "short writes nothing" [] (opWrites short)
-  assertEqual "short still reports" [(["wrapped"], 32)] (opLengths short)
-  let exact = planWrappedWriteback "wrapped" blob (IntentBuffer 32)
-  assertEqual "exact code" CKR_OK (opCode exact)
-  assertEqual "exact writes the blob"
-    [TypedWrite ["wrapped"] (RegionBytes "wrapped" (IntentBuffer 32)) (PayloadBytes blob)]
-    (opWrites exact)
-
-caseCiphertextWriteback :: IO ()
-caseCiphertextWriteback = do
-  let ct = BS.replicate 1088 9
-      good = planCiphertextWriteback "ciphertext" 1088 ct (IntentBuffer 1088)
-  assertEqual "good code" CKR_OK (opCode good)
-  assertEqual "good writes once" 1 (length (opWrites good))
-  let bad = planCiphertextWriteback "ciphertext" 1088 (BS.pack [1, 2, 3]) (IntentBuffer 1088)
-  assertEqual "wrong length code" CKR_ARGUMENTS_BAD (opCode bad)
-  assertEqual "wrong length writes nothing" [] (opWrites bad)
-  let short = planCiphertextWriteback "ciphertext" 1088 ct (IntentBuffer 100)
-  assertEqual "short code" CKR_BUFFER_TOO_SMALL (opCode short)
-  assertEqual "short reports the length" [(["ciphertext"], 1088)] (opLengths short)
-
-caseKeyInputDecode :: IO ()
-caseKeyInputDecode = do
-  withInputBytes [1 .. 40] $ \ptr len -> do
-    wrapped <- decodeWrappedInput ptr len
-    assertEqual "wrapped copied" (Right (BS.pack [1 .. 40])) wrapped
-    kem <- decodeKemCiphertext 40 ptr len
-    assertEqual "kem copied" (Right (BS.pack [1 .. 40])) kem
-    mismatch <- decodeKemCiphertext 32 ptr len
-    assertEqual "kem length enforced" (Left (KeyOutputLengthMismatch 32 40)) mismatch
-  badNull <- decodeWrappedInput nullPtr 4
-  assertEqual "null with length" (Left (KeyOutputBadPointer 4)) badNull
-  tooLarge <- decodeWrappedInput nullPtr (maxInputBytes + 1)
-  assertEqual "oversize rejects" (Left (KeyOutputTooLarge (maxInputBytes + 1))) tooLarge
-  empty <- decodeWrappedInput nullPtr 0
-  assertEqual "null empty" (Right BS.empty) empty
 
 pbeDes3Mech, pbeDes2Mech :: MechanismId
 pbeDes3Mech = MechanismId ckm_PBE_SHA1_DES3_EDE_CBC
@@ -207,7 +120,7 @@ casePbePlans = do
   -- rides the effect and the pair stays coherent. The RC4
   -- rows plan key-only work, every other row key+iv.
   mapM_ (\(mech, wantKey, wantLen, wantIv) ->
-    case planGenerateKey m0 st mech frame (pbeTmpl wantKey) of
+    case planGenerateKey st mech frame (pbeTmpl wantKey) of
       KeyEffect pw fx@(FxGenerateKey _ gotFrame gotArgs) -> do
         assertEqual ("frame " ++ show mech) frame gotFrame
         assertEqual ("args " ++ show mech) (Just (GenPbe wantLen)) (decodeGenArgs gotArgs)
@@ -230,28 +143,28 @@ casePbePlans = do
     , (pbeMd5Cast128Mech, ckkCast128, 16, True)
     ]
   -- A present length must match the fixed width.
-  case planGenerateKey m0 st pbeDes3Mech frame
+  case planGenerateKey st pbeDes3Mech frame
       (pbeTmpl ckkDes3 ++ [(AttrValueLen, ValULong 16)]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "des3-16 code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("DES3-16 must deny, got: " ++ show other)
-  case planGenerateKey m0 st pbeDes3Mech frame
+  case planGenerateKey st pbeDes3Mech frame
       (pbeTmpl ckkDes3 ++ [(AttrValueLen, ValULong 24)]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("DES3-24 must plan, got: " ++ show other)
-  case planGenerateKey m0 st pbeDes2Mech frame
+  case planGenerateKey st pbeDes2Mech frame
       (pbeTmpl ckkDes2 ++ [(AttrValueLen, ValULong 24)]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "des2-24 code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("DES2-24 must deny, got: " ++ show other)
   -- A foreign key type refuses.
-  case planGenerateKey m0 st pbeDes3Mech frame (pbeTmpl ckkAes) of
+  case planGenerateKey st pbeDes3Mech frame (pbeTmpl ckkAes) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aes-type code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("AES type must deny, got: " ++ show other)
   -- Malformed frames refuse with the parameter code.
   mapM_ (\params ->
-    case planGenerateKey m0 st pbeDes3Mech params (pbeTmpl ckkDes3) of
+    case planGenerateKey st pbeDes3Mech params (pbeTmpl ckkDes3) of
       KeyDenied (KeyDeny code _) ->
         assertEqual ("params code " ++ show params) CKR_MECHANISM_PARAM_INVALID code
       other -> assertFailure ("params must deny, got: " ++ show other))
@@ -267,7 +180,7 @@ caseRealPbeVector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1
@@ -296,7 +209,7 @@ caseRealPbeSha1Vector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1
@@ -336,7 +249,7 @@ caseRealPbeMd5Vector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1

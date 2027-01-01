@@ -1,4 +1,4 @@
-{- | In-memory store backend (the default).
+{- | In-memory store backend, for the test suites.
 
 A 'MemoryWorld' is the shared store identity (the analogue of one
 SQLite file): exactly one open 'Store' owns it at a time, and
@@ -20,7 +20,7 @@ per-handle stats. Quarantine, stats, and the detached-job claim
 authority are live-handle properties (fresh handles start clean);
 the world carries only the records.
 -}
-module Haskoki.Runtime.Storage.Memory
+module Memory
   ( MemoryWorld
   , newMemoryWorld
   , openMemoryStore
@@ -61,7 +61,6 @@ import Haskoki.Runtime.Storage
   , touchesObject
   , ObjectPut (..)
   , ObjectRecord (..)
-  , Reconcile (..)
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
@@ -89,13 +88,11 @@ import Haskoki.Runtime.Storage
   , jobIdCounterKey
   , nextJobReservation
   , noFaults
-  , reconcileCredentialsReload
-  , reconcileJobsReload
-  , reconcileReload
   , scrubDeltaAuth
   , storeClosed
   , zeroStats
   )
+import Haskoki.Runtime.Storage.Resolve
 import Haskoki.Runtime.Storage.Stats
 import Haskoki.Session (TokenAuth (..))
 import Haskoki.Types (Generation (..), ObjectId (..), Revision, TokenId (..))
@@ -517,69 +514,19 @@ protocolLocked world limits inj qVar sVar delta0 = do
                   ambiguous <- fiFire inj FaultAmbiguousCommit
                   result <-
                     if ambiguous
-                      then resolveAmbiguous affected (effectiveDelta applied delta)
+                      then resolveAmbiguous inj qVar sVar reload (effectiveDelta applied delta) affected
                       else do
                         bumpCommits sVar
-                        postCommitTail affected
+                        postCommitTail inj qVar sVar affected
                   fiOnResult inj result
                   pure result
   where
-    -- The observed outcome is discarded; a reload decides. Present
-    -- verifies committed (every table). Anything else - a failed
-    -- reload, or a reload that does not hold the whole delta -
-    -- quarantines with 'CommitUnknown': a mismatch is not proof
-    -- of absence (the SQLite backend's contract; here the delta
-    -- applies atomically and no other writer exists, so the
-    -- mismatch is unreachable). Nothing reissues. The
-    -- expectation is the effective delta: the stored effect, not
-    -- the raw request.
-    resolveAmbiguous :: [TokenId] -> StoreDelta -> IO CommitResult
-    resolveAmbiguous affected eff = do
-      bumpVerifyReloads sVar
-      verifyFailed <- fiFire inj FaultVerifyReload
-      if verifyFailed
-        then do
-          quarantineTokens qVar sVar affected "commit verification failed"
-          pure (CommitUnknown (StoreIO "injected verification failure"))
-        else do
-          eLoaded <- loadTokens world
-          eJobs <- loadJobs world
-          eMeta <- loadMeta world
-          eCreds <- loadCredentials world
-          case (eLoaded, eJobs, eMeta, eCreds) of
-            (Right loaded, Right jobs, Right meta, Right creds)
-              | reconcileReload eff loaded == ReconciledPresent
-              , reconcileJobsReload eff jobs == ReconciledPresent
-              , reconcileMetaReload eff meta == ReconciledPresent
-              , reconcileCredentialsReload eff creds == ReconciledPresent -> do
-                  bumpCommits sVar
-                  postCommitTail affected
-            (Right _, Right _, Right _, Right _) -> do
-              let err = StoreIO "ambiguous commit unresolved: the reload does not hold the whole delta"
-              quarantineTokens qVar sVar affected (show err)
-              pure (CommitUnknown err)
-            (Left err, _, _, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, Left err, _, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, _, Left err, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, _, _, Left err) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-    -- After a confirmed commit, a post-commit failure quarantines
-    -- the affected tokens; durable truth stays 'Committed'.
-    postCommitTail :: [TokenId] -> IO CommitResult
-    postCommitTail affected = do
-      postFailed <- fiFire inj FaultAfterCommit
-      if postFailed
-        then do
-          quarantineTokens qVar sVar affected "post-commit failure"
-          pure Committed
-        else pure Committed
+    reload = do
+      tokens <- loadTokens world
+      jobs <- loadJobs world
+      meta <- loadMeta world
+      credentials <- loadCredentials world
+      pure ((,,,) <$> tokens <*> jobs <*> meta <*> credentials)
 
 -- | Pre-commit validation against one state read: limits, token
 -- references, slot uniqueness, then expected revisions. Runs
@@ -639,14 +586,6 @@ affectedTokens world delta = withMVar (mwState world) $ \st ->
       ]
 
 
--- | Quarantine tokens with a reason, counting one event per token.
-quarantineTokens :: MVar [(TokenId, String)] -> IORef StoreStats -> [TokenId] -> String -> IO ()
-quarantineTokens qVar sVar tids why = do
-  modifyMVar_ qVar (\q -> pure (foldr insertOne q tids))
-  bumpQuarantines sVar (length tids)
-  where
-    insertOne tid q = (tid, why) : filter ((/= tid) . fst) q
-
 -- | Authoritative reload: a clean load clears the quarantine; a
 -- failed load keeps it and reports the error. Reloads never
 -- consult the fault script. Credentials load alongside tokens:
@@ -661,15 +600,6 @@ reloadWorld world qVar = do
       modifyMVar_ qVar (\_ -> pure []) >> pure (Right ())
     (Left err, _) -> pure (Left err)
     (_, Left err) -> pure (Left err)
-
--- | Compare a delta's expected meta rows against reloaded meta
--- with full key/value equality. Every expected row must be
--- present; extra loaded rows are fine. A metadata-only delta
--- reconciles against meta alone.
-reconcileMetaReload :: StoreDelta -> [(String, String)] -> Reconcile
-reconcileMetaReload delta loaded
-  | all (\(k, v) -> lookup k loaded == Just v) (sdPutMeta delta) = ReconciledPresent
-  | otherwise = ReconciledAbsent
 
 -- | The delta as durably applied: requested meta rows re-read
 -- from the committed state, so the generated deletion coverage

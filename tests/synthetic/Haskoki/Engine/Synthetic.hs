@@ -52,7 +52,6 @@ module Haskoki.Engine.Synthetic
 
 import Control.Applicative ((<|>))
 import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar)
-import Control.Monad (guard)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
@@ -68,7 +67,7 @@ import Haskoki.Engine.Backend
   ( AeadSpec (..)
   , BackendCaps (..)
   , forceCaps
-  , BackendError (..)
+  , CryptoError (..)
   , CipherCaps (..)
   , CipherSpec (..)
   , cipherIvLenOk
@@ -100,7 +99,6 @@ import Haskoki.Engine.Backend
   , MacCaps (..)
   , MacSpec (..)
   , OaepParams (..)
-  , KemAlg (..)
   , PqcSigAlg (..)
   , RsaCipherParams (..)
   , SigCaps (..)
@@ -126,7 +124,7 @@ import Haskoki.Types (EngineResourceId (..))
 -- class interface. The instance carries open/close, capabilities,
 -- one-shot and multipart digest, MAC and signatures,
 -- cipher, and key generation.
--- Surface outside the synthetic set answers 'BackendUnsupported'
+-- Surface outside the synthetic set answers 'CryptoUnsupported'
 -- per the class law (pinned by @caseUnsupportedRest@).
 
 -- | Backend tag for the synthetic test double.
@@ -152,7 +150,7 @@ instance CryptoBackend Synthetic where
 
   openBackend seedStr = case parseSeed seedStr of
     Nothing -> pure (B.EngineFail
-      (BackendBadParam "open"
+      (CryptoBadParam "open"
         ("synthetic open wants a decimal seed, got: " ++ show seedStr)))
     Just s -> B.EngineOk . SynthBackend <$> newEnv s
     where
@@ -193,7 +191,7 @@ instance CryptoBackend Synthetic where
       Nothing -> pure (m, Nothing)
       Just (alg, prev) -> pure (Map.insert n (alg, prev <> msg) m, Just ())
     case acc of
-      Nothing -> pure (B.EngineFail (BackendResourceGone "digestUpdate" rid))
+      Nothing -> pure (B.EngineFail (CryptoResourceGone "digestUpdate" rid))
       Just () -> pure (B.EngineOk ())
 
   digestFinal (SynthBackend env) rid = do
@@ -201,7 +199,7 @@ instance CryptoBackend Synthetic where
     acc <- modifyMVar (seDigests env) $ \m ->
       pure (Map.delete n m, Map.lookup n m)
     case acc of
-      Nothing -> pure (B.EngineFail (BackendResourceGone "digestFinal" rid))
+      Nothing -> pure (B.EngineFail (CryptoResourceGone "digestFinal" rid))
       -- Final honors the INIT algorithm (previously hardcoded
       -- SHA-256, which only SHA-256 inits could reach).
       Just (alg, prev) -> pure (B.EngineOk (classDigest alg prev))
@@ -210,21 +208,21 @@ instance CryptoBackend Synthetic where
     runGuarded be "digestXof" (xofSupported be alg) $ \_ ->
       pure (B.EngineOk (classXof alg msg outLen))
 
-  macSign be spec key msg = runGuarded be "macSign" (macSupported be spec) $ \env -> do
+  macSign be spec key msg = runGuarded be "macSign" (macSupported be spec) $ \_ -> do
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb -> pure (B.EngineOk (classMac spec kb msg))
 
-  macVerify be spec key msg tag = runGuarded be "macVerify" (macSupported be spec) $ \env -> do
+  macVerify be spec key msg tag = runGuarded be "macVerify" (macSupported be spec) $ \_ -> do
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb ->
         let want = classMac spec kb msg
         in pure (if BS.length want /= BS.length tag
-          then B.EngineFail (B.BackendSigLenRange "macVerify")
+          then B.EngineFail (CryptoSigLenRange "macVerify")
           else if ctEq want tag
           then B.EngineOk True
-          else B.EngineFail (BackendAuthFailed "macVerify"))
+          else B.EngineFail (CryptoAuthFailed "macVerify"))
 
   hmacInit be spec key = runGuarded be "hmacInit" (macSupported be spec) $ \env ->
     case spec of
@@ -236,7 +234,7 @@ instance CryptoBackend Synthetic where
             modifyMVar (seHmacs env) $ \m ->
               pure (Map.insert (unEngineResourceId rid) (spec, kb, BS.empty) m, ())
             pure (B.EngineOk rid)
-      _ -> pure (B.EngineFail (BackendUnsupported "hmacInit"
+      _ -> pure (B.EngineFail (CryptoUnsupported "hmacInit"
         ("non-HMAC spec: " ++ show spec)))
 
   hmacUpdate (SynthBackend env) rid msg = do
@@ -246,7 +244,7 @@ instance CryptoBackend Synthetic where
       Just (spec, kb, prev) ->
         pure (Map.insert n (spec, kb, prev <> msg) m, Just ())
     case acc of
-      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacUpdate" rid))
+      Nothing -> pure (B.EngineFail (CryptoResourceGone "hmacUpdate" rid))
       Just () -> pure (B.EngineOk ())
 
   hmacFinal (SynthBackend env) rid = do
@@ -254,7 +252,7 @@ instance CryptoBackend Synthetic where
     acc <- modifyMVar (seHmacs env) $ \m ->
       pure (Map.delete n m, Map.lookup n m)
     case acc of
-      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacFinal" rid))
+      Nothing -> pure (B.EngineFail (CryptoResourceGone "hmacFinal" rid))
       Just (spec, kb, prev) -> pure (B.EngineOk (classMac spec kb prev))
 
   hmacVerify (SynthBackend env) rid tag = do
@@ -262,35 +260,35 @@ instance CryptoBackend Synthetic where
     acc <- modifyMVar (seHmacs env) $ \m ->
       pure (Map.delete n m, Map.lookup n m)
     case acc of
-      Nothing -> pure (B.EngineFail (BackendResourceGone "hmacVerify" rid))
+      Nothing -> pure (B.EngineFail (CryptoResourceGone "hmacVerify" rid))
       Just (spec, kb, prev) ->
         let want = classMac spec kb prev
         in pure (if BS.length want /= BS.length tag
-          then B.EngineFail (B.BackendSigLenRange "hmacVerify")
+          then B.EngineFail (CryptoSigLenRange "hmacVerify")
           else if ctEq want tag
           then B.EngineOk True
-          else B.EngineFail (BackendAuthFailed "hmacVerify"))
+          else B.EngineFail (CryptoAuthFailed "hmacVerify"))
 
-  sign be spec key input = runGuarded be "sign" (sigSupported be spec) $ \env ->
+  sign be spec key input = runGuarded be "sign" (sigSupported be spec) $ \_ ->
     let msg = x931Message spec input
     in case dsaFloor spec msg <|> x931Floor spec msg <|> prehashFloor spec msg of
-      Just why -> pure (B.EngineFail (BackendBadParam "sign" why))
+      Just why -> pure (B.EngineFail (CryptoBadParam "sign" why))
       Nothing -> do
         case resolveKeyBytes key of
           B.EngineFail err -> pure (B.EngineFail err)
           B.EngineOk kb ->
             pure (B.EngineOk (classSignFor spec (signIdentity kb) msg))
 
-  verify be spec key input sig = runGuarded be "verify" (sigSupported be spec) $ \env -> do
+  verify be spec key input sig = runGuarded be "verify" (sigSupported be spec) $ \_ -> do
     let msg = x931Message spec input
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb -> case dsaFloor spec msg <|> x931Floor spec msg of
-        Just why -> pure (B.EngineFail (BackendBadParam "verify" why))
+        Just why -> pure (B.EngineFail (CryptoBadParam "verify" why))
         Nothing ->
           if ctEq (classSignFor spec (signIdentity kb) msg) sig
             then pure (B.EngineOk ())
-            else pure (B.EngineFail (BackendAuthFailed "verify"))
+            else pure (B.EngineFail (CryptoAuthFailed "verify"))
 
   cipherEncrypt be spec key iv input
     | cfWay (cipherFacts spec) `elem` [CipherKw, CipherKwp] = wrapRun be "cipherEncrypt" True spec key iv input
@@ -308,81 +306,81 @@ instance CryptoBackend Synthetic where
   aeadDecrypt be spec key iv aad input tag =
     aeadRun be "aeadDecrypt" False spec key iv aad input tag
   pkeyEncrypt be (RsaOaep params) key input =
-    runGuarded be "pkeyEncrypt" (oaepSupported be params) $ \env -> do
+    runGuarded be "pkeyEncrypt" (oaepSupported be params) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case (rsaModulusOf kb, B.digestOutLen (oaepHash params)) of
-          (Nothing, _) -> pure (B.EngineFail (BackendBadKey "pkeyEncrypt"
+          (Nothing, _) -> pure (B.EngineFail (CryptoBadKey "pkeyEncrypt"
             "OAEP sealing needs an RSA key"))
-          (_, Nothing) -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+          (_, Nothing) -> pure (B.EngineFail (CryptoBadParam "pkeyEncrypt"
             "OAEP needs a fixed-width main hash"))
           (Just n, Just h) -> case classOaepSeal (BS.length n) h (signIdentity kb) params input of
             Just ct -> pure (B.EngineOk ct)
-            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+            Nothing -> pure (B.EngineFail (CryptoBadParam "pkeyEncrypt"
               "OAEP input is wider than the modulus allows"))
   pkeyEncrypt be RsaPkcs1 key input =
-    runGuarded be "pkeyEncrypt" (pkcs1Supported be) $ \env -> do
+    runGuarded be "pkeyEncrypt" (pkcs1Supported be) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case rsaModulusOf kb of
-          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyEncrypt"
+          Nothing -> pure (B.EngineFail (CryptoBadKey "pkeyEncrypt"
             "PKCS#1 v1.5 sealing needs an RSA key"))
           Just n -> case classPkcs1Seal (BS.length n) (signIdentity kb) input of
             Just ct -> pure (B.EngineOk ct)
-            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+            Nothing -> pure (B.EngineFail (CryptoBadParam "pkeyEncrypt"
               "PKCS#1 v1.5 input is wider than the modulus allows"))
   pkeyEncrypt be RsaX509 key input =
-    runGuarded be "pkeyEncrypt" (x509Supported be) $ \env -> do
+    runGuarded be "pkeyEncrypt" (x509Supported be) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case rsaModulusOf kb of
-          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyEncrypt"
+          Nothing -> pure (B.EngineFail (CryptoBadKey "pkeyEncrypt"
             "X.509 sealing needs an RSA key"))
           Just n -> case classX509Seal n input of
             Just ct -> pure (B.EngineOk ct)
-            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyEncrypt"
+            Nothing -> pure (B.EngineFail (CryptoBadParam "pkeyEncrypt"
               "X.509 input is empty or wider than the modulus"))
 
   pkeyDecrypt be (RsaOaep params) key input =
-    runGuarded be "pkeyDecrypt" (oaepSupported be params) $ \env -> do
+    runGuarded be "pkeyDecrypt" (oaepSupported be params) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case (rsaModulusOf kb, B.digestOutLen (oaepHash params)) of
-          (Nothing, _) -> pure (B.EngineFail (BackendBadKey "pkeyDecrypt"
+          (Nothing, _) -> pure (B.EngineFail (CryptoBadKey "pkeyDecrypt"
             "OAEP opening needs an RSA key"))
-          (_, Nothing) -> pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+          (_, Nothing) -> pure (B.EngineFail (CryptoBadParam "pkeyDecrypt"
             "OAEP needs a fixed-width main hash"))
           (Just n, Just h)
             | BS.length input /= BS.length n ->
-                pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+                pure (B.EngineFail (CryptoBadParam "pkeyDecrypt"
                   "OAEP input is not modulus-wide"))
             | otherwise -> case classOaepOpen (BS.length n) h (signIdentity kb) params input of
                 Just pt -> pure (B.EngineOk pt)
-                Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
+                Nothing -> pure (B.EngineFail (CryptoAuthFailed "pkeyDecrypt"))
   pkeyDecrypt be RsaPkcs1 key input =
-    runGuarded be "pkeyDecrypt" (pkcs1Supported be) $ \env -> do
+    runGuarded be "pkeyDecrypt" (pkcs1Supported be) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case rsaModulusOf kb of
-          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyDecrypt"
+          Nothing -> pure (B.EngineFail (CryptoBadKey "pkeyDecrypt"
             "PKCS#1 v1.5 opening needs an RSA key"))
           Just n
             | BS.length input /= BS.length n ->
-                pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+                pure (B.EngineFail (CryptoBadParam "pkeyDecrypt"
                   "PKCS#1 v1.5 input is not modulus-wide"))
             | otherwise -> case classPkcs1Open (BS.length n) (signIdentity kb) input of
                 Just pt -> pure (B.EngineOk pt)
-                Nothing -> pure (B.EngineFail (BackendAuthFailed "pkeyDecrypt"))
+                Nothing -> pure (B.EngineFail (CryptoAuthFailed "pkeyDecrypt"))
   pkeyDecrypt be RsaX509 key input =
-    runGuarded be "pkeyDecrypt" (x509Supported be) $ \env -> do
+    runGuarded be "pkeyDecrypt" (x509Supported be) $ \_ -> do
       case resolveKeyBytes key of
         B.EngineFail err -> pure (B.EngineFail err)
         B.EngineOk kb -> case rsaModulusOf kb of
-          Nothing -> pure (B.EngineFail (BackendBadKey "pkeyDecrypt"
+          Nothing -> pure (B.EngineFail (CryptoBadKey "pkeyDecrypt"
             "X.509 opening needs an RSA key"))
           Just n -> case classX509Open n input of
             Just pt -> pure (B.EngineOk pt)
-            Nothing -> pure (B.EngineFail (BackendBadParam "pkeyDecrypt"
+            Nothing -> pure (B.EngineFail (CryptoBadParam "pkeyDecrypt"
               "X.509 block mismatches the modulus width"))
   kemEncapsulate be spec pub = runGuarded be "kemEncapsulate" (kemSupported be spec) $ \env -> do
     case resolveKeyBytes pub of
@@ -392,9 +390,9 @@ instance CryptoBackend Synthetic where
           | alg == kemAlg spec -> do
               seed <- readMVar (seSeed env)
               pure (B.EngineOk (kemCt seed alg pid, kemSs seed pid))
-          | otherwise -> pure (B.EngineFail (BackendBadKey "kemEncapsulate"
+          | otherwise -> pure (B.EngineFail (CryptoBadKey "kemEncapsulate"
               "KEM parameter set mismatch"))
-        _ -> pure (B.EngineFail (BackendBadKey "kemEncapsulate"
+        _ -> pure (B.EngineFail (CryptoBadKey "kemEncapsulate"
           "not a synthetic KEM public half"))
   kemDecapsulate be spec priv ct = runGuarded be "kemDecapsulate" (kemSupported be spec) $ \env -> do
     case resolveKeyBytes priv of
@@ -405,17 +403,17 @@ instance CryptoBackend Synthetic where
               seed <- readMVar (seSeed env)
               let good = kemCt seed alg pid
               if BS.length ct /= BS.length good
-                then pure (B.EngineFail (BackendBadParam "kemDecapsulate"
+                then pure (B.EngineFail (CryptoBadParam "kemDecapsulate"
                   "ciphertext length mismatch"))
                 else if ctEq good ct
                   then pure (B.EngineOk (kemSs seed pid))
-                  else pure (B.EngineFail (BackendAuthFailed "kemDecapsulate"))
-          | otherwise -> pure (B.EngineFail (BackendBadKey "kemDecapsulate"
+                  else pure (B.EngineFail (CryptoAuthFailed "kemDecapsulate"))
+          | otherwise -> pure (B.EngineFail (CryptoBadKey "kemDecapsulate"
               "KEM parameter set mismatch"))
-        _ -> pure (B.EngineFail (BackendBadKey "kemDecapsulate"
+        _ -> pure (B.EngineFail (CryptoBadKey "kemDecapsulate"
           "not a synthetic KEM private half"))
 
-  ecdhDerive be spec priv peer = runGuarded be "ecdhDerive" (ecdhSupported be spec) $ \env -> do
+  ecdhDerive be spec priv peer = runGuarded be "ecdhDerive" (ecdhSupported be spec) $ \_ -> do
     case resolveKeyBytes priv of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk privB -> do
@@ -425,7 +423,7 @@ instance CryptoBackend Synthetic where
             let (agreeBase, agreePeer) = ecdhAgreeInputs privB peerB
             in pure (B.EngineOk (classEcdh spec agreeBase agreePeer))
 
-  dhDerive be spec priv peer = runGuarded be "dhDerive" (dhSupported be spec) $ \env -> do
+  dhDerive be spec priv peer = runGuarded be "dhDerive" (dhSupported be spec) $ \_ -> do
     case resolveKeyBytes priv of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk privB -> do
@@ -438,14 +436,14 @@ instance CryptoBackend Synthetic where
   -- the base half, opaque to the SPKI parsers, so the finisher
   -- passes the derived object through unstamped (the keygen
   -- opaque-pair precedent). Same base, same double.
-  pubFromPriv be priv = runGuarded be "pubFromPriv" Nothing $ \env -> do
+  pubFromPriv be priv = runGuarded be "pubFromPriv" Nothing $ \_ -> do
     case resolveKeyBytes priv of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk privB ->
         pure (B.EngineOk (prfBytes (frame ["haskoki-synth/pub-from-priv/v1", privB]) 64))
 
   checkKey be _ _ = runGuarded be "checkKey" Nothing $ \_ ->
-    pure (B.EngineFail (BackendUnsupported "checkKey" "synthetic keys have no DER"))
+    pure (B.EngineFail (CryptoUnsupported "checkKey" "synthetic keys have no DER"))
 
   generateKey be spec = runGuarded be "generateKey" (genSupported be spec) $ \env -> do
     ctr <- modifyMVar (seGenCtr env) $ \c -> pure (c + 1, c)
@@ -455,19 +453,19 @@ instance CryptoBackend Synthetic where
         Just lens
           | lenOk lens n ->
               pure (B.EngineOk (KeyBytes (genSymBytes seed ctr (BC8.pack label) n), Nothing))
-          | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
+          | otherwise -> pure (B.EngineFail (CryptoBadParam "generateKey"
               (label ++ " key length must be " ++ lenDesc lens ++ ": " ++ show n)))
-        Nothing -> pure (B.EngineFail (BackendUnsupported "generateKey" ("no such key: " ++ label)))
+        Nothing -> pure (B.EngineFail (CryptoUnsupported "generateKey" ("no such key: " ++ label)))
       GenEC ec
         | genCurveOk (ecCurve ec) ->
             pure (B.EngineOk (genPair seed ctr))
         | otherwise -> pure (B.EngineFail
-            (BackendUnsupported "generateKey" ("not in synthetic set: " ++ show spec)))
+            (CryptoUnsupported "generateKey" ("not in synthetic set: " ++ show spec)))
       GenRSA bits e
         | bits >= 1024, bits <= 4096, even bits
         , e >= 3, odd e, e < 256 ^ (8 :: Int) ->
             pure (B.EngineOk (genRsaPair seed ctr bits e))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
+        | otherwise -> pure (B.EngineFail (CryptoBadParam "generateKey"
             ("RSA keygen needs 1024 to 4096 bits and an odd exponent 3..2^64-1: "
               ++ show spec)))
       GenDSAParams p q ->
@@ -493,10 +491,10 @@ instance CryptoBackend Synthetic where
   -- label domain-separates from keygen streams).
   randomBytes be n = runGuarded be "randomBytes" Nothing $ \env ->
     if n < 1
-      then pure (B.EngineFail (BackendBadParam "randomBytes"
+      then pure (B.EngineFail (CryptoBadParam "randomBytes"
         ("length must be positive: " ++ show n)))
       else if n > B.generateRandomMaxBytes
-        then pure (B.EngineFail (BackendBadParam "randomBytes"
+        then pure (B.EngineFail (CryptoBadParam "randomBytes"
           ("length longer than " ++ show B.generateRandomMaxBytes ++ " bytes: " ++ show n)))
         else do
         ctr <- modifyMVar (seGenCtr env) $ \c -> pure (c + 1, c)
@@ -507,14 +505,14 @@ instance CryptoBackend Synthetic where
   -- counter reset - so the same seed plus the same subsequent call
   -- sequence replays byte-identical bytes. Empty seeds are a
   -- vacuous OK (the origin is untouched); oversize seeds are
-  -- 'BackendBadParam', mirroring the 'randomBytes' bounds style.
+  -- 'CryptoBadParam', mirroring the 'randomBytes' bounds style.
   -- Concurrency non-contract: the two 'modifyMVar's
   -- below (seed, then counter) are NOT atomic as a pair - a
   -- concurrent 'randomBytes' may observe the new seed with the
   -- old counter. Single-threaded engine use is unaffected.
   seedRandom be seedBytes = runGuarded be "seedRandom" Nothing $ \env ->
     if BS.length seedBytes > B.seedRandomMaxBytes
-      then pure (B.EngineFail (BackendBadParam "seedRandom"
+      then pure (B.EngineFail (CryptoBadParam "seedRandom"
         ("seed longer than " ++ show B.seedRandomMaxBytes ++ " bytes")))
       else if BS.null seedBytes
         then pure (B.EngineOk ())
@@ -628,24 +626,24 @@ cipherRun :: BackendEnv Synthetic -> String
           -> CipherSpec -> KeyMaterial
           -> ByteString -> ByteString -> IO (B.EngineResult ByteString)
 cipherRun be op run spec key iv input =
-  runGuarded be op (cipherSupported be spec) $ \env -> do
+  runGuarded be op (cipherSupported be spec) $ \_ -> do
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb
         | BS.length kb `notElem` cipherKeyLens spec ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("key length " ++ show (BS.length kb)
                 ++ " not accepted by " ++ show spec)))
         | not (cipherIvLenOk spec (BS.length iv)) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("iv length " ++ show (BS.length iv)
                 ++ " not accepted by " ++ show spec)))
         | Just bits <- rc2BitsOf spec, bits < 1 || bits > 1024 ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("RC2 effective bits " ++ show bits
                 ++ " outside 1..1024 (R2 fail-closed)")))
         | cfWay (cipherFacts spec) == CipherXts && BS.length input < 16 ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               "XTS input must be at least 16 bytes (IEEE 1619 data unit)"))
         | otherwise -> pure (B.EngineOk (run spec kb iv input))
 
@@ -658,63 +656,63 @@ cipherRun be op run spec key iv input =
 wrapRun :: BackendEnv Synthetic -> String -> Bool -> CipherSpec -> KeyMaterial
           -> ByteString -> ByteString -> IO (B.EngineResult ByteString)
 wrapRun be op enc spec key iv input =
-  runGuarded be op (cipherSupported be spec) $ \env -> do
+  runGuarded be op (cipherSupported be spec) $ \_ -> do
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb
         | BS.length kb `notElem` cipherKeyLens spec ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("key length " ++ show (BS.length kb)
                 ++ " not accepted by " ++ show spec)))
         | not (cipherIvLenOk spec (BS.length iv)) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("iv length " ++ show (BS.length iv)
                 ++ " not accepted by " ++ show spec)))
         | cfWay (cipherFacts spec) == CipherKw && (BS.length input < 16 || BS.length input `mod` 8 /= 0) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               "KW input must be a multiple of 8, at least 16 bytes"))
         | cfWay (cipherFacts spec) == CipherKwp && BS.null input ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               "KWP input must be non-empty"))
         | not enc && cfWay (cipherFacts spec) == CipherKw
           && (BS.length input < 24 || BS.length input `mod` 8 /= 0) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               "KW ciphertext must be a multiple of 8, at least 24 bytes"))
         | not enc && cfWay (cipherFacts spec) == CipherKwp
           && (BS.length input < 16 || BS.length input `mod` 8 /= 0) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               "KWP ciphertext must be a multiple of 8, at least 16 bytes"))
         | enc -> pure (B.EngineOk (synthWrapSeal spec kb iv input))
         | otherwise -> case synthWrapOpen spec kb iv input of
             Just pt -> pure (B.EngineOk pt)
-            Nothing -> pure (B.EngineFail (BackendAuthFailed op))
+            Nothing -> pure (B.EngineFail (CryptoAuthFailed op))
 
 aeadRun :: BackendEnv Synthetic -> String -> Bool -> AeadSpec -> KeyMaterial
   -> ByteString -> ByteString -> ByteString -> ByteString -> IO (B.EngineResult ByteString)
 aeadRun be op enc spec key iv aad input tag =
-  runGuarded be op (aeadSupported be spec) $ \env -> do
+  runGuarded be op (aeadSupported be spec) $ \_ -> do
     case resolveKeyBytes key of
       B.EngineFail err -> pure (B.EngineFail err)
       B.EngineOk kb
         | BS.length kb /= aeadKeyLen (aeadAlg spec) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("key length " ++ show (BS.length kb)
                 ++ " not accepted by " ++ aeadAlg spec)))
         | aeadTagLen spec `notElem` aeadTagSet (aeadAlg spec) ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("tag length " ++ show (aeadTagLen spec) ++ " is not approved")))
         | aeadNonceLen spec < fst nonceBounds || aeadNonceLen spec > snd nonceBounds
           || BS.length iv /= aeadNonceLen spec ->
-            pure (B.EngineFail (BackendBadParam op
+            pure (B.EngineFail (CryptoBadParam op
               ("nonce length " ++ show (BS.length iv)
                 ++ " does not match spec " ++ show (aeadNonceLen spec))))
         | not enc && BS.length tag /= aeadTagLen spec ->
-            pure (B.EngineFail (BackendAuthFailed op))
+            pure (B.EngineFail (CryptoAuthFailed op))
         | enc -> let (ct, tg) = classAeadSeal kb spec iv aad input
                  in pure (B.EngineOk (ct <> tg))
         | otherwise -> case classAeadOpen kb spec iv aad input tag of
             Just pt -> pure (B.EngineOk pt)
-            Nothing -> pure (B.EngineFail (BackendAuthFailed op))
+            Nothing -> pure (B.EngineFail (CryptoAuthFailed op))
   where
     nonceBounds
       | isCcmAlg (aeadAlg spec) = (7, 13)
@@ -730,7 +728,7 @@ aeadSupported _ spec
 -- | The bytes of a key. Empty material is BadKey.
 resolveKeyBytes :: KeyMaterial -> B.EngineResult ByteString
 resolveKeyBytes key
-  | BS.null bs = B.EngineFail (BackendBadKey "key" "empty key material")
+  | BS.null bs = B.EngineFail (CryptoBadKey "key" "empty key material")
   | otherwise = B.EngineOk bs
   where bs = keyMaterialBytes key
 
@@ -764,11 +762,11 @@ allocId env = modifyMVar (seNextId env) $ \n -> pure (n + 1, EngineResourceId n)
 runGuarded :: BackendEnv Synthetic -> String -> Maybe String
            -> (SynthEnv -> IO (B.EngineResult a)) -> IO (B.EngineResult a)
 runGuarded (SynthBackend env) op miss action = case miss of
-  Just why -> pure (B.EngineFail (BackendUnsupported op why))
+  Just why -> pure (B.EngineFail (CryptoUnsupported op why))
   Nothing -> do
     closed <- readMVar (seClosed env)
     if closed
-      then pure (B.EngineFail (BackendInvalidState op "backend is closed"))
+      then pure (B.EngineFail (CryptoInvalidState op "backend is closed"))
       else action env
 
 -- | The raw X9.31 row signs the bare digest, whichever input form

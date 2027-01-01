@@ -57,6 +57,7 @@ module Haskoki.Recipe.Kdf
   , hkdfPrfCodeFor
   , kdfCodeDigest
   , maxPbkd2Iters
+  , maxDerivedTotal
   ) where
 
 import Data.ByteString (ByteString)
@@ -217,3 +218,8 @@ kdfRecipes =
 -- | Resolve a mechanism id to its KDF recipe, if covered.
 kdfRecipeFor :: MechanismId -> Maybe KdfRecipe
 kdfRecipeFor = recipeLookup mustGeneratedId rkName kdfRecipes
+
+-- | The most bytes that one derivation or one PBKDF2 key gives: 255 blocks
+-- of 32, the limit of HKDF with SHA-256.
+maxDerivedTotal :: Int
+maxDerivedTotal = 255 * 32

@@ -43,7 +43,6 @@ import Haskoki.Operation.KeyManagement
   )
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
 import Haskoki.Request (OutputIntent (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Session (SessionLogin (..))
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types

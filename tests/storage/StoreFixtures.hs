@@ -17,7 +17,7 @@ module StoreFixtures
   , StoreState (..), captureState, assertUnchanged, makeSchemaStore
   , writeStoreConfig, expectStdNeedsMigration, fixtureToken
   , spawnedPid, claimReap, waitBounded, releaseHolder, awaitHolderExit
-  , pragmaInt, waitForFile
+  , pragmaInt, waitForFile, slotMoves
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -535,3 +535,9 @@ pragmaInt db sql = bracket (S.prepare db sql) S.finalize $ \stmt -> do
   case cols of
     [S.SQLInteger n] -> pure (fromIntegral n)
     other -> assertFailure ("pragma " ++ T.unpack sql ++ ": " ++ show other)
+
+-- | The write that puts stored tokens into other slots. No call and no
+-- command does this; it stands for a store that another layout wrote.
+slotMoves :: [(TokenId, SlotId)] -> [TokenRecord] -> StoreDelta
+slotMoves moves stored = emptyDelta
+  { sdPutTokens = [t { trSlot = slot } | (tid, slot) <- moves, t <- stored, trId t == tid] }

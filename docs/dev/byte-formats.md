@@ -90,7 +90,7 @@ bytes: raw bytes, length <= maxAttributeBytes (4194304, 4 MiB)
 
 Decoding validates the owning type's shape strictly
 (`shapeOf`); a value with the wrong shape rejects before planning. Only label/application carry a text
-contract (strict UTF-8 via `decodeTextAttribute`); every other
+contract (strict UTF-8); every other
 bytes-typed attribute is opaque binary.
 
 Wanted lists (`encodeWanted`/`parseWanted`) are bare tag bytes.
@@ -110,7 +110,7 @@ planner acts.
 ## 3. Recipe parameter codecs (F1 `params` tail)
 
 One versioned codec per mechanism family (`name/version`, pinned
-in `spec/mechanisms.json` routes and `dumpRegistry`):
+in `spec/mechanisms.json` routes):
 
 | Codec | Layout | Example |
 |---|---|---|

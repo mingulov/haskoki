@@ -34,7 +34,6 @@ module Haskoki.Recipe.Cmac
   , cmacGeneralCodec
   , cmacCodecFor
   , cmacParamsValid
-  , cmacKeyLens
   , cmacBlockLen
   ) where
 
@@ -77,13 +76,6 @@ cmacParamsValid r params
       Just n -> n >= 1 && n <= cmacBlockLen r
       Nothing -> False
   | otherwise = BS.null params
-
--- | Accepted raw key lengths in bytes: AES-128\/192\/256 for the
--- AES rows, two-key\/three-key for the DES3 rows.
-cmacKeyLens :: CmacRecipe -> [Int]
-cmacKeyLens r
-  | rcDes3 r = [16, 24]
-  | otherwise = [16, 24, 32]
 
 -- | Cipher block width in bytes (the GENERAL truncation ceiling):
 -- 16 for AES, 8 for 3DES.

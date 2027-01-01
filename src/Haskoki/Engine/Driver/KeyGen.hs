@@ -28,7 +28,6 @@ import Haskoki.Engine.Backend
   , keyMaterialBytes
   )
 import Haskoki.Der (mldsaTable, slhdsaTable)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.Kem (KemAlg, kemAlgNum, parameterSetName)
 import Haskoki.Operation.KeyManagement (encodeKeyPair)
@@ -41,7 +40,7 @@ toParityPair (EngineOk (priv, mPub)) = toKeyPair (EngineOk (parityMat priv, mPub
   where
     parityMat (KeyBytes bs) = KeyBytes (setOddParity bs)
     parityMat other = other
-toParityPair (EngineFail err) = GotCryptoError (toCryptoError err)
+toParityPair (EngineFail err) = GotCryptoError err
 
 -- | Set odd parity on every byte (DES key material).
 setOddParity :: ByteString -> ByteString
@@ -58,12 +57,12 @@ toPrefixedPair prefix (EngineOk (priv, mPub)) = toKeyPair (EngineOk (prefixMat p
   where
     prefixMat (KeyBytes bs) = KeyBytes (prefix <> bs)
     prefixMat other = other
-toPrefixedPair _ (EngineFail err) = GotCryptoError (toCryptoError err)
+toPrefixedPair _ (EngineFail err) = GotCryptoError err
 
 -- | Keygen answers: the framed private half plus the optional public
 -- half.
 toKeyPair :: EngineResult (KeyMaterial, Maybe KeyMaterial) -> CryptoResult
-toKeyPair (EngineFail err) = GotCryptoError (toCryptoError err)
+toKeyPair (EngineFail err) = GotCryptoError err
 toKeyPair (EngineOk (priv, mPub)) =
   GotBytes (encodeKeyPair (keyMaterialBytes priv) (fmap keyMaterialBytes mPub))
 

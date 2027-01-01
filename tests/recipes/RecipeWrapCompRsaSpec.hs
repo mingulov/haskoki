@@ -21,7 +21,6 @@ import Data.Text (Text)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (rsaDerModulusBytes, rsaPrivateDer, rsaPublicDer)
 import Haskoki.Recipe.WrapCompRsa
   ( WrapCompRsaRecipe (..)
@@ -31,7 +30,6 @@ import Haskoki.Recipe.WrapCompRsa
   , wrapCompRsaAesBytes
   , wrapCompRsaFrameHead
   , wrapCompRsaKekFits
-  , wrapCompRsaKeyOk
   , wrapCompRsaOaep
   , wrapCompRsaParamsValid
   , wrapCompRsaRecipeFor
@@ -137,12 +135,6 @@ caseRowGate = do
   assertEqual "row name" "CKM_RSA_AES_KEY_WRAP" (wcrName r)
   assertEqual "unknown row" Nothing
     (wrapCompRsaRecipeFor (MechanismId 0x1053))
-  assertBool "rsa admitted"
-    (wrapCompRsaKeyOk r (mustKeyTypeId "CKK_RSA"))
-  assertBool "aes refused"
-    (not (wrapCompRsaKeyOk r (mustKeyTypeId "CKK_AES")))
-  assertBool "ec refused"
-    (not (wrapCompRsaKeyOk r (mustKeyTypeId "CKK_EC")))
 
 caseKekFit :: IO ()
 caseKekFit = do

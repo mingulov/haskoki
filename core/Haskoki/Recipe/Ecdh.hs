@@ -67,7 +67,7 @@ import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
-import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Der (curveTable, montgomeryTable, whole)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Recipe.Lookup (recipeLookup)
@@ -101,20 +101,10 @@ encodeEcdhParams kdf shared peer =
 -- trailing bytes all fail (never a crash, never a partial read).
 decodeEcdhParams :: ByteString -> Maybe (Int, ByteString, ByteString)
 decodeEcdhParams bs = do
-  let (w0, r0) = BS.splitAt 8 bs
-      (w1, r1) = BS.splitAt 8 r0
-  kdf <- exactU64be w0
-  sLen <- exactU64be w1
-  let (shared, r2) = BS.splitAt sLen r1
-  if BS.length shared /= sLen
-    then Nothing
-    else do
-      let (w3, r3) = BS.splitAt 8 r2
-      pLen <- exactU64be w3
-      let (peer, rest) = BS.splitAt pLen r3
-      if BS.length peer /= pLen || not (BS.null rest)
-        then Nothing
-        else pure (kdf, shared, peer)
+  (kdf, r1) <- takeU64be bs
+  (shared, r2) <- takeSized r1
+  (peer, rest) <- takeSized r2
+  if BS.null rest then Just (kdf, shared, peer) else Nothing
 
 -- | The digest of an X9.63 KDF selector. The selector in the
 -- frame is the @CKD_*@ value (@CKD_SHA*_KDF@ and

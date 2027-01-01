@@ -31,7 +31,6 @@ import Haskoki.Engine.Backend
   , KeyMaterial
   , keyMaterialBytes
   )
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.MuGen
   ( decodeMuParams
@@ -79,7 +78,7 @@ runMuGen env ex mkey input = case muTR ex of
       Just (_, pk) -> do
         r <- digestXof env D_SHAKE256 pk muTrLen
         case r of
-          EngineFail err -> pure (GotCryptoError (toCryptoError err))
+          EngineFail err -> pure (GotCryptoError err)
           EngineOk tr
             | BS.length tr == muTrLen -> finalize tr
             | otherwise -> bad "driver: mu TR squeeze is not 64 bytes"
@@ -96,7 +95,7 @@ runMuGen env ex mkey input = case muTR ex of
             <> muCtx ex
       r <- digestXof env D_SHAKE256 (prefix <> input) muTrLen
       pure $ case r of
-        EngineFail err -> GotCryptoError (toCryptoError err)
+        EngineFail err -> GotCryptoError err
         EngineOk mu
           | BS.length mu == muTrLen -> GotBytes mu
           | otherwise -> badPure "driver: mu squeeze is not 64 bytes"

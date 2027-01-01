@@ -501,35 +501,13 @@ rsaPublicDer n e =
   let pkcs1pub = derSeq [derInteger n, derInteger e]
   in derSeq [derSeq [oidRsaEncryption, derNull], derBitString pkcs1pub]
 
--- | The modulus plus the public exponent from an RSA SPKI: outer
--- SEQ of [algId, BIT STRING] where the algorithm is
--- rsaEncryption with NULL parameters and the bit string (past
--- its zero unused-bits octet) is the PKCS#1 SEQ of
--- [INTEGER n, INTEGER e]. 'Nothing' on any framing, tag, or OID
--- mismatch.
+-- | The modulus and the public exponent of an RSA SPKI with NULL
+-- parameters.
 rsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
 rsaSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid, nullp] | oid == oidRsaEncryption && nullp == derNull -> do
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, pkcs1) -> do
-              body <- whole 0x30 pkcs1
-              parts1 <- seqTop body
-              case parts1 of
-                [nder, eder] -> do
-                  n <- derInt nder
-                  e <- derInt eder
-                  pure (n, e)
-                _ -> Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+  ([oid, params], key) <- spkiParts der
+  guard (oid == oidRsaEncryption && params == derNull)
+  pkcs1Public key
 
 -- | PKCS#8 for an EC private key from the DER curve OID and the
 -- scalar. The SEC1 carries version + scalar only (no public point:
@@ -633,47 +611,26 @@ montgomeryPublicDer :: ByteString -> ByteString -> ByteString
 montgomeryPublicDer oid point =
   derSeq [derSeq [oid], derBitString point]
 
--- | Parse PKCS#8 RSA private DER into CRT components: outer SEQ of
--- [version, algId, OCTET STRING], inner RSAPrivateKey SEQ of
--- [version, n, e, d, p, q, dp, dq, qinv]. Versions and the
--- algorithm identifier are shape-checked, not value-checked.
+-- | The CRT components of an RSA PKCS#8. The version and the algorithm are
+-- not looked at.
 parseRsaPrivate :: ByteString -> Maybe RsaCrt
 parseRsaPrivate der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [_, _, privOct] -> do
-      pkcs1 <- whole 0x04 privOct
-      inner <- whole 0x30 pkcs1
-      parts <- seqTop inner
-      case parts of
-        [_v, n, e, d, p, q, dp, dq, qi] -> RsaCrt
-          <$> derInt n <*> derInt e <*> derInt d <*> derInt p
-          <*> derInt q <*> derInt dp <*> derInt dq <*> derInt qi
-        _ -> Nothing
-    _ -> Nothing
+  [_, _, oct] <- whole 0x30 der >>= seqTop
+  [_v, n, e, d, p, q, dp, dq, qi] <- whole 0x04 oct >>= whole 0x30 >>= seqTop
+  RsaCrt
+    <$> derInt n <*> derInt e <*> derInt d <*> derInt p
+    <*> derInt q <*> derInt dp <*> derInt dq <*> derInt qi
 
--- | The RSA modulus and public exponent from an RSA SPKI:
--- outer SEQ of [algId, BIT STRING]; the bit string (past its
--- zero unused-bits octet) is a PKCS#1 RSAPublicKey, a SEQ of
--- exactly two INTEGERs. 'Nothing' on any framing or tag
--- mismatch.
+-- | The modulus and the public exponent of an SPKI whose key is an
+-- @RSAPublicKey@. The algorithm is not looked at.
 parseRsaPublic :: ByteString -> Maybe (ByteString, ByteString)
-parseRsaPublic der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [_, bits] -> do
-      content <- whole 0x03 bits
-      case BS.uncons content of
-        Just (0, pkcs1der) -> do
-          inner <- whole 0x30 pkcs1der
-          parts <- seqTop inner
-          case parts of
-            [n, e] -> (,) <$> derInt n <*> derInt e
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+parseRsaPublic der = spkiParts der >>= pkcs1Public . snd
+
+-- | The modulus and the exponent of a PKCS#1 @RSAPublicKey@.
+pkcs1Public :: ByteString -> Maybe (ByteString, ByteString)
+pkcs1Public der = do
+  [n, e] <- whole 0x30 der >>= seqTop
+  (,) <$> derInt n <*> derInt e
 
 -- | The modulus width in bytes of an RSA key, public or private. The
 -- integers parse minimal and a modulus sets its top bit, so the parsed
@@ -683,41 +640,16 @@ rsaDerModulusBytes der = case parseRsaPublic der of
   Just (n, _) -> Just (BS.length n)
   Nothing -> BS.length . crtN <$> parseRsaPrivate der
 
--- | The raw X9.62 point from an EC SPKI: outer SEQ of [algId, BIT
--- STRING]; the bit string's leading unused-bits octet must be 0.
+-- | The raw X9.62 point of an EC SPKI.
 spkiPoint :: ByteString -> Maybe ByteString
-spkiPoint der = do
-  outer <- whole 0x30 der
-  parts <- seqTop outer
-  case parts of
-    [_, bits] -> do
-      content <- whole 0x03 bits
-      case BS.uncons content of
-        Just (0, point) -> Just point
-        _ -> Nothing
-    _ -> Nothing
+spkiPoint = fmap snd . spkiParts
 
--- | EC parameters plus the raw point from an SPKI: outer SEQ
--- of [algId, BIT STRING] where the algorithm is
--- @id-ecPublicKey@ with parameters (a named-curve OID for
--- provider halves), and the bit string (past its zero
--- unused-bits octet) is the X9.62 point. 'Nothing' on any
--- framing, tag, or OID mismatch.
+-- | The parameters and the raw X9.62 point of an @id-ecPublicKey@ SPKI.
 ecSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
 ecSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid, params] | oid == oidEcPublicKey -> do
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, point) -> pure (params, point)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+  ([oid, params], point) <- spkiParts der
+  guard (oid == oidEcPublicKey)
+  pure (params, point)
 
 -- | Whether EC PKCS#8 private material embeds its public point:
 -- the SEC1 @ECPrivateKey@ carries @[1] publicKey@ (tag @0xA1@).
@@ -784,54 +716,21 @@ parseDsaParams der = do
     [p, q, g] -> (,,) <$> derInt p <*> derInt q <*> derInt g
     _ -> Nothing
 
--- | DSA parameters plus the public value from an SPKI: outer SEQ
--- of [algId, BIT STRING] where the algorithm is dsaEncryption,
--- the parameters are DSS-Parms, and the bit string (past its zero
--- unused-bits octet) is the INTEGER y. 'Nothing' on any framing,
--- tag, or OID mismatch.
+-- | P, Q, G and the public value of a DSA SPKI.
 dsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString, ByteString, ByteString)
-dsaSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid, params] | oid == oidDsa -> do
-          (p, q, g) <- parseDsaParams params
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, yder) -> do
-              y <- derInt yder
-              pure (p, q, g, y)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+dsaSpkiFields der = spkiParts der >>= dsaFields
 
--- | DSA parameters plus the private scalar from a PKCS#8: outer SEQ
--- of [version INTEGER 0, algId, OCTET STRING] where the algorithm
--- is dsaEncryption, the parameters are DSS-Parms, and the octet
--- string wraps the INTEGER x. 'Nothing' on any framing, tag,
--- version, or OID mismatch.
+-- | P, Q, G and the private value of a DSA PKCS#8.
 dsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, ByteString, ByteString)
-dsaPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid, params] | oid == oidDsa -> do
-              (p, q, g) <- parseDsaParams params
-              xder <- whole 0x04 oct
-              x <- derInt xder
-              pure (p, q, g, x)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+dsaPkcs8Fields der = pkcs8Parts der >>= dsaFields
+
+dsaFields :: ([ByteString], ByteString) -> Maybe (ByteString, ByteString, ByteString, ByteString)
+dsaFields (algorithm, key) = do
+  [oid, params] <- pure algorithm
+  guard (oid == oidDsa)
+  (p, q, g) <- parseDsaParams params
+  value <- derInt key
+  pure (p, q, g, value)
 
 -- | DH domain parameters: the SEQUENCE of exactly two (PKCS#3
 -- p, g) or three (X9.42 p, g, q) INTEGERs. Anything else is
@@ -845,159 +744,39 @@ parseDhParams der = do
     [p, g, q] -> (,,) <$> derInt p <*> derInt g <*> (Just <$> derInt q)
     _ -> Nothing
 
--- | DH domain plus the public value from an SPKI: outer SEQ of
--- [algId, BIT STRING] where the algorithm is dhKeyAgreement
--- with PKCS#3 parameters or dhpublicnumber with X9.42
--- parameters, and the bit string (past its zero unused-bits
--- octet) is the INTEGER y. 'Nothing' on any framing, tag, or
--- OID mismatch.
+-- | P, G, Q and the public value of a DH SPKI, with PKCS#3 parameters
+-- (no Q) or X9.42 ones.
 dhSpkiFields :: ByteString -> Maybe (ByteString, ByteString, Maybe ByteString, ByteString)
-dhSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid, params]
-          | oid == oidDhKeyAgreement || oid == oidDhPublicNumber -> do
-              (p, g, q) <- parseDhParams params
-              content <- whole 0x03 bits
-              case BS.uncons content of
-                Just (0, yder) -> do
-                  y <- derInt yder
-                  pure (p, g, q, y)
-                _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+dhSpkiFields der = spkiParts der >>= dhFields
 
--- | DH domain plus the private scalar from a PKCS#8: outer SEQ
--- of [version INTEGER 0, algId, OCTET STRING] where the
--- algorithm is dhKeyAgreement with PKCS#3 parameters or
--- dhpublicnumber with X9.42 parameters, and the octet string
--- wraps the INTEGER x. 'Nothing' on any framing, tag, version,
--- or OID mismatch.
+-- | P, G, Q and the private value of a DH PKCS#8.
 dhPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, Maybe ByteString, ByteString)
-dhPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid, params]
-              | oid == oidDhKeyAgreement || oid == oidDhPublicNumber -> do
-                  (p, g, q) <- parseDhParams params
-                  xder <- whole 0x04 oct
-                  x <- derInt xder
-                  pure (p, g, q, x)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+dhPkcs8Fields der = pkcs8Parts der >>= dhFields
 
--- | The curve OID plus the raw point from an Edwards SPKI: outer
--- SEQ of [algId, BIT STRING] where the algorithm identifier is
--- the bare OID (a served 'edwardsTable' row) and the bit string
--- (past its zero unused-bits octet) is the width-exact point.
--- 'Nothing' on any framing, tag, OID, or width mismatch.
+dhFields :: ([ByteString], ByteString) -> Maybe (ByteString, ByteString, Maybe ByteString, ByteString)
+dhFields (algorithm, key) = do
+  [oid, params] <- pure algorithm
+  guard (oid == oidDhKeyAgreement || oid == oidDhPublicNumber)
+  (p, g, q) <- parseDhParams params
+  value <- derInt key
+  pure (p, g, q, value)
+
+-- | The curve OID and the point of an Edwards SPKI.
 eddsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-eddsaSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid] -> do
-          (seedW, _) <- edwardsWidthsOfParams oid
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, point)
-              | BS.length point == seedW -> pure (oid, point)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+eddsaSpkiFields der = spkiParts der >>= ofWidth (fmap fst . edwardsWidthsOfParams)
 
--- | The curve OID plus the seed from an Edwards PKCS#8: outer SEQ
--- of [version INTEGER 0, algId, OCTET STRING] where the
--- algorithm identifier is the bare OID (a served 'edwardsTable'
--- row) and the octet string wraps the width-exact seed (RFC 8410
--- nested OCTET STRING). 'Nothing' on any framing, tag, version,
--- OID, or width mismatch.
+-- | The curve OID and the seed of an Edwards PKCS#8, an OCTET STRING in
+-- the key octets (RFC 8410).
 eddsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
-eddsaPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              (seedW, _) <- edwardsWidthsOfParams oid
-              inner <- whole 0x04 oct
-              seed <- whole 0x04 inner
-              if BS.length seed == seedW
-                then pure (oid, seed)
-                else Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+eddsaPkcs8Fields der =
+  pkcs8Parts der >>= traverse (whole 0x04) >>= ofWidth (fmap fst . edwardsWidthsOfParams)
 
--- | The curve OID plus the raw u-coordinate from a Montgomery
--- SPKI: outer SEQ of [algId, BIT STRING] where the algorithm
--- identifier is the bare OID (a served 'montgomeryTable' row)
--- and the bit string (past its zero unused-bits octet) is the
--- width-exact coordinate. 'Nothing' on any framing, tag, OID, or
--- width mismatch.
+-- | The curve OID and the u-coordinate of a Montgomery SPKI.
 montgomerySpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-montgomerySpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid] -> do
-          w <- montgomeryWidthOfParams oid
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, point)
-              | BS.length point == w -> pure (oid, point)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+montgomerySpkiFields der = spkiParts der >>= ofWidth montgomeryWidthOfParams
 
--- | The curve OID plus the scalar from a Montgomery PKCS#8: outer
--- SEQ of [version INTEGER 0, algId, OCTET STRING] where the
--- algorithm identifier is the bare OID (a served
--- 'montgomeryTable' row) and the octet string wraps the
--- width-exact scalar (RFC 8410 nested OCTET STRING - the Edwards
--- shape). 'Nothing' on any framing, tag, version, OID, or width
--- mismatch.
+-- | The curve OID and the scalar of a Montgomery PKCS#8, in the shape of an
+-- Edwards one.
 montgomeryPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
-montgomeryPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              w <- montgomeryWidthOfParams oid
-              inner <- whole 0x04 oct
-              scalar <- whole 0x04 inner
-              if BS.length scalar == w
-                then pure (oid, scalar)
-                else Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+montgomeryPkcs8Fields der =
+  pkcs8Parts der >>= traverse (whole 0x04) >>= ofWidth montgomeryWidthOfParams

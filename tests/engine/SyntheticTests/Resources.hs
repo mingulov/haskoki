@@ -25,11 +25,9 @@ import SweepBounds (sweepLabelBounds)
 import Haskoki.Der (spkiPoint)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
   , CipherSpec (..)
   , CryptoBackend (..)
   , EcSpec (..)
-  , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
   , generateRandomMaxBytes
@@ -51,7 +49,7 @@ import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
 import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Types (EngineResourceId (..), ObjectId (..))
+import Haskoki.Types (ObjectId (..))
 import SyntheticTests.Fixtures
 
 caseKeygen :: IO ()

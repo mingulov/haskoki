@@ -34,7 +34,7 @@ import Haskoki.Runtime.Storage
   , StoreError (..)
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Types (Outcome (..))
 

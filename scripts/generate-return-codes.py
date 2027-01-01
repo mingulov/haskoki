@@ -69,7 +69,7 @@ def main(hs_out=None, c_out=None):
         "",
         "data ReturnCode",
         "  = " + "\n  | ".join(codes),
-        "  deriving (Eq, Show)",
+        "  deriving (Eq, Show, Enum, Bounded)",
         "",
         "returnCodeToRV :: ReturnCode -> Word32",
         "returnCodeToRV code = case code of",

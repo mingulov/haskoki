@@ -21,7 +21,7 @@ import Data.ByteString (ByteString)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
@@ -34,8 +34,8 @@ import OpenSSL.Fixtures
 
 expectNative :: Show a => String -> EngineResult a -> IO ()
 expectNative label r = case r of
-  EngineFail (BackendNative {}) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendNative, got " ++ show other)
+  EngineFail (CryptoNative {}) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoNative, got " ++ show other)
 
 sha256Empty :: ByteString
 sha256Empty = hex "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

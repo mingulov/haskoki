@@ -79,6 +79,7 @@ import Haskoki.Types
 
 
 import Haskoki.FFI.Standard.Instance
+import Haskoki.FFI.Standard.Pure (withInput)
 import Haskoki.FFI.Standard.Crypto
 
 -- ---------------------------------------------------------------------------
@@ -126,13 +127,10 @@ runKeyedInitParams
   :: StdInstance -> SessionId -> InitFunction -> CULong
   -> Ptr Word8 -> CULong -> CULong -> IO CULong
 runKeyedInitParams inst sid ifunc (CULong mech) pParams (CULong paramsLen) (CULong key) = do
-  eParams <- decodeInputBytes pParams paramsLen
-  case eParams of
-    Left _ -> pure ckrArgsBad
-    Right raw -> do
-      let mid = MechanismId (fromIntegral mech)
-      params <- normalizeMechParams mid pParams paramsLen raw
-      runKeyedInit inst sid ifunc mid params key
+  withInput pParams paramsLen $ \raw -> do
+    let mid = MechanismId (fromIntegral mech)
+    params <- normalizeMechParams mid pParams paramsLen raw
+    runKeyedInit inst sid ifunc mid params key
 
 -- | Initialize a sign operation over one key.
 haskokiStdSignInit
@@ -362,13 +360,10 @@ runRecoverInitParams
   :: StdInstance -> SessionId -> InitFunction -> CULong
   -> Ptr Word8 -> CULong -> CULong -> IO CULong
 runRecoverInitParams inst sid ifunc (CULong mech) pParams (CULong paramsLen) (CULong key) = do
-  eParams <- decodeInputBytes pParams paramsLen
-  case eParams of
-    Left _ -> pure ckrArgsBad
-    Right raw -> do
-      let mid = MechanismId (fromIntegral mech)
-      params <- normalizeMechParams mid pParams paramsLen raw
-      runRecoverInit inst sid ifunc mid params key
+  withInput pParams paramsLen $ \raw -> do
+    let mid = MechanismId (fromIntegral mech)
+    params <- normalizeMechParams mid pParams paramsLen raw
+    runRecoverInit inst sid ifunc mid params key
 
 -- | Initialize a sign-recover operation over one key.
 haskokiStdSignRecoverInit

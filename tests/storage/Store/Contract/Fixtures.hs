@@ -23,7 +23,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   )
 import StoreFixtures (makeTempDir)
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Types
   ( SlotId (..)

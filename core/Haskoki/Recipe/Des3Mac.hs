@@ -35,7 +35,6 @@ module Haskoki.Recipe.Des3Mac
   , des3macGeneralCodec
   , des3macCodecFor
   , des3macParamsValid
-  , des3macKeyLens
   , des3macBlockLen
   , des3macPlainOutLen
   ) where
@@ -78,10 +77,6 @@ des3macParamsValid r params
       Just n -> n >= 1 && n <= des3macBlockLen r
       Nothing -> False
   | otherwise = BS.null params
-
--- | Accepted raw key lengths in bytes: two-key\/three-key 3DES.
-des3macKeyLens :: Des3MacRecipe -> [Int]
-des3macKeyLens _ = [16, 24]
 
 -- | Cipher block width in bytes (the GENERAL truncation ceiling).
 des3macBlockLen :: Des3MacRecipe -> Int

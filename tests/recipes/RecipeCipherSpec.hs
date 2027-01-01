@@ -131,7 +131,6 @@ import Haskoki.Recipe.Cipher
   , decodeRc2Params
   , encodeCtrParams
   , encodeRc2CbcParams
-  , encodeRc2EcbParams
   )
 import Haskoki.Registry
   ( MechanismId (..)
@@ -195,6 +194,11 @@ import Haskoki.Types
   , ReturnCode (..)
   )
 import TestSession (testSession)
+
+-- | RC2 ECB parameters are the effective-bits word alone: the CBC
+-- image without an IV.
+encodeRc2EcbParams :: Int -> BS.ByteString
+encodeRc2EcbParams bits = encodeRc2CbcParams bits BS.empty
 
 spec :: TestTree
 spec = testGroup "Block-cipher recipe"

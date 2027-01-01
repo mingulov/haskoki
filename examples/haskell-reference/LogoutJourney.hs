@@ -43,9 +43,9 @@ import Haskoki.Model
 import Haskoki.Object (encodeTemplate)
 import Haskoki.Operation (SlotKind (..), activeSlots)
 import Haskoki.Operation.Codec (encodeInitInput)
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Outcome
   ( EffectRequest
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
@@ -229,8 +229,8 @@ keyTmpl =
 -- | Simulated engine bytes standing in for the real backend, which
 -- is out of scope here: a 32-byte stub signature. Labeled at every
 -- use so no reader mistakes it for backend evidence.
-simSignature :: EngineResult
-simSignature = EngineOkBytes (BS.replicate 32 0xEE)
+simSignature :: CryptoResult
+simSignature = GotBytes (BS.replicate 32 0xEE)
 
 openSession :: Model -> IO (SessionId, Model)
 openSession model = do

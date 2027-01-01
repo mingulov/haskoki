@@ -18,7 +18,6 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Dh
   ( decodeDhParams
@@ -55,7 +54,7 @@ runDh env spec key peer outLen
   | otherwise = do
       r <- dhDerive env spec key (KeyDer peer)
       pure $ case r of
-        EngineFail err -> GotCryptoError (toCryptoError err)
+        EngineFail err -> GotCryptoError err
         EngineOk secret
           | BS.length secret < outLen -> GotCryptoError (CryptoFailed
               "driver: derive length exceeds the agreement secret")

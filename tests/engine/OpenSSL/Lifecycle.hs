@@ -12,7 +12,6 @@ module OpenSSL.Lifecycle
 
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (replicateM_)
-import qualified Data.ByteString as BS
 import Data.List (isInfixOf, isPrefixOf, stripPrefix, tails)
 import System.Directory (doesFileExist, listDirectory)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
@@ -20,7 +19,7 @@ import Data.Word (Word32)
 import Haskoki.Engine.Backend
   ( BackendCaps (..)
   , BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
@@ -33,8 +32,8 @@ import OpenSSL.Fixtures
 
 expectInvalidState :: Show a => String -> EngineResult a -> IO ()
 expectInvalidState label r = case r of
-  EngineFail (BackendInvalidState _ _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendInvalidState, got " ++ show other)
+  EngineFail (CryptoInvalidState _ _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoInvalidState, got " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- Known-answer fixtures (independent oracles, see module header)
@@ -95,20 +94,20 @@ caseInvalidInputs = withBackend $ \env -> do
       spec' = SigECDSA { sigEc = mkEc "P-256" "DER", sigEcDigest = Just D_SHA256 }
   r1 <- verify env spec' badKey ecMsg ecSigDer
   case r1 of
-    EngineFail (BackendBadKey _ _) -> pure ()
-    EngineFail (BackendBadParam _ _) -> pure ()
+    EngineFail (CryptoBadKey _ _) -> pure ()
+    EngineFail (CryptoBadParam _ _) -> pure ()
     other -> assertFailure ("garbage key must be BadKey/BadParam, got " ++ show other)
   -- Unknown multipart resource is ResourceGone.
   r2 <- digestFinal env (mkResId 0xdeadbeef)
   case r2 of
-    EngineFail (BackendResourceGone _ _) -> pure ()
+    EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("unknown resource must be ResourceGone, got " ++ show other)
   -- Double-final is ResourceGone (final releases).
   rid <- expectOk "init" =<< digestInit env D_SHA256
   _ <- expectOk "final" =<< digestFinal env rid
   r3 <- digestFinal env rid
   case r3 of
-    EngineFail (BackendResourceGone _ _) -> pure ()
+    EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("second final must be ResourceGone, got " ++ show other)
 
 -- | Behavioral pin: the final consumes the multipart handle, so
@@ -125,16 +124,16 @@ caseFinalConsumesOnce = withBackend $ \env -> do
   assertEqual "sha256 hello" (hex "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824") d1
   r2 <- digestFinal env rid
   case r2 of
-    EngineFail (BackendResourceGone _ _) -> pure ()
+    EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("second final must be Gone, got " ++ show other)
   u2 <- digestUpdate env rid "hello"
   case u2 of
-    EngineFail (BackendResourceGone _ _) -> pure ()
+    EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("update-after-final must be Gone, got " ++ show other)
   releaseResource env rid
   r3 <- digestFinal env rid
   case r3 of
-    EngineFail (BackendResourceGone _ _) -> pure ()
+    EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("final after release must be Gone, got " ++ show other)
 
 -- | Lifetime gate, sequential half: after close every supported

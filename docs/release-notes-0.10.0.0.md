@@ -1,44 +1,105 @@
 # Haskoki 0.10.0.0 release notes
 
-Every open 0.9 report is answered: restored operations return the right bytes,
-canceled jobs cannot deliver, failed calls preserve the required state, and
-fixture changes survive reopening by another client.
-AEAD counter generators (`CKG_GENERATE_COUNTER`,
-`CKG_GENERATE_COUNTER_XOR`) now count per key instead of per operation:
-token keys keep their counter across restarts and across `token reset`
-(NIST SP 800-38D), and copies of one key share it. A key's numbering map and fixed-bits
-layout pin on first use: plain counting and a zero-basis XOR share
-the plain map, while a generator switch or a layout change across
-operations is refused instead of minting a repeat; within one
-operation the core still owns consistency. Calls that fail
-validation spend nothing and pin nothing. On a write-protected
-store, counter IVs refuse: clients sharing the store would mint
-from separate memory maps, and a shared durable reservation is
-impossible without writes.
-
-Client authors get deterministic async polls, attached signing, multi-token
-digest recovery, attributable live-rule traces, named seed targets for
-failover tests, per-slot generation limits, and a certificate selection
-example.
-
-Compatibility: HKDF now takes hash-long generic-secret and HKDF bases only
-(spec 6.62.3). Short bases refuse `CKR_KEY_SIZE_RANGE` and HMAC bases
-refuse `CKR_KEY_TYPE_INCONSISTENT` (0.9 accepted both); the hybrid-kex
-example joins, hashes, and expands instead of feeding a 64-byte secret
-straight into HKDF.
-
-Experimental PKCS#11 3.3 additions ship at frozen OASIS working pin
-`b5ecd251` (2026-11-18), outside the stable interface and coverage: no new
-function table, no conformance claim. With `experimental_mechanisms = true`,
-six rows serve: `CKM_KMAC128`/`CKM_KMAC256` (single-part and multipart
-sign/verify), `CKM_IKE2_PRF_MULTI_KEY_DERIVE`/`CKM_IKE2_PRF_RESUME_DERIVE`
-(derive), `CKM_ML_DSA_EXTERNAL_MU_GEN` (digest) and `CKM_HASKOKI_SSH_KDF`
-(derive); every other prospective id stays undiscoverable and refused,
-and the coverage report names each row and its reason.
-`CKM_ML_DSA_EXTERNAL_MU` stays supported by its stable number `0x403C`.
+Answers every open report about 0.9, is faster and smaller with large inputs, and lets you
+try mechanisms that are proposed for PKCS#11 3.3.
 
 ```sh
 docker run --rm --network none ghcr.io/mingulov/haskoki-demo:v0.10.0.0
 ```
 
 Stores of 0.9 open without a migration.
+
+## New
+
+### For tests of clients
+
+- **Async jobs on your pace.** `async_pending_polls` in the control file says how many
+  times `C_AsyncComplete` answers `CKR_PENDING`. `C_Sign` with `CKM_SHA256_HMAC` and
+  `CKM_SHA256_RSA_PKCS` runs as a job too. Every token of a SQLite store can save a digest
+  job and resume it, not only the first. See the
+  [example](../examples/async-pending/async-pending.c).
+- **A device that makes few keys.** `gen_rsa_sizes` and `gen_ec_curves` limit what
+  `C_GenerateKeyPair` makes, for all tokens or for one.
+- **Failover.** `haskoki-ctl token new --seed-token NAME` and `seed-labels` of the GitHub
+  action put keys on the tokens that you name, other keys on each.
+- **Which rule was it?** A rule in the trace names the slot, the rule, its place in the
+  list and the number of the call.
+- **Certificates to choose from.** The example `cert-select` in the bundle and the image
+  makes a token with a current, an expired and an unpaired certificate.
+
+See [live control](live-control.md) and [a test token in CI](use-in-ci.md).
+
+### Proposed for PKCS#11 3.3
+
+With `experimental_mechanisms = true` the token also has `CKM_KMAC128`, `CKM_KMAC256`,
+`CKM_IKE2_PRF_MULTI_KEY_DERIVE`, `CKM_IKE2_PRF_RESUME_DERIVE`,
+`CKM_ML_DSA_EXTERNAL_MU_GEN`, `CKM_HASKOKI_SSH_KDF` and read-only mechanism objects. They
+follow a working draft of OASIS of 2026-11-18 and can change. Without the setting nothing of
+this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33).
+
+### Inside
+
+- **Large inputs.** A digest of 16 MiB in one call needs 76 MB of memory, it was 1.2 GB.
+  Calls with many parts take time in proportion to the data.
+- **A store shared by several processes.** A write costs the same in a full store as in an
+  empty one, and another process reads only what changed.
+- HMAC in parts has no limit of 16 MiB any more.
+- Every rule of the module now lives in one place: 19,000 lines of it are gone.
+
+## What to change when you come from 0.9
+
+- **HKDF** takes a base key of type generic secret or HKDF that is at least as long as the
+  hash, as the standard says. Shorter keys answer `CKR_KEY_SIZE_RANGE`, HMAC keys
+  `CKR_KEY_TYPE_INCONSISTENT`. Hash or extract your secret first; the
+  [hybrid example](../examples/hybrid-kex/hybrid-kex.c) shows how.
+- **HKDF with a salt over 64 KiB** gave a wrong key in 0.9. Keys made that way differ now.
+- **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
+- **`CKA_VALUE` in a template** of `C_GenerateKey` or `C_UnwrapKey` is refused with
+  `CKR_TEMPLATE_INCONSISTENT`. 0.9 ignored it.
+- **Attributes for the use of a key** (`CKA_SIGN`, `CKA_ENCRYPT`, ...) on data,
+  certificates and domain parameters answer `CKR_TEMPLATE_INCONSISTENT`.
+- **Dates of keys** must be real dates, also when a key is generated, derived or unwrapped:
+  `CKR_ATTRIBUTE_VALUE_INVALID`.
+- **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
+- **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
+  short for the key (it was `CKR_KEY_SIZE_RANGE`).
+- **`CKM_IKE_PRF_DERIVE`** refuses a length other than that of the PRF:
+  `CKR_KEY_SIZE_RANGE`.
+- **Async calls** take the exact name of the function that started the job. A refused
+  `C_AsyncJoin` answers `CKR_ARGUMENTS_BAD`, `CKR_SAVED_STATE_INVALID` or
+  `CKR_BUFFER_TOO_SMALL`, `C_AsyncGetID` without a store `CKR_STATE_UNSAVEABLE`. A closed
+  session leaves a joined job for others.
+- **An error in `C_EncryptMessageNext`** and the calls like it ends the message, except for
+  `CKR_BUFFER_TOO_SMALL`.
+- **The IV counters of `CKG_GENERATE_COUNTER`** and `CKG_GENERATE_COUNTER_XOR` belong to the
+  key, not to the operation. Keys of the token keep them over a restart and
+  `token reset`. A key stays with the layout of its first use, and a write-protected token
+  refuses counters, because it cannot store them.
+- **`C_GetOperationState`** answers `CKR_STATE_UNSAVEABLE` for an HMAC that has got data.
+- **`C_GetAttributeValue`** looks at the handle first, then at the template. On a full
+  token a wrong template is named before `CKR_DEVICE_MEMORY`.
+- **`haskoki-ctl`** refuses what it took by mistake: a cut-off PEM file, two labels that are
+  the same at 32 bytes, a control file over 64 KiB, `token reset` without a usable saved
+  copy.
+- **The private functions** `haskoki_crypto_*` and `haskoki_async_*` are not in the module
+  any more. Use the calls of PKCS#11.
+
+## Fixed
+
+- Ctrl-C works in a program that loads the module. 0.9 took the handler of the program
+  away, and its next call did not come back.
+- More than 256 saved async jobs: a new one takes the place of the oldest finished one. In
+  0.9 every further `C_AsyncGetID` failed.
+- A canceled async job cannot be delivered any more.
+- A saved operation never gives the answer of another input, and an output that waits for a
+  larger buffer belongs to the call that made it.
+- `C_EncryptMessage` and the calls like it without a parameter use the one of the init call.
+  XTS and DES messages take the lengths that the classic calls take.
+- A part after a last part that did not fit goes on with the message.
+- Copies of trust objects follow the same rules as new ones.
+- `report` of success over a refused mechanism does no work.
+- `config check` finds seeds that a read-only store cannot take; a store filled under a
+  higher `max_objects` opens again.
+- `config init` writes every setting.
+- The cause of a `CKR_GENERAL_ERROR` is in the trace at once, also when the program ends
+  after it. When memory runs out the answer is `CKR_HOST_MEMORY`.

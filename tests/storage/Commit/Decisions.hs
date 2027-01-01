@@ -2,8 +2,7 @@
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Commit.Decisions
-  ( testAdvice
-  , testReconcile
+  ( testReconcile
   , testDeltaClasses
   , testAuthCodec
   , testScrubbedReconcile
@@ -28,11 +27,9 @@ import Haskoki.Model (Model (..), addToken, emptyModel)
 import Haskoki.Outcome (StateDelta (..))
 import Data.Word (Word64)
 import Haskoki.Runtime.Storage
-  ( CommitResult (..)
-  , CredentialRecord (..)
+  ( CredentialRecord (..)
   , ObjectPut (..)
   , ObjectRecord (..)
-  , PublicationAdvice (..)
   , Reconcile (..)
   , Store (..)
   , StoreDelta (..)
@@ -40,7 +37,6 @@ import Haskoki.Runtime.Storage
   , StoreError (..)
   , TokenRecord (..)
   , coverDeletedJobIds
-  , decidePublication
   , decodeTokenRecord
   , defaultLimits
   , deltaClasses
@@ -59,7 +55,7 @@ import Haskoki.Runtime.Storage
   , scrubTokenAuth
   )
 import Haskoki.FFI.Standard (authPutsOf, projectAuthPuts)
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStoreWith)
+import Memory (newMemoryWorld, openMemoryStoreWith)
 import Haskoki.Runtime.Storage.SQLite.Records (keptObjects)
 import Haskoki.Session (ActiveLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Transition (publishDelta)
@@ -76,16 +72,6 @@ import Commit.Fixtures
 -- ---------------------------------------------------------------------------
 -- Pure decisions
 -- ---------------------------------------------------------------------------
-
--- | Classification drives publication: only 'Committed' publishes;
--- 'CommitUnknown' reloads first.
-testAdvice :: IO ()
-testAdvice = do
-  assertEqual "committed publishes" PublishDelta (decidePublication Committed)
-  assertEqual "refused publishes nothing" PublishNothing
-    (decidePublication (NotCommitted (StoreIO "x")))
-  assertEqual "unknown reloads first" ReloadFirst
-    (decidePublication (CommitUnknown (StoreIO "x")))
 
 -- | Reconciliation compares full records: wrong content or a
 -- surviving drop-target both read absent.

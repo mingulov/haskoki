@@ -74,11 +74,11 @@ import Haskoki.Operation (CryptoEffect (..))
 import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Outcome
   ( EffectRequest (..)
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Reservation (..)
   )
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Rules (defaultRules)
@@ -134,7 +134,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
@@ -170,8 +170,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "lease-scope" [] Nothing Nothing)
+  , jrWork = WorkCall (mkFixtureCallWork (Reservation "lease-scope" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -397,7 +396,7 @@ mkLeaseWorld = do
     Execute eff (EffectCrypto _) -> do
       m3 <- snapshotModel env
       case finishEffect defaultRules m3 eff
-          (EngineOkResource (EngineResourceId 31)) of
+          (GotResource (EngineResourceId 31)) of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)

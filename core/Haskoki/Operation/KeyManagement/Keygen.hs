@@ -16,6 +16,7 @@ import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Registry.KeySizes (fips186Sizes, rsaModulusOk)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -23,7 +24,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Der
   (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsNameOfOid, edwardsOidOfParams, montgomeryNameOfOid, montgomeryOidOfParams, namesCurve)
-import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Model (SessionState (..))
 import Haskoki.Object.NewKey (Origin (..), stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
@@ -34,7 +35,6 @@ import Haskoki.Operation.KeyManagement.Template
 import Haskoki.Operation.KeyManagement.Types
 import Haskoki.Recipe.Kdf (decodePbkd2Params, maxPbkd2Iters)
 import Haskoki.Recipe.Pbe (PbeKind (..), PbeRecipe (pbeKind), pbeIvLen, pbeKeyLen, pbeParamsValid, pbeRecipeFor)
-import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry (MechanismId (..), curatedRegistry, lookupBehavior)
 import Haskoki.Registry.Types (Descriptor (..), Operation (..), RoutePolicy (..))
 import Haskoki.Registry.Generated (ckm_ML_KEM_KEY_PAIR_GEN)
@@ -234,59 +234,35 @@ ecCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     "EC keypair templates must name the curve")
 
--- | The served Edwards curve for a pair: the public template's
--- @AttrEcParams@ (an 'edwardsTable' engine name - the wire codec
--- maps caller OIDs to names - or a curveName), which the private
--- template inherits when absent and must agree with, form included,
--- when present. Unknown curves
--- (including Weierstrass names - a caller mixing
--- @CKM_EC_KEY_PAIR_GEN@ parameters into the Edwards mechanism)
--- refuse ('curveRefusal').
-edwardsCurveOf
+-- | The curve of an Edwards or a Montgomery pair, as the engine names it.
+-- The public template names it (an OID, a name of the engine or a
+-- @curveName@); the private template takes it over, or must say the same in
+-- the same form. A curve of another family is refused ('curveRefusal').
+edwardsCurveOf, montgomeryCurveOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
-edwardsCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
-  Just (ValBytes params)
-    | Just curve <- edwardsOidOfParams params >>= edwardsNameOfOid -> case Map.lookup AttrEcParams privA of
-        Nothing -> Right curve
-        Just (ValBytes params')
-          | params' == params -> Right curve
-          | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "keypair templates disagree on the curve")
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "private EC params are malformed")
-    | otherwise -> Left (curveRefusal params)
-  Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    "public EC params are malformed")
-  Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-    "Edwards keypair templates must name the curve")
+edwardsCurveOf = pairCurveOf "Edwards" (\params -> edwardsOidOfParams params >>= edwardsNameOfOid)
+montgomeryCurveOf =
+  pairCurveOf "Montgomery" (\params -> montgomeryOidOfParams params >>= montgomeryNameOfOid)
 
--- | The served Montgomery curve for a pair: the public template's
--- @AttrEcParams@ (a 'montgomeryTable' engine name - the wire codec
--- maps caller OIDs to names - or a curveName), which the private
--- template inherits when absent and must agree with, form included,
--- when present. Unknown curves
--- (including Weierstrass and Edwards names - a caller mixing
--- another mechanism's parameters into the Montgomery mechanism)
--- refuse ('curveRefusal').
-montgomeryCurveOf
-  :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+pairCurveOf
+  :: String -> (ByteString -> Maybe ByteString)
+  -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
-montgomeryCurveOf pubA privA = case Map.lookup AttrEcParams pubA of
-  Just (ValBytes params)
-    | Just curve <- montgomeryOidOfParams params >>= montgomeryNameOfOid -> case Map.lookup AttrEcParams privA of
-        Nothing -> Right curve
-        Just (ValBytes params')
-          | params' == params -> Right curve
-          | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "keypair templates disagree on the curve")
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "private EC params are malformed")
-    | otherwise -> Left (curveRefusal params)
+pairCurveOf family curveName pubA privA = case Map.lookup AttrEcParams pubA of
+  Just (ValBytes params) -> case (curveName params, Map.lookup AttrEcParams privA) of
+    (Nothing, _) -> Left (curveRefusal params)
+    (Just curve, Nothing) -> Right curve
+    (Just curve, Just (ValBytes params'))
+      | params' == params -> Right curve
+      | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          "keypair templates disagree on the curve")
+    (Just _, Just _) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      "private EC params are malformed")
   Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
     "public EC params are malformed")
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-    "Montgomery keypair templates must name the curve")
+    (family ++ " keypair templates must name the curve"))
 
 -- | The RSA public exponent for a pair: the public template's
 -- @AttrPublicExponent@ when present (big-endian bytes, must decode
@@ -579,7 +555,7 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
       Just _ -> Nothing
     withDomain k = (,) k <$> secretKeyDomain k
     inDomain domain n = n >= 1 && case domain of
-      DomainAnyLength -> n <= fromIntegral pbkd2KeygenMaxBytes
+      DomainAnyLength -> n <= fromIntegral maxDerivedTotal
       DomainLengths ds -> n `elem` map fromIntegral ds
       DomainRange lo hi -> n >= fromIntegral lo && n <= fromIntegral hi
     effect attrs n =
@@ -670,10 +646,10 @@ planSymKeygen st row tmpl = do
 -- 'Haskoki.Operation.Derive'): mechanism, templates, then the
 -- bound check just before the effect.
 planGenerateKeyPair
-  :: Model -> SessionState -> MechanismId
+  :: SessionState -> MechanismId
   -> [(AttributeType, AttributeValue)] -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planGenerateKeyPair model st mech pubT privT =
+planGenerateKeyPair st mech pubT privT =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) -> KeyEffect pw fx
@@ -753,10 +729,10 @@ planGenerateKeyPair model st mech pubT privT =
 -- pending object. Admission gates last (parse-first): mechanism,
 -- template, then the bound check just before the effect.
 planGenerateKey
-  :: Model -> SessionState -> MechanismId -> ByteString
+  :: SessionState -> MechanismId -> ByteString
   -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planGenerateKey model st mech params tmpl =
+planGenerateKey st mech params tmpl =
   case validated of
     Left deny -> KeyDenied deny
     Right (pw, fx) -> KeyEffect pw fx

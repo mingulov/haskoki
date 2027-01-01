@@ -70,7 +70,6 @@ import Haskoki.Outcome
   , ResourceRelease (..)
   , StateDelta (..)
   )
-import qualified Haskoki.Outcome as O
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Request
   ( FunctionId (..)
@@ -201,7 +200,7 @@ initDigest env sid = do
     Execute res (EffectCrypto _) -> do
       m2 <- snapshotModel env
       case finishEffect defaultRules m2 res
-          (O.EngineOkResource (EngineResourceId 31)) of
+          (GotResource (EngineResourceId 31)) of
         Left rej -> assertFailure ("digest init rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -354,8 +353,7 @@ caseHmacSign = withBackend $ \be -> do
       req = JobRequest
         { jrSession = ssId st
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (ssId st)
-            (Reservation "async-hmac-sign" [] Nothing Nothing)
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-hmac-sign" [] Nothing Nothing)
             (EffectCrypto (FxSign (MechanismId 0x251)
               (Just (ObjectId 7)) BS.empty "Hi There")))
         , jrTicks = 1
@@ -417,7 +415,7 @@ caseCallMismatchEngine = withBackend $ \be -> do
   assertEqual "control ran once" 1 nRuns
   before <- tableStats table
   let bad fx = do
-        r <- submit (WorkCall (mkFixtureCallWork (ssId st) res (EffectCrypto fx)))
+        r <- submit (WorkCall (mkFixtureCallWork res (EffectCrypto fx)))
         assertEqual ("refused: " ++ show fx) (Left StartIncompatibleWork) r
   -- Sign, verdict, message, feed, and allocation shapes against a
   -- digest reservation (the verdict and allocation shapes trip the

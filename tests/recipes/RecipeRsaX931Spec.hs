@@ -6,7 +6,7 @@ parameter validation, digest-length rule, and mechanism table;
 'Haskoki.Engine.Driver.rsaX931SigFor' maps the covered
 (mechanism, params) pair to its backend 'SigSpec'. This spec
 pins the table, id resolution, codec identity, the empty-only
-parameter matrix, the raw digest-length rule, and the driver
+parameter matrix and the driver
 mapping.
 
 Ground truth (OpenSSL 4.0.2 CLI + provider probes, independent
@@ -31,11 +31,9 @@ import Haskoki.Recipe.RsaX931
   ( RsaX931Recipe (..)
   , rsaX931Codec
   , rsaX931CodecFor
-  , rsaX931DigestOfLen
   , rsaX931ParamsValid
   , rsaX931RecipeFor
   , rsaX931Recipes
-  , x931Digests
   )
 import Haskoki.Registry.Generated (ckm_RSA_X9_31, ckm_SHA1_RSA_X9_31)
 import Haskoki.Registry.Types (MechanismId (..), ParameterCodec (..))
@@ -46,7 +44,6 @@ spec = testGroup "RSA-X9.31 recipe"
   , testCase "id resolution" caseResolve
   , testCase "codec identity" caseCodec
   , testCase "params empty-only" caseParams
-  , testCase "raw digest-length rule" caseDigestRule
   , testCase "driver mapping" caseDriver
   ]
 
@@ -86,19 +83,6 @@ caseParams =
     assertBool "non-empty params refuse"
       (not (rsaX931ParamsValid r (BS.pack [0]))))
     rsaX931Recipes
-
-caseDigestRule :: IO ()
-caseDigestRule = do
-  assertEqual "served lengths"
-    [20, 32, 48, 64] (map fst x931Digests)
-  assertEqual "20 -> SHA1" (Just "SHA1") (rsaX931DigestOfLen 20)
-  assertEqual "32 -> SHA256" (Just "SHA256") (rsaX931DigestOfLen 32)
-  assertEqual "48 -> SHA384" (Just "SHA384") (rsaX931DigestOfLen 48)
-  assertEqual "64 -> SHA512" (Just "SHA512") (rsaX931DigestOfLen 64)
-  assertEqual "28 (SHA224) refuses" Nothing (rsaX931DigestOfLen 28)
-  assertEqual "16 (MD5) refuses" Nothing (rsaX931DigestOfLen 16)
-  assertEqual "0 refuses" Nothing (rsaX931DigestOfLen 0)
-  assertEqual "33 refuses" Nothing (rsaX931DigestOfLen 33)
 
 caseDriver :: IO ()
 caseDriver = do

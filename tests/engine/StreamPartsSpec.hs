@@ -38,7 +38,7 @@ import Haskoki.Operation.Cipher
   )
 import Haskoki.Operation.Codec (cipherShapeFor)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
+import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Recipe.Chacha20 (encodeChachaStreamParams)
 import Haskoki.Recipe.Cipher (encodeCtrParams)
 import Haskoki.Registry (MechanismId (..), MechanismName, Operation (..))
@@ -154,7 +154,7 @@ inParts run mech params dir = go start session BS.empty
         let (ops', fin) = finish ops res
         assertEqual ("step finishes: " ++ show (soReasons fin)) CKR_OK (soCode fin)
         case opWrites <$> soPlan fin of
-          Just [TypedWrite _ _ (PayloadBytes bs)] -> pure (ops', bs)
+          Just [TypedWrite _ _ bs] -> pure (ops', bs)
           Just [] -> pure (ops', BS.empty)
           other -> assertFailure ("unexpected output: " ++ show other)
       other -> assertFailure ("expected one effect, got " ++ show other)

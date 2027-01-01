@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mechanism consistency check: validate spec/mechanisms.json and
-render the canonical projection that Haskoki.Registry.dumpRegistry must
-match byte-for-byte (compared by RegistrySpec, no Haskell JSON needed).
+render the canonical projection that the registry must match line for
+line (compared by RegistrySpec, no Haskell JSON needed).
 
 Usage: python3 scripts/check-mechanisms.py   (from haskoki/)
 """

@@ -6,7 +6,7 @@ Binding signatures (architecture section 5):
 planCall
   :: Rules -> Model -> Request -> PlanResult
 finishEffect
-  :: Rules -> Model -> Reservation -> EngineResult
+  :: Rules -> Model -> Reservation -> CryptoResult
   -> Either Rejection PreparedCommit
 publishDelta
   :: Model -> StateDelta -> Either ModelFault Model
@@ -19,14 +19,10 @@ module Haskoki.Transition
   , finishEffect
   , publishDelta
   , reservationStale
-  , toCryptoError
   -- | Exposed for the white-box scope pin (the silent-step
   -- arm is unreachable for foreign functions through 'planCall',
   -- by construction).
   , packStep
-  -- | Exposed for the finisher-coverage pin: the regression
-  -- test asserts the exact Just-set over all 'FunctionId's.
-  , runFinisher
   -- | Exposed for the FFI: aborts an open message after an
   -- over-bound part the FFI could not decode.
   , planMessageAbort
@@ -38,6 +34,7 @@ import qualified Data.ByteString.Char8 as BC8
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 
+import Haskoki.CallWork (runFinisher)
 import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
@@ -49,11 +46,9 @@ import Haskoki.Model
   , slotRevision
   )
 import Haskoki.Outcome
-  ( BackendFailure (..)
-  , CryptoStep (..)
+  ( CryptoStep (..)
   , DeltaOp (..)
   , EffectRequest (EffectCrypto)
-  , EngineResult (..)
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -119,9 +114,7 @@ import Haskoki.Operation
   , stagedFromOneShot
   )
 import Haskoki.Operation.Cipher
-  ( finishCipher
-  , finishCipherUpdate
-  , planCipherFinal
+  ( planCipherFinal
   , planCipherOneShot
   , planCipherUpdate
   , retryCipherFinal
@@ -135,10 +128,7 @@ import Haskoki.Operation.Codec
   , decodeVerifyInput
   )
 import Haskoki.Operation.Digest
-  ( finishDigest
-  , finishDigestFeed
-  , finishDigestInit
-  , planDigestFinal
+  ( planDigestFinal
   , planDigestOneShot
   , planDigestUpdate
   , retryDigestFinal
@@ -150,7 +140,6 @@ import Haskoki.Operation.Message
   ( AbortInput (..)
   , abortMessageFor
   , finalizeMessage
-  , finishMessage
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -158,12 +147,7 @@ import Haskoki.Operation.Message
   , retryMsgOneShotFor
   )
 import Haskoki.Operation.Signature
-  ( finishHmacUpdate
-  , finishSign
-  , finishSignRecover
-  , finishVerify
-  , finishVerifyRecover
-  , planSignFinal
+  ( planSignFinal
   , planSignOneShot
   , planSignRecoverOneShot
   , planSignUpdate
@@ -176,7 +160,7 @@ import Haskoki.Operation.Signature
   , planVerifyUpdate
   , retrySignFinal
   )
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), typedWriteBytes)
+import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Recipe.MuGen (muRecipeFor)
 import Haskoki.Registry (MechanismId, Operation (..))
 import Haskoki.Request
@@ -705,18 +689,10 @@ packStep
 packStep req st kind ops' st' outcome
   | soCode outcome /= CKR_OK = denyStep st st' ops' outcome
   | otherwise = case soEffects outcome of
-      [] -> case soPlan outcome of
-        Just plan -> case planToOutputs plan of
-          Just outs -> Immediate (success (opsDelta ++ loginDelta) (soReasons outcome))
-            { pcOutputs = outs
-            , pcReleases = soReleases outcome
-            }
-          Nothing -> Reject (refusal CKR_GENERAL_ERROR ["unencodable output plan"])
-            { rejDelta = StateDelta (opsDelta ++ loginDelta)
-            }
-        Nothing -> Immediate (success (opsDelta ++ loginDelta) (soReasons outcome))
-          { pcReleases = soReleases outcome
-          }
+      [] -> Immediate (success (opsDelta ++ loginDelta) (soReasons outcome))
+        { pcOutputs = maybe [] planToOutputs (soPlan outcome)
+        , pcReleases = soReleases outcome
+        }
       [fx] -> case singleOutput req of
         -- Silent steps (digest init/update, HMAC streaming
         -- updates) carry no output region: the step pins a dummy
@@ -859,20 +835,16 @@ planMsgFinal req fam st =
   let (ops', outcome) = finalizeMessage fam (ssOps st)
   in packStep req st (msgFamilyKind fam) ops' st outcome
 
--- | Flatten a finisher's output plan into native outputs. 'Nothing'
--- when a payload is unencodable (the planner rejects those before
--- producing writes, so this only fires on internal mismatch).
-planToOutputs :: OutputPlan -> Maybe [NativeOutput]
-planToOutputs plan = traverse toOut (opWrites plan)
-  where
-    toOut w = NativeOutput (twRegion w) <$> typedWriteBytes w
+-- | The outputs of a finisher's plan.
+planToOutputs :: OutputPlan -> [NativeOutput]
+planToOutputs plan = [NativeOutput (twRegion w) (twBytes w) | w <- opWrites plan]
 
 -- | Finish an effect: validate the reservation dependencies against
 -- the current model, then convert the engine result into a commit or
 -- a rejection. A stale dependency rejects; it never retries the
 -- native effect.
 finishEffect
-  :: Rules -> Model -> Reservation -> EngineResult
+  :: Rules -> Model -> Reservation -> CryptoResult
   -> Either Rejection PreparedCommit
 finishEffect _rules model res result =
   case reservationStale model res of
@@ -883,56 +855,52 @@ finishEffect _rules model res result =
       Nothing -> legacy result
       Just step -> finishStep model step result
   where
-    legacy :: EngineResult -> Either Rejection PreparedCommit
-    legacy (EngineFail f) = Left (failureRejection f)
-    legacy (EngineOkBytes bs) = Right (success [] ["engine ok: " ++ show (BS.length bs) ++ " bytes"])
-    legacy (EngineOkValid v) = Left (failureRejection
-      (BackendBadParam "finish" ("verdict without a crypto step: " ++ show v)))
-    legacy (EngineOkResource rid) = Right (success [] ["engine resource: " ++ show rid])
+    legacy :: CryptoResult -> Either Rejection PreparedCommit
+    legacy (GotCryptoError f) = Left (failureRejection f)
+    legacy (GotBytes bs) = Right (success [] ["engine ok: " ++ show (BS.length bs) ++ " bytes"])
+    legacy (GotValid v) = Left (failureRejection
+      (CryptoBadParam "finish" ("verdict without a crypto step: " ++ show v)))
+    legacy (GotResource rid) = Right (success [] ["engine resource: " ++ show rid])
       { pcOutputs = []
       -- Attach the rid (the stale-orphan precedent) -
       -- the commit-application site drains it instead of leaking it.
       , pcReleases = [ReleaseEngineResource rid]
       }
-    failureRejection :: BackendFailure -> Rejection
+    failureRejection :: CryptoError -> Rejection
     failureRejection f = refusal CKR_GENERAL_ERROR ["backend failure: " ++ show f]
 
 -- | Releases for a stale finish: a resource answer whose
 -- reservation went stale is an orphan the backend allocated but no
 -- slot recorded, so it drains instead of leaking. Bytes and
 -- verdict answers allocate nothing.
-staleReleases :: EngineResult -> [ResourceRelease]
-staleReleases (EngineOkResource rid) = [ReleaseEngineResource rid]
+staleReleases :: CryptoResult -> [ResourceRelease]
+staleReleases (GotResource rid) = [ReleaseEngineResource rid]
 staleReleases _ = []
 
 -- | Finish a pinned crypto step: answer the planned effect through
 -- the family's finisher and pack the commit or rejection. Staged
 -- output (including short-buffer and signature-mismatch codes)
 -- commits with its delta; plan-less denies reject carrying theirs.
-finishStep :: Model -> CryptoStep -> EngineResult -> Either Rejection PreparedCommit
-finishStep model step result = case runFinisher step (toCrypto result) of
+finishStep :: Model -> CryptoStep -> CryptoResult -> Either Rejection PreparedCommit
+finishStep model step result = case runFinisher step result of
   Nothing -> Left (stepRejection CKR_GENERAL_ERROR (csOps step) []
     ["no finisher for " ++ show (csFunction step)] Nothing)
   Just (finished, outcome) -> let ops'' = noteCall finished in case soPlan outcome of
-    Just plan -> case planToOutputs plan of
-      Nothing -> Left (stepRejection CKR_GENERAL_ERROR ops'' []
-        ("unencodable output plan" : soReasons outcome)
-        (keptCause (csFunction step) (toCrypto result) CKR_GENERAL_ERROR))
-      Just outs -> Right PreparedCommit
-        { pcCode = soCode outcome
-        , pcDelta = StateDelta (stepDelta ops'')
-        , pcPersist = []
-        , pcOutputs = outs
-        , pcReleases = soReleases outcome
-        , pcReasons = soReasons outcome
-        }
+    Just plan -> Right PreparedCommit
+      { pcCode = soCode outcome
+      , pcDelta = StateDelta (stepDelta ops'')
+      , pcPersist = []
+      , pcOutputs = planToOutputs plan
+      , pcReleases = soReleases outcome
+      , pcReasons = soReasons outcome
+      }
     Nothing
       | soCode outcome == CKR_OK -> Right (success (stepDelta ops'') (soReasons outcome))
         { pcReleases = soReleases outcome
         }
       | otherwise -> Left (stepRejection (soCode outcome) ops''
           (soReleases outcome) (soReasons outcome)
-          (keptCause (csFunction step) (toCrypto result) (soCode outcome)))
+          (keptCause (csFunction step) result (soCode outcome)))
   where
     noteCall ops = case csInput step of
       Just input -> noteStagedCall (csKind step) input (ssOps (csSession step)) ops
@@ -955,129 +923,6 @@ finishStep model step result = case runFinisher step (toCrypto result) of
         merged = case mst of
           Just live -> mergeFinishedOps (csBaseOps step) ops'' (ssOps live)
           Nothing -> ops''
-
--- | Interpret an engine answer as the driver's crypto answer.
--- Finishers expecting bytes or verdicts treat a resource as a
--- driver-protocol violation and fail the step loudly.
-toCrypto :: EngineResult -> CryptoResult
-toCrypto result = case result of
-  EngineOkBytes bs -> GotBytes bs
-  EngineOkValid v -> GotValid v
-  EngineOkResource rid -> GotResource rid
-  EngineFail f -> GotCryptoError (toCryptoError f)
-
--- | Map a typed backend failure onto the planner's crypto errors.
--- Total and category-preserving: each failure maps to its
--- mirror crypto error with fields intact, never string soup. Every
--- case keeps the code its collapse produced.
-toCryptoError :: BackendFailure -> CryptoError
-toCryptoError f = case f of
-  BackendUnsupported o w -> CryptoUnsupported o w
-  BackendBadParam o w -> CryptoBadParam o w
-  BackendBadKey o w -> CryptoBadKey o w
-  BackendMechParamInvalid o w -> CryptoMechParamInvalid o w
-  BackendAuthFailed o -> CryptoAuthFailed o
-  BackendSigLenRange o -> CryptoSigLenRange o
-  BackendInvalidState o w -> CryptoInvalidState o w
-  BackendNative o c w -> CryptoNative o c w
-  BackendResourceGone o r -> CryptoResourceGone o r
-
--- | Run the finishing function pinned by the step.
-runFinisher :: CryptoStep -> CryptoResult -> Maybe (SessionOps, StepOutcome)
-runFinisher step res = case csFunction step of
-  F_Digest -> go F_Digest finishDigest
-  F_DigestInit -> go F_DigestInit finishDigestInit
-  F_DigestUpdate -> go F_DigestUpdate finishDigestFeed
-  F_DigestFinal -> go F_DigestFinal finishDigest
-  F_Sign -> go F_Sign finishSign
-  F_SignUpdate -> go F_SignUpdate finishHmacUpdate
-  F_SignFinal -> go F_SignFinal finishSign
-  F_SignRecover -> go F_SignRecover finishSignRecover
-  F_Verify -> go F_Verify finishVerify
-  F_VerifyUpdate -> go F_VerifyUpdate finishHmacUpdate
-  F_VerifyFinal -> go F_VerifyFinal finishVerify
-  F_VerifySignature -> go F_VerifySignature finishVerify
-  F_VerifySignatureUpdate -> go F_VerifySignatureUpdate finishHmacUpdate
-  F_VerifySignatureFinal -> go F_VerifySignatureFinal finishVerify
-  F_VerifyRecover -> go F_VerifyRecover finishVerifyRecover
-  F_Encrypt -> go F_Encrypt finishCipher
-  F_EncryptFinal -> go F_EncryptFinal finishCipher
-  F_Decrypt -> go F_Decrypt finishCipher
-  F_DecryptFinal -> go F_DecryptFinal finishCipher
-  F_EncryptMessage -> goMsg F_EncryptMessage MsgEncrypt
-  F_DecryptMessage -> goMsg F_DecryptMessage MsgDecrypt
-  F_SignMessage -> goMsg F_SignMessage MsgSign
-  F_VerifyMessage -> goMsg F_VerifyMessage MsgVerify
-  F_EncryptMessageNext -> goMsg F_EncryptMessageNext MsgEncrypt
-  F_DecryptMessageNext -> goMsg F_DecryptMessageNext MsgDecrypt
-  F_SignMessageNext -> goMsg F_SignMessageNext MsgSign
-  F_VerifyMessageNext -> goMsg F_VerifyMessageNext MsgVerify
-  -- Exhaustive runFinisher - every 'FunctionId' has an
-  -- explicit arm; functions without a finishing leg map to
-  -- 'Nothing' (no wildcard). A new constructor fails validation
-  -- via -Werror=incomplete-patterns, forcing an
-  -- explicit arm choice here. Callers handle 'Nothing'
-  -- (see 'finishStep').
-  F_GetInfo -> Nothing
-  F_GetSlotList -> Nothing
-  F_GetSessionInfo -> Nothing
-  F_OpenSession -> Nothing
-  F_CloseSession -> Nothing
-  F_Login -> Nothing
-  F_Logout -> Nothing
-  F_SignInit -> Nothing
-  F_SignRecoverInit -> Nothing
-  F_CreateObject -> Nothing
-  F_DestroyObject -> Nothing
-  F_CopyObject -> Nothing
-  F_FindObjects -> Nothing
-  F_GetAttributeValue -> Nothing
-  F_GetObjectSize -> Nothing
-  F_SetAttributeValue -> Nothing
-  F_VerifyInit -> Nothing
-  F_VerifyRecoverInit -> Nothing
-  F_InitToken -> Nothing
-  F_InitPIN -> Nothing
-  F_SetPIN -> Nothing
-  F_VerifySignatureInit -> Nothing
-  F_EncryptInit -> Nothing
-  F_EncryptUpdate -> go F_EncryptUpdate finishCipherUpdate
-  F_DecryptInit -> Nothing
-  F_DecryptUpdate -> go F_DecryptUpdate finishCipherUpdate
-  F_MessageEncryptInit -> Nothing
-  F_MessageDecryptInit -> Nothing
-  F_MessageSignInit -> Nothing
-  F_MessageVerifyInit -> Nothing
-  F_EncryptMessageBegin -> Nothing
-  F_DecryptMessageBegin -> Nothing
-  F_SignMessageBegin -> Nothing
-  F_VerifyMessageBegin -> Nothing
-  F_MessageEncryptFinal -> Nothing
-  F_MessageDecryptFinal -> Nothing
-  F_MessageSignFinal -> Nothing
-  F_MessageVerifyFinal -> Nothing
-  F_SessionCancel -> Nothing
-  -- Key-management and dual functions never become 'CryptoStep's
-  -- (key finishers run over 'PendingWork', the FFI composes the
-  -- duals), so they have no finishing leg here; a step
-  -- carrying one rejects loudly via 'finishStep'.
-  F_GenerateKey -> Nothing
-  F_GenerateKeyPair -> Nothing
-  F_DeriveKey -> Nothing
-  F_WrapKey -> Nothing
-  F_UnwrapKey -> Nothing
-  F_WrapKeyAuthenticated -> Nothing
-  F_UnwrapKeyAuthenticated -> Nothing
-  F_EncapsulateKey -> Nothing
-  F_DecapsulateKey -> Nothing
-  F_DigestEncryptUpdate -> Nothing
-  F_DecryptDigestUpdate -> Nothing
-  F_SignEncryptUpdate -> Nothing
-  F_DecryptVerifyUpdate -> Nothing
-  where
-    go fid fin = Just (fin fid (csOps step) (csKind step) (csName step) res (csIntent step))
-    goMsg fid fam = Just
-      (finishMessage fid fam (csOps step) (csKind step) (csName step) res (csIntent step))
 
 -- | The first reservation dependency the model no longer satisfies,
 -- if any. The runtime uses this for explicit invalidation checks.

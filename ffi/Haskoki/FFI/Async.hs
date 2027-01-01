@@ -55,6 +55,8 @@ import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Engine.Backend (BackendEnv, KeyMaterial (..))
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4)
+import Haskoki.FFI.CShared
+  (AsyncData, offObject, offObject2, offValue, offValueLen, offVersion)
 import Haskoki.FFI.Guards (guarded, rvOf)
 import Haskoki.Model (Model (..), tokenProtected)
 import Haskoki.Operation.KeyManagement (keyBytesOf)
@@ -138,9 +140,6 @@ newAsyncCtx env be sid table detach = do
   live <- newIORef Set.empty
   pure (AsyncCtx env be sid table live detach)
 
--- | The @CK_ASYNC_DATA@ shape, manipulated by pinned offsets.
-data AsyncData
-
 -- | The attached-format result version poked on delivery.
 asyncVersion :: Word64
 asyncVersion = 1
@@ -209,15 +208,8 @@ canonicalAsyncFunctionName JobGenKey = "C_GenerateKey"
 canonicalAsyncFunctionName JobGenKeyPair = "C_GenerateKeyPair"
 
 -- ---------------------------------------------------------------------------
--- Struct sink (pinned CK_ASYNC_DATA offsets, see tests/c/layout_320.c)
+-- Struct sink
 -- ---------------------------------------------------------------------------
-
-offVersion, offValue, offValueLen, offObject, offObject2 :: Int
-offVersion = 0
-offValue = 8
-offValueLen = 16
-offObject = 24
-offObject2 = 32
 
 peekValuePtr :: Ptr AsyncData -> IO (Ptr Word8)
 peekValuePtr pS = peekByteOff pS offValue

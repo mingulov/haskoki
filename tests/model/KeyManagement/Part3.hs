@@ -128,7 +128,7 @@ childTmpl n =
 deriveBase :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> IO (Model, ExternalHandle)
 deriveBase answer m st =
-  case planGenerateKey m st genericSecretKeyGenMech BS.empty tmpl of
+  case planGenerateKey st genericSecretKeyGenMech BS.empty tmpl of
     KeyEffect pw fx -> do
       res <- answer m fx
       c <- finishCommit m st pw res 1

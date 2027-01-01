@@ -31,14 +31,12 @@ import Haskoki.Runtime.Storage
   , FaultPoint (..)
   , JobRecord (..)
   , ObjectRecord (..)
-  , PublicationAdvice (..)
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
   , StoreStats (..)
   , StoredDoc (..)
   , TokenRecord (..)
-  , decidePublication
   , defaultLimits
   , emptyDelta
   , jobIdCounterKey
@@ -571,7 +569,6 @@ caseCommitOutcomeUnknownQuarantines =
     case result of
       CommitUnknown (StoreIO msg) | "COMMIT" `isInfixOf` msg -> pure ()
       other -> assertFailure ("expected CommitUnknown from the failed COMMIT, got: " ++ show other)
-    assertEqual "unknown reloads first" ReloadFirst (decidePublication result)
     commitAuto <- readIORef (bpCommitAutoCommit probe)
     assertEqual "the failed COMMIT ended the transaction" (Just True) commitAuto
     ops <- txnOps probe

@@ -299,7 +299,7 @@ casePairStampsBothHalves = withSynth $ \answer -> do
         , (AttrPrivate, ValBool True)
         ]
   (m1, pubH, privH) <-
-    case planGenerateKeyPair m0 st mlKemKeyPairGenMech pub priv of
+    case planGenerateKeyPair st mlKemKeyPairGenMech pub priv of
       KeyEffect pw fx -> do
         res <- answer m0 fx
         c <- finishCommit m0 st pw res 2
@@ -397,7 +397,7 @@ caseGenerateStampsEveryKeygen = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
   mapM_ (\(mech, wantKey) ->
-    case planGenerateKey m11 st mech pbeFrame (pbeBare wantKey) of
+    case planGenerateKey st mech pbeFrame (pbeBare wantKey) of
       KeyEffect (PwGenerateKey po) _ ->
         assertBirthHistory ("pbe " ++ show mech) (poAttrs po) mech
       KeyEffect (PwGenerateKeyIv po _) _ ->
@@ -446,7 +446,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
         , (AttrPrivate, ValBool True)
         ]
       mintOne m (tag, mech, pubT, privT) =
-        case planGenerateKeyPair m st mech pubT privT of
+        case planGenerateKeyPair st mech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -464,7 +464,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
       go m (row : rows) = do
         m' <- mintOne m row
         go m' rows
-  m1 <- go m0
+  _ <- go m0
     [ ("kem", mlKemKeyPairGenMech
       , barePub ckkMlKem [(AttrKemAlg, ValULong 768), (AttrPrivate, ValBool False)]
       , barePriv ckkMlKem ++ [(AttrKemAlg, ValULong 768)])
@@ -504,7 +504,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
   -- Domain-parameter outputs are not keys: no protection or
   -- history rows are stamped.
   mapM_ (\(tag, mech, tmpl) ->
-    case planGenerateKey m1 st mech BS.empty tmpl of
+    case planGenerateKey st mech BS.empty tmpl of
       KeyEffect (PwGenerateKey po) _ -> assertNoKeyRows tag (poAttrs po)
       other -> assertFailure (tag ++ " paramgen must plan, got: " ++ show other))
     [ ("dsa-params", dsaParameterGenMech, dsaParamsTmpl 1024)
@@ -518,7 +518,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
       expPriv =
         barePriv ckkRsa ++ [(AttrModulusBits, ValULong 2048)
           , (AttrSensitive, ValBool True), (AttrExtractable, ValBool True)]
-  case planGenerateKeyPair m1 st rsaKeyPairGenMech expPub expPriv of
+  case planGenerateKeyPair st rsaKeyPairGenMech expPub expPriv of
     KeyEffect (PwGeneratePair pub priv) _ -> do
       assertStoredBool "explicit pub sensitive" (poAttrs pub) AttrSensitive True
       assertStoredBool "explicit pub extractable" (poAttrs pub) AttrExtractable True
@@ -603,7 +603,7 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
               other -> assertFailure ("wrap finish must commit, got: " ++ show other) >> undefined
           other -> assertFailure ("wrap plan is not an effect: " ++ show other) >> undefined
       mintPair m tag mech pubT privT =
-        case planGenerateKeyPair m st mech pubT privT of
+        case planGenerateKeyPair st mech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -1297,10 +1297,10 @@ caseWrapWithTrustedNotKept = withSynth $ \answer -> do
         with <- pendingAttrs label (plan (tmpl ++ [no]))
         without <- pendingAttrs label (plan tmpl)
         assertEqual label without with
-  same "generate" (planGenerateKey m4 st aesKeyGenMech BS.empty)
+  same "generate" (planGenerateKey st aesKeyGenMech BS.empty)
     (aesTmpl 16)
   same "key pair, private half"
-    (\t -> planGenerateKeyPair m4 st ecKeyPairGenMech ecPubTmpl t)
+    (\t -> planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl t)
     ecPrivTmpl
   same "unwrap a secret key"
     (planUnwrapKey m4 st aesKwMech BS.empty wrapH (BS.replicate 24 0))

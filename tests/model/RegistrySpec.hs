@@ -7,9 +7,11 @@ catalog-only rows stay unimplemented.
 {-# LANGUAGE OverloadedStrings #-}
 module RegistrySpec (spec) where
 
-import Data.List (sort)
+import Data.Char (toUpper)
+import Data.List (sort, sortOn)
 import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
+import Numeric (showHex)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -30,15 +32,13 @@ import Haskoki.Registry
   , behaviorIds
   , curatedRegistry
   , describeStatus
-  , dumpRegistry
   , emptyRegistry
   , inventoryIds
   , isExecutable
   , lookupBehavior
-  , lookupByName
   , mechanismList
   , mkCapabilities
-  , promoteInventory
+  , operationName
   , registerDescriptor
   , setCatalog
   )
@@ -54,8 +54,6 @@ spec = testGroup "descriptor registry"
   , testCase "catalog-only row stays unimplemented" caseCatalogOnly
   , testCase "curated registry pins reviewed population" caseCurated
   , testCase "registry dump matches mechanisms.json projection" caseJsonProjection
-  , testCase "promote catalog-only row to behavior" casePromote
-  , testCase "promote rejects mismatches and unknowns" casePromoteReject
   , testCase "Key-management mechs promoted to behavior" caseKeyMgmtPromoted
   , testCase "AES-CBC carries wrap routes" caseAesCbcWrap
   , testCase "Digest mechs promoted to behavior" caseDigestPromoted
@@ -129,11 +127,6 @@ caseAliases = do
   reg <- expectRight (registerDescriptor emptyRegistry d)
   regC <- expectRight (setCatalog reg [MechanismId 0x250])
   assertEqual "id listed once" [MechanismId 0x250] (mechanismList regC)
-  assertEqual "alias resolves like canonical"
-    (lookupByName regC "CKM_SHA256") (lookupByName regC "CKM_SHA256_ALIAS")
-  case lookupByName regC "CKM_SHA256_ALIAS" of
-    Nothing -> assertFailure "alias must resolve"
-    Just got -> assertEqual "alias canonical" "CKM_SHA256" (descCanonical got)
   -- The same alias claimed by a different id is a conflict.
   let d2 = (mkTestDesc (MechanismId 0x251) "CKM_OTHER" (Just testCodec) [testRoute OpDigest])
         { descAliases = ["CKM_SHA256_ALIAS"] }
@@ -521,6 +514,60 @@ caseCurated = do
   assertEqual "catalog projection covers inventory"
     inv (mechanismList reg)
 
+-- | The registry as the line format of @spec/mechanisms-canonical.txt@,
+-- which @scripts/check-mechanisms.py@ renders from @spec/mechanisms.json@.
+-- The names of a catalog-only row are those of the generated table that
+-- the registry was built from.
+dumpRegistry :: Registry -> [T.Text]
+dumpRegistry reg =
+  ["schema 1"]
+  ++ [ dumpMech d | Just d <- map (lookupBehavior reg) (behaviorIds reg) ]
+  ++ [ T.intercalate "|" ["inv", renderMechId mid, name, names aliases, "catalog-only"]
+     | mid <- inventoryIds reg, mid `notElem` behaviorIds reg
+     , (w, name, aliases) <- Gen.generatedInventory, MechanismId w == mid ]
+  ++ ["catalog|" <> T.intercalate "," (map renderMechId (mechanismList reg))]
+  where
+    names = T.intercalate "," . sort
+    renderMechId (MechanismId w) =
+      let hex = map toUpper (showHex w "")
+      in T.pack ("0x" ++ replicate (8 - length hex) '0' ++ hex)
+    familyName f = case f of
+      FamilyDigest -> "digest"
+      FamilyMac -> "mac"
+      FamilyCipher -> "cipher"
+      FamilyAead -> "aead"
+      FamilyRsa -> "rsa"
+      FamilyEc -> "ec"
+      FamilyDsa -> "dsa"
+      FamilyKeyGen -> "keygen"
+      FamilyKeyPair -> "keypair"
+      FamilyDerive -> "derive"
+      FamilyWrap -> "wrap"
+      FamilyKem -> "kem"
+      FamilyOtp -> "otp"
+      FamilyStateful -> "stateful"
+      FamilyPqc -> "pqc"
+      FamilySpecial -> "special"
+    keyUnitName u = case u of
+      KeyBits -> "bits"
+      KeyBytes -> "bytes"
+      NotApplicable -> "not-applicable"
+      MechanismSpecific -> "mechanism-specific"
+    renderCodec c = codecName c <> "/" <> T.pack (show (codecVersion c))
+    renderRoute r =
+      operationName (routeOperation r) <> ":" <> names (routeAcceptance r)
+    dumpMech d = T.intercalate "|"
+      [ "mech"
+      , renderMechId (descId d)
+      , descCanonical d
+      , names (descAliases d)
+      , familyName (descFamily d)
+      , maybe "none/0" renderCodec (descCodec d)
+      , keyUnitName (descKeyUnit d) <> ":" <> T.pack (show (descMinKey d))
+          <> "-" <> T.pack (show (descMaxKey d))
+      , T.intercalate ";" (map renderRoute (sortOn (operationName . routeOperation) (descRoutes d)))
+      ]
+
 caseJsonProjection :: IO ()
 caseJsonProjection = do
   -- The reviewed head stays pinned verbatim; the 330 generated
@@ -537,7 +584,7 @@ caseJsonProjection = do
         , "mech|0x00001082|CKM_AES_CBC||cipher|iv-bytes/1|bytes:16-32|decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39;unwrap:A20,A37,A39;wrap:A20,A37,A39"
         , "mech|0x00001087|CKM_AES_GCM||aead|gcm-params/1|bytes:16-32|authenticated-unwrap:A23,A37;authenticated-wrap:A23,A37;decrypt:A16,A37,A39;encrypt:A16,A37,A39;message-decrypt:A16,A37,A39;message-encrypt:A16,A37,A39"
         ]
-      dumpLines = T.lines (dumpRegistry curatedRegistry)
+      dumpLines = dumpRegistry curatedRegistry
   -- Order-free: behavior sorts by id, so new low-id promotions sort
   -- ahead of the seed rows; every reviewed line must still be present
   -- verbatim (the AES-CBC pin extends to the promoted routes).
@@ -558,55 +605,6 @@ caseJsonProjection = do
   content <- TIO.readFile "spec/mechanisms-canonical.txt"
   assertEqual "json projection" dumpLines (T.lines (T.strip content))
 
-casePromote :: IO ()
-casePromote = do
-  -- Promote a real catalog-only row (CKM_SKIPJACK_CBC64, 0x1002)
-  -- with a test-local descriptor: behavior appears, inventory is
-  -- unchanged, and executability follows caps.
-  let sj = MechanismId 0x1002
-      reg = curatedRegistry
-  assertEqual "sj starts catalog-only" StatusCatalogOnly (describeStatus reg sj)
-  let d = (mkTestDesc sj "CKM_SKIPJACK_CBC64" (Just testCodec) [testRoute OpEncrypt])
-        { descFamily = FamilyCipher }
-  regP <- expectRight (promoteInventory reg d)
-  assertEqual "sj promoted" StatusSupported (describeStatus regP sj)
-  assertEqual "inventory unchanged" (inventoryIds reg) (inventoryIds regP)
-  assertEqual "catalog unchanged" (mechanismList reg) (mechanismList regP)
-  case lookupBehavior regP sj of
-    Nothing -> assertFailure "promoted behavior must resolve"
-    Just got -> assertEqual "promoted canonical" "CKM_SKIPJACK_CBC64" (descCanonical got)
-  let caps = mkCapabilities [(sj, OpEncrypt)]
-  assertBool "promoted row executable with caps"
-    (isExecutable regP caps sj OpEncrypt)
-  assertBool "unpermitted op stays down"
-    (not (isExecutable regP caps sj OpDecrypt))
-
-casePromoteReject :: IO ()
-casePromoteReject = do
-  let reg = curatedRegistry
-      sj = MechanismId 0x1002
-      d = mkTestDesc sj "CKM_SKIPJACK_CBC64" (Just testCodec) [testRoute OpDigest]
-  -- Unknown id.
-  case promoteInventory reg (d { descId = MechanismId 0x4712 }) of
-    Left (UnknownCatalogMember _) -> pure ()
-    other -> assertFailure ("unknown promote must reject, got: " ++ show other)
-  -- Id that already has behavior.
-  case promoteInventory reg
-         (d { descId = MechanismId 0x250, descCanonical = "CKM_SHA256" }) of
-    Left (DuplicateMechanism _) -> pure ()
-    other -> assertFailure ("behavior promote must reject, got: " ++ show other)
-  -- Canonical rename.
-  case promoteInventory reg (d { descCanonical = "CKM_RENAMED" }) of
-    Left (PromoteMismatch {}) -> pure ()
-    other -> assertFailure ("renamed promote must reject, got: " ++ show other)
-  -- Missing codec / policy still rejected on the promote path.
-  case promoteInventory reg (d { descCodec = Nothing }) of
-    Left (MissingCodec _) -> pure ()
-    other -> assertFailure ("codeless promote must reject, got: " ++ show other)
-  case promoteInventory reg (d { descRoutes = [] }) of
-    Left (MissingPolicy _ _) -> pure ()
-    other -> assertFailure ("routeless promote must reject, got: " ++ show other)
-
 caseKeyMgmtPromoted :: IO ()
 caseKeyMgmtPromoted = do
   -- The key-management behaviors promote from
@@ -623,9 +621,10 @@ caseKeyMgmtPromoted = do
         ]
   mapM_ checkOne cases
   -- Alias promotion: the ECDSA_KEY_PAIR_GEN spelling shares 0x1040.
-  case lookupByName curatedRegistry "CKM_ECDSA_KEY_PAIR_GEN" of
-    Nothing -> assertFailure "ECDSA_KEY_PAIR_GEN alias must resolve"
-    Just d -> assertEqual "alias canonical" "CKM_EC_KEY_PAIR_GEN" (descCanonical d)
+  case lookupBehavior curatedRegistry (MechanismId 0x1040) of
+    Nothing -> assertFailure "EC_KEY_PAIR_GEN behavior must resolve"
+    Just d -> assertBool "ECDSA_KEY_PAIR_GEN is its alias"
+      ("CKM_ECDSA_KEY_PAIR_GEN" `elem` descAliases d)
   where
     checkOne (mid, name, ops) = do
       let reg = curatedRegistry

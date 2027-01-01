@@ -65,7 +65,6 @@ import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.CallWork (checkedCallWork)
 import Haskoki.Outcome
   ( EffectRequest (..)
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   )
@@ -119,7 +118,7 @@ import Haskoki.Runtime.Storage
   , emptyDelta
   , jobIdCounterKey
   )
-import Haskoki.Runtime.Storage.Memory
+import Memory
   ( MemoryWorld
   , newMemoryWorld
   , openMemoryStore
@@ -194,7 +193,7 @@ openLiveGenCap cap = do
     Execute res (EffectCrypto _) -> do
       m3 <- snapshotModel env
       case finishEffect defaultRules m3 res
-          (EngineOkResource (EngineResourceId 21)) of
+          (GotResource (EngineResourceId 21)) of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -314,7 +313,7 @@ openSecondSessionMech mech gen = do
     Execute res (EffectCrypto _) -> do
       m4 <- snapshotModel (lgEnv gen)
       case finishEffect defaultRules m4 res
-          (EngineOkResource (EngineResourceId 22)) of
+          (GotResource (EngineResourceId 22)) of
         Left rej -> assertFailure ("second digest-init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish (lgEnv gen) (pcDelta pc)

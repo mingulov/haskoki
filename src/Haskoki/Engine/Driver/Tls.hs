@@ -23,7 +23,7 @@ import Data.Word (Word8)
 import Haskoki.Bytes (u16be)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , digestOutLen
@@ -32,8 +32,7 @@ import Haskoki.Engine.Backend
   , MacSpec (..)
   )
 import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Recipe.TlsKdf
   ( TlsKdfKind (..)
@@ -166,7 +165,7 @@ runTlsPrf env (TlsPrfParams lab seed) key outLen = case key of
     | outLen >= 1 && outLen <= maxTlsPrfOutput -> do
         r <- tlsPrfExpand env kb (lab <> seed) outLen
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk ok -> GotBytes (BS.take outLen ok)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: derive length out of range"))
@@ -186,10 +185,10 @@ runTlsKdf env ex key outLen = case key of
         r <- case (teLegacy ex, teAlg ex) of
           (True, _) -> tlsPrfExpand env kb seedFull outLen
           (False, Just alg) -> pHash env alg (KeyBytes kb) seedFull outLen
-          (False, Nothing) -> pure (EngineFail (BackendBadParam "runTlsKdf"
+          (False, Nothing) -> pure (EngineFail (CryptoBadParam "runTlsKdf"
             "TLS-KDF hash PRF without a digest"))
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk ok -> GotBytes (BS.take outLen ok)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: derive length out of range"))
@@ -212,10 +211,10 @@ runKeyMat env ex key outLen = case key of
           then tlsPrfExpand env kb seedFull outLen
           else case kdfCodeDigest (fromIntegral (kmePrf ex)) >>= digestOfStem of
             Just alg -> pHash env alg (KeyBytes kb) seedFull outLen
-            Nothing -> pure (EngineFail (BackendBadParam "runKeyMat"
+            Nothing -> pure (EngineFail (CryptoBadParam "runKeyMat"
               "key-material hash PRF without a digest"))
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk ok -> GotBytes (BS.take outLen ok)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: derive length out of range"))
@@ -242,7 +241,7 @@ tlsPrfExpand env secret seedBytes outLen = do
 -- P(i) = HMAC(secret, A(i) ++ seed), concatenated.
 pHash :: CryptoBackend b => BackendEnv b -> DigestAlg -> KeyMaterial -> ByteString -> Int -> IO (EngineResult ByteString)
 pHash env alg secret seedBytes outLen = case digestOutLen alg of
-  Nothing -> pure (EngineFail (BackendBadParam "pHash"
+  Nothing -> pure (EngineFail (CryptoBadParam "pHash"
     "TLS-PRF needs a fixed-width HMAC"))
   Just h -> do
     let n = (outLen + h - 1) `div` h

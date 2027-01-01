@@ -22,7 +22,6 @@ spec = testGroup "Attached async"
   , testCase "two-handle job delivers a generated pair" (counted "m7-attached-async" "two-handle-job-delivers-a-generated-pair" caseGenKeyPair)
   , testCase "over-capacity refuses before pending" (counted "m7-attached-async" "over-capacity-refuses-before-pending" caseCapacity)
   , testCase "attached capacity bounds enforced at submit" (counted "m7-attached-async" "attached-capacity-bounds-enforced-at-submit" caseBadCapacity)
-  , testCase "reap drops tombstones; live jobs survive" (counted "m7-attached-async" "reap-drops-tombstones-live-jobs-survive" caseReap)
   , testCase "sync sessions stay synchronous under async storm" (counted "m7-attached-async" "sync-sessions-stay-synchronous-under-async-storm" caseSyncStaysSync)
   , testCase "short buffers size without delivering or re-running" (counted "m7-attached-async" "short-buffers-size-without-delivering-or-re-running" caseShortBuffer)
   , testCase "handle completions need no byte buffer" (counted "m7-attached-async" "handle-completions-need-no-byte-buffer" caseHandleNoBuffer)

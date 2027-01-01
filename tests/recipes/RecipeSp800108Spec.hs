@@ -89,7 +89,6 @@ import Haskoki.Registry.Generated
   , ckm_SP800_108_FEEDBACK_KDF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

@@ -25,6 +25,9 @@ module Haskoki.FFI.Standard.Pure
   , frameErrorRV
   , readCreationFrame
   , readFrame
+  , withInput
+  , withCreationFrame
+  , withFrame
   ) where
 
 import Data.Bits (xor, (.|.))
@@ -38,6 +41,8 @@ import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr)
 
 import Haskoki.Bytes (exactW64le, takeW64le)
+import Haskoki.FFI.CShared (maxTemplateAttrs)
+import Haskoki.FFI.Decode (decodeInputBytes)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -67,7 +72,7 @@ import Haskoki.Model
   , tokenSwitches
   , sessionsOnSlot
   )
-import Haskoki.Object ( encodeTemplate, maxTemplateEntries)
+import Haskoki.Object (encodeTemplate)
 import Haskoki.Outcome
   ( NativeOutput (..)
   )
@@ -90,16 +95,6 @@ import Haskoki.FFI.Standard.Instance
 -- ---------------------------------------------------------------------------
 -- Template frames (pure)
 -- ---------------------------------------------------------------------------
-
--- | Bound on attributes per frame (alias of the pinned single
--- source of truth 'maxTemplateEntries' in core, which the in-process
--- codec enforces too; ConfigSpec pins the value).
--- Caller templates are small; the C packer enforces the same bound,
--- and this re-check closes the loop for any frame source.
--- @limits.attribute_entries@ does NOT drive this bound (reserved
--- key, disclosed in the capabilities report).
-maxTemplateAttrs :: Word64
-maxTemplateAttrs = fromIntegral maxTemplateEntries
 
 -- | Template-frame faults: truncation (short header, short record,
 -- value overrun, trailing bytes), count past 'maxTemplateAttrs',
@@ -367,6 +362,18 @@ frameErrorRV (FrameUnknownType _) = ckrAttrTypeInvalid
 frameErrorRV (FrameBadValue _) = rvOf CKR_ATTRIBUTE_VALUE_INVALID
 frameErrorRV (FrameReadOnly _) = rvOf CKR_ATTRIBUTE_READ_ONLY
 
+
+-- | Read an input of the call. Bytes that cannot be read end it with
+-- @CKR_ARGUMENTS_BAD@.
+withInput :: Ptr Word8 -> Word64 -> (ByteString -> IO CULong) -> IO CULong
+withInput p n k = decodeInputBytes p n >>= either (const (pure ckrArgsBad)) k
+
+-- | Read the template of a new object, or another template. A malformed one
+-- ends the call with its own code.
+withCreationFrame, withFrame
+  :: Ptr Word8 -> CULong -> ([(AttributeType, AttributeValue)] -> IO CULong) -> IO CULong
+withCreationFrame p n k = readCreationFrame p n >>= either (pure . frameErrorRV) k
+withFrame p n k = readFrame p n >>= either (pure . frameErrorRV) k
 
 -- | 'readFrame' for a template that creates an object.
 readCreationFrame :: Ptr Word8 -> CULong -> IO (Either FrameError [(AttributeType, AttributeValue)])

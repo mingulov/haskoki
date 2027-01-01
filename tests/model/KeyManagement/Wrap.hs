@@ -22,6 +22,7 @@ module KeyManagement.Wrap
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
+import Haskoki.Bytes (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -87,13 +88,11 @@ import Haskoki.Operation.KeyManagement
   , montgomeryKeyPairGenMech
   , genericSecretKeyGenMech
   , keyPairCompatible
-  , padPkcs7
   , policyFromObject
   , rsaAesKwMech
   , rsaOaepMech
   , rsaPkcsMech
   , rsaX509Mech
-  , unpadPkcs7
   )
 import Haskoki.Registry
   ( Operation (..)
@@ -398,7 +397,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   -- takes the PUBLIC half, unwrap takes the private half.
   let ecPubWrapTmpl = ecPubTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
       ecPrivWrapTmpl = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
-  (m1, pubH, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubWrapTmpl ecPrivWrapTmpl of
+  (m1, pubH, privH) <- case planGenerateKeyPair st ecKeyPairGenMech ecPubWrapTmpl ecPrivWrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -500,7 +499,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   case planWrapKey m2 st ecdhXAesKwMech params128 pubH targetH IntentNull of
     KeyDenied d -> assertEqual "x/ec code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("X over EC accepted, got: " ++ show other)
-  (m5, montPubH) <- case planGenerateKeyPair m4 st montgomeryKeyPairGenMech
+  (m5, montPubH) <- case planGenerateKeyPair st montgomeryKeyPairGenMech
       (xdPubTmpl ++ [(AttrWrap, ValBool True)])
       (xdPrivTmpl ++ [(AttrUnwrap, ValBool True)]) of
     KeyEffect pw fx -> do
@@ -1133,8 +1132,8 @@ casePadMirror = do
     , ("", Nothing)
     ]
   where
-    checkPad (s, want) = assertEqual ("pad " ++ show s) want (padPkcs7 16 s)
-    checkUnpad (s, want) = assertEqual ("unpad " ++ show s) want (unpadPkcs7 16 s)
+    checkPad (s, want) = assertEqual ("pad " ++ show s) want (pkcs7Pad 16 s)
+    checkUnpad (s, want) = assertEqual ("unpad " ++ show s) want (pkcs7Unpad 16 s)
 
 caseRealWrapVector :: IO ()
 caseRealWrapVector = withRealEnv $ \env -> do

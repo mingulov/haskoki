@@ -40,6 +40,7 @@ import Foreign.Marshal.Utils (copyBytes, fillBytes)
 import Foreign.Storable (alignment, sizeOf, poke, peekByteOff, pokeByteOff)
 
 import Haskoki.FFI.Guards (rvOf)
+import Haskoki.FFI.CShared (asyncDataSize, offValue, offValueLen, offVersion)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , AsyncData
@@ -198,10 +199,10 @@ haskokiStdAsyncComplete ctx h name result =
       then pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
       else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       if result == nullPtr then pure ckrArgsBad else
-      allocaBytesAligned 40 (alignment (undefined :: CULong)) $ \private -> do
-        fillBytes private 0 40
-        pokeByteOff private 8 (sabOutput binding)
-        pokeByteOff private 16 (CULong (sabCapacity binding))
+      allocaBytesAligned asyncDataSize (alignment (undefined :: CULong)) $ \private -> do
+        fillBytes private 0 asyncDataSize
+        pokeByteOff private offValue (sabOutput binding)
+        pokeByteOff private offValueLen (CULong (sabCapacity binding))
         let job = sabJob binding
             retire = do
               void (cancelLiveJob view job)
@@ -218,7 +219,7 @@ haskokiStdAsyncComplete ctx h name result =
             terminal rv = do
               retire
               retireOp
-              pokeByteOff result 8 (sabOutput binding)
+              pokeByteOff result offValue (sabOutput binding)
               reported rv
         polled <- pollAsync view function job
         if polled == rvOf CKR_PENDING then pure polled
@@ -232,14 +233,14 @@ haskokiStdAsyncComplete ctx h name result =
           if completed == ckrOk then do
             -- Every public field is output-only. The private worker's version
             -- one is deliberately translated to the public ABI version zero.
-            copyBytes result private 40
-            pokeByteOff result 0 (0 :: CULong)
+            copyBytes result private asyncDataSize
+            pokeByteOff result offVersion (0 :: CULong)
             -- A submit-time flip lands on the delivered bytes, like
             -- the submit-time output rule it defers; the trace row
             -- fires with it, so a cancel or a zero-length
             -- delivery leaves no row.
             when (sabFlip binding) $ do
-              CULong len <- peekByteOff result 16
+              CULong len <- peekByteOff result offValueLen
               when (len > 0) $ do
                 b <- peekByteOff (sabOutput binding) (fromIntegral len - 1) :: IO Word8
                 pokeByteOff (sabOutput binding) (fromIntegral len - 1) (b `xor` 1)
@@ -248,9 +249,9 @@ haskokiStdAsyncComplete ctx h name result =
             removeStdAsyncBinding inst sid function
             reported ckrOk
           else if completed == ckrBufferTooSmall then do
-            need <- peekByteOff private 16 :: IO CULong
-            pokeByteOff result 8 (sabOutput binding)
-            pokeByteOff result 16 need
+            need <- peekByteOff private offValueLen :: IO CULong
+            pokeByteOff result offValue (sabOutput binding)
+            pokeByteOff result offValueLen need
             pure completed
           else if completed == rvOf CKR_PENDING then pure completed
           else terminal completed

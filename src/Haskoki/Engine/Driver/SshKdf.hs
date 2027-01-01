@@ -30,7 +30,6 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   )
 import Haskoki.Engine.Driver.Common (digestOfStem)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.SshKdf
   ( decodeSshKdfParams
@@ -87,7 +86,7 @@ runSshKdf env ex mat outLen = case mat of
             | otherwise = mpk <> sshH ex <> acc
       r <- digestOneShot env (sshAlg ex) input
       case r of
-        EngineFail err -> pure (GotCryptoError (toCryptoError err))
+        EngineFail err -> pure (GotCryptoError err)
         EngineOk blk
           | BS.null blk -> pure (GotCryptoError (CryptoFailed
               "driver: ssh-kdf hash block is empty"))

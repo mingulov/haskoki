@@ -11,16 +11,16 @@ backend instance.
 Laws (see Backend-design.md section 4):
 
 * Every execute path checks its capability predicate first; on a miss
-  it returns 'BackendUnsupported' -- never substitutes another
+  it returns 'CryptoUnsupported' -- never substitutes another
   algorithm or parameter set, never retries on another engine.
-* Failures are typed 'BackendError'; native codes are preserved in
-  'BackendNative' for traces.
+* Failures are typed 'CryptoError'; native codes are preserved in
+  'CryptoNative' for traces.
 * Multipart state lives behind 'EngineResourceId'.
 * Lifetime gate (backends with native state, implemented by
   OpenSSL4): every stateful\/native method runs under the backend's
   exclusive environment lifetime gate, and 'closeBackend' takes the
   same gate - close waits for in-flight native borrowers, and every
-  post-close stateful execute path answers 'BackendInvalidState'
+  post-close stateful execute path answers 'CryptoInvalidState'
   without touching native state. Guards still answer first (even
   when closed); lock order is environment-then-registry; no call nests
   the gate and no caller-supplied callback runs under it. Cached
@@ -29,7 +29,7 @@ Laws (see Backend-design.md section 4):
 {-# LANGUAGE TypeFamilies #-}
 module Haskoki.Engine.Backend
   ( -- * Errors and results
-    BackendError (..)
+    CryptoError (..)
   , EngineResult (..)
     -- * Capabilities
   , BackendCaps (..)
@@ -99,6 +99,7 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 
+import Haskoki.Operation.Effect (CryptoError (..))
 import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames)
 import Haskoki.Operation.Kem (KemAlg (..), parameterSetName)
@@ -121,25 +122,6 @@ keyMaterialBytes :: KeyMaterial -> ByteString
 keyMaterialBytes (KeyBytes bs) = bs
 keyMaterialBytes (KeyDer bs) = bs
 
--- | Typed backend failure. The function-specific error adapter
--- translates this to CKR; traces keep the detail string.
-data BackendError
-  = BackendUnsupported { beOp :: !String, beWhy :: !String }
-    -- ^ Capability or parameter combination not offered; the caller
-    -- must NOT retry on another engine/mode (no silent fallback).
-  | BackendBadParam { beOp :: !String, beWhy :: !String }
-  | BackendBadKey { beOp :: !String, beWhy :: !String }
-  | BackendMechParamInvalid { beOp :: !String, beWhy :: !String }
-    -- ^ The backend rejected mechanism parameters it alone can
-    -- validate (an ECDH peer point off the base curve); the edge
-    -- answers CKR_MECHANISM_PARAM_INVALID.
-  | BackendAuthFailed { beOp :: !String } -- ^ verify/tag mismatch only
-  | BackendSigLenRange { beOp :: !String } -- ^ signature length alone disproves it
-  | BackendInvalidState { beOp :: !String, beWhy :: !String }
-  | BackendNative { beOp :: !String, beCode :: !Int, beWhy :: !String }
-  | BackendResourceGone { beOp :: !String, beId :: !EngineResourceId }
-  deriving (Eq, Show)
-
 -- | Which half of a key pair some key DER holds.
 data KeyHalf = KeyHalfPublic | KeyHalfPrivate
   deriving (Eq, Show)
@@ -147,7 +129,7 @@ data KeyHalf = KeyHalfPublic | KeyHalfPrivate
 -- | Owned-bytes-or-failure result.
 data EngineResult a
   = EngineOk !a
-  | EngineFail !BackendError
+  | EngineFail !CryptoError
   deriving (Eq, Functor, Show)
 
 -- ---------------------------------------------------------------------------
@@ -758,13 +740,13 @@ forceCaps c =
 
 -- | Largest 'seedRandom' seed in bytes (1 MiB, mirroring the
 -- 1048576 native @RAND_bytes_ex@ window in @cbits/ossl4_ctx.h@).
--- Longer seeds are 'BackendBadParam' on every backend.
+-- Longer seeds are 'CryptoBadParam' on every backend.
 seedRandomMaxBytes :: Int
 seedRandomMaxBytes = 1048576
 
 -- | Largest single 'randomBytes' request in bytes (1 MiB, the same
 -- window as 'seedRandomMaxBytes'). Longer requests are
--- 'BackendBadParam' on every backend: an unbounded request lets a
+-- 'CryptoBadParam' on every backend: an unbounded request lets a
 -- caller amplify one call into gigabytes of allocator pressure
 -- (the oracle's 4 GiB probe OOM-killed the process pre-bound).
 generateRandomMaxBytes :: Int
@@ -774,9 +756,9 @@ generateRandomMaxBytes = 1048576
 --
 -- * All inputs/outputs are owned strict values; no Ptr/ForeignPtr crosses.
 -- * Every execute path first checks its capability predicate; on miss it
---   returns 'BackendUnsupported' -- never substitutes another alg/param set.
--- * Failures are typed 'BackendError'; native codes are preserved in
---   'BackendNative' for traces, translated per-function to CKR by the
+--   returns 'CryptoUnsupported' -- never substitutes another alg/param set.
+-- * Failures are typed 'CryptoError'; native codes are preserved in
+--   'CryptoNative' for traces, translated per-function to CKR by the
 --   caller.
 -- * Multipart state lives behind 'EngineResourceId' in the backend
 --   registry.
@@ -784,7 +766,7 @@ generateRandomMaxBytes = 1048576
 --   OpenSSL4): every stateful\/native method runs under the
 --   backend's exclusive environment gate and 'closeBackend' takes
 --   the same gate, so close waits for in-flight borrowers and
---   post-close stateful execute paths answer 'BackendInvalidState'.
+--   post-close stateful execute paths answer 'CryptoInvalidState'.
 --   Lock order is environment-then-registry; no caller callback
 --   runs under the gate. Pure\/total operations stay total.
 class CryptoBackend b where
@@ -801,7 +783,7 @@ class CryptoBackend b where
   -- exclusive lifetime gate first, waiting out in-flight native
   -- borrowers; concurrent and repeat closes serialize into the
   -- single drain. Every later stateful execute path answers
-  -- 'BackendInvalidState' (capability guards still answer first;
+  -- 'CryptoInvalidState' (capability guards still answer first;
   -- pure\/total operations stay total).
   closeBackend :: BackendEnv b -> IO ()
 
@@ -821,7 +803,7 @@ class CryptoBackend b where
   macSign :: BackendEnv b -> MacSpec -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)
   macVerify :: BackendEnv b -> MacSpec -> KeyMaterial -> ByteString -> ByteString -> IO (EngineResult Bool)
   -- ^ 'EngineOk True/False' only for well-formed comparisons; a wrong
-  -- tag surfaces as 'EngineFail (BackendAuthFailed ...)' so callers
+  -- tag surfaces as 'EngineFail (CryptoAuthFailed ...)' so callers
   -- cannot confuse "no" with "broken".
 
   -- HMAC multipart via resource id: the init binds the key (oversized
@@ -830,7 +812,7 @@ class CryptoBackend b where
   -- and answers the tag (truncated per the init spec, exactly as
   -- 'macSign' truncates). 'hmacVerify' consumes the context and
   -- compares like 'macVerify'. Non-HMAC specs answer
-  -- 'BackendUnsupported'; unknown ids answer 'BackendResourceGone'.
+  -- 'CryptoUnsupported'; unknown ids answer 'CryptoResourceGone'.
   hmacInit :: BackendEnv b -> MacSpec -> KeyMaterial -> IO (EngineResult EngineResourceId)
   hmacUpdate :: BackendEnv b -> EngineResourceId -> ByteString -> IO (EngineResult ())
   hmacFinal :: BackendEnv b -> EngineResourceId -> IO (EngineResult ByteString)
@@ -856,7 +838,7 @@ class CryptoBackend b where
   -- Random bytes: n >= 1 bytes from the backend RNG
   -- (libctx DRBG on OpenSSL4; seeded stream on synthetic).
   -- Requests longer than 'generateRandomMaxBytes' are
-  -- 'BackendBadParam'.
+  -- 'CryptoBadParam'.
   randomBytes :: BackendEnv b -> Int -> IO (EngineResult ByteString)
   -- Random reseed: mix @seed@ into the backend RNG.
   -- Synthetic REPLACES the stream origin (new seed plus counter
@@ -864,7 +846,7 @@ class CryptoBackend b where
   -- replays byte-identical bytes); OpenSSL mixes via @RAND_add@
   -- (never replacing the DRBG state) with entropy estimate 0.0.
   -- Empty seeds are a vacuous 'EngineOk'; seeds longer than
-  -- 'seedRandomMaxBytes' are 'BackendBadParam'.
+  -- 'seedRandomMaxBytes' are 'CryptoBadParam'.
   seedRandom :: BackendEnv b -> ByteString -> IO (EngineResult ())
 
   -- PQC KEM: encapsulate -> (ciphertext, sharedSecret); decapsulate ->
@@ -906,8 +888,8 @@ class CryptoBackend b where
   -- provider's own encoding of it. 'KeyHalfPublic' (SPKI) also runs
   -- the provider's public-key check; 'KeyHalfPrivate' (PKCS#8)
   -- expands a seed-only ML-DSA or ML-KEM key. A key the provider
-  -- refuses is 'BackendBadKey'. Synthetic keys have no DER, so that
-  -- backend answers 'BackendUnsupported'.
+  -- refuses is 'CryptoBadKey'. Synthetic keys have no DER, so that
+  -- backend answers 'CryptoUnsupported'.
   checkKey :: BackendEnv b -> KeyHalf -> ByteString -> IO (EngineResult ByteString)
 
   -- | Drop a multipart context; nothing happens when it is gone.

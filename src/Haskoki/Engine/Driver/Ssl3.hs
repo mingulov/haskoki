@@ -15,15 +15,14 @@ import Control.Monad (guard)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
   , KeyMaterial (..)
   )
 import Haskoki.Engine.Driver.Common (Tagger, tagWithKeyBytes)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Hmac (decodeMacGeneral)
 import Haskoki.Recipe.Ssl3
   ( Ssl3Kind (..)
@@ -110,7 +109,7 @@ runSsl3 env ex key outLen = case key of
         Ssl3MasterExec cr sr -> do
           r <- ssl3Master env kb cr sr
           pure $ case r of
-            EngineFail err -> GotCryptoError (toCryptoError err)
+            EngineFail err -> GotCryptoError err
             EngineOk ok -> GotBytes (BS.take outLen ok)
         Ssl3KeyMatExec mac k iv cr sr ->
           let total = 2 * mac + 2 * k + 2 * iv
@@ -120,7 +119,7 @@ runSsl3 env ex key outLen = case key of
             else do
               r <- ssl3Block env kb cr sr total
               pure $ case r of
-                EngineFail err -> GotCryptoError (toCryptoError err)
+                EngineFail err -> GotCryptoError err
                 EngineOk ok -> GotBytes (BS.take outLen ok)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: derive length out of range"))
@@ -152,7 +151,7 @@ ssl3Block env secret cr sr total = go 1 []
   where
     go i acc
       | length acc * 16 >= total = pure (EngineOk (BS.take total (BS.concat (reverse acc))))
-      | i > 191 = pure (EngineFail (BackendBadParam "ssl3Block"
+      | i > 191 = pure (EngineFail (CryptoBadParam "ssl3Block"
           "SSL3 key block past the 191-round construction bound"))
       | otherwise = do
           let pad = BS.replicate i (65 + fromIntegral i - 1)
@@ -178,7 +177,7 @@ ssl3Mac :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> ByteStr
 ssl3Mac env alg secret input = case alg of
   D_MD5 -> macWith 48
   D_SHA1 -> macWith 40
-  _ -> pure (EngineFail (BackendBadParam "ssl3Mac"
+  _ -> pure (EngineFail (CryptoBadParam "ssl3Mac"
     "SSL3 MAC needs MD5 or SHA-1"))
   where
     macWith padLen = do

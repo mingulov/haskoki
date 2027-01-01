@@ -88,7 +88,7 @@ data ReturnCode
   | CKR_AEAD_DECRYPT_FAILED
   | CKR_PARAMETER_SET_NOT_SUPPORTED
   | CKR_OPERATION_CANCEL_FAILED
-  deriving (Eq, Show)
+  deriving (Eq, Show, Enum, Bounded)
 
 returnCodeToRV :: ReturnCode -> Word32
 returnCodeToRV code = case code of

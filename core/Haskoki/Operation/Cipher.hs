@@ -642,13 +642,6 @@ finishCipher fid ops kind name result intent = case withCipherSlot ops kind of
           ( removeSingle kind ops
           , denyOutcome (mkDeny CKR_GENERAL_ERROR
               "driver answered a cipher step with a resource"))
-        -- Unreachable via 'toCrypto' (which never produces
-        -- 'GotUnit'); loud failure if the driver protocol is ever
-        -- violated.
-        GotUnit ->
-          ( removeSingle kind ops
-          , denyOutcome (mkDeny CKR_GENERAL_ERROR
-              "driver answered a cipher step with a feed unit"))
         GotCryptoError err ->
           ( removeSingle kind ops
           , denyOutcome (mkDeny (interpretError fid (TyCrypto err))

@@ -47,6 +47,7 @@ import Control.Monad (when)
 import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.Word (Word8)
 
+import StoreFixtures (slotMoves)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Ctl (CtlExit (..), runCtl)
@@ -79,7 +80,6 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , defaultLimits
   , emptyDelta
-  , planSlotMoves
   , scriptedFaults
   )
 import Haskoki.Runtime.Config
@@ -396,7 +396,7 @@ caseSerialFromIdentity =
     sentinel16 = replicate 16 'Z'
 
 -- | A non-home move changes no identity: after
--- @planSlotMoves [(2,2),(3,1)]@ and a reopen under the matching
+-- two tokens change places and a reopen under the matching
 -- pinned catalog, slot 1 reports token 3's serial and serves
 -- token 3's credentials, slot 2 the same for token 2. Serials
 -- stay distinct across every slot before and after. (The
@@ -417,9 +417,7 @@ caseSerialFollowsMove =
     st <- either (assertFailure . show) pure eSt
     eLoaded <- storeLoadTokens st
     loaded <- either (assertFailure . show) pure eLoaded
-    move <- case planSlotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded] of
-      Left refusal -> storeClose st >> assertFailure ("swap must plan: " ++ show refusal)
-      Right delta -> pure delta
+    let move = slotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded]
     r <- storeCommit st move
     storeClose st
     assertEqual "swap commits" Committed r

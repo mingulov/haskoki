@@ -57,6 +57,23 @@ static int hsk_ossl4_pq_key_matches(EVP_PKEY *pkey, const char *algname)
     return strcmp(tname, algname) == 0;
 }
 
+/* Load the key for an operation with algname, which the key must be made
+ * for. *pkey is the caller's only on HSK_OSSL4_OK. */
+static int pq_key(OSSL_LIB_CTX *ctx, const char *propq,
+                  const unsigned char *der, size_t derlen, int is_private,
+                  const char *algname, EVP_PKEY **pkey)
+{
+    EVP_PKEY *key = is_private ? hsk_ossl4_load_priv(ctx, propq, der, derlen)
+                               : hsk_ossl4_load_pub(ctx, propq, der, derlen);
+
+    if (key != NULL && !hsk_ossl4_pq_key_matches(key, algname)) {
+        EVP_PKEY_free(key);
+        key = NULL;
+    }
+    *pkey = key;
+    return key == NULL ? HSK_OSSL4_ERR_BADKEY : HSK_OSSL4_OK;
+}
+
 /* Pure one-shot sign of both families; expect is the fixed signature
  * width of algname, 0 when the name is not of the caller's family. */
 static long pq_sign(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
@@ -79,16 +96,9 @@ static long pq_sign(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
     if (expect == 0)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
-    if (pkey == NULL)
+    if (pq_key(ctx, propq, priv_der, priv_len, 1, algname, &pkey) !=
+        HSK_OSSL4_OK)
         return HSK_OSSL4_ERR_BADKEY;
-    /* The key's actual algorithm must match the requested set:
-     * cross-set execution refuses here rather than past the
-     * advertised cap set. */
-    if (!hsk_ossl4_pq_key_matches(pkey, algname)) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
     /* Pure signing is one-shot with a NULL digest; the optional
      * context string rides the signature ctx params (NULL ctxstr
      * means absent, matching CK_SIGN_ADDITIONAL_CONTEXT with
@@ -131,31 +141,6 @@ end:
     return rc;
 }
 
-/* Load the public key for a verify. A signature of another width than
- * the set's is disproved by length alone (SIGLEN) without calling the
- * provider. *pkey is the caller's only on HSK_OSSL4_OK. */
-static int pq_verify_key(OSSL_LIB_CTX *ctx, const char *propq,
-                         const unsigned char *pub_der, size_t pub_len,
-                         const char *algname, size_t siglen, size_t expect,
-                         EVP_PKEY **pkey)
-{
-    EVP_PKEY *key = hsk_ossl4_load_pub(ctx, propq, pub_der, pub_len);
-
-    if (key == NULL)
-        return HSK_OSSL4_ERR_BADKEY;
-    if (!hsk_ossl4_pq_key_matches(key, algname)) {
-        EVP_PKEY_free(key);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
-    if (siglen != expect) {
-        EVP_PKEY_free(key);
-        ERR_clear_error();
-        return HSK_OSSL4_ERR_SIGLEN;
-    }
-    *pkey = key;
-    return HSK_OSSL4_OK;
-}
-
 static int pq_verify(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
                      const char *propq, const unsigned char *pub_der,
                      size_t pub_len, const unsigned char *msg, size_t msglen,
@@ -176,11 +161,13 @@ static int pq_verify(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
     if (expect == 0)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    rc = pq_verify_key(ctx, propq, pub_der, pub_len, algname, siglen, expect,
-                       &pkey);
-    if (rc != HSK_OSSL4_OK)
-        return rc;
-    rc = HSK_OSSL4_ERR_NATIVE;
+    if (pq_key(ctx, propq, pub_der, pub_len, 0, algname, &pkey) !=
+        HSK_OSSL4_OK)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (siglen != expect) { /* a set has one signature width */
+        rc = HSK_OSSL4_ERR_SIGLEN;
+        goto end;
+    }
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
         goto end;
@@ -198,13 +185,7 @@ static int pq_verify(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
         if (EVP_PKEY_CTX_set_params(sctx, params) <= 0)
             goto end;
     }
-    rc = EVP_DigestVerify(mctx, sig, siglen, msg, msglen);
-    /* 1 (valid) or 0 (bad signature); provider-internal failures
-     * stay native. */
-    if (rc < 0)
-        rc = HSK_OSSL4_ERR_NATIVE;
-    else
-        ERR_clear_error();
+    rc = hsk_ossl4_verdict(EVP_DigestVerify(mctx, sig, siglen, msg, msglen));
 
 end:
     EVP_MD_CTX_free(mctx);
@@ -240,15 +221,9 @@ static long pq_sign_ph(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
     if (expect == 0)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
-    if (pkey == NULL)
+    if (pq_key(ctx, propq, priv_der, priv_len, 1, algname, &pkey) !=
+        HSK_OSSL4_OK)
         return HSK_OSSL4_ERR_BADKEY;
-    /* Same rule as pure sign: the key's actual algorithm must
-     * match the requested set. */
-    if (!hsk_ossl4_pq_key_matches(pkey, algname)) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
     sctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
     sigalg = EVP_SIGNATURE_fetch(ctx, algname, propq);
     if (sctx == NULL || sigalg == NULL)
@@ -296,11 +271,13 @@ static int pq_verify_ph(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
     if (expect == 0)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    rc = pq_verify_key(ctx, propq, pub_der, pub_len, algname, siglen, expect,
-                       &pkey);
-    if (rc != HSK_OSSL4_OK)
-        return rc;
-    rc = HSK_OSSL4_ERR_NATIVE;
+    if (pq_key(ctx, propq, pub_der, pub_len, 0, algname, &pkey) !=
+        HSK_OSSL4_OK)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (siglen != expect) { /* a set has one signature width */
+        rc = HSK_OSSL4_ERR_SIGLEN;
+        goto end;
+    }
     vctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
     sigalg = EVP_SIGNATURE_fetch(ctx, algname, propq);
     if (vctx == NULL || sigalg == NULL)
@@ -314,13 +291,7 @@ static int pq_verify_ph(OSSL_LIB_CTX *ctx, const char *algname, size_t expect,
         if (EVP_PKEY_verify_message_init(vctx, sigalg, params) <= 0)
             goto end;
     }
-    rc = EVP_PKEY_verify(vctx, sig, siglen, msg, msglen);
-    /* 1 (valid) or 0 (bad signature); provider-internal failures
-     * stay native. */
-    if (rc < 0)
-        rc = HSK_OSSL4_ERR_NATIVE;
-    else
-        ERR_clear_error();
+    rc = hsk_ossl4_verdict(EVP_PKEY_verify(vctx, sig, siglen, msg, msglen));
 
 end:
     EVP_SIGNATURE_free(sigalg);

@@ -38,7 +38,6 @@ module Haskoki.Recipe.CbcMac
   , cbcmacGeneralCodec
   , cbcmacCodecFor
   , cbcmacParamsValid
-  , cbcmacKeyLens
   , cbcmacBlockLen
   , cbcmacPlainOutLen
   ) where
@@ -89,10 +88,6 @@ cbcmacParamsValid r params
       Just n -> n >= 1 && n <= cbcmacBlockLen r
       Nothing -> False
   | otherwise = BS.null params
-
--- | Accepted raw key lengths in bytes: 128\/192\/256-bit keys.
-cbcmacKeyLens :: CbcMacRecipe -> [Int]
-cbcmacKeyLens _ = [16, 24, 32]
 
 -- | Cipher block width in bytes (the GENERAL truncation ceiling).
 cbcmacBlockLen :: CbcMacRecipe -> Int

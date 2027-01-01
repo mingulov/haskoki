@@ -17,11 +17,9 @@ module Haskoki.Registry.Types
   , MechanismName
   , ParameterCodec (..)
   , Family (..)
-  , familyName
   , Operation (..)
   , operationName
   , KeySizeUnit (..)
-  , keyUnitName
   , SourceRef (..)
   , RoutePolicy (..)
   , Descriptor (..)
@@ -66,26 +64,6 @@ data Family
   | FamilyPqc
   | FamilySpecial
   deriving (Eq, Ord, Show, Enum, Bounded)
-
--- | Canonical family label, shared with @spec/mechanisms.json@.
-familyName :: Family -> Text
-familyName f = case f of
-  FamilyDigest -> "digest"
-  FamilyMac -> "mac"
-  FamilyCipher -> "cipher"
-  FamilyAead -> "aead"
-  FamilyRsa -> "rsa"
-  FamilyEc -> "ec"
-  FamilyDsa -> "dsa"
-  FamilyKeyGen -> "keygen"
-  FamilyKeyPair -> "keypair"
-  FamilyDerive -> "derive"
-  FamilyWrap -> "wrap"
-  FamilyKem -> "kem"
-  FamilyOtp -> "otp"
-  FamilyStateful -> "stateful"
-  FamilyPqc -> "pqc"
-  FamilySpecial -> "special"
 
 -- | PKCS#11 operations a route may permit. Labels match the
 -- @spec/mechanisms.json@ route vocabulary.
@@ -144,14 +122,6 @@ data KeySizeUnit
   | NotApplicable
   | MechanismSpecific
   deriving (Eq, Ord, Show, Enum, Bounded)
-
--- | Canonical unit label, shared with @spec/mechanisms.json@.
-keyUnitName :: KeySizeUnit -> Text
-keyUnitName u = case u of
-  KeyBits -> "bits"
-  KeyBytes -> "bytes"
-  NotApplicable -> "not-applicable"
-  MechanismSpecific -> "mechanism-specific"
 
 -- | A source backing a route: a byte-locked source id from
 -- @spec/sources.lock.json@ plus the exact section or definition.

@@ -11,7 +11,7 @@ digest handles live in an explicit registry keyed by
 types or the pure core.
 
 Every execute path checks its capability predicate BEFORE touching
-native state; misses answer 'BackendUnsupported' with no fallback.
+native state; misses answer 'CryptoUnsupported' with no fallback.
 
 Ownership Contract, registry half (stated in 'Haskoki.Runtime.Async',
 implemented here):
@@ -30,7 +30,7 @@ implemented here):
 * Environment lifetime gate: every supported method holds the
   exclusive @osslGate@ across its work, and 'closeBackend' takes the
   same gate - so close waits for in-flight native borrowers and
-  post-close stateful work answers 'BackendInvalidState' instead of
+  post-close stateful work answers 'CryptoInvalidState' instead of
   touching freed state. Lock order is environment-then-registry;
   no call nests the gate and no caller-supplied callback runs under
   it. Cached capability reads hold the gate but stay total, even
@@ -156,7 +156,7 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
   _ <- restore (evaluate ossl4StaticCaps)
   envp <- newEnv
   if envp == nullPtr
-    then pure (EngineFail (BackendNative "open" (-1) "OSSL_LIB_CTX_new failed"))
+    then pure (EngineFail (CryptoNative "open" (-1) "OSSL_LIB_CTX_new failed"))
     else do
       ePre <- restore (loadAndCheck envp) `onException` Raw.envFree envp
       case ePre of
@@ -174,13 +174,13 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
             `onException` finalizeForeignPtr fenv
           pure (EngineOk (OSSL4Backend (OSSL4Env fenv ctx propq caps digests hmacs nextId closed gate)))
   where
-    loadAndCheck :: Ptr Raw.OsslEnv -> IO (Either BackendError (Ptr Raw.OsslLibCtx, String))
+    loadAndCheck :: Ptr Raw.OsslEnv -> IO (Either CryptoError (Ptr Raw.OsslLibCtx, String))
     loadAndCheck envp = do
       loadRc <- loadProv envp "default"
       if loadRc /= 0
         then do
           detail <- Raw.lastError
-          pure (Left (BackendNative "open" loadRc ("the default provider cannot be loaded (" ++ detail ++ ")")))
+          pure (Left (CryptoNative "open" loadRc ("the default provider cannot be loaded (" ++ detail ++ ")")))
         else do
           -- The legacy provider carries single DES, RC2/RC4,
           -- CAST-128, IDEA, SEED and Blowfish (fetch probes prove
@@ -191,7 +191,7 @@ openBackendWith newEnv loadProv propq = mask $ \restore -> do
           if legacyRc /= 0
             then do
               detail <- Raw.lastError
-              pure (Left (BackendNative "open" legacyRc ("the legacy provider cannot be loaded ("
+              pure (Left (CryptoNative "open" legacyRc ("the legacy provider cannot be loaded ("
                 ++ detail ++ "); the module needs the directory ossl-modules next to it")))
             else do
               version <- Raw.libVersion
@@ -278,7 +278,7 @@ instance CryptoBackend OpenSSL4 where
   sign be spec key msg = runNative be "sign" (sigSupported spec) $ \ctx propq ->
     let op = "sign"
         kb = keyMaterialBytes key
-        signed io = answer op [(Raw.errBadKey, BackendBadKey op "private key DER rejected")] =<< io
+        signed io = answer op [(Raw.errBadKey, CryptoBadKey op "private key DER rejected")] =<< io
         prehashed digest ready context f =
           onOk (prehashSignMessage ctx propq digest ready context msg) (signed . f)
     in case spec of
@@ -365,7 +365,7 @@ instance CryptoBackend OpenSSL4 where
     pure $ case r of
       EngineOk blob
         | BS.length blob < aeadTagLen spec -> EngineFail
-            (BackendNative "aeadEncrypt" (-1) "native AEAD answer shorter than tag")
+            (CryptoNative "aeadEncrypt" (-1) "native AEAD answer shorter than tag")
       _ -> (\blob -> BS.splitAt (BS.length blob - aeadTagLen spec) blob) <$> r
 
   aeadDecrypt be spec key iv aad input tag =
@@ -378,30 +378,30 @@ instance CryptoBackend OpenSSL4 where
   pkeyEncrypt be padding key input =
     runNative be "pkeyEncrypt" (rsaCipherSupported padding) $ \ctx propq ->
       let kb = keyMaterialBytes key
-          done io = answer "pkeyEncrypt" [(Raw.errBadKey, BackendBadKey "pkeyEncrypt" "public key DER rejected")] =<< io
+          asked io = answer "pkeyEncrypt" [(Raw.errBadKey, CryptoBadKey "pkeyEncrypt" "public key DER rejected")] =<< io
       in case padding of
         RsaOaep params -> oaepNames "pkeyEncrypt" params $ \mdname mgfname ->
-          done (Raw.rsaOaepEncrypt ctx mdname mgfname (oaepLabel params) propq kb input)
-        RsaPkcs1 -> done (Raw.rsaPkcs1Encrypt ctx propq kb input)
-        RsaX509 -> done (Raw.rsaX509Encrypt ctx propq kb input)
+          asked (Raw.rsaOaepEncrypt ctx mdname mgfname (oaepLabel params) propq kb input)
+        RsaPkcs1 -> asked (Raw.rsaPkcs1Encrypt ctx propq kb input)
+        RsaX509 -> asked (Raw.rsaX509Encrypt ctx propq kb input)
 
   pkeyDecrypt be padding key input =
     runNative be "pkeyDecrypt" (rsaCipherSupported padding) $ \ctx propq ->
       let kb = keyMaterialBytes key
-          done io = answer "pkeyDecrypt" [(Raw.errBadKey, BackendBadKey "pkeyDecrypt" "private key DER rejected")] =<< io
+          asked io = answer "pkeyDecrypt" [(Raw.errBadKey, CryptoBadKey "pkeyDecrypt" "private key DER rejected")] =<< io
       in case padding of
         RsaOaep params -> oaepNames "pkeyDecrypt" params $ \mdname mgfname ->
-          done (Raw.rsaOaepDecrypt ctx mdname mgfname (oaepLabel params) propq kb input)
-        RsaPkcs1 -> done (Raw.rsaPkcs1Decrypt ctx propq kb input)
-        RsaX509 -> done (Raw.rsaX509Decrypt ctx propq kb input)
+          asked (Raw.rsaOaepDecrypt ctx mdname mgfname (oaepLabel params) propq kb input)
+        RsaPkcs1 -> asked (Raw.rsaPkcs1Decrypt ctx propq kb input)
+        RsaX509 -> asked (Raw.rsaX509Decrypt ctx propq kb input)
 
   generateKey be spec = runNative be "generateKey" (genSupported spec) $ \ctx propq ->
     let op = "generateKey"
         pairOr own io = fmap (fmap derPair) . answer op own =<< io
         pair = pairOr []
-        fromDomain = pairOr [(Raw.errBadKey, BackendBadKey op "domain parameters DER rejected")]
-        onCurve = pairOr [(Raw.errBadParam, BackendBadParam op "unknown curve")]
-        bounded refusal io = maybe io (pure . EngineFail . BackendBadParam op) refusal
+        fromDomain = pairOr [(Raw.errBadKey, CryptoBadKey op "domain parameters DER rejected")]
+        onCurve = pairOr [(Raw.errBadParam, CryptoBadParam op "unknown curve")]
+        bounded refusal io = maybe io (pure . EngineFail . CryptoBadParam op) refusal
     in case spec of
       GenEC ec -> ecPairVia Raw.ecGen ctx propq ec
       -- Parameters alone, as DER.
@@ -433,7 +433,7 @@ instance CryptoBackend OpenSSL4 where
   randomBytes be n = runNative be "randomBytes" (const Nothing) $ \ctx _ ->
     let go 0 acc = pure (EngineOk (BS.concat (reverse acc)))
         go remaining acc =
-          onOk (answer "randomBytes" [] =<< Raw.randBytes ctx (min remaining 1048576)) $ \bs ->
+          onOk (answer "randomBytes" [] =<< Raw.randBytes ctx (min remaining generateRandomMaxBytes)) $ \bs ->
             go (remaining - BS.length bs) (bs : acc)
     in if n < 1
       then badParam "randomBytes" ("length must be positive: " ++ show n)
@@ -444,11 +444,11 @@ instance CryptoBackend OpenSSL4 where
 
   -- The shim answers the ciphertext and then the secret.
   kemEncapsulate be spec key = runNative be op (kemSupported spec) $ \ctx propq ->
-    onOk (answer op [(Raw.errBadKey, BackendBadKey op "public key rejected")]
+    onOk (answer op [(Raw.errBadKey, CryptoBadKey op "public key rejected")]
         =<< Raw.mlkemEncaps ctx (parameterSetName (kemAlg spec)) propq (keyMaterialBytes key)) $ \packed ->
       pure $ if BS.length packed == kemCtLen (kemAlg spec) + kemSsLen (kemAlg spec)
         then EngineOk (BS.splitAt (kemCtLen (kemAlg spec)) packed)
-        else EngineFail (BackendNative op Raw.errNative
+        else EngineFail (CryptoNative op Raw.errNative
           ("encaps answer length " ++ show (BS.length packed) ++ " mismatches the set framing"))
     where op = "kemEncapsulate"
 
@@ -456,11 +456,11 @@ instance CryptoBackend OpenSSL4 where
   -- ciphertext of the right width gives a pseudorandom secret, never
   -- an error.
   kemDecapsulate be spec key ct = runNative be op (kemSupported spec) $ \ctx propq ->
-    onOk (answer op [(Raw.errBadKey, BackendBadKey op "private key rejected")]
+    onOk (answer op [(Raw.errBadKey, CryptoBadKey op "private key rejected")]
         =<< Raw.mlkemDecaps ctx (parameterSetName (kemAlg spec)) propq (keyMaterialBytes key) ct) $ \ss ->
       pure $ if BS.length ss == kemSsLen (kemAlg spec)
         then EngineOk ss
-        else EngineFail (BackendNative op Raw.errNative
+        else EngineFail (CryptoNative op Raw.errNative
           ("decaps answer length " ++ show (BS.length ss) ++ " is not the secret's"))
     where op = "kemDecapsulate"
 
@@ -470,10 +470,10 @@ instance CryptoBackend OpenSSL4 where
   ecdhDerive be spec priv peer = runNative be op (ecdhSupported spec) $ \ctx propq ->
     let base = keyMaterialBytes priv
         peerB = keyMaterialBytes peer
-        refuse = pure . EngineFail . BackendMechParamInvalid op
+        refuse = pure . EngineFail . CryptoMechParamInvalid op
         agreed what io = answer op
-          [ (Raw.errBadKey, BackendBadKey op (what ++ " base key rejected"))
-          , (Raw.errBadPeer, BackendMechParamInvalid op (what ++ " peer rejected")) ] =<< io
+          [ (Raw.errBadKey, CryptoBadKey op (what ++ " base key rejected"))
+          , (Raw.errBadPeer, CryptoMechParamInvalid op (what ++ " peer rejected")) ] =<< io
         baseWidth = ecdsaCurveOfDer base >>= curveWidthOfName
         peerPoint = maybe peerB (`ecdhBarePoint` peerB) baseWidth
     in case xdhSecretWidth base of
@@ -486,7 +486,7 @@ instance CryptoBackend OpenSSL4 where
       -- The base names its curve, a bare peer point only has a width.
       -- The shim decides whether the point is on the curve.
       Nothing -> case (baseWidth, ecdhPeerWidth peerPoint) of
-        (Nothing, _) -> pure (EngineFail (BackendBadKey op "ECDH base key is not on a covered curve"))
+        (Nothing, _) -> pure (EngineFail (CryptoBadKey op "ECDH base key is not on a covered curve"))
         (_, Nothing) -> refuse "ECDH peer is not on a covered curve"
         (Just w, Just pw)
           | w /= pw -> refuse "base/peer curve mismatch"
@@ -498,19 +498,19 @@ instance CryptoBackend OpenSSL4 where
     let base = keyMaterialBytes priv
         peerB = keyMaterialBytes peer
     in if isNothing (dhPrimeWidthOfDer base)
-      then pure (EngineFail (BackendBadKey op "DH base key is not DH key DER"))
+      then pure (EngineFail (CryptoBadKey op "DH base key is not DH key DER"))
       else if BS.null peerB
-        then pure (EngineFail (BackendMechParamInvalid op "DH peer value is empty"))
+        then pure (EngineFail (CryptoMechParamInvalid op "DH peer value is empty"))
         else answer op
-          [ (Raw.errBadKey, BackendBadKey op "DH base key rejected")
-          , (Raw.errBadPeer, BackendMechParamInvalid op "DH peer rejected") ]
+          [ (Raw.errBadKey, CryptoBadKey op "DH base key rejected")
+          , (Raw.errBadPeer, CryptoMechParamInvalid op "DH peer rejected") ]
           =<< Raw.dhDerive ctx propq base peerB
     where op = "dhDerive"
 
   pubFromPriv be priv = runNative be "pubFromPriv" (const Nothing) $ \ctx propq ->
     answer "pubFromPriv" [] =<< Raw.pubFromPriv ctx propq (keyMaterialBytes priv)
 
-  -- A refused key comes back as 'BackendBadKey'.
+  -- A refused key comes back as 'CryptoBadKey'.
   checkKey be half der = runNative be "checkKey" (const Nothing) $ \ctx propq ->
     answer "checkKey" [] =<< Raw.checkKey ctx propq (half == KeyHalfPrivate) der
 
@@ -592,14 +592,14 @@ withEnvGate env action =
   bracket_ (takeMVar (osslGate env)) (putMVar (osslGate env) ()) $
     withForeignPtr (osslEnv env) (const action)
 
--- | Gate-then-run for execute paths: answers 'BackendInvalidState' on
+-- | Gate-then-run for execute paths: answers 'CryptoInvalidState' on
 -- a closed backend. The gate makes the closed check and the action
 -- atomic with respect to 'closeBackend'.
 withOpenBackend :: OSSL4Env -> String -> IO (EngineResult a) -> IO (EngineResult a)
 withOpenBackend env op action = withEnvGate env $ do
   closed <- readMVar (osslClosed env)
   if closed
-    then pure (EngineFail (BackendInvalidState op "backend is closed"))
+    then pure (EngineFail (CryptoInvalidState op "backend is closed"))
     else action
 
 -- | Guard-then-gate: the capability check answers FIRST (even on a
@@ -608,7 +608,7 @@ withOpenBackend env op action = withEnvGate env $ do
 runGuarded :: BackendEnv OpenSSL4 -> String -> (BackendCaps -> Maybe String)
   -> (OSSL4Env -> IO (EngineResult a)) -> IO (EngineResult a)
 runGuarded (OSSL4Backend env) op refusal action = case refusal (osslCaps env) of
-  Just why -> pure (EngineFail (BackendUnsupported op why))
+  Just why -> pure (EngineFail (CryptoUnsupported op why))
   Nothing -> withOpenBackend env op (action env)
 
 -- | 'runGuarded' for the calls that need only the native context and
@@ -641,7 +641,7 @@ register env op registry entry free start = mask_ $ do
 borrow :: BackendEnv OpenSSL4 -> String -> (OSSL4Env -> Registry v) -> EngineResourceId
   -> (v -> IO (EngineResult a)) -> IO (EngineResult a)
 borrow (OSSL4Backend env) op registry rid use = withOpenBackend env op $
-  withBorrowedRegistry (registry env) rid (maybe (pure (EngineFail (BackendResourceGone op rid))) use)
+  withBorrowedRegistry (registry env) rid (maybe (pure (EngineFail (CryptoResourceGone op rid))) use)
 
 -- | Finish a live context. Ownership rule R3: the masked take hands
 -- the handle to the consuming helper, which transfers destruction to C
@@ -652,7 +652,7 @@ consume :: BackendEnv OpenSSL4 -> String -> (OSSL4Env -> Registry v) -> EngineRe
   -> (v -> IO (EngineResult a)) -> IO (EngineResult a)
 consume (OSSL4Backend env) op registry rid final = withOpenBackend env op $ mask_ $
   takeRegistry (registry env) rid
-    >>= maybe (pure (EngineFail (BackendResourceGone op rid))) final
+    >>= maybe (pure (EngineFail (CryptoResourceGone op rid))) final
 
 -- | Borrow a registry entry under the lock. Exception-safe: a throw
 -- or kill inside the use restores the lock with the entry intact.
@@ -669,21 +669,21 @@ takeRegistry mv (EngineResourceId n) = modifyMVar mv $ \m ->
 
 -- | The engine's answer to a native one. The listed codes say what
 -- they mean in this operation; 'nativeFail' knows the others.
-answer :: String -> [(Int, BackendError)] -> Either Int a -> IO (EngineResult a)
+answer :: String -> [(Int, CryptoError)] -> Either Int a -> IO (EngineResult a)
 answer _ _ (Right a) = pure (EngineOk a)
 answer op own (Left code) = maybe (nativeFail op code) (pure . EngineFail) (lookup code own)
 
 nativeFail :: String -> Int -> IO (EngineResult a)
 nativeFail op code
   | code == Raw.errBadParam = badParam op "native parameter rejected"
-  | code == Raw.errBadKey = pure (EngineFail (BackendBadKey op "native key rejected"))
-  | code == Raw.errAuthFail = pure (EngineFail (BackendAuthFailed op))
-  | code == Raw.errSigLen = pure (EngineFail (BackendSigLenRange op))
-  | code == Raw.errNoMem = pure (EngineFail (BackendNative op code "native out of memory"))
-  | otherwise = EngineFail . BackendNative op code <$> Raw.lastError
+  | code == Raw.errBadKey = pure (EngineFail (CryptoBadKey op "native key rejected"))
+  | code == Raw.errAuthFail = pure (EngineFail (CryptoAuthFailed op))
+  | code == Raw.errSigLen = pure (EngineFail (CryptoSigLenRange op))
+  | code == Raw.errNoMem = pure (EngineFail (CryptoNative op code "native out of memory"))
+  | otherwise = EngineFail . CryptoNative op code <$> Raw.lastError
 
 badParam :: String -> String -> IO (EngineResult a)
-badParam op = pure . EngineFail . BackendBadParam op
+badParam op = pure . EngineFail . CryptoBadParam op
 
 -- | The answer of a native call that gives only a return code.
 done :: String -> Int -> IO (EngineResult ())
@@ -701,16 +701,16 @@ named :: Show s => String -> s -> Maybe n -> (n -> IO (EngineResult a)) -> IO (E
 named op spec name k = maybe (unsupported op spec) k name
 
 unsupported :: Show s => String -> s -> IO (EngineResult a)
-unsupported op spec = pure (EngineFail (BackendUnsupported op ("no provider name: " ++ show spec)))
+unsupported op spec = pure (EngineFail (CryptoUnsupported op ("no provider name: " ++ show spec)))
 
 -- | The answer of a native check: 1 is valid, 0 is a mismatch.
 verdict :: String -> String -> Int -> IO (EngineResult ())
 verdict op malformed rc = case rc of
   1 -> pure (EngineOk ())
-  0 -> pure (EngineFail (BackendAuthFailed op))
+  0 -> pure (EngineFail (CryptoAuthFailed op))
   code -> answer op
-    [ (Raw.errBadKey, BackendBadKey op "public key DER rejected")
-    , (Raw.errBadParam, BackendBadParam op malformed) ] (Left code)
+    [ (Raw.errBadKey, CryptoBadKey op "public key DER rejected")
+    , (Raw.errBadParam, CryptoBadParam op malformed) ] (Left code)
 
 derPair :: (ByteString, ByteString) -> (KeyMaterial, Maybe KeyMaterial)
 derPair (priv, pub) = (KeyDer priv, Just (KeyDer pub))
@@ -742,16 +742,16 @@ truncated = maybe id BS.take
 checkTag :: String -> ByteString -> EngineResult ByteString -> EngineResult Bool
 checkTag _ _ (EngineFail err) = EngineFail err
 checkTag op tag (EngineOk good)
-  | BS.length good /= BS.length tag = EngineFail (BackendSigLenRange op)
+  | BS.length good /= BS.length tag = EngineFail (CryptoSigLenRange op)
   | foldl' (\acc (x, y) -> acc .|. (x `xor` y)) 0 (BS.zip good tag) == 0 = EngineOk True
-  | otherwise = EngineFail (BackendAuthFailed op)
+  | otherwise = EngineFail (CryptoAuthFailed op)
 
 -- ---------------------------------------------------------------------------
 -- Signatures
 -- ---------------------------------------------------------------------------
 
 offCurve :: String -> IO (EngineResult a)
-offCurve op = pure (EngineFail (BackendBadKey op "EC key is not DER on a covered curve"))
+offCurve op = pure (EngineFail (CryptoBadKey op "EC key is not DER on a covered curve"))
 
 -- | The digest name and the raw flag of a spec that signs either a
 -- message or a digest the caller made.

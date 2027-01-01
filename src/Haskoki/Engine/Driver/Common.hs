@@ -34,7 +34,7 @@ import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg, digestOfStem
   , EcdhSpec (..)
@@ -44,8 +44,7 @@ import Haskoki.Engine.Backend
   , parameterSetName
   )
 import Haskoki.Bytes (u32be)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoEffect, CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoEffect, CryptoResult (..))
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe, wceCofactor)
 import Haskoki.Types (ObjectId)
 
@@ -80,7 +79,7 @@ x963Kdf env alg z info n = go 1 0 []
           case r of
             EngineOk block | not (BS.null block) ->
               go (counter + 1) (have + BS.length block) (block : blocks)
-            EngineOk _ -> pure (EngineFail (BackendInvalidState "driver" "empty KDF block"))
+            EngineOk _ -> pure (EngineFail (CryptoInvalidState "driver" "empty KDF block"))
             EngineFail err -> pure (EngineFail err)
 
 -- | The agreement spec for a composition row: cofactor from
@@ -95,7 +94,7 @@ runPubFromPriv :: CryptoBackend b => BackendEnv b -> KeyMaterial -> IO CryptoRes
 runPubFromPriv env key = do
   r <- pubFromPriv env key
   pure $ case r of
-    EngineFail err -> GotCryptoError (toCryptoError err)
+    EngineFail err -> GotCryptoError err
     EngineOk spki -> GotBytes spki
 
 unsupported :: CryptoEffect -> CryptoResult
@@ -117,7 +116,7 @@ tagWithKeyBytes name needs tag key input = case key of
   KeyBytes kb -> case needs kb of
     Just a -> tag a key input >>= \r -> pure $ case r of
       EngineOk bytes -> Right bytes
-      EngineFail err -> Left (toCryptoError err)
+      EngineFail err -> Left err
     Nothing -> refuse (CryptoFailed
       ("driver: " ++ name ++ " (mechanism, key length, params) rejected by the recipe"))
   _ -> refuse (CryptoBadKey "driver" (name ++ " needs raw symmetric key bytes"))

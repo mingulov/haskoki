@@ -33,7 +33,6 @@ module Haskoki.Operation.Derive
   ( hkdfDeriveMech
   , hkdfDataMech
   , pubPrivMech
-  , maxDerivedTotal
   , maxXofTotal
   , maxDeriveKeys
   , maxDeriveInfo
@@ -79,6 +78,7 @@ import Haskoki.Operation.KeyManagement
   , resolveByteOpsProtection
   , sealedByteOpChildOk
   )
+import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Dh
   ( DhRecipe (..)
@@ -167,20 +167,18 @@ import Haskoki.Recipe.TlsKdf
   , tlsKdfRecipeFor
   )
 import Haskoki.Recipe.Ssl3
-  ( Ssl3KeyMatRole (..)
-  , Ssl3Kind (..)
+  ( Ssl3Kind (..)
   , Ssl3Recipe (..)
   , decodeSsl3KeyMatParams
-  , ssl3KeyMatLayout
   , ssl3ParamsValid
   , ssl3RecipeFor
   )
 import Haskoki.Recipe.TlsKeyMat
   ( TlsKeyMatKind (..)
   , TlsKeyMatRecipe (..)
-  , TlsKeyMatRole (..)
+  , KeyMatRole (..)
   , decodeTlsKeyMatParams
-  , tlsKeyMatLayout
+  , keyMatLayout
   , tlsKeyMatParamsValid
   , tlsKeyMatRecipeFor
   )
@@ -224,51 +222,29 @@ planDerive
   :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> ByteString -> KeyPlan
 planDerive model st mech baseH blob
-  | mech == hkdfDataMech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      -- The same KDF as 'hkdfDeriveMech' (same base acceptance:
-      -- a hash-long generic-secret or HKDF key with the derive mark
-      -- and stored material); only the output class differs (data
-      -- objects, never keys) and data templates take no length
-      -- default.
-      Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
-        Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-          "malformed HKDF info segment")
-        Just (prf, mode, salt, info) -> case prfHashLen prf of
-              Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
-                "HKDF PRF has no servable hash length")
-              Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
-                Left deny -> KeyDenied deny
-                Right (ost, _) ->
-                  withHkdfLens mode hashLen tmpls $ \sized ->
-                    finishData sized (255 * hashLen)
-                    "derived total exceeds the HKDF-Expand ceiling"
-                    (FxDerive mech (Just (osId ost)) Nothing
-                      (BS.singleton prf <> BS.singleton mode <> salt) info)
-                    CKR_KEY_SIZE_RANGE
-  | mech == hkdfDeriveMech = case decodeDeriveParams blob of
+  | mech == hkdfDataMech || mech == hkdfDeriveMech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
       Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
         Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
           "malformed HKDF info segment")
         Just (prf, mode, salt, info) -> case prfHashLen prf of
-              Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
-                "HKDF PRF has no servable hash length")
-              Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
-                Left deny -> KeyDenied deny
-                Right (ost, _) ->
-                  withHkdfLens mode hashLen tmpls $ \sized ->
-                    finish (osAttrs ost) Nothing sized (255 * hashLen)
-                      "derived total exceeds the HKDF-Expand ceiling"
-                      (FxDerive mech (Just (osId ost)) Nothing
-                        (BS.singleton prf <> BS.singleton mode <> salt) info)
-                      -- A missing length defaults to the PRF hash
-                      -- length: the mechanism doc says VALUE_LEN "should
-                      -- be set" (non-mandatory), like the ECDH default.
-                      (Just hashLen)
-                      CKR_KEY_SIZE_RANGE
+          Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
+            "HKDF PRF has no servable hash length")
+          Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
+            Left deny -> KeyDenied deny
+            Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
+              let ceiling' = 255 * hashLen
+                  why = "derived total exceeds the HKDF-Expand ceiling"
+                  fx = FxDerive mech (Just (osId ost)) Nothing
+                    (BS.singleton prf <> BS.singleton mode <> salt) info
+              in if mech == hkdfDataMech
+                -- A data object, which must name its length.
+                then finishData sized ceiling' why fx CKR_KEY_SIZE_RANGE
+                -- A key without a length gets one hash: the standard
+                -- says only that CKA_VALUE_LEN "should be set".
+                else finish (osAttrs ost) Nothing sized ceiling' why fx (Just hashLen)
+                  CKR_KEY_SIZE_RANGE
   | Just r <- pubPrivRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -491,8 +467,10 @@ planDerive model st mech baseH blob
               -- Unreachable post-validation; typed, never a crash.
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "key-material frame rejected after validation")
-              Just (_, mac, key, iv, _, _) -> keyMatFinish r ost tmpls
-                mech kmBlob mac key iv
+              -- The KEY_SAFE mechanism takes any IV size as 0 (v3.2
+              -- section 6.40.7).
+              Just (_, mac, key, iv, _, _) -> keyMatFinish ost tmpls
+                mech kmBlob mac key (if tkmKind r == KeyMatTls12Safe then 0 else iv)
   | Just r <- ssl3RecipeFor mech
   , ssl3Kind r == Ssl3Master || ssl3Kind r == Ssl3MasterDh =
       case decodeDeriveParams blob of
@@ -535,7 +513,7 @@ planDerive model st mech baseH blob
               -- Unreachable post-validation; typed, never a crash.
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "SSL3 key-material frame rejected after validation")
-              Just (mac, key, iv, _, _) -> ssl3KeyMatFinish ost tmpls
+              Just (mac, key, iv, _, _) -> keyMatFinish ost tmpls
                 mech kmBlob mac key iv
   | Just r <- ikeRecipeFor mech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
@@ -1100,9 +1078,7 @@ planDerive model st mech baseH blob
     -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
     -- template-conflict leg). MAC outputs force
     -- @CKK_GENERIC_SECRET@; cipher keys keep the template type.
-    -- KEY_SAFE suppresses IVs (v3.2 section 6.40.7: the size is
-    -- treated as 0).
-    keyMatFinish r ost tmpls dMech kmBlob mac key iv = case tmpls of
+    keyMatFinish ost tmpls dMech kmBlob mac key iv = case tmpls of
       [tmpl] -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
         Left deny -> KeyDenied deny
         Right attrs
@@ -1119,20 +1095,19 @@ planDerive model st mech baseH blob
           | otherwise ->
               let (pos, lens) = unzip
                     [(pendingFromAttrs st outAttrs, n) | (outAttrs, n) <- outsFor attrs]
-              in KeyEffect (PwDeriveIv pos lens (ivEff, ivEff))
+              in KeyEffect (PwDeriveIv pos lens (iv, iv))
                 (FxDerive dMech (Just (osId ost)) Nothing kmBlob BS.empty total)
       _ -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "key-material derive needs exactly one template")
       where
-        ivEff = case tkmKind r of KeyMatTls12Safe -> 0; _ -> iv
-        total = 2 * mac + 2 * key + 2 * ivEff
+        total = 2 * mac + 2 * key + 2 * iv
         outsFor attrs =
           [ ( stampKey (DerivedFrom [osAttrs ost])
                 (Map.insert AttrValueLen (ValULong (fromIntegral n))
                   (Map.insert AttrKeyType (ValULong (outType role)) attrs))
             , n
             )
-          | (role, n) <- tlsKeyMatLayout mac key ivEff
+          | (role, n) <- keyMatLayout mac key iv
           , isKeyRole role
           ]
           where
@@ -1145,58 +1120,6 @@ planDerive model st mech baseH blob
                   _ -> ckkGenericSecret
         isKeyRole KeyMatIvClient = False
         isKeyRole KeyMatIvServer = False
-        isKeyRole _ = True
-    -- | SSL3 key-material admission after the frame validates:
-    -- the single template applies to every output (v3.2
-    -- section 6.36.3). Per-output lengths come from params; a
-    -- template @CKA_VALUE_LEN@ may only repeat the length of the
-    -- write keys (NSS sends it); protection attributes present
-    -- in the template must match the base key's
-    -- (@CKR_TEMPLATE_INCONSISTENT@ on conflict - the oracle's
-    -- template-conflict leg). MAC outputs force
-    -- @CKK_GENERIC_SECRET@; cipher keys keep the template type.
-    ssl3KeyMatFinish ost tmpls dMech kmBlob mac key iv = case tmpls of
-      [tmpl] -> case checkKeyTemplateAny ckoSecretKey ckkGenericSecret tmpl of
-        Left deny -> KeyDenied deny
-        Right attrs
-          | Map.member AttrValue attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "derived template must not supply CKA_VALUE")
-          | contradictsKeyLen key attrs -> KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "SSL3 key-material template CKA_VALUE_LEN is not the write key length")
-          -- Key domain: each key output (template type, params
-          -- length; MAC outputs generic) fits its domain.
-          | Left deny <- mapM_ (\(outAttrs, n) -> checkDerivedTarget outAttrs n)
-              (outsFor attrs) -> KeyDenied deny
-          | Just msg <- protectionMismatch (osAttrs ost) attrs ->
-              KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
-          | otherwise ->
-              let (pos, lens) = unzip
-                    [(pendingFromAttrs st outAttrs, n) | (outAttrs, n) <- outsFor attrs]
-              in KeyEffect (PwDeriveIv pos lens (iv, iv))
-                (FxDerive dMech (Just (osId ost)) Nothing kmBlob BS.empty total)
-      _ -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "SSL3 key-material derive needs exactly one template")
-      where
-        total = 2 * mac + 2 * key + 2 * iv
-        outsFor attrs =
-          [ ( stampKey (DerivedFrom [osAttrs ost])
-                (Map.insert AttrValueLen (ValULong (fromIntegral n))
-                  (Map.insert AttrKeyType (ValULong (outType role)) attrs))
-            , n
-            )
-          | (role, n) <- ssl3KeyMatLayout mac key iv
-          , isKeyRole role
-          ]
-          where
-            outType role
-              | role == Ssl3MacClient || role == Ssl3MacServer = ckkGenericSecret
-              | otherwise = case Map.lookup AttrKeyType attrs of
-                  Just (ValULong k) -> k
-                  -- Unreachable: the template check defaults the
-                  -- key type.
-                  _ -> ckkGenericSecret
-        isKeyRole Ssl3IvClient = False
-        isKeyRole Ssl3IvServer = False
         isKeyRole _ = True
     contradictsKeyLen key attrs =
       maybe False (/= ValULong (fromIntegral key)) (Map.lookup AttrValueLen attrs)
@@ -1257,15 +1180,6 @@ planDerive model st mech baseH blob
         | Map.member AttrValue attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "derived template must not supply CKA_VALUE")
         | Left deny <- derivedObjectDomain attrs -> Left deny
-        | otherwise -> case Map.lookup AttrValueLen attrs of
-        Just (ValULong n)
-          | n < 1 -> Left (KeyDeny CKR_KEY_SIZE_RANGE
-              "derived length must be positive")
-          | n > fromIntegral (maxBound :: Int) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "derived length exceeds the platform range")
-          | otherwise -> Right (attrs, fromIntegral n)
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "derived length is malformed")
         -- Constructions with a natural output width (ECDH: the
         -- agreement secret; HKDF: the hash length, mechanism doc:
         -- VALUE_LEN "should be set") default a missing length to
@@ -1278,7 +1192,7 @@ planDerive model st mech baseH blob
         -- HMAC) stays INCOMPLETE. Open-ended PBKDF2, EXTRACT and
         -- the other families keep INCOMPLETE. Every default is
         -- stamped so readback matches an explicit template.
-        Nothing -> case defLen of
+        | otherwise -> lengthOr attrs $ case defLen of
           NoLenDefault -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
             "derived template needs CKA_VALUE_LEN")
           GenericLenDefault n
@@ -1330,14 +1244,17 @@ planDerive model st mech baseH blob
       Right attrs
         | Map.member AttrValue attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "derived template must not supply CKA_VALUE")
-        | otherwise -> case Map.lookup AttrValueLen attrs of
-        Just (ValULong n)
-          | n < 1 -> Left (KeyDeny CKR_KEY_SIZE_RANGE
-              "derived length must be positive")
-          | n > fromIntegral (maxBound :: Int) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "derived length exceeds the platform range")
-          | otherwise -> Right (attrs, fromIntegral n)
-        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "derived length is malformed")
-        Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-          "derived data template needs CKA_VALUE_LEN")
+        | otherwise -> lengthOr attrs
+            (Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+              "derived data template needs CKA_VALUE_LEN"))
+    -- | The length that a template asks for, or another answer without one.
+    lengthOr attrs missing = case Map.lookup AttrValueLen attrs of
+      Nothing -> missing
+      Just (ValULong n)
+        | n < 1 -> Left (KeyDeny CKR_KEY_SIZE_RANGE
+            "derived length must be positive")
+        | n > fromIntegral (maxBound :: Int) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+            "derived length exceeds the platform range")
+        | otherwise -> Right (attrs, fromIntegral n)
+      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+        "derived length is malformed")

@@ -22,9 +22,7 @@ import Haskoki.Engine.Backend
   , KemCaps (..)
   , MacCaps (..)
   , KemAlg (..)
-  , PqcSigAlg (..)
   , SigCaps (..)
-  , slhdsaSets
   )
 
 -- | The capability sets both backends publish.

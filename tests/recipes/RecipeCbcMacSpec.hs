@@ -48,7 +48,6 @@ import Haskoki.Recipe.CbcMac
   , cbcmacBlockLen
   , cbcmacCodecFor
   , cbcmacGeneralCodec
-  , cbcmacKeyLens
   , cbcmacParamsValid
   , cbcmacPlainCodec
   , cbcmacPlainOutLen
@@ -86,7 +85,7 @@ spec = testGroup "CBC-MAC recipe"
   , testCase "lookup: ids resolve, others do not" caseLookup
   , testCase "codec identity" caseCodec
   , testCase "params: valid and refused shapes" caseParams
-  , testCase "key lengths and block widths" caseKeyLens
+  , testCase "block and output widths" caseWidths
   , testCase "init enforces parameters" caseInitParams
   , testCase "driver maps triples to specs" caseDriverMap
   ]
@@ -184,11 +183,10 @@ caseParams = do
         (cbcmacParamsValid r BS.empty && not (cbcmacParamsValid r "x"))
     ) groupShape
 
-caseKeyLens :: IO ()
-caseKeyLens = do
+caseWidths :: IO ()
+caseWidths = do
   mapM_ (\(suffix, _, _) -> do
     let r = recipeOf (mechName suffix)
-    assertEqual ("key lens " ++ T.unpack suffix) [16, 24, 32] (cbcmacKeyLens r)
     assertEqual ("block " ++ T.unpack suffix) 16 (cbcmacBlockLen r)
     assertEqual ("plain output " ++ T.unpack suffix) 8 (cbcmacPlainOutLen r)
     ) groupShape

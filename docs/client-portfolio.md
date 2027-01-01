@@ -293,7 +293,6 @@ passes. Client-facing refusal pins beyond the per-client legs above:
   surface's attached jobs, retires still-live joined attachments as
   canceled (best effort; already-terminal ones keep their fate),
   keeps detached idle records, and never stops the RTS.
-  Caller-owned native async contexts are unaffected.
 - Out-of-range inputs refuse at the planner floor (for example the
   AES-GCM generated-IV shape and off-list tag widths in
   [journey-aead.md](dev/journey-aead.md)); tampered sealed bytes and

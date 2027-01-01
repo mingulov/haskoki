@@ -87,11 +87,11 @@ import Haskoki.Operation
 import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Outcome
   ( EffectRequest (..)
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , ResourceRelease (..)
   )
+import Haskoki.Operation.Effect (CryptoError (..))
 import Haskoki.Request
   ( FunctionId (..)
   , OutputIntent (..)
@@ -203,7 +203,7 @@ caseSeqUpdateRelease = do
   B.releaseResource be rid
   u2 <- B.digestUpdate be rid "hello"
   case u2 of
-    B.EngineFail (B.BackendResourceGone _ _) -> pure ()
+    B.EngineFail (CryptoResourceGone _ _) -> pure ()
     other -> assertFailure ("expected ResourceGone, got " ++ show other)
 
 -- | Interruption AT the delivery write. The sink throws
@@ -265,7 +265,7 @@ caseDrainBeforeWrite = do
   case planCall defaultRules m2 initReq of
     Execute resI (EffectCrypto _) -> do
       m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m3 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -500,7 +500,7 @@ awaitMVarBlocked ctid = go (200 :: Int)
 
 -- | Race one op against close on an open backend: the op runs under
 -- the exclusive lifetime gate, so its outcome is either the
--- pre-close answer or 'B.BackendInvalidState' - never a crash,
+-- pre-close answer or 'CryptoInvalidState' - never a crash,
 -- never a wedge. The start rendezvous sharpens the race; every
 -- assertion accepts both orders (never timing-hope).
 raceWithCloseOn :: B.BackendEnv OpenSSL4 -> IO () -> IO ()
@@ -524,7 +524,7 @@ caseGateRaceOneShot = replicateM_ 15 $ withRealBackend $ \env ->
     r <- B.digestOneShot env B.D_SHA256 "hello"
     case r of
       B.EngineOk _ -> pure ()
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+      B.EngineFail (CryptoInvalidState _ _) -> pure ()
       other -> assertFailure ("one-shot vs close must stay typed, got " ++ show other)
 
 -- | Init vs close: a fresh id (released after the win - release is
@@ -535,7 +535,7 @@ caseGateRaceInit = replicateM_ 15 $ withRealBackend $ \env ->
     r <- B.digestInit env B.D_SHA256
     case r of
       B.EngineOk rid -> B.releaseResource env rid
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+      B.EngineFail (CryptoInvalidState _ _) -> pure ()
       other -> assertFailure ("init vs close must stay typed, got " ++ show other)
 
 -- | Update vs close on a live id: unit or InvalidState. Pre-gate
@@ -548,7 +548,7 @@ caseGateRaceUpdate = replicateM_ 15 $ withRealBackend $ \env -> do
     r <- B.digestUpdate env rid "hello"
     case r of
       B.EngineOk () -> pure ()
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+      B.EngineFail (CryptoInvalidState _ _) -> pure ()
       other -> assertFailure ("update vs close must stay typed, got " ++ show other)
   assertDigestCountersClean
 
@@ -562,7 +562,7 @@ caseGateRaceFinal = replicateM_ 15 $ withRealBackend $ \env -> do
     r <- B.digestFinal env rid
     case r of
       B.EngineOk _ -> pure ()
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+      B.EngineFail (CryptoInvalidState _ _) -> pure ()
       other -> assertFailure ("final vs close must stay typed, got " ++ show other)
   assertDigestCountersClean
 
@@ -584,7 +584,7 @@ caseGateSimultaneousClose = withRealBackend $ \env -> do
   replicateM_ 16 (takeMVar done)
   r <- B.digestOneShot env B.D_SHA256 "hello"
   case r of
-    B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+    B.EngineFail (CryptoInvalidState _ _) -> pure ()
     other -> assertFailure ("post-close one-shot must be InvalidState, got " ++ show other)
   assertEnvCountersClean
   assertDigestCountersClean
@@ -642,7 +642,7 @@ caseGateCloseWaitsForBorrow = withGate $ \g -> withRealBackend $ \env -> do
       assertWorkerOk rc
       r <- B.digestOneShot env B.D_SHA256 "hello"
       case r of
-        B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+        B.EngineFail (CryptoInvalidState _ _) -> pure ()
         other -> assertFailure ("post-close one-shot must be InvalidState, got " ++ show other)
     assertOutstandingZero g
     assertEnvCountersClean
@@ -680,7 +680,7 @@ caseGateCloseWaitsForFinal = withGate $ \g -> withRealBackend $ \env -> do
       assertWorkerOk rc
       r <- B.digestFinal env rid
       case r of
-        B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+        B.EngineFail (CryptoInvalidState _ _) -> pure ()
         other -> assertFailure ("post-close final must be InvalidState, got " ++ show other)
     assertOutstandingZero g
     assertEnvCountersClean
@@ -712,7 +712,7 @@ caseGateCloseAfterInterrupt = withGate $ \g -> withRealBackend $ \env -> do
       assertWorkerOk rc
       r <- B.digestOneShot env B.D_SHA256 "hello"
       case r of
-        B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+        B.EngineFail (CryptoInvalidState _ _) -> pure ()
         other -> assertFailure ("post-close one-shot must be InvalidState, got " ++ show other)
     assertOutstandingZero g
     assertEnvCountersClean
@@ -753,7 +753,7 @@ caseGateCancelWhileClosing = withGate $ \g -> withRealBackend $ \env -> do
       B.closeBackend env
       r <- B.digestOneShot env B.D_SHA256 "hello"
       case r of
-        B.EngineFail (B.BackendInvalidState _ _) -> pure ()
+        B.EngineFail (CryptoInvalidState _ _) -> pure ()
         other -> assertFailure ("post-close one-shot must be InvalidState, got " ++ show other)
     assertOutstandingZero g
     assertEnvCountersClean

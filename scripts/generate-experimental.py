@@ -107,9 +107,7 @@ the pinned 3.2 header). Documented-only ids stay JSON-only.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Attribute.Experimental.Generated
   ( experimentalAttributes
-  , experimentalAttributeByName
   , experimentalAttributeNameById
-  , mustExperimentalAttributeId
 '''
 
 ATTR_TAIL = '''  ) where
@@ -117,7 +115,7 @@ ATTR_TAIL = '''  ) where
 import Data.Text (Text)
 import Data.Word (Word64)
 
-import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
+import Haskoki.NameTable (NameTable, nameOfId, nameTable)
 
 -- | Enabled experimental attributes @(numeric id, canonical name)@
 -- in ID order.
@@ -172,22 +170,12 @@ def render_attr_hs(attrs):
     else:
         lines.append("  [ ]")
     lines.append("")
-    lines.append("-- | Resolve an enabled experimental attribute name to its id.")
-    lines.append("experimentalAttributeByName :: Text -> Maybe Word64")
-    lines.append("experimentalAttributeByName = idOfName attributeNames")
-    lines.append("")
     lines.append("-- | Name an enabled experimental attribute by id.")
     lines.append("experimentalAttributeNameById :: Word64 -> Maybe Text")
     lines.append("experimentalAttributeNameById = nameOfId attributeNames")
     lines.append("")
     lines.append("attributeNames :: NameTable")
     lines.append("attributeNames = nameTable [(w, n, []) | (w, n) <- experimentalAttributes]")
-    lines.append("")
-    lines.append("-- | Resolve an enabled experimental attribute id by name. PARTIAL:")
-    lines.append("-- calls 'error' on unknown text; static call sites use the")
-    lines.append("-- generated 'xcka_*' constants instead.")
-    lines.append("mustExperimentalAttributeId :: Text -> Word64")
-    lines.append("mustExperimentalAttributeId = mustIdOfName attributeNames")
     lines.append("")
     lines.append("-- | Named experimental attribute ids, one per enabled row.")
     for v, name in attrs:

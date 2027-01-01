@@ -11,15 +11,13 @@ module OpenSSL.Caps
 
 import Control.Exception (evaluate)
 import qualified Data.ByteString as BS
-import Data.List (isPrefixOf)
-import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import LazyWalk (lazyClosures)
 import CapsBattery (assertCapsCommon)
 import Haskoki.Engine.Backend
   ( BackendCaps (..)
   , BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CipherSpec (..)
   , CryptoBackend (..)
   , DigestAlg (..)
@@ -68,7 +66,7 @@ caseGuardBeforeNative = do
   expectUnsupported "unsupported on closed backend" =<< digestOneShot env D_SHAKE128 "abc"
   closed <- cipherEncrypt env C_AES128_CTR (KeyBytes aes128Key) aes256Iv aes256Pt
   case closed of
-    EngineFail (BackendInvalidState _ _) -> pure ()
+    EngineFail (CryptoInvalidState _ _) -> pure ()
     other -> assertFailure ("expected InvalidState, got: " ++ show other)
 
 -- | Regression for the whole-process model-test stall: GHC's RTS

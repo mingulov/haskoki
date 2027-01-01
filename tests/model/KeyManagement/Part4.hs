@@ -237,7 +237,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
   -- pass, but the key type must refuse (AES-CBC wrap takes an AES
   -- secret key only - never foreign key material).
   let ecWrapTmpl = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
-  (m1, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecWrapTmpl of
+  (m1, privH) <- case planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl ecWrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2

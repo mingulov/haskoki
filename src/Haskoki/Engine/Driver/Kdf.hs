@@ -30,7 +30,7 @@ import Data.Word (Word8)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CipherSpec
   , CryptoBackend (..)
   , DigestAlg (..)
@@ -42,9 +42,9 @@ import Haskoki.Engine.Backend
 import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
 import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Derive (maxDerivedTotal, maxXofTotal)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Derive (maxXofTotal)
+import Haskoki.Operation.Effect (CryptoResult (..))
+import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Recipe.EncryptData
   ( EncryptDataRecipe (..)
   , decodeEncryptDataParams
@@ -159,7 +159,7 @@ runShaKd env alg key outLen = case key of
       | outLen >= 1 && outLen <= w -> do
           r <- digestOneShot env alg kb
           pure $ case r of
-            EngineFail err -> GotCryptoError (toCryptoError err)
+            EngineFail err -> GotCryptoError err
             EngineOk d -> GotBytes (BS.take outLen d)
     _ -> pure (GotCryptoError (CryptoFailed
       "driver: derive length out of range"))
@@ -175,7 +175,7 @@ runXofKd env alg key outLen = case key of
     | outLen >= 1 && outLen <= maxXofTotal -> do
         r <- digestXof env alg kb outLen
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk d -> GotBytes d
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: XOF derive length out of range"))
@@ -194,7 +194,7 @@ runEncryptData env mech key params outLen = case key of
       | outLen >= 1 && outLen <= BS.length dat -> do
           r <- cipherEncrypt env spec key iv dat
           pure $ case r of
-            EngineFail err -> GotCryptoError (toCryptoError err)
+            EngineFail err -> GotCryptoError err
             EngineOk d -> GotBytes (BS.take outLen d)
       | otherwise -> pure (GotCryptoError (CryptoFailed
           "driver: derive length out of range"))
@@ -212,7 +212,7 @@ runPbkd2 env (Pbkd2Params prf iters salt) key outLen = case key of
     | outLen >= 1 && outLen <= maxDerivedTotal -> do
         r <- pbkdf2 env prf iters salt key outLen
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk dk -> GotBytes (BS.take outLen dk)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: derive length out of range"))
@@ -223,7 +223,7 @@ runPbkd2 env (Pbkd2Params prf iters salt) key outLen = case key of
 -- HMAC PRF, concatenated across ceil(outLen\/hLen) blocks.
 pbkdf2 :: CryptoBackend b => BackendEnv b -> DigestAlg -> Int -> ByteString -> KeyMaterial -> Int -> IO (EngineResult ByteString)
 pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
-  Nothing -> pure (EngineFail (BackendBadParam "pbkdf2"
+  Nothing -> pure (EngineFail (CryptoBadParam "pbkdf2"
     "PBKDF2 needs a fixed-width PRF"))
   Just h -> do
     let n = (outLen + h - 1) `div` h
@@ -277,7 +277,7 @@ hkdfExpand env spec prk info outLen = go BS.empty 1 []
       | BS.length (BS.concat acc) >= outLen =
           pure (EngineOk (BS.take outLen (BS.concat (reverse acc))))
       | ctr > 255 = pure (EngineFail
-          (BackendBadParam "derive" "HKDF-Expand counter overflow"))
+          (CryptoBadParam "derive" "HKDF-Expand counter overflow"))
       | otherwise = do
           r <- macSign env spec prk (prev <> info <> BS.singleton (fromIntegral ctr))
           case r of

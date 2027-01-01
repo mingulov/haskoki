@@ -5,9 +5,9 @@ module Haskoki.Runtime.Storage.SQLite.Commit
   ( mkStore
   ) where
 
-import Control.Concurrent.MVar (MVar, modifyMVar_, readMVar)
+import Control.Concurrent.MVar (modifyMVar_, readMVar)
 import Control.Exception (mask_)
-import Data.IORef (IORef, readIORef, writeIORef)
+import Data.IORef (readIORef, writeIORef)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -23,12 +23,10 @@ import Haskoki.Runtime.Storage
   , LoadedState (..)
   , ObjectPut (..)
   , ObjectRecord (..)
-  , Reconcile (..)
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
   , StoreLimits
-  , StoreStats (..)
   , StoredDoc (..)
   , TokenRecord (..)
   , checkLimits
@@ -46,9 +44,6 @@ import Haskoki.Runtime.Storage
   , encodeTokenRecord
   , firstQuarantined
   , jobIdCounterKey
-  , reconcileCredentialsReload
-  , reconcileJobsReload
-  , reconcileReload
   , scrubDeltaAuth
   , storeClosed
   )
@@ -56,6 +51,7 @@ import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
 import Haskoki.Runtime.Storage.SQLite.Shared
 import Haskoki.Runtime.Storage.SQLite.Statements
+import Haskoki.Runtime.Storage.Resolve
 import Haskoki.Runtime.Storage.Stats
 import Haskoki.Runtime.Storage.SQLite.Txn
 import Haskoki.Runtime.Storage.SQLite.Types
@@ -205,7 +201,7 @@ protocolLocked conn db delta0 = do
                     Right doomed -> do
                       ambiguous <- fiFire inj FaultAmbiguousCommit
                       if ambiguous
-                        then resolveAmbiguous inj qVar sVar (effectiveDelta doomed delta) affected
+                        then resolveAmbiguous inj qVar sVar reload (effectiveDelta doomed delta) affected
                         else do
                           bumpCommits sVar
                           postCommitTail inj qVar sVar affected
@@ -239,66 +235,12 @@ protocolLocked conn db delta0 = do
               case eCommit of
                 Left err -> Left <$> endFailedTxn conn db AtCommit err
                 Right () -> pure (Right doomed)
-    -- The observed outcome is discarded; a reload decides. Present
-    -- verifies committed (every table). Anything else - a failed
-    -- reload, or a reload that does not hold the whole delta -
-    -- quarantines with 'CommitUnknown': a mismatch is not proof
-    -- of absence (a partial reload would be labelled "absent"
-    -- while part of the delta is durable), and no pre-state is
-    -- recorded to prove one. Nothing reissues. The expectation is
-    -- the effective delta: the stored effect, not the raw
-    -- request.
-    resolveAmbiguous
-      :: FaultInjector -> MVar [(TokenId, String)] -> IORef StoreStats
-      -> StoreDelta -> [TokenId] -> IO CommitResult
-    resolveAmbiguous inj qVar sVar d affected = do
-      bumpVerifyReloads sVar
-      verifyFailed <- fiFire inj FaultVerifyReload
-      if verifyFailed
-        then do
-          quarantineTokens qVar sVar affected "commit verification failed"
-          pure (CommitUnknown (StoreIO "injected verification failure"))
-        else do
-          eLoaded <- loadTokens db
-          eJobs <- loadJobs db
-          eMeta <- loadMeta db
-          eCreds <- loadCredentials db
-          case (eLoaded, eJobs, eMeta, eCreds) of
-            (Right loaded, Right jobs, Right meta, Right creds)
-              | reconcileReload d loaded == ReconciledPresent
-              , reconcileJobsReload d jobs == ReconciledPresent
-              , reconcileMetaReload d meta == ReconciledPresent
-              , reconcileCredentialsReload d creds == ReconciledPresent -> do
-                  bumpCommits sVar
-                  postCommitTail inj qVar sVar affected
-            (Right _, Right _, Right _, Right _) -> do
-              let err = StoreIO "ambiguous commit unresolved: the reload does not hold the whole delta"
-              quarantineTokens qVar sVar affected (show err)
-              pure (CommitUnknown err)
-            (Left err, _, _, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, Left err, _, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, _, Left err, _) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-            (_, _, _, Left err) -> do
-              quarantineTokens qVar sVar affected ("reload failed: " ++ show err)
-              pure (CommitUnknown err)
-    -- After a confirmed commit, a post-commit failure quarantines
-    -- the affected tokens; durable truth stays 'Committed'.
-    postCommitTail
-      :: FaultInjector -> MVar [(TokenId, String)] -> IORef StoreStats
-      -> [TokenId] -> IO CommitResult
-    postCommitTail inj qVar sVar affected = do
-      postFailed <- fiFire inj FaultAfterCommit
-      if postFailed
-        then do
-          quarantineTokens qVar sVar affected "post-commit failure"
-          pure Committed
-        else pure Committed
+    reload = do
+      tokens <- loadTokens db
+      jobs <- loadJobs db
+      meta <- loadMeta db
+      credentials <- loadCredentials db
+      pure ((,,,) <$> tokens <*> jobs <*> meta <*> credentials)
     -- Drops before puts; tokens before the objects, jobs, and
     -- credentials that reference them (foreign keys stay
     -- satisfied throughout). The groups run fail-fast

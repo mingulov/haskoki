@@ -1,6 +1,6 @@
 {- | Provider lifecycle runtime: init/finalize validation, session
-admission, the mutation gate, short STM publication, explicit
-reservation invalidation, and the callback-lock adapter.
+admission, the mutation gate, short STM publication and explicit
+reservation invalidation.
 
 Discipline (architecture sections 6-8):
 
@@ -30,11 +30,9 @@ module Haskoki.Runtime.Lifecycle
     -- * Environment
   , Env
   , newEnv
-  , newEnvWith
   , envRules
   , rulesFromConfig
   , envGate
-  , envAdapter
   , envTracer
   , setEnvTracer
   , emitEnvRejectionCause
@@ -58,20 +56,6 @@ module Haskoki.Runtime.Lifecycle
   , publishPresence
   , invalidateSession
   , checkReservation
-  , commitAndDeliver
-    -- * Callback-lock adapter
-  , NativeMutex (..)
-  , MutexHooks (..)
-  , referenceHooks
-  , MutexCounts (..)
-  , MutexAdapter (..)
-  , newMutexAdapter
-  , adapterCounts
-  , adapterLive
-  , createCounted
-  , destroyCounted
-  , withAdapterLock
-  , withInitLocks
   ) where
 
 import Control.Concurrent.MVar (MVar, newMVar, takeMVar, putMVar, tryTakeMVar)
@@ -84,10 +68,9 @@ import Control.Concurrent.STM
   , readTVarIO
   , writeTVar
   )
-import Control.Exception (bracket, bracket_, mask, mask_, onException)
+import Control.Exception (bracket_, mask_)
 import Control.Monad (forM_, when)
 import Data.Maybe (isJust)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Model
@@ -104,7 +87,6 @@ import Haskoki.Outcome
   ( ModelFault (..)
   , Rejection (..)
   , Reservation (..)
-  , ResourceRelease
   , RevisionDep
   , StateDelta (..)
   )
@@ -225,38 +207,29 @@ validateFinalize (ProviderInitialized _) nOpen
 -- Environment
 -- ---------------------------------------------------------------------------
 
--- | The runtime environment: policy, mutation gate, model and
--- provider state cells, and the callback-lock adapter.
+-- | The runtime environment: policy, mutation gate, and model and
+-- provider state cells.
 data Env = Env
   { envRules :: !Rules
   , envGate :: !Gate
   , envModel :: !(TVar Model)
   , envProvider :: !(TVar ProviderState)
-  , envAdapter :: !MutexAdapter
   , envTracer :: !(TVar (Maybe Tracer))
   }
 
--- | Build a fresh environment: default provider state, empty model,
--- and a reference callback-lock adapter.
+-- | Build a fresh environment: default provider state and an empty
+-- model.
 newEnv :: Rules -> IO Env
-newEnv rules = newEnvWith rules =<< referenceHooks
-
--- | Build a fresh environment over host-supplied mutex hooks: a real
--- host passes its OS mutex wrappers here, and tests pass tracking
--- hooks to assert callback discipline (A05).
-newEnvWith :: Rules -> MutexHooks -> IO Env
-newEnvWith rules hooks = do
+newEnv rules = do
   gate <- newGate
   model <- newTVarIO emptyModel
   provider <- newTVarIO ProviderFresh
-  adapter <- newMutexAdapter hooks
   tracer <- newTVarIO Nothing
   pure Env
     { envRules = rules
     , envGate = gate
     , envModel = model
     , envProvider = provider
-    , envAdapter = adapter
     , envTracer = tracer
     }
 
@@ -545,167 +518,3 @@ checkReservation :: Env -> Reservation -> IO (Maybe RevisionDep)
 checkReservation env res = do
   m <- readTVarIO (envModel env)
   pure (reservationStale m res)
-
--- ---------------------------------------------------------------------------
--- Callback-lock adapter
--- ---------------------------------------------------------------------------
-
--- | A host mutex handle. The reference hooks below back these with
--- an 'MVar'; a real host passes its own OS mutex wrappers in
--- 'MutexHooks'.
-newtype NativeMutex = NativeMutex (MVar ())
-  deriving (Eq)
-
-instance Show NativeMutex where
-  show _ = "NativeMutex"
-
--- | Host mutex callbacks (the C_CreateMutex/C_DestroyMutex/C_LockMutex/
--- C_UnlockMutex set), modeled as Haskell functions returning
--- host-style integer codes on creation only; lock operations on a
--- live mutex cannot fail in this model.
-data MutexHooks = MutexHooks
-  { hookCreate :: IO NativeMutex
-  , hookDestroy :: NativeMutex -> IO ()
-  , hookLock :: NativeMutex -> IO ()
-  , hookUnlock :: NativeMutex -> IO ()
-  }
-
--- | Reference hooks: MVar-backed mutexes. This is the adapter's
--- default host and the oracle for the C canary's counting test.
-referenceHooks :: IO MutexHooks
-referenceHooks = pure MutexHooks
-  { hookCreate = NativeMutex <$> newMVar ()
-  , hookDestroy = \(NativeMutex _) -> pure ()
-  , hookLock = \(NativeMutex m) -> takeMVar m
-  , hookUnlock = \(NativeMutex m) -> putMVar m ()
-  }
-
--- | Lifecycle counts: creations, destructions, lock and unlock uses.
--- Every field counts adapter /calls/, not successful host operations:
--- a destroy of an unknown or already-destroyed handle still runs the
--- host hook (the host decides validity) and still increments
--- 'mcDestroyed'. Use 'adapterLive' (the live set) to prove
--- exactly-once destruction, not @mcCreated - mcDestroyed@.
-data MutexCounts = MutexCounts
-  { mcCreated :: !Int
-  , mcDestroyed :: !Int
-  , mcLocks :: !Int
-  , mcUnlocks :: !Int
-  } deriving (Eq, Show)
-
--- | A counting adapter over host hooks: every create/use/destroy
--- runs the host hook and records it, so partial-initialization
--- cleanup paths stay observable.
-data MutexAdapter = MutexAdapter
-  { maHooks :: !MutexHooks
-  , maCounts :: !(IORef MutexCounts)
-  , maLive :: !(IORef [NativeMutex])
-  }
-
--- | Wrap host hooks in a counting adapter.
-newMutexAdapter :: MutexHooks -> IO MutexAdapter
-newMutexAdapter hooks = do
-  counts <- newIORef (MutexCounts 0 0 0 0)
-  live <- newIORef []
-  pure MutexAdapter
-    { maHooks = hooks
-    , maCounts = counts
-    , maLive = live
-    }
-
--- | Current lifecycle counts.
-adapterCounts :: MutexAdapter -> IO MutexCounts
-adapterCounts = readIORef . maCounts
-
--- | Number of created-but-not-destroyed mutexes.
-adapterLive :: MutexAdapter -> IO Int
-adapterLive ma = length <$> readIORef (maLive ma)
-
--- | Create one mutex through the host hook and count it.
-createCounted :: MutexAdapter -> IO NativeMutex
-createCounted ma = mask $ \restore -> do
-  m <- restore (hookCreate (maHooks ma))
-    `onException` pure ()
-  atomicModifyIORef' (maCounts ma) $ \c ->
-    (c { mcCreated = mcCreated c + 1 }, ())
-  atomicModifyIORef' (maLive ma) $ \live -> (m : live, ())
-  pure m
-
--- | Destroy one mutex through the host hook and count the call.
--- Unknown or double-destroyed handles still run the host hook (the
--- host decides validity) and still increment the destroy count, but
--- do not disturb the live set.
-destroyCounted :: MutexAdapter -> NativeMutex -> IO ()
-destroyCounted ma m = do
-  hookDestroy (maHooks ma) m
-  atomicModifyIORef' (maCounts ma) $ \c ->
-    (c { mcDestroyed = mcDestroyed c + 1 }, ())
-  atomicModifyIORef' (maLive ma) $ \live ->
-    (filter (/= m) live, ())
-
--- | Run an action holding a mutex, counting one lock and one unlock.
-withAdapterLock :: MutexAdapter -> NativeMutex -> IO a -> IO a
-withAdapterLock ma m action = bracket_
-  (hookLock (maHooks ma) m >> bump mcLocks (\c n -> c { mcLocks = n }))
-  (hookUnlock (maHooks ma) m >> bump mcUnlocks (\c n -> c { mcUnlocks = n }))
-  action
-  where
-    bump :: (MutexCounts -> Int) -> (MutexCounts -> Int -> MutexCounts) -> IO ()
-    bump get set = atomicModifyIORef' (maCounts ma) $ \c ->
-      (set c (get c + 1), ())
-
--- | Create @n@ mutexes, run an action, then destroy all of them -
--- even when setup or the action throws. Models init-time lock
--- provisioning with guaranteed partial-cleanup: acquisition runs
--- incrementally, so a setup failure partway through still destroys
--- every already-created mutex exactly once before the exception
--- propagates (@bracket@ alone would skip the release when its own
--- acquire throws).
-withInitLocks :: MutexAdapter -> Int -> IO a -> IO a
-withInitLocks ma n action = bracket
-  (acquireInitLocks ma n)
-  (\ms -> forM_ ms (destroyCounted ma))
-  (const action)
-
--- | Acquire @n@ mutexes one by one; if creation @k@ throws, destroy
--- the @k-1@ already-created mutexes (newest first) and rethrow, so
--- no partial acquire ever leaks.
-acquireInitLocks :: MutexAdapter -> Int -> IO [NativeMutex]
-acquireInitLocks ma n = go n []
-  where
-    go :: Int -> [NativeMutex] -> IO [NativeMutex]
-    go 0 acc = pure (reverse acc)
-    go k acc =
-      let cleanup = forM_ acc (destroyCounted ma)
-      in do
-        m <- createCounted ma `onException` cleanup
-        go (k - 1) (m : acc)
-
--- ---------------------------------------------------------------------------
--- Commit-then-deliver (output path)
--- ---------------------------------------------------------------------------
-
--- | Publish a delta, then deliver outputs to native buffers. The
--- gate is held only for the short 'publish'; delivery runs after
--- the gate is released, under a host mutex provisioned through the
--- callback-lock adapter (A05: no host callback ever fires while
--- the model gate is held). A faulted publish delivers nothing and
--- provisions no mutex.
---
--- The commit's releases drain through the caller-supplied
--- interpreter after a successful publish, so releases are
--- impossible to forget (the fold over an empty list is a no-op).
--- A faulted publish drains nothing: the commit never landed.
-commitAndDeliver
-  :: Env -> StateDelta -> [ResourceRelease] -> [a] -> (a -> IO ())
-  -> (ResourceRelease -> IO ()) -> IO (Either ModelFault ())
-commitAndDeliver env delta releases outs encodeOne releaseOne = do
-  verdict <- publish env delta
-  case verdict of
-    Left fault -> pure (Left fault)
-    Right () -> do
-      let ad = envAdapter env
-      bracket (createCounted ad) (destroyCounted ad) $ \m ->
-        withAdapterLock ad m (mapM_ encodeOne outs)
-      mapM_ releaseOne releases
-      pure (Right ())

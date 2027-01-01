@@ -8,7 +8,6 @@ module AsyncTests.Delivery
   , caseGenKeyPair
   , caseCapacity
   , caseBadCapacity
-  , caseReap
   , caseSyncStaysSync
   , caseShortBuffer
   , caseDriveStale
@@ -104,7 +103,6 @@ import Haskoki.Operation.State
 import Haskoki.Outcome
   ( CryptoStep (..)
   , EffectRequest (..)
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Reservation (..)
@@ -131,7 +129,6 @@ import Haskoki.Runtime.Async
   , AsyncWork (..)
   , PollOutcome (..)
   , CancelOutcome (..)
-  , ReapOutcome (..)
   , StartDeny (..)
   , TerminalState (..)
   , AsyncTable
@@ -149,7 +146,6 @@ import Haskoki.Runtime.Async
   , maxRetainedTombstones
   , newAsyncTable
   , pollJob
-  , reapJob
   , retainedBytes
   , sessionJobs
   , snapshotJob
@@ -204,8 +200,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -275,7 +270,7 @@ caseDrainAfterPublish = do
   case planCall defaultRules m2 initReq of
     Execute resI (EffectCrypto _) -> do
       m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m3 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -345,7 +340,7 @@ caseGenKey = do
   let del = captureDelivery 9 cap
       pre = mNextHandle m0
       privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let req = JobRequest
@@ -385,7 +380,7 @@ caseGenKeyPair = do
       pre = mNextHandle m0
       privMat = BS.replicate 32 0x50
       pubMat = BS.replicate 16 0x55
-  (pw, fx) <- case planGenerateKeyPair m0 st mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
+  (pw, fx) <- case planGenerateKeyPair st mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)
   let req = JobRequest
@@ -412,7 +407,7 @@ caseGenKeyPair = do
   assertEqual "two objects published" 2 (length found)
 
 -- ---------------------------------------------------------------------------
--- Submit-time capacity, reap, sync isolation
+-- Submit-time capacity, sync isolation
 -- ---------------------------------------------------------------------------
 
 caseCapacity :: IO ()
@@ -455,35 +450,6 @@ caseBadCapacity = do
   Right j0 <- startFixtureJob table okEdge
   assertEqual "bound edge accepted" (JobId 0) j0
 
-caseReap :: IO ()
-caseReap = do
-  (table, env) <- mkTable
-  cap <- newCapture
-  let del = captureDelivery 64 cap
-  runs <- newIORef 0
-  let run = countingRunner runs
-  Right j0 <- startFixtureJob table (signRequest sid1 5)
-  rLive <- reapJob table j0
-  assertEqual "live job not reaped" ReapLive rLive
-  p <- pollJob run env table JobSign j0
-  assertEqual "reap attempt left job live" (PollPending 4) p
-  CancelOk <- cancelJob table j0
-  rTomb <- reapJob table j0
-  assertEqual "tombstone reaped" Reaped rTomb
-  p2 <- pollJob run env table JobSign j0
-  assertEqual "reaped job unknown" PollUnknown p2
-  st <- inspectJob table j0
-  assertEqual "reaped job uninspectable" Nothing st
-  rAgain <- reapJob table j0
-  assertEqual "double reap unknown" ReapUnknown rAgain
-  rMissing <- reapJob table (JobId 4242)
-  assertEqual "missing reap unknown" ReapUnknown rMissing
-  (live, term, _) <- tableStats table
-  assertZero "live_jobs" "no live" live
-  assertEqual "no tombstones" 0 term
-  _ <- pure (del, cap)
-  pure ()
-
 -- | Open two sessions on a fresh initialized Env.
 openTwoSessions :: IO (Env, SessionState, SessionState)
 openTwoSessions = do
@@ -522,7 +488,7 @@ initSyncDigest env sid = do
     Execute res (EffectCrypto _) -> do
       m2 <- snapshotModel env
       case finishEffect defaultRules m2 res
-          (EngineOkResource (EngineResourceId 23)) of
+          (GotResource (EngineResourceId 23)) of
         Left rej -> assertFailure ("digest init rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -598,8 +564,7 @@ pinnedSignRequest :: SessionState -> Int -> Word64 -> JobRequest
 pinnedSignRequest st ticks cap = JobRequest
   { jrSession = ssId st
   , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork (ssId st)
-      (keyReservation st "async-sign-pinned")
+  , jrWork = WorkCall (mkFixtureCallWork (keyReservation st "async-sign-pinned")
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = cap
@@ -664,7 +629,7 @@ caseDriveStale = do
   case planCall defaultRules m2 initReq of
     Execute resI (EffectCrypto _) -> do
       m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m3 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -744,13 +709,13 @@ caseHandleNoBuffer :: IO ()
 caseHandleNoBuffer = do
   -- Handle completions carry no byte payload: zero buffer capacity
   -- and minimal attached capacity still deliver exactly once.
-  (env, m0, st) <- openEnvSession
+  (env, _, st) <- openEnvSession
   table <- newAsyncTable 8
   enableAsyncSession table (ssId st)
   cap <- newCapture
   let nobuf = captureDelivery 0 cap
       privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let req = JobRequest
@@ -777,13 +742,13 @@ closeRequest sid = Request Pkcs11_3_2 F_CloseSession (Just sid) Nothing BS.empty
 
 caseClosedSession :: IO ()
 caseClosedSession = do
-  (env, m0, st) <- openEnvSession
+  (env, _, st) <- openEnvSession
   table <- newAsyncTable 8
   enableAsyncSession table (ssId st)
   cap <- newCapture
   let del = captureDelivery 9 cap
       privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let req = JobRequest
@@ -1004,8 +969,6 @@ caseCappedSemantics = do
   assertEqual "evicted fill job polls unknown" PollUnknown pOld
   kOld <- cancelJob table (JobId 0)
   assertEqual "evicted fill job cancels unknown" CancelUnknown kOld
-  rOld <- reapJob table (JobId 0)
-  assertEqual "evicted fill job reaps unknown" ReapUnknown rOld
   (liveF, termF, _) <- tableStats table
   assertZero "live_jobs" "no live jobs left" liveF
   assertEqual "store still at the retention cap" retentionCap termF
@@ -1016,13 +979,12 @@ caseCappedSemantics = do
 
 -- | A planned async digest with a caller-sized input: the input is
 -- attacker-sized (no submit-time input cap), so each tombstone
--- retains its full input until evicted or reaped.
+-- retains its full input until evicted.
 bigDigestRequest :: SessionId -> Int -> ByteString -> JobRequest
 bigDigestRequest sid ticks input = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) input)))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -1161,8 +1123,7 @@ caseByteAccountingFields = do
       fxReq fx = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork sid1
-            (Reservation "field-probe" [] Nothing Nothing)
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "field-probe" [] Nothing Nothing)
             (EffectCrypto fx))
         , jrTicks = 1
         , jrCapacity = 64
@@ -1255,8 +1216,7 @@ caseByteAccountingFields = do
       snapReq ops = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork sid1
-            (Reservation "field-probe" [] Nothing (Just (CryptoStep
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "field-probe" [] Nothing (Just (CryptoStep
               F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops) ops)))
             (EffectCrypto base))
         , jrTicks = 1
@@ -1350,8 +1310,6 @@ caseByteEvictionSemantics = do
   assertEqual "evicted big job polls unknown" PollUnknown pOld
   kOld <- cancelJob table (JobId 0)
   assertEqual "evicted big job cancels unknown" CancelUnknown kOld
-  rOld <- reapJob table (JobId 0)
-  assertEqual "evicted big job reaps unknown" ReapUnknown rOld
   (liveF, termF, _) <- tableStats table
   bytesF <- retainedBytes table
   assertZero "live_jobs" "no live jobs left" liveF
@@ -1469,8 +1427,7 @@ caseCipherSlicesIndependent = do
   let snapReq = JobRequest
         { jrSession = sid1
         , jrFunction = JobDigest
-        , jrWork = WorkCall (mkFixtureCallWork sid1
-            (Reservation "tail-snap" [] Nothing (Just (CryptoStep
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "tail-snap" [] Nothing (Just (CryptoStep
               F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) Nothing opsE
               (st { ssOps = opsE }) opsE)))
             (EffectCrypto (FxCipher DirEncrypt (MechanismId 0x251) Nothing BS.empty "tail")))

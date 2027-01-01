@@ -35,7 +35,7 @@ unsigned long haskoki_std_pack_template(const void *tmpl, unsigned long count,
   }
   *out = NULL;
   *out_len = 0;
-  if (count > HASKOKI_STD_TEMPLATE_MAX_ATTRS) {
+  if (count > HSK_TEMPLATE_MAX_ATTRS) {
     return CKR_ARGUMENTS_BAD;
   }
   if (count > 0 && tmpl == NULL) {

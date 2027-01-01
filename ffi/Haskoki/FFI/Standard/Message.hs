@@ -47,6 +47,7 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.CShared (operationOfCode)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
@@ -122,7 +123,6 @@ import Haskoki.Types
 
 
 import Haskoki.FFI.Standard.Instance
-import Haskoki.FFI.Standard.Session
 import Haskoki.FFI.Standard.Crypto
 import Haskoki.FFI.Standard.Pure
 
@@ -432,7 +432,7 @@ foreign export ccall "haskoki_std_message_abort_next" haskokiStdMessageAbortNext
 -- sessions answer bad arguments, like the refusal itself.
 haskokiStdMessageAbortNext :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 haskokiStdMessageAbortNext ctx h code =
-  withStdCtx ctx $ \inst -> case decodeOperationCode (fromIntegral code) >>= opFamily of
+  withStdCtx ctx $ \inst -> case operationOfCode (fromIntegral code) >>= opFamily of
     Nothing -> pure ckrGeneralError
     Just fam -> abortRefusedMessage MalformedNext inst (SessionId (fromIntegral h)) fam
   where

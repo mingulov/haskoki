@@ -31,7 +31,7 @@ import OpenSSL.Fixtures (ecMsg, ecPrivDer, ecPubDer, ecSigRaw)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend
   ( AeadSpec (..)
-  , BackendError (..)
+  , CryptoError (..)
   , BackendEnv
   , CipherSpec (C_AES256_CBC, C_AES256_CTR, C_AES256_CTS, C_AES256_CFB128, C_AES256_OFB, C_AES256_KW, C_AES256_KWP, C_AES128_XTS)
   , CryptoBackend (..)
@@ -58,7 +58,6 @@ import Haskoki.Operation
   ( CipherDir (..)
   , CipherSpec (..)
   , CryptoEffect (..)
-  , CryptoError (..)
   , CryptoResult (..)
   , DigestStream (..)
   , InitArgs (..)
@@ -112,7 +111,7 @@ import Haskoki.Operation.Signature
 import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Recipe.Cipher (decodeCtrParams, encodeCtrParams)
 import Haskoki.Recipe.Gcm (decodeGcmParams, encodeGcmParams)
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
+import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
@@ -379,9 +378,9 @@ keyFor oid
 
 toBytes :: EngineResult ByteString -> CryptoResult
 toBytes (EngineOk b) = GotBytes b
-toBytes (EngineFail (BackendUnsupported o w)) =
+toBytes (EngineFail (CryptoUnsupported o w)) =
   GotCryptoError (CryptoUnsupported o w)
-toBytes (EngineFail (BackendBadKey o w)) =
+toBytes (EngineFail (CryptoBadKey o w)) =
   GotCryptoError (CryptoBadKey o w)
 toBytes (EngineFail err) = GotCryptoError (CryptoFailed (show err))
 
@@ -389,21 +388,21 @@ toBytes (EngineFail err) = GotCryptoError (CryptoFailed (show err))
 -- never a malfunction.
 toVerifyBool :: EngineResult Bool -> CryptoResult
 toVerifyBool (EngineOk v) = GotValid v
-toVerifyBool (EngineFail (BackendAuthFailed _)) = GotValid False
+toVerifyBool (EngineFail (CryptoAuthFailed _)) = GotValid False
 toVerifyBool (EngineFail err) = GotCryptoError (CryptoFailed (show err))
 
 toVerifyUnit :: EngineResult () -> CryptoResult
 toVerifyUnit (EngineOk ()) = GotValid True
-toVerifyUnit (EngineFail (BackendAuthFailed _)) = GotValid False
+toVerifyUnit (EngineFail (CryptoAuthFailed _)) = GotValid False
 toVerifyUnit (EngineFail err) = GotCryptoError (CryptoFailed (show err))
 
 -- | Sealed answers: ciphertext and tag concatenate (the production
 -- driver's sealed shape); decrypt splits the trailing tag width.
 toSealed :: EngineResult (ByteString, ByteString) -> CryptoResult
 toSealed (EngineOk (ct, tag)) = GotBytes (ct <> tag)
-toSealed (EngineFail (BackendUnsupported o w)) =
+toSealed (EngineFail (CryptoUnsupported o w)) =
   GotCryptoError (CryptoUnsupported o w)
-toSealed (EngineFail (BackendBadKey o w)) =
+toSealed (EngineFail (CryptoBadKey o w)) =
   GotCryptoError (CryptoBadKey o w)
 toSealed (EngineFail err) = GotCryptoError (CryptoFailed (show err))
 
@@ -532,7 +531,7 @@ expectBytes env fx = do
 stagedBytes :: StepOutcome -> Maybe ByteString
 stagedBytes out = case soPlan out of
   Just plan -> case opWrites plan of
-    [TypedWrite _ _ (PayloadBytes bs)] -> Just bs
+    [TypedWrite _ _ bs] -> Just bs
     _ -> Nothing
   Nothing -> Nothing
 

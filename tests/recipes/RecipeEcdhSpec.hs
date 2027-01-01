@@ -79,7 +79,6 @@ import Haskoki.Registry.Generated
   , ckm_SHA256_KEY_DERIVATION
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

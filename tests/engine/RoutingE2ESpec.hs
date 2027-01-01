@@ -62,7 +62,6 @@ spec = testGroup "Routed end-to-end"
   , testCase "driver: encrypt-data goldens + truncate + refuse" caseDriverEncryptData
   , testCase "driver: message cipher/sign/verify" caseDriverMessage
   , testCase "driver: recovery is honestly unsupported" caseDriverRecover
-  , testCase "driver: encodeResult mapping" caseEncodeResult
   , testCase "routed hmac sign E2E, tag in commit" caseSignE2E
   , testCase "routed hmac verify E2E, verdict commits" caseVerifyE2E
   , testCase "Multipart digest feeds the backend" caseDigestStreamsFeeds

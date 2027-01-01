@@ -48,7 +48,6 @@ import Haskoki.Registry.Generated
   , ckm_SHA_1
   )
 import Haskoki.Registry.Types (MechanismId (..), ParameterCodec (..))
-import Haskoki.Rules (experimentalRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

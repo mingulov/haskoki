@@ -61,7 +61,6 @@ import Haskoki.Registry.Generated
   , ckm_SHA384_HMAC
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

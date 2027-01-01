@@ -19,6 +19,7 @@ module Haskoki.Operation.KeyManagement.Wrap
   , planRsaUnwrapKey
   , planAesKwWrapKey
   , kwBlobLen
+  , kwInitialValueOk
   , answerWrapLength
   , planCbcUnwrapKey
   , planAesKwUnwrapKey
@@ -31,6 +32,7 @@ import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import Data.Word (Word64)
+import Haskoki.Bytes (pkcs7Pad)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -45,7 +47,6 @@ import Haskoki.Object
   )
 import Haskoki.Object.NewKey (Origin (..), stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
 import Haskoki.Operation.KeyManagement.Template
@@ -100,7 +101,18 @@ withWrappingKey = withSecretWrappingKey [ckkAes]
 withSecretWrappingKey
   :: [Word64] -> Model -> SessionState -> AttributeType -> String -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectId, ByteString)
-withSecretWrappingKey kinds model st usage label dMech h = case resolveHandle model h of
+withSecretWrappingKey kinds model st usage label dMech h = do
+  ost <- usableWrappingKey model st usage label dMech ckoSecretKey (`elem` kinds) h
+  mat <- wrappingMaterial (keyBytesOf ost)
+  Right (osId ost, mat)
+
+-- | The key that a handle names, if it may do this work: visible in the
+-- session, with the usage mark, with the mechanism in its allowed list, and
+-- of the class and one of the key types that the mechanism takes.
+usableWrappingKey
+  :: Model -> SessionState -> AttributeType -> String -> MechanismId
+  -> Word64 -> (Word64 -> Bool) -> ExternalHandle -> Either KeyDeny ObjectState
+usableWrappingKey model st usage label dMech wantClass typeOk h = case resolveHandle model h of
   Nothing -> Left (KeyDeny (wrappingHandleCode usage)
     "unknown or destroyed wrapping-key handle")
   Just ost
@@ -111,16 +123,18 @@ withSecretWrappingKey kinds model st usage label dMech h = case resolveHandle mo
           ("wrapping key does not permit " ++ label))
     | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
         "mechanism is not in the key's allowed list")
-    | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoSecretKey) ||
-      Map.lookup AttrKeyType (osAttrs ost) `notElem` map (Just . ValULong) kinds ->
-        Left (KeyDeny (if usage == AttrWrap
-                        then CKR_WRAPPING_KEY_TYPE_INCONSISTENT
-                        else CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
-          ("wrapping key is not a secret key of the mechanism's cipher: " ++ label))
-    | otherwise -> case keyBytesOf ost of
-        Just mat -> Right (osId ost, mat)
-        Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
-          "wrapping key lacks material")
+    | Map.lookup AttrClass (osAttrs ost) == Just (ValULong wantClass)
+    , Just (ValULong kty) <- Map.lookup AttrKeyType (osAttrs ost)
+    , typeOk kty -> Right ost
+    | otherwise -> Left (KeyDeny (if usage == AttrWrap
+                                    then CKR_WRAPPING_KEY_TYPE_INCONSISTENT
+                                    else CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
+        ("the mechanism does not take a key of this class or type for " ++ label))
+
+-- | What the work needs of the key. Each stored key has it.
+wrappingMaterial :: Maybe a -> Either KeyDeny a
+wrappingMaterial = maybe
+  (Left (KeyDeny CKR_GENERAL_ERROR "wrapping key lacks material")) Right
 
 -- | Modulus byte width of an RSA key object: the stored DER first, the
 -- stamped @CKA_MODULUS@ for material that does not parse.
@@ -132,78 +146,29 @@ rsaModulusBytes ost = (keyBytesOf ost >>= rsaDerModulusBytes) <|> stamped
         | width <- BS.length (BS.dropWhile (== 0) n), width > 0 -> Just width
       _ -> Nothing
 
--- | Resolve an RSA wrapping key: the handle resolves to a visible
--- RSA object of the required half (public for wrapping, private
--- for unwrapping) carrying the required usage mark, listing the
--- wrap mechanism in its allowed mechanisms, and modulus
--- material. Answers the object id and the modulus byte width the
--- length checks and the blob length derive from. Anything else is
--- a key-type refusal, never a silent coercion.
+-- | An RSA key that wraps (the public half) or unwraps (the private half),
+-- with the width of its modulus in bytes.
 withRsaWrappingKey
   :: Model -> SessionState -> AttributeType -> String -> MechanismId -> Word64 -> ExternalHandle
   -> Either KeyDeny (ObjectId, Int)
-withRsaWrappingKey model st usage label dMech wantClass h =
-  case resolveHandle model h of
-    Nothing -> Left (KeyDeny (wrappingHandleCode usage)
-      "unknown or destroyed wrapping-key handle")
-    Just ost
-      | not (objectVisible st ost) -> Left (KeyDeny (wrappingHandleCode usage)
-          "wrapping key not visible in this session")
-      | Map.lookup usage (osAttrs ost) /= Just (ValBool True) ->
-          Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-            ("wrapping key does not permit " ++ label))
-      | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-          "mechanism is not in the key's allowed list")
-      | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong wantClass) ||
-        Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkRsa) ->
-          Left (KeyDeny (if usage == AttrWrap
-                          then CKR_WRAPPING_KEY_TYPE_INCONSISTENT
-                          else CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
-            ("wrapping key is not an RSA key half: " ++ label))
-      | otherwise -> case rsaModulusBytes ost of
-          Just k -> Right (osId ost, k)
-          Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
-            "wrapping key lacks modulus material")
+withRsaWrappingKey model st usage label dMech wantClass h = do
+  ost <- usableWrappingKey model st usage label dMech wantClass (== ckkRsa) h
+  width <- wrappingMaterial (rsaModulusBytes ost)
+  Right (osId ost, width)
 
--- | Resolve an ECDH-composition wrapping key: the handle resolves
--- to a visible key carrying the usage mark, listing the wrap
--- mechanism in its allowed mechanisms, whose class matches
--- the direction (wrap takes the recipient PUBLIC key - the
--- agreement runs against an ephemeral transport pair; unwrap
--- takes the PRIVATE key) and whose key type the composition row
--- admits (plain: EC or Montgomery; cofactor: EC; X:
--- Montgomery). Answers the object id, the key material, and its
--- transport domain.
+-- | The key of an ECDH composition, with its material and domain. Wrapping
+-- takes the public key of the recipient, as the agreement runs with a
+-- temporary pair; unwrapping takes the private key. The mechanism decides
+-- between EC and Montgomery keys.
 withEcCompWrappingKey
   :: Model -> SessionState -> AttributeType -> String -> MechanismId -> WrapCompEcdhRecipe
   -> ExternalHandle -> Either KeyDeny (ObjectId, ByteString, WrapCompDomain)
-withEcCompWrappingKey model st usage label dMech r h =
-  case resolveHandle model h of
-    Nothing -> Left (KeyDeny (wrappingHandleCode usage)
-      "unknown or destroyed wrapping-key handle")
-    Just ost
-      | not (objectVisible st ost) -> Left (KeyDeny (wrappingHandleCode usage)
-          "wrapping key not visible in this session")
-      | Map.lookup usage (osAttrs ost) /= Just (ValBool True) ->
-          Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-            ("wrapping key does not permit " ++ label))
-      | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-          "mechanism is not in the key's allowed list")
-      | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong wantClass) ->
-          Left (KeyDeny typeCode
-            ("wrapping key has the wrong class for " ++ label))
-      | otherwise -> case Map.lookup AttrKeyType (osAttrs ost) of
-          Just (ValULong kty)
-            | wrapCompEcdhKeyOk r kty -> case keyBytesOf ost of
-                Just mat -> Right (osId ost, mat, wrapCompDomain mat)
-                Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
-                  "wrapping key lacks material")
-          _ -> Left (KeyDeny typeCode
-            ("wrapping key type rejected by the composition row: " ++ label))
+withEcCompWrappingKey model st usage label dMech r h = do
+  ost <- usableWrappingKey model st usage label dMech wantClass (wrapCompEcdhKeyOk r) h
+  mat <- wrappingMaterial (keyBytesOf ost)
+  Right (osId ost, mat, wrapCompDomain mat)
   where
-    (wantClass, typeCode)
-      | usage == AttrWrap = (ckoPublicKey, CKR_WRAPPING_KEY_TYPE_INCONSISTENT)
-      | otherwise = (ckoPrivateKey, CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT)
+    wantClass = if usage == AttrWrap then ckoPublicKey else ckoPrivateKey
 
 -- | Resolve a wrap target: the handle resolves to a visible
 -- extractable object carrying stored material. A private key wraps
@@ -329,7 +294,7 @@ planCbcWrapKey model st mech iv wrapH targetH intent = case cbcWrap mech of
                 (FxWrap mech (Just wrapOid) iv padded)
   where
     pad row
-      | cwPkcs7 row = padPkcs7 (cwBlock row)
+      | cwPkcs7 row = pkcs7Pad (cwBlock row)
       | otherwise = Just . zeroPad (cwBlock row)
 
 -- | Plan one RSA unwrap: the private wrapping key needs the
@@ -488,7 +453,7 @@ planCbcUnwrapKey model st mech iv wrapH blob tmpl =
 -- new key's class and key type explicitly (the blob carries no
 -- header). Admission gates last (parse-first). KWP's pending work
 -- is raw (the backend answers exact plaintext, consumed framing);
--- KW's cuts the zero padding.
+-- KW's cuts the zero padding, KW-PKCS7's the PKCS#7 padding.
 planAesKwUnwrapKey
   :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
@@ -513,10 +478,14 @@ planAesKwUnwrapKey model st mech params wrapH blob tmpl =
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( (if mech == aesKwMech then (`PwUnwrapZeros` 8) else PwUnwrapRaw)
+              ( finisher
                   (pendingFromAttrs st (stampKey Unwrapped attrs))
               , FxUnwrap mech (Just wrapOid) params blob
               )
+    finisher
+      | mech == aesKwMech = (`PwUnwrapZeros` 8)
+      | mech == aesKwp7Mech = PwUnwrapPad8
+      | otherwise = PwUnwrapRaw
 
 -- | Wrapped-blob framing check: KW blobs are multiple-of-8 >= 24
 -- (16-byte minimum plaintext plus IV); KWP blobs under either

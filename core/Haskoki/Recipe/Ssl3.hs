@@ -27,7 +27,6 @@ bytes, 4 to 8.
 module Haskoki.Recipe.Ssl3
   ( Ssl3Kind (..)
   , Ssl3Recipe (..)
-  , Ssl3KeyMatRole (..)
   , ssl3MasterCodec
   , ssl3KeyMatCodec
   , ssl3CodecFor
@@ -38,18 +37,13 @@ module Haskoki.Recipe.Ssl3
   , encodeSsl3KeyMatParams
   , decodeSsl3KeyMatParams
   , ssl3ParamsValid
-  , ssl3BaseKeyOk
-  , ssl3KeyMatLayout
-  , ssl3MacOutLen
   , maxSsl3KeyBlock
   , maxSsl3Material
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word64)
 
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU16be, u16be)
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec)
 import Haskoki.Recipe.Lookup (recipeLookup)
@@ -70,16 +64,6 @@ data Ssl3Recipe = Ssl3Recipe
   { ssl3Name :: !MechanismName
   , ssl3Kind :: !Ssl3Kind
   } deriving (Eq, Show)
-
--- | One key-block segment role, in RFC 6101 section 6.2.2 order.
-data Ssl3KeyMatRole
-  = Ssl3MacClient
-  | Ssl3MacServer
-  | Ssl3KeyClient
-  | Ssl3KeyServer
-  | Ssl3IvClient
-  | Ssl3IvServer
-  deriving (Eq, Show)
 
 -- | The master-derive frame codec.
 ssl3MasterCodec :: ParameterCodec
@@ -166,12 +150,6 @@ decodeSsl3KeyMatParams bs = do
     if BS.length sr /= srLen || not (BS.null rest) then Nothing
       else Just (mac, key, iv, cr, sr)
 
--- | Full MAC output width in bytes.
-ssl3MacOutLen :: Ssl3Kind -> Int
-ssl3MacOutLen Ssl3Md5Mac = 16
-ssl3MacOutLen Ssl3Sha1Mac = 20
-ssl3MacOutLen _ = 0
-
 -- | Parameter validation: master rows take non-empty
 -- randoms within the material ceiling (no fixed width -
 -- the oracle sends 28-byte randoms); keymat rows
@@ -199,22 +177,3 @@ ssl3ParamsValid r params = case ssl3Kind r of
     macValid bs = case decodeMacGeneral bs of
       Just n -> n >= 4 && n <= 8
       Nothing -> False
-
--- | SSL3 bases are generic secrets only (the oracle
--- imports pre-master and master secrets as generic
--- secrets, including the DH variant's base).
-ssl3BaseKeyOk :: Word64 -> Bool
-ssl3BaseKeyOk kty = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
-
--- | Split sizes into RFC 6101 section 6.2.2-ordered segments;
--- zero MAC\/IV sizes emit no segment.
-ssl3KeyMatLayout :: Int -> Int -> Int -> [(Ssl3KeyMatRole, Int)]
-ssl3KeyMatLayout mac key iv =
-  macSeg Ssl3MacClient ++ macSeg Ssl3MacServer
-    ++ [(Ssl3KeyClient, key), (Ssl3KeyServer, key)]
-    ++ ivSeg Ssl3IvClient ++ ivSeg Ssl3IvServer
-  where
-    macSeg _ | mac <= 0 = []
-    macSeg role = [(role, mac)]
-    ivSeg _ | iv <= 0 = []
-    ivSeg role = [(role, iv)]

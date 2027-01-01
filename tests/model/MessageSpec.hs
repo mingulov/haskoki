@@ -28,8 +28,6 @@ spec = testGroup "message operations"
   , testCase "pre-hash SLH message paths use init params" casePrehashSlhMessage
   , testCase "family and codec mismatch rejected" caseFamilyCodecMismatch
   , testCase "message params decode with family aad rule" caseMessageParamsDecode
-  , testCase "nonce writeback through nested regions" caseNonceWriteback
-  , testCase "tag split and writeback" caseTagSplitWriteback
   , testCase "toy aead binds nonce aad and tag" caseToyAeadEndToEnd
   , testCase "message boundary init frames" caseMessageInitFrames
   , testCase "message boundary begin frames" caseMessageBeginFrames

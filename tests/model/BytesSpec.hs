@@ -19,10 +19,8 @@ import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  , decodeTextAttribute
   , decodeValue
   , encodeValue
-  , hasTextContract
   , maxAttributeBytes
   )
 import Haskoki.Model (ObjectState (..))
@@ -48,10 +46,6 @@ spec = testGroup "Byte representation"
   , testCase "persisted v1 object doc survives byte-identically" casePersistedDocCompat
   , testCase "the saved state checksum pins the FNV-1a value" caseFingerprintStable
   , testCase "key identity reads high-byte material" caseKeyIdentityHighBytes
-  , testCase "text contract admits exactly label+application" caseTextContract
-  , testCase "text decoding accepts valid UTF-8 labels" caseTextValid
-  , testCase "text decoding rejects invalid UTF-8" caseTextInvalid
-  , testCase "text decoding rejects non-contract types" caseTextNonContract
   , testCase "sqlite attrs doc golden" caseAttrsDocGolden
   ]
 
@@ -145,39 +139,6 @@ caseKeyIdentityHighBytes =
   in assertEqual "identity over high-byte material"
     (Just (KeyIdentity 4 (Just 0x1F) 3599896030550276814))
     (keyIdentityOf (Just . checksum) ost)
-
--- | Exactly the label and application attributes carry a text
--- contract; a new inventory entry defaults to non-contract until
--- 'hasTextContract' says otherwise, explicitly.
-caseTextContract :: IO ()
-caseTextContract =
-  assertEqual "contract set" [AttrLabel, AttrApplication]
-    (filter hasTextContract [minBound .. maxBound])
-
--- | Valid UTF-8 decodes on contract types.
-caseTextValid :: IO ()
-caseTextValid = do
-  assertEqual "label" (Just "key-1") (decodeTextAttribute AttrLabel "key-1")
-  assertEqual "application" (Just "app") (decodeTextAttribute AttrApplication "app")
-  assertEqual "empty" (Just "") (decodeTextAttribute AttrLabel BS.empty)
-
--- | Invalid UTF-8 rejects even on contract types.
-caseTextInvalid :: IO ()
-caseTextInvalid = do
-  assertEqual "lone high byte" Nothing
-    (decodeTextAttribute AttrLabel (BS.pack [0xFF, 0xFE]))
-  assertEqual "truncated sequence" Nothing
-    (decodeTextAttribute AttrApplication (BS.pack [0xCC]))
-
--- | Non-contract types reject even over valid UTF-8 bytes: binary
--- attributes are never text-decoded, including engine curve names.
-caseTextNonContract :: IO ()
-caseTextNonContract = do
-  assertEqual "value" Nothing (decodeTextAttribute AttrValue "abc")
-  assertEqual "ec params" Nothing (decodeTextAttribute AttrEcParams "P-256")
-  assertEqual "id" Nothing (decodeTextAttribute AttrId "abc")
-  assertEqual "public exponent" Nothing (decodeTextAttribute AttrPublicExponent "abc")
-  assertEqual "class" Nothing (decodeTextAttribute AttrClass "abc")
 
 -- | The SQLite @attributes_json@ column encoding, pinned
 -- byte-exactly (hand-derived from docs/dev/byte-formats.md section 5): keys

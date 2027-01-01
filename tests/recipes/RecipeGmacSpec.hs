@@ -44,7 +44,6 @@ import Haskoki.Recipe.Gmac
   , gmacCodec
   , gmacCodecFor
   , gmacIvMax
-  , gmacKeyLens
   , gmacParamsValid
   , gmacRecipeFor
   , gmacRecipes
@@ -74,7 +73,7 @@ spec = testGroup "GMAC recipe"
   , testCase "lookup: id resolves, others do not" caseLookup
   , testCase "codec identity" caseCodec
   , testCase "params: valid and refused shapes" caseParams
-  , testCase "key lengths and tag width" caseKeyLens
+  , testCase "tag widths and IV ceiling" caseWidths
   , testCase "init enforces parameters" caseInitParams
   , testCase "driver maps triples to specs" caseDriverMap
   ]
@@ -145,9 +144,8 @@ caseParams = do
   assertBool "truncated refused"
     (not (gmacParamsValid r (BS.take 10 (encodeGcmParams iv12 BS.empty 16))))
 
-caseKeyLens :: IO ()
-caseKeyLens = do
-  assertEqual "key lens" [16, 24, 32] (gmacKeyLens recipeOf)
+caseWidths :: IO ()
+caseWidths = do
   assertEqual "tag widths" [4, 8, 12, 13, 14, 15, 16] gmacTagLens
   assertEqual "iv ceiling" 128 gmacIvMax
 

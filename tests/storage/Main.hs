@@ -18,7 +18,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Types (Generation (..), SlotId (..), TokenId (..))

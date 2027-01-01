@@ -33,7 +33,7 @@ import Foreign.Marshal.Utils (copyBytes)
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
-  ( BackendError (..)
+  ( CryptoError (..)
   , CryptoBackend (..)
   , EngineResult (..)
   , generateRandomMaxBytes
@@ -588,6 +588,6 @@ haskokiStdSeedRandom ctx h pSeed (CULong len) =
                 seed <- BS.packCStringLen (castPtr pSeed, fromIntegral len)
                 eRes <- seedRandom (siBackend inst) seed
                 case eRes of
-                  EngineFail (BackendBadParam _ _) -> pure ckrArgsBad
+                  EngineFail (CryptoBadParam _ _) -> pure ckrArgsBad
                   EngineFail _ -> pure ckrGeneralError
                   EngineOk () -> pure ckrOk

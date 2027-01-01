@@ -19,7 +19,7 @@ The canonical frame (@keymat-params\/1@) is the PRF code
 module Haskoki.Recipe.TlsKeyMat
   ( TlsKeyMatKind (..)
   , TlsKeyMatRecipe (..)
-  , TlsKeyMatRole (..)
+  , KeyMatRole (..)
   , tlsKeyMatCodec
   , tlsKeyMatCodecFor
   , tlsKeyMatRecipes
@@ -28,8 +28,7 @@ module Haskoki.Recipe.TlsKeyMat
   , decodeTlsKeyMatParams
   , tlsKeyMatParamsValid
   , tlsKeyMatPrfOk
-  , tlsKeyMatBaseKeyOk
-  , tlsKeyMatLayout
+  , keyMatLayout
   , tlsKeyMatLabel
   , maxTlsKeyMatBlock
   , maxTlsKeyMatMaterial
@@ -37,9 +36,8 @@ module Haskoki.Recipe.TlsKeyMat
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word64, Word8)
+import Data.Word (Word8)
 
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU16be, u16be)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -59,7 +57,7 @@ data TlsKeyMatRecipe = TlsKeyMatRecipe
   } deriving (Eq, Show)
 
 -- | One key-block segment role, in RFC 2246 section 6.3 order.
-data TlsKeyMatRole
+data KeyMatRole
   = KeyMatMacClient
   | KeyMatMacServer
   | KeyMatKeyClient
@@ -153,17 +151,12 @@ tlsKeyMatParamsValid r params = case decodeTlsKeyMatParams params of
       && BS.length sr == tlsKeyMatRandomLen
       && 2 * mac + 2 * key + 2 * iv <= maxTlsKeyMatBlock
 
--- | Key-material bases are generic secrets only (the master
--- secret rides a generic-secret key, as the oracle imports
--- it).
-tlsKeyMatBaseKeyOk :: Word64 -> Bool
-tlsKeyMatBaseKeyOk kty = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
-
--- | Split sizes into RFC-ordered segments (RFC 2246 section 6.3: MAC
+-- | Split sizes into the segments of TLS and SSL3 (RFC 2246 section 6.3, RFC
+-- 6101 section 6.2.2: MAC
 -- pair, key pair, IV pair); zero MAC\/IV sizes emit no
 -- segment.
-tlsKeyMatLayout :: Int -> Int -> Int -> [(TlsKeyMatRole, Int)]
-tlsKeyMatLayout mac key iv =
+keyMatLayout :: Int -> Int -> Int -> [(KeyMatRole, Int)]
+keyMatLayout mac key iv =
   macSeg KeyMatMacClient ++ macSeg KeyMatMacServer
     ++ [(KeyMatKeyClient, key), (KeyMatKeyServer, key)]
     ++ ivSeg KeyMatIvClient ++ ivSeg KeyMatIvServer

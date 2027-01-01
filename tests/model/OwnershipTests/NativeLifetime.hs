@@ -208,7 +208,7 @@ caseGatedDigestAllocFail = withGate $ \g -> withRealBackend $ \env -> do
   c_gateArmAllocFail g
   r <- digestOneShotGated g env B.D_SHA256 "hello"
   case r of
-    B.EngineFail (B.BackendNative _ code _) ->
+    B.EngineFail (B.CryptoNative _ code _) ->
       assertEqual "NOMEM code" (-4) code
     _ -> assertFailure ("expected a NOMEM native failure, got " ++ show r)
   assertOutstandingZero g

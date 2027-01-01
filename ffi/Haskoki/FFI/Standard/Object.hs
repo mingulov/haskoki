@@ -47,7 +47,7 @@ import Haskoki.Attribute
   )
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , EngineResult (..)
   , KeyHalf (..)
@@ -172,7 +172,7 @@ checkImportedKey be entries = case importCheck entries of
     r <- checkKey be (if icPrivate ic then KeyHalfPrivate else KeyHalfPublic) (icDer ic)
     pure $ case r of
       EngineOk enc -> icResume ic (Just enc)
-      EngineFail (BackendBadKey _ _) -> icResume ic Nothing
+      EngineFail (CryptoBadKey _ _) -> icResume ic Nothing
       EngineFail err -> Left (refusal CKR_GENERAL_ERROR ["key check failed: " ++ show err])
 
 -- | The model with the computed attributes among the named ones filled
@@ -216,22 +216,11 @@ haskokiStdCreateObject ctx (CULong h) pFrame (CULong frameLen) phObj =
                   -- planner - no re-encode into 'reqInput', no
                   -- re-parse on the plan path.
                   let dreq = DRCreateObject (SessionId (fromIntegral h)) entries
-                  case planDecoded (envRules (siEnv inst)) m0 dreq of
-                    Immediate pc -> case decodeOneHandle (pcOutputs pc) of
+                  publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+                    Left rv -> pure rv
+                    Right outputs -> case decodeOneHandle outputs of
                       Nothing -> pure ckrGeneralError
-                      Just oh -> do
-                        pr <- publishCommit inst pc
-                        case pr of
-                          Left fault -> pure (faultRv fault)
-                          Right ()
-                            | pcCode pc == CKR_OK -> do
-                                poke phObj (CULong oh)
-                                pure ckrOk
-                            | otherwise -> pure (rvOf (pcCode pc))
-                    Reject rej -> do
-                      publishRejection inst rej
-                      pure (rvOf (rejCode rej))
-                    Execute _ _ -> pure ckrGeneralError
+                      Just oh -> poke phObj (CULong oh) >> pure ckrOk
     usdtPolicyOnly F_CreateObject usdtRv
 
 -- | Copy an object under a modifier frame.
@@ -248,31 +237,17 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
           case eW of
             Left rv -> pure rv
             Right () -> do
-              eTmpl <- readCreationFrame pFrame (CULong frameLen)
-              case eTmpl of
-                Left ferr -> pure (frameErrorRV ferr)
-                Right entries -> do
-                  m0 <- snapshotModel (siEnv inst)
-                    >>= withComputed inst (map fst entries) (Just (CULong o))
-                  -- Decoded frame straight to the planner.
-                  let dreq = DRCopyObject (SessionId (fromIntegral h))
-                        (ExternalHandle (fromIntegral o)) entries
-                  case planDecoded (envRules (siEnv inst)) m0 dreq of
-                    Immediate pc -> case decodeOneHandle (pcOutputs pc) of
-                      Nothing -> pure ckrGeneralError
-                      Just oh -> do
-                        pr <- publishCommit inst pc
-                        case pr of
-                          Left fault -> pure (faultRv fault)
-                          Right ()
-                            | pcCode pc == CKR_OK -> do
-                                poke phNew (CULong oh)
-                                pure ckrOk
-                            | otherwise -> pure (rvOf (pcCode pc))
-                    Reject rej -> do
-                      publishRejection inst rej
-                      pure (rvOf (rejCode rej))
-                    Execute _ _ -> pure ckrGeneralError
+              withCreationFrame pFrame (CULong frameLen) $ \entries -> do
+                m0 <- snapshotModel (siEnv inst)
+                  >>= withComputed inst (map fst entries) (Just (CULong o))
+                -- Decoded frame straight to the planner.
+                let dreq = DRCopyObject (SessionId (fromIntegral h))
+                      (ExternalHandle (fromIntegral o)) entries
+                publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+                  Left rv -> pure rv
+                  Right outputs -> case decodeOneHandle outputs of
+                    Nothing -> pure ckrGeneralError
+                    Just oh -> poke phNew (CULong oh) >> pure ckrOk
     usdtPolicyOnly F_CopyObject usdtRv
 
 -- | Set attributes on an object from a template frame. The plan
@@ -287,29 +262,13 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
       case eW of
         Left rv -> pure rv
         Right () -> do
-          eTmpl <- readFrame pFrame (CULong frameLen)
-          case eTmpl of
-            Left ferr -> pure (frameErrorRV ferr)
-            Right entries -> do
-              m0 <- snapshotModel (siEnv inst)
-                >>= withComputed inst (map fst entries) (Just (CULong o))
-              -- Decoded frame straight to the planner.
-              let dreq = DRSetAttributeValue (SessionId (fromIntegral h))
-                    (ExternalHandle (fromIntegral o)) entries
-              case planDecoded (envRules (siEnv inst)) m0 dreq of
-                Immediate pc
-                  | not (null (pcOutputs pc)) -> pure ckrGeneralError
-                  | otherwise -> do
-                      pr <- publishCommit inst pc
-                      case pr of
-                        Left fault -> pure (faultRv fault)
-                        Right ()
-                          | pcCode pc == CKR_OK -> pure ckrOk
-                          | otherwise -> pure (rvOf (pcCode pc))
-                Reject rej -> do
-                  publishRejection inst rej
-                  pure (rvOf (rejCode rej))
-                Execute _ _ -> pure ckrGeneralError
+          withFrame pFrame (CULong frameLen) $ \entries -> do
+            m0 <- snapshotModel (siEnv inst)
+              >>= withComputed inst (map fst entries) (Just (CULong o))
+            -- Decoded frame straight to the planner.
+            let dreq = DRSetAttributeValue (SessionId (fromIntegral h))
+                  (ExternalHandle (fromIntegral o)) entries
+            either id (const ckrOk) <$> publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq)
     usdtPolicyOnly F_SetAttributeValue usdtRv
 
 -- | Destroy an object.
@@ -324,18 +283,7 @@ haskokiStdDestroyObject ctx (CULong h) (CULong o) =
         let req = Request Pkcs11_3_2 F_DestroyObject
               (Just (SessionId (fromIntegral h)))
               (Just (ExternalHandle (fromIntegral o))) BS.empty []
-        case planCall (envRules (siEnv inst)) m0 req of
-          Immediate pc -> do
-            pr <- publishCommit inst pc
-            case pr of
-              Left fault -> pure (faultRv fault)
-              Right ()
-                | pcCode pc == CKR_OK -> pure ckrOk
-                | otherwise -> pure (rvOf (pcCode pc))
-          Reject rej -> do
-            publishRejection inst rej
-            pure (rvOf (rejCode rej))
-          Execute _ _ -> pure ckrGeneralError
+        either id (const ckrOk) <$> publishPlan inst (planCall (envRules (siEnv inst)) m0 req)
 
 -- | Whole-call precheck for @C_GetAttributeValue@: validate the
 -- session and the object before the list runs (this also covers
@@ -495,30 +443,11 @@ haskokiStdGetObjectSize ctx (CULong h) (CULong o) pSize =
         -- Decoded handle straight to the planner.
         let dreq = DRGetObjectSize (SessionId (fromIntegral h))
               (ExternalHandle (fromIntegral o))
-        case planDecoded (envRules (siEnv inst)) m0 dreq of
-          -- Immediate sizes always carry OK plus exactly the one
-          -- scalar (the engine rejects every other outcome).
-          Immediate pc -> case (pcCode pc, pcOutputs pc) of
-            (CKR_OK, [NativeOutput _ outBytes]) ->
-              case beWord64 outBytes of
-                Nothing -> pure ckrGeneralError
-                Just size -> do
-                  pr <- publishCommit inst pc
-                  case pr of
-                    Left fault -> pure (faultRv fault)
-                    Right () -> do
-                      poke pSize (CULong size)
-                      pure ckrOk
-            (code, _) -> do
-              _ <- publishCommit inst pc
-              pure (rvOf code)
-          Reject rej -> do
-            publishRejection inst rej
-            pure (rvOf (rejCode rej))
-          Execute _ _ -> pure ckrGeneralError
+        publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+          Left rv -> pure rv
+          Right [NativeOutput _ size] | Just n <- beWord64 size -> poke pSize (CULong n) >> pure ckrOk
+          Right _ -> pure ckrGeneralError
 
--- | Open a find cursor: a live cursor refuses re-init, then the
--- template plans a one-shot engine find whose handles are
 -- | Drop found handles the live discovery rules hide: mechanism
 -- objects obey the same per-slot 'mechanismHidden' predicate as
 -- 'C_GetMechanismList', so a find never offers a mechanism the
@@ -554,7 +483,8 @@ takeShownFindHandles settings model n (h : hs)
           Just (ValULong code) -> not (mechanismHidden settings code)
           _ -> True
 
--- stashed for 'haskokiStdFind'.
+-- | Open a find cursor. An open one refuses. The plan finds everything at
+-- once, and 'haskokiStdFind' gives it out in pages.
 haskokiStdFindInit
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
@@ -564,31 +494,19 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
     case Map.lookup sid cursors of
       Just _ -> pure (rvOf CKR_OPERATION_ACTIVE)
       Nothing -> do
-        eTmpl <- readFrame pFrame (CULong frameLen)
-        case eTmpl of
-          Left ferr -> pure (frameErrorRV ferr)
-          Right entries -> do
-            m0 <- snapshotModel (siEnv inst) >>= withComputed inst (map fst entries) Nothing
-            -- Decoded frame straight to the planner.
-            let dreq = DRFindObjects sid entries
-            case planDecoded (envRules (siEnv inst)) m0 dreq of
-              Immediate pc -> case decodeHandles (pcOutputs pc) of
-                Nothing -> pure ckrGeneralError
-                Just hs -> do
-                  pr <- publishCommit inst pc
-                  case pr of
-                    Left fault -> pure (faultRv fault)
-                    Right ()
-                      | pcCode pc == CKR_OK -> do
-                          shown <- filterFindHandles inst m0 sid hs
-                          atomicModifyIORef' (siFind inst)
-                            (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
-                          pure ckrOk
-                      | otherwise -> pure (rvOf (pcCode pc))
-              Reject rej -> do
-                publishRejection inst rej
-                pure (rvOf (rejCode rej))
-              Execute _ _ -> pure ckrGeneralError
+        withFrame pFrame (CULong frameLen) $ \entries -> do
+          m0 <- snapshotModel (siEnv inst) >>= withComputed inst (map fst entries) Nothing
+          -- Decoded frame straight to the planner.
+          let dreq = DRFindObjects sid entries
+          publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+            Left rv -> pure rv
+            Right outputs -> case decodeHandles outputs of
+              Nothing -> pure ckrGeneralError
+              Just hs -> do
+                shown <- filterFindHandles inst m0 sid hs
+                atomicModifyIORef' (siFind inst)
+                  (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
+                pure ckrOk
 
 -- | Serve the next page of a find cursor.
 haskokiStdFind

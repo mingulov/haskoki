@@ -44,7 +44,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import Haskoki.Der (coveredCurveNames, mldsaPublicDer)
 import Haskoki.Engine.Backend
-  ( BackendError (..)
+  ( CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EcdhSpec (..)
@@ -67,7 +67,7 @@ import Haskoki.Engine.Synthetic
   , synthDhWidth
   , synthSigLength
   )
-import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashOutLen)
 import Haskoki.Operation.KeyManagement
   (GenArgs (..), decodeKeyPair, encodeGenArgs, hotpKeyGenMech)
@@ -113,11 +113,11 @@ caseKemRoundtrip = withSynth "11" $ \env -> do
   let bad = BS.map complement ct
   decBad <- kemDecapsulate env (KemSpec ML_KEM_768) priv bad
   case decBad of
-    EngineFail (BackendAuthFailed _) -> pure ()
+    EngineFail (CryptoAuthFailed _) -> pure ()
     other -> assertFailure ("tampered ct must auth-fail, got " ++ show other)
   decShort <- kemDecapsulate env (KemSpec ML_KEM_768) priv "short"
   case decShort of
-    EngineFail (BackendBadParam _ _) -> pure ()
+    EngineFail (CryptoBadParam _ _) -> pure ()
     other -> assertFailure ("short ct must be a bad param, got " ++ show other)
 
 caseOaepRoundtrip :: IO ()

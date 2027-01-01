@@ -1115,3 +1115,48 @@ EVP_PKEY *hsk_ossl4_load_pub(OSSL_LIB_CTX *ctx, const char *propq,
     pkey = d2i_PUBKEY_ex(NULL, &p, (long)derlen, ctx, propq);
     return pkey;
 }
+
+EVP_PKEY *hsk_ossl4_load_domain(OSSL_LIB_CTX *ctx, const char *propq,
+                                const char *type, const unsigned char *der,
+                                size_t derlen)
+{
+    EVP_PKEY *domain = NULL;
+    OSSL_DECODER_CTX *dctx;
+
+    if (der == NULL || derlen == 0 || derlen > (size_t)INT_MAX)
+        return NULL;
+    dctx = OSSL_DECODER_CTX_new_for_pkey(
+        &domain, "DER", NULL, type, OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS, ctx,
+        propq);
+    if (dctx != NULL && !OSSL_DECODER_from_data(dctx, &der, &derlen)) {
+        EVP_PKEY_free(domain);
+        domain = NULL;
+    }
+    OSSL_DECODER_CTX_free(dctx);
+    return domain;
+}
+
+int hsk_ossl4_gen_in_domain(EVP_PKEY *domain, unsigned char **priv_der,
+                            size_t *priv_len, unsigned char **pub_der,
+                            size_t *pub_len)
+{
+    EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new(domain, NULL);
+    EVP_PKEY *pkey = NULL;
+    int rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (pctx != NULL && EVP_PKEY_keygen_init(pctx) > 0 &&
+        EVP_PKEY_keygen(pctx, &pkey) > 0)
+        rc = hsk_ossl4_emit_keypair(pkey, 1, priv_der, priv_len, pub_der,
+                                    pub_len);
+    EVP_PKEY_free(pkey);
+    EVP_PKEY_CTX_free(pctx);
+    return rc;
+}
+
+int hsk_ossl4_verdict(int answer)
+{
+    if (answer < 0)
+        return HSK_OSSL4_ERR_NATIVE;
+    ERR_clear_error();
+    return answer;
+}

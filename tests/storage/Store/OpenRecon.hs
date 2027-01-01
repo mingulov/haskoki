@@ -58,13 +58,13 @@ import Haskoki.Runtime.Storage
   , defaultLimits
   , emptyDelta
   , noFaults
-  , planSlotMoves
   , reconcileIdentities
   , scriptedFaults
   )
 import StoreFixtures
   ( assertUnchanged, captureState, closeAcquired
   , expectStdNeedsMigration, makeTempDir, openReconciled
+  , slotMoves
   )
 import Haskoki.FFI.Standard
   ( ObjectProjection (..)
@@ -371,7 +371,7 @@ caseOpenIdentityRefusalPrecedesMigration = withOpenFile $ \path -> do
   eAcq <- openReconciled path cfgSwap
   case eAcq of
     Left (StdStoreIdentityRefusal msg) ->
-      assertBool "refusal names the explicit move" ("planSlotMoves" `isInfixOf` msg)
+      assertBool "refusal names the way back" ("Restore the slot" `isInfixOf` msg)
     Left err -> assertFailure ("identity drift refused for the wrong reason: " ++ show err)
     Right mAcq -> do
       closeAcquired mAcq
@@ -424,8 +424,8 @@ caseOpenReorderRefuses = withOpenFile $ \path -> do
   eAcq <- openReconciled path cfgSwap
   case eAcq of
     Left (StdStoreIdentityRefusal msg) ->
-      assertBool "refusal names the explicit move"
-        ("planSlotMoves" `isInfixOf` msg)
+      assertBool "refusal names the way back"
+        ("Restore the slot" `isInfixOf` msg)
     Left err -> assertFailure ("reorder refused for the wrong reason: " ++ show err)
     Right mAcq -> do
       closeAcquired mAcq
@@ -472,9 +472,7 @@ caseOpenAcceptsMoved :: IO ()
 caseOpenAcceptsMoved = withOpenFile $ \path -> do
   seedOpenSeeded path
   loaded <- fileLoaded path
-  swap <- case planSlotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded] of
-    Left refusal -> assertFailure ("swap must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let swap = slotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded]
   rSwap <- commitFile path swap
   assertEqual "swap commits" Committed rSwap
   cfgSwap <- parseCatalog swappedDoc
@@ -506,9 +504,7 @@ caseOpenInterruptedRefuses :: IO ()
 caseOpenInterruptedRefuses = withOpenFile $ \path -> do
   seedOpenSeeded path
   loaded <- fileLoaded path
-  move <- case planSlotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded] of
-    Left refusal -> assertFailure ("first leg must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let move = slotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded]
   rMove <- commitFile path move
   assertEqual "first leg commits" Committed rMove
   bytesMid <- fileBytes path
@@ -532,9 +528,7 @@ caseOpenInterruptedRefuses = withOpenFile $ \path -> do
   bytesRefused <- fileBytes path
   assertEqual "refused opens preserve the mid-state exactly" bytesMid bytesRefused
   loadedMid <- fileLoaded path
-  rest <- case planSlotMoves [(TokenId 3, SlotId 1), (TokenId 2, SlotId 2)] [t | (t, _) <- loadedMid] of
-    Left refusal -> assertFailure ("remaining legs must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let rest = slotMoves [(TokenId 3, SlotId 1), (TokenId 2, SlotId 2)] [t | (t, _) <- loadedMid]
   rRest <- commitFile path rest
   assertEqual "remaining legs commit" Committed rRest
   eDone <- openReconciled path cfgTarget
@@ -548,9 +542,7 @@ caseOpenDowngradeRefuses :: IO ()
 caseOpenDowngradeRefuses = withOpenFile $ \path -> do
   seedOpenSeeded path
   loaded <- fileLoaded path
-  swap <- case planSlotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded] of
-    Left refusal -> assertFailure ("swap must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let swap = slotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded]
   rSwap <- commitFile path swap
   assertEqual "swap commits" Committed rSwap
   bytesBefore <- fileBytes path

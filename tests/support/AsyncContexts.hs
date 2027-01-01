@@ -27,7 +27,7 @@ import Foreign.C.Types (CULong)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import Haskoki.Engine.Backend (EngineResult (..), closeBackend, openBackend)
-import Haskoki.Engine.Driver (encodeResult, runEffect)
+import Haskoki.Engine.Driver (runEffect)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , cancelAsync
@@ -70,7 +70,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory (MemoryWorld, newMemoryWorld, openMemoryStore)
+import Memory (MemoryWorld, newMemoryWorld, openMemoryStore)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
@@ -150,7 +150,7 @@ initDigestOn c = do
         (encodeInitInput (MechanismId 0x250) [] False "") []
   case planCall defaultRules m req of
     Execute res (EffectCrypto fx) -> do
-      done <- encodeResult <$> runEffect (acBackend c) (const Nothing) fx
+      done <- runEffect (acBackend c) (const Nothing) fx
       m2 <- snapshotModel (acEnv c)
       case finishEffect defaultRules m2 res done of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)

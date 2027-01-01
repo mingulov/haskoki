@@ -32,6 +32,7 @@ import Haskoki.Runtime.Storage.SQLite.Conn
 import Haskoki.Runtime.Storage.SQLite.Records
 import Haskoki.Runtime.Storage.SQLite.Shared (beginTxn)
 import Haskoki.Runtime.Storage.SQLite.Statements
+import Haskoki.Runtime.Storage.Resolve
 import Haskoki.Runtime.Storage.Stats
 import Haskoki.Runtime.Storage.SQLite.Types
 import Haskoki.Types (TokenId (..))

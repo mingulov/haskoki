@@ -63,41 +63,12 @@ import Haskoki.Operation.KeyManagement
   , ckoSecretKey
   , keyBytesOf
   , planGenerateKey
-  , desKeyGenMech
-  , des2KeyGenMech
-  , castKeyGenMech
-  , cast3KeyGenMech
-  , cast128KeyGenMech
-  , rc2KeyGenMech
-  , rc4KeyGenMech
-  , ideaKeyGenMech
-  , blowfishKeyGenMech
-  , seedKeyGenMech
-  , ariaKeyGenMech
-  , camelliaKeyGenMech
-  , poly1305KeyGenMech
-  , aesXtsKeyGenMech
-  , hkdfKeyGenMech
-  , sha1KeyGenMech
-  , sha224KeyGenMech
-  , sha256KeyGenMech
-  , sha384KeyGenMech
-  , sha512KeyGenMech
-  , sha512_224KeyGenMech
-  , sha512_256KeyGenMech
-  , sha3_224KeyGenMech
-  , sha3_256KeyGenMech
-  , sha3_384KeyGenMech
-  , sha3_512KeyGenMech
-  , blake2b160KeyGenMech
-  , blake2b256KeyGenMech
-  , blake2b384KeyGenMech
   )
 import Haskoki.Outcome
   ( PreparedCommit (..)
   )
+import Haskoki.Registry.Generated
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -120,35 +91,35 @@ data SweepLens
 -- | (label, mechanism, key type, lengths, DES-parity?).
 keygenSweepTable :: [(String, MechanismId, Word64, SweepLens, Bool)]
 keygenSweepTable =
-  [ ("DES", desKeyGenMech, ckkDes, SweepFixed 8, True)
-  , ("DES2", des2KeyGenMech, ckkDes2, SweepFixed 16, True)
-  , ("IDEA", ideaKeyGenMech, ckkIdea, SweepFixed 16, False)
-  , ("SEED", seedKeyGenMech, ckkSeed, SweepFixed 16, False)
-  , ("POLY1305", poly1305KeyGenMech, ckkPoly1305, SweepFixed 32, False)
-  , ("ARIA", ariaKeyGenMech, ckkAria, SweepDiscrete [16, 24, 32], False)
-  , ("CAMELLIA", camelliaKeyGenMech, ckkCamellia, SweepDiscrete [16, 24, 32], False)
-  , ("AES-XTS", aesXtsKeyGenMech, ckkAesXts, SweepDiscrete [32, 64], False)
-  , ("CAST", castKeyGenMech, ckkCast, SweepRange 1 8, False)
-  , ("CAST3", cast3KeyGenMech, ckkCast3, SweepRange 1 8, False)
-  , ("CAST128", cast128KeyGenMech, ckkCast128, SweepRange 1 16, False)
-  , ("RC2", rc2KeyGenMech, ckkRc2, SweepRange 1 128, False)
-  , ("RC4", rc4KeyGenMech, ckkRc4, SweepRange 1 255, False)
-  , ("BLOWFISH", blowfishKeyGenMech, ckkBlowfish, SweepRange 4 56, False)
-  , ("HKDF", hkdfKeyGenMech, ckkHkdf, SweepRange 1 255, False)
-  , ("SHA-1-HMAC", sha1KeyGenMech, ckkSha1Hmac, SweepRange 1 1024, False)
-  , ("SHA224-HMAC", sha224KeyGenMech, ckkSha224Hmac, SweepRange 1 1024, False)
-  , ("SHA256-HMAC", sha256KeyGenMech, ckkSha256Hmac, SweepRange 1 1024, False)
-  , ("SHA384-HMAC", sha384KeyGenMech, ckkSha384Hmac, SweepRange 1 1024, False)
-  , ("SHA512-HMAC", sha512KeyGenMech, ckkSha512Hmac, SweepRange 1 1024, False)
-  , ("SHA512/224-HMAC", sha512_224KeyGenMech, ckkSha512_224Hmac, SweepRange 1 1024, False)
-  , ("SHA512/256-HMAC", sha512_256KeyGenMech, ckkSha512_256Hmac, SweepRange 1 1024, False)
-  , ("SHA3-224-HMAC", sha3_224KeyGenMech, ckkSha3_224Hmac, SweepRange 1 1024, False)
-  , ("SHA3-256-HMAC", sha3_256KeyGenMech, ckkSha3_256Hmac, SweepRange 1 1024, False)
-  , ("SHA3-384-HMAC", sha3_384KeyGenMech, ckkSha3_384Hmac, SweepRange 1 1024, False)
-  , ("SHA3-512-HMAC", sha3_512KeyGenMech, ckkSha3_512Hmac, SweepRange 1 1024, False)
-  , ("BLAKE2B-160-HMAC", blake2b160KeyGenMech, ckkBlake2b160Hmac, SweepRange 1 1024, False)
-  , ("BLAKE2B-256-HMAC", blake2b256KeyGenMech, ckkBlake2b256Hmac, SweepRange 1 1024, False)
-  , ("BLAKE2B-384-HMAC", blake2b384KeyGenMech, ckkBlake2b384Hmac, SweepRange 1 1024, False)
+  [ ("DES", MechanismId ckm_DES_KEY_GEN, ckkDes, SweepFixed 8, True)
+  , ("DES2", MechanismId ckm_DES2_KEY_GEN, ckkDes2, SweepFixed 16, True)
+  , ("IDEA", MechanismId ckm_IDEA_KEY_GEN, ckkIdea, SweepFixed 16, False)
+  , ("SEED", MechanismId ckm_SEED_KEY_GEN, ckkSeed, SweepFixed 16, False)
+  , ("POLY1305", MechanismId ckm_POLY1305_KEY_GEN, ckkPoly1305, SweepFixed 32, False)
+  , ("ARIA", MechanismId ckm_ARIA_KEY_GEN, ckkAria, SweepDiscrete [16, 24, 32], False)
+  , ("CAMELLIA", MechanismId ckm_CAMELLIA_KEY_GEN, ckkCamellia, SweepDiscrete [16, 24, 32], False)
+  , ("AES-XTS", MechanismId ckm_AES_XTS_KEY_GEN, ckkAesXts, SweepDiscrete [32, 64], False)
+  , ("CAST", MechanismId ckm_CAST_KEY_GEN, ckkCast, SweepRange 1 8, False)
+  , ("CAST3", MechanismId ckm_CAST3_KEY_GEN, ckkCast3, SweepRange 1 8, False)
+  , ("CAST128", MechanismId ckm_CAST128_KEY_GEN, ckkCast128, SweepRange 1 16, False)
+  , ("RC2", MechanismId ckm_RC2_KEY_GEN, ckkRc2, SweepRange 1 128, False)
+  , ("RC4", MechanismId ckm_RC4_KEY_GEN, ckkRc4, SweepRange 1 255, False)
+  , ("BLOWFISH", MechanismId ckm_BLOWFISH_KEY_GEN, ckkBlowfish, SweepRange 4 56, False)
+  , ("HKDF", MechanismId ckm_HKDF_KEY_GEN, ckkHkdf, SweepRange 1 255, False)
+  , ("SHA-1-HMAC", MechanismId ckm_SHA_1_KEY_GEN, ckkSha1Hmac, SweepRange 1 1024, False)
+  , ("SHA224-HMAC", MechanismId ckm_SHA224_KEY_GEN, ckkSha224Hmac, SweepRange 1 1024, False)
+  , ("SHA256-HMAC", MechanismId ckm_SHA256_KEY_GEN, ckkSha256Hmac, SweepRange 1 1024, False)
+  , ("SHA384-HMAC", MechanismId ckm_SHA384_KEY_GEN, ckkSha384Hmac, SweepRange 1 1024, False)
+  , ("SHA512-HMAC", MechanismId ckm_SHA512_KEY_GEN, ckkSha512Hmac, SweepRange 1 1024, False)
+  , ("SHA512/224-HMAC", MechanismId ckm_SHA512_224_KEY_GEN, ckkSha512_224Hmac, SweepRange 1 1024, False)
+  , ("SHA512/256-HMAC", MechanismId ckm_SHA512_256_KEY_GEN, ckkSha512_256Hmac, SweepRange 1 1024, False)
+  , ("SHA3-224-HMAC", MechanismId ckm_SHA3_224_KEY_GEN, ckkSha3_224Hmac, SweepRange 1 1024, False)
+  , ("SHA3-256-HMAC", MechanismId ckm_SHA3_256_KEY_GEN, ckkSha3_256Hmac, SweepRange 1 1024, False)
+  , ("SHA3-384-HMAC", MechanismId ckm_SHA3_384_KEY_GEN, ckkSha3_384Hmac, SweepRange 1 1024, False)
+  , ("SHA3-512-HMAC", MechanismId ckm_SHA3_512_KEY_GEN, ckkSha3_512Hmac, SweepRange 1 1024, False)
+  , ("BLAKE2B-160-HMAC", MechanismId ckm_BLAKE2B_160_KEY_GEN, ckkBlake2b160Hmac, SweepRange 1 1024, False)
+  , ("BLAKE2B-256-HMAC", MechanismId ckm_BLAKE2B_256_KEY_GEN, ckkBlake2b256Hmac, SweepRange 1 1024, False)
+  , ("BLAKE2B-384-HMAC", MechanismId ckm_BLAKE2B_384_KEY_GEN, ckkBlake2b384Hmac, SweepRange 1 1024, False)
   ]
 
 -- | Good lengths, bad lengths, and the missing-length default (fixed
@@ -183,9 +154,9 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
     [] -> assertFailure (label ++ " sweep has no good length") >> pure m
     (g0 : _) -> do
       m1 <- mintGood m good
-      mapM_ (refuseBad m1) bad
+      mapM_ refuseBad bad
       m2 <- missingLen m1 g0 defLen
-      case planGenerateKey m2 st mech BS.empty (sweepTmpl ckkAes g0) of
+      case planGenerateKey st mech BS.empty (sweepTmpl ckkAes g0) of
         KeyDenied deny -> assertEqual (label ++ " wrong type code")
           CKR_TEMPLATE_INCONSISTENT (kdCode deny)
         other -> assertFailure (label ++ " wrong key type must refuse: " ++ show other)
@@ -207,7 +178,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
             else pure ()
         Nothing -> assertFailure (label ++ " generated key lacks material")
       mintGood m'' ns
-    refuseBad m' n = case planGenerateKey m' st mech BS.empty (sweepTmpl kt n) of
+    refuseBad n = case planGenerateKey st mech BS.empty (sweepTmpl kt n) of
       KeyDenied deny -> assertEqual (label ++ " bad length code " ++ show n)
         CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
       other -> assertFailure (label ++ " length " ++ show n ++ " must refuse: " ++ show other)
@@ -219,7 +190,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
         Nothing -> assertFailure (label ++ " generated key lacks material")
       pure m''
     missingLen m' n Nothing =
-      case planGenerateKey m' st mech BS.empty (dropValueLen (sweepTmpl kt n)) of
+      case planGenerateKey st mech BS.empty (dropValueLen (sweepTmpl kt n)) of
         KeyDenied deny -> do
           assertEqual (label ++ " missing length code")
             CKR_TEMPLATE_INCOMPLETE (kdCode deny)
@@ -236,7 +207,7 @@ genSweepKey :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> MechanismId
   -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genSweepKey answer m st mech tmpl = case planGenerateKey m st mech BS.empty tmpl of
+genSweepKey answer m st mech tmpl = case planGenerateKey st mech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -263,7 +234,7 @@ caseKeygenForeignMechanism = do
   let aesCbc = MechanismId 0x1082
       iv = BS.replicate 16 7
   mapM_
-    (\params -> case planGenerateKey m st aesCbc params (sweepTmpl ckkAes 16) of
+    (\params -> case planGenerateKey st aesCbc params (sweepTmpl ckkAes 16) of
       KeyDenied deny ->
         assertEqual "code" CKR_MECHANISM_INVALID (kdCode deny)
       other -> assertFailure ("must refuse: " ++ show other))

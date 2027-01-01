@@ -507,59 +507,32 @@ CK_RV std_AsyncJoin(CK_SESSION_HANDLE hSession, CK_UTF8CHAR *pFunctionName, CK_U
 CK_RV std_CreateObject(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
                        CK_OBJECT_HANDLE_PTR phObject) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (phObject == NULL_PTR || null_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_create_object(inst, (uint64_t)hSession, frame, frameLen,
+  STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_create_object(inst, (uint64_t)hSession, frame, frameLen,
                                          (uint64_t *)phObject));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                      CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount,
                      CK_OBJECT_HANDLE_PTR phNewObject) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (phNewObject == NULL_PTR || null_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_copy_object(inst, (uint64_t)hSession, (uint64_t)hObject, frame, frameLen,
+  STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_copy_object(inst, (uint64_t)hSession, (uint64_t)hObject, frame, frameLen,
                                        (uint64_t *)phNewObject));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_SetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                             CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (null_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_set_attribute_value(inst, (uint64_t)hSession, (uint64_t)hObject, frame,
+  STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_set_attribute_value(inst, (uint64_t)hSession, (uint64_t)hObject, frame,
                                                frameLen));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_DestroyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject) {
@@ -595,7 +568,7 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
    * the per-attribute loop below dereferences pTemplate[i], so an
    * unbounded count reads out of bounds (oracle: template_count
    * overflow probes segfaulted). Refuse loudly, never truncate. */
-  if (ulCount > HASKOKI_STD_TEMPLATE_MAX_ATTRS) {
+  if (ulCount > HSK_TEMPLATE_MAX_ATTRS) {
     return CKR_ARGUMENTS_BAD;
   }
   CK_RV rv = 0;
@@ -660,19 +633,10 @@ CK_RV std_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject
 CK_RV std_FindObjectsInit(CK_SESSION_HANDLE hSession, CK_ATTRIBUTE_PTR pTemplate,
                           CK_ULONG ulCount) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (null_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_find_init(inst, (uint64_t)hSession, frame, frameLen));
-  free(frame);
-  return rv;
+  STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_find_init(inst, (uint64_t)hSession, frame, frameLen));
 }
 
 CK_RV std_FindObjects(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE_PTR phObject,

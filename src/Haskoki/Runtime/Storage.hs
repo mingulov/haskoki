@@ -62,8 +62,6 @@ module Haskoki.Runtime.Storage
   , StoreStats (..)
   , zeroStats
   , firstQuarantined
-  , PublicationAdvice (..)
-  , decidePublication
   , Reconcile (..)
   , reconcileReload
   , reconcileJobsReload
@@ -91,9 +89,6 @@ module Haskoki.Runtime.Storage
   , renderIdentityRefusal
   , labelNotes
   , tokensWithoutCredentials
-  , SlotMoveRefusal (..)
-  , planSlotMoves
-  , renderSlotMoveRefusal
     -- * Store contract
   , Store (..)
   , StoreNews (..)

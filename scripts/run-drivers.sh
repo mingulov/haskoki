@@ -11,7 +11,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
 if [ $# -eq 0 ]; then
-  set -- test-loader test-c-abi "test-c-abi --negative" test-c-output test-c-mutexes \
+  set -- test-loader test-c-abi "test-c-abi --negative" test-c-mutexes \
     test-consumers test-client test-token-new test-sim-threaded test-finalize-race \
     test-control-events test-lifecycle \
     test-ossl4-bounds

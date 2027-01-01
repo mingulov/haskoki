@@ -20,14 +20,13 @@ import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork
-  ( CallFamily (..)
-  , WorkMismatch (..)
+  ( WorkMismatch (..)
   , callFunctionEffect
-  , callFunctionFamily
   , callFunctionSlot
   , callWorkEffect
   , callWorkReservation
-  , callWorkSession
+  , callWorkSlot
+  , runFinisher
   , checkedCallWork
   , mkFixtureCallWork
   )
@@ -111,8 +110,6 @@ import Haskoki.Outcome
   ( CryptoStep (..)
   , DeltaOp (..)
   , EffectRequest (..)
-  , EngineResult (..)
-  , BackendFailure (..)
   , ModelFault (..)
   , NativeOutput (..)
   , PlanResult (..)
@@ -148,7 +145,6 @@ import Haskoki.Transition
   , planCall
   , planDecoded
   , publishDelta
-  , runFinisher
   )
 import Haskoki.Types
   ( EngineResourceId (..)
@@ -194,7 +190,6 @@ spec = testGroup "model transitions"
   , testCase "third reinit refusal locks the SO role" caseInitTokenThirdStrikeLocks
   , testCase "locked SO: bad reinit denies locked without consuming" caseInitTokenLockedSoBadDeniesLocked
   , testCase "fixture constructor admits unstepped triples explicitly" caseFixtureConstructsUnstepped
-  , testCase "outer family table is pinned" caseFamilyTablePinned
   , testCase "stale resource finish drains its release" caseStaleResourceReleases
   , testCase "sign-recover cannot take staged ordinary output" caseRecoverCannotTakeOrdinaryStaged
   , testCase "ordinary sign cannot take staged recover output" caseOrdinaryCannotTakeRecoverStaged
@@ -228,10 +223,7 @@ caseUnbindHandle = do
         (publishDelta before (StateDelta [DeltaUnbindHandle handle, DeltaCloseSession (SessionId 999)]))
 
 -- | The exact 'FunctionId's with a finishing leg: in
--- declaration order, as produced by the coverage sweep. A new
--- constructor fails validation at compile time
--- (-Werror=incomplete-patterns over the exhaustive 'runFinisher');
--- this pin catches an arm silently flipped between Just/Nothing.
+-- declaration order.
 finisherJustSet :: [FunctionId]
 finisherJustSet =
   [ F_DigestInit
@@ -292,7 +284,7 @@ caseFinisherCoverage :: IO ()
 caseFinisherCoverage =
   assertEqual "finisher Just-set" finisherJustSet
     [ fid | fid <- [minBound .. maxBound]
-          , isJust (runFinisher (finisherProbeStep fid) GotUnit) ]
+          , isJust (runFinisher (finisherProbeStep fid) (GotBytes "")) ]
 
 -- | A request skeleton for session-scoped digest calls.
 digestRequest :: Maybe SessionId -> Request
@@ -378,7 +370,7 @@ caseErrorWithEffects = do
   -- a backend failure yields a rejection (not a commit) that still
   -- carries diagnostic reasons.
   let res = Reservation "digest" [] Nothing Nothing
-      result = EngineFail (BackendBadParam "digest" "bad mechanism")
+      result = GotCryptoError (CryptoBadParam "digest" "bad mechanism")
   case finishEffect defaultRules oneSessionModel res result of
     Left rej -> do
       assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
@@ -429,7 +421,7 @@ caseFinishCause = do
       step = (finisherProbeStep F_Digest) { csOps = ops1 }
       res = Reservation "digest" [] Nothing (Just step)
   case finishEffect defaultRules oneSessionModel res
-      (EngineFail (BackendNative "op" 7 "why")) of
+      (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> do
       assertEqual "kept code" CKR_GENERAL_ERROR (rejCode rej)
       assertEqual "kept cause"
@@ -437,7 +429,7 @@ caseFinishCause = do
     Right _ -> fail "expected rejection"
   -- A defensive collapse carries no cause (not a kept leg).
   case finishEffect defaultRules oneSessionModel res
-      (EngineFail (BackendBadKey "op" "why")) of
+      (GotCryptoError (CryptoBadKey "op" "why")) of
     Left rej -> do
       assertEqual "defensive code" CKR_GENERAL_ERROR (rejCode rej)
       assertEqual "defensive no cause" Nothing (rejCause rej)
@@ -445,13 +437,13 @@ caseFinishCause = do
   -- No finishing leg, no cause (routing failure, not selection).
   let resInit = Reservation "sign-init" [] Nothing (Just (finisherProbeStep F_SignInit))
   case finishEffect defaultRules oneSessionModel resInit
-      (EngineFail (BackendNative "op" 7 "why")) of
+      (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "unrouted no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
   -- Stepless legacy failures carry no cause (no function to name).
   let resBare = Reservation "bare" [] Nothing Nothing
   case finishEffect defaultRules oneSessionModel resBare
-      (EngineFail (BackendNative "op" 7 "why")) of
+      (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "stepless no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
 
@@ -459,7 +451,7 @@ caseStaleReservation :: IO ()
 caseStaleReservation = do
   let res = Reservation "digest"
         [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
-  case finishEffect defaultRules oneSessionModel res (EngineOkBytes "x") of
+  case finishEffect defaultRules oneSessionModel res (GotBytes "x") of
     Left rej -> assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
     Right _ -> fail "stale reservation must not commit"
 
@@ -470,7 +462,7 @@ caseLegacyResourceRelease :: IO ()
 caseLegacyResourceRelease = do
   let res = Reservation "legacy" [] Nothing Nothing
       rid = EngineResourceId 7
-  case finishEffect defaultRules oneSessionModel res (EngineOkResource rid) of
+  case finishEffect defaultRules oneSessionModel res (GotResource rid) of
     Right pc -> assertEqual "release carried"
       [ReleaseEngineResource rid] (pcReleases pc)
     Left rej -> fail ("expected commit, got rejection: " ++ show (rejCode rej))
@@ -897,29 +889,13 @@ caseFixtureConstructsUnstepped = mapM_ check allReps
           ctx = " (" ++ show fx ++ ")"
       assertEqual ("checked still refuses unstepped" ++ ctx)
         (Left WorkUnstepped) (checkedCallWork h1Sid res eff)
-      let cw = mkFixtureCallWork h1Sid res eff
-      assertEqual ("fixture session reads back" ++ ctx)
-        h1Sid (callWorkSession cw)
+      let cw = mkFixtureCallWork res eff
+      assertEqual ("unstepped work has no slot" ++ ctx)
+        Nothing (callWorkSlot cw)
       assertEqual ("fixture reservation reads back" ++ ctx)
         res (callWorkReservation cw)
       assertEqual ("fixture effect reads back" ++ ctx)
         eff (callWorkEffect cw)
-
-caseFamilyTablePinned :: IO ()
-caseFamilyTablePinned = do
-  mapM_ (check FamilySign)
-    [F_Sign, F_SignFinal, F_SignRecover, F_SignMessage, F_SignMessageNext]
-  mapM_ (check FamilyDigest)
-    [F_Digest, F_DigestInit, F_DigestUpdate, F_DigestFinal]
-  mapM_ (check FamilyOther)
-    [fid | fid <- [minBound .. maxBound], fid `notElem` signFids,
-      fid `notElem` digestFids]
-  where
-    signFids =
-      [F_Sign, F_SignFinal, F_SignRecover, F_SignMessage, F_SignMessageNext]
-    digestFids = [F_Digest, F_DigestInit, F_DigestUpdate, F_DigestFinal]
-    check fam fid = assertEqual ("family " ++ show fid)
-      fam (callFunctionFamily fid)
 
 -- | Open one read-write session on a seated token.
 openTokenSession :: IO (SessionId, Model)
@@ -933,7 +909,7 @@ openTokenSession = do
     other -> fail ("open failed: " ++ show other)
 
 -- | Finish an effect against the model and publish the commit.
-finishPublish :: Model -> Reservation -> EngineResult -> IO Model
+finishPublish :: Model -> Reservation -> CryptoResult -> IO Model
 finishPublish m res ans = case finishEffect defaultRules m res ans of
   Left rej -> fail ("finish rejected: " ++ show (rejCode rej))
   Right pc -> case publishDelta m (pcDelta pc) of
@@ -961,20 +937,20 @@ caseCoherentDigest = do
       ireq = DRInit sid InitDigest Nothing sha256Mech [] False mempty
   resI <- assertCoherent sid (FxDigestInit sha256Mech)
     (planDecoded defaultRules m0 ireq)
-  m1 <- finishPublish m0 resI (EngineOkResource rid)
+  m1 <- finishPublish m0 resI (GotResource rid)
   let ureq = Request Pkcs11_3_2 F_DigestUpdate (Just sid) Nothing "abc" []
   resU <- assertCoherent sid (FxDigestFeed rid "abc")
     (planCall defaultRules m1 ureq)
-  m2 <- finishPublish m1 resU (EngineOkBytes mempty)
+  m2 <- finishPublish m1 resU (GotBytes mempty)
   let freq = (Request Pkcs11_3_2 F_DigestFinal (Just sid) Nothing mempty [])
         { reqRegions = [RegionBytes "digest" (IntentBuffer 64)] }
   resF <- assertCoherent sid (FxDigestConsume rid)
     (planCall defaultRules m2 freq)
-  m3 <- finishPublish m2 resF (EngineOkBytes "digest-bytes")
+  m3 <- finishPublish m2 resF (GotBytes "digest-bytes")
   -- The slot terminated with the final: re-init, then one-shot.
   resI2 <- assertCoherent sid (FxDigestInit sha256Mech)
     (planDecoded defaultRules m3 ireq)
-  m4 <- finishPublish m3 resI2 (EngineOkResource (EngineResourceId 12))
+  m4 <- finishPublish m3 resI2 (GotResource (EngineResourceId 12))
   let oreq = (Request Pkcs11_3_2 F_Digest (Just sid) Nothing "abc" [])
         { reqRegions = [RegionBytes "digest" (IntentBuffer 64)] }
   _ <- assertCoherent sid (FxDigest sha256Mech "abc")
@@ -1498,13 +1474,13 @@ caseStaleResourceReleases = do
   let res = Reservation "digest"
         [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
       rid = EngineResourceId 7
-  case finishEffect defaultRules oneSessionModel res (EngineOkResource rid) of
+  case finishEffect defaultRules oneSessionModel res (GotResource rid) of
     Left rej -> do
       assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
       assertEqual "orphan drains" [ReleaseEngineResource rid] (rejReleases rej)
     Right _ -> fail "stale reservation must not commit"
   -- Contrast arm: a stale bytes answer releases nothing.
-  case finishEffect defaultRules oneSessionModel res (EngineOkBytes "x") of
+  case finishEffect defaultRules oneSessionModel res (GotBytes "x") of
     Left rej -> assertEqual "bytes stale releases nothing" [] (rejReleases rej)
     Right _ -> fail "stale reservation must not commit"
 

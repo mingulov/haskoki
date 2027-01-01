@@ -9,6 +9,7 @@ import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
+import StoreFixtures (slotMoves)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
   , DesiredToken (..)
@@ -23,7 +24,6 @@ import Haskoki.Runtime.Storage
   , defaultLimits
   , emptyDelta
   , noFaults
-  , planSlotMoves
   , reconcileIdentities
   , renderIdentityRefusal
   )
@@ -183,9 +183,7 @@ testInterruptedMoveRefuses open = do
   s1 <- openClean open
   _ <- seedIdentityThree s1
   loaded <- loadedOf s1
-  move <- case planSlotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded] of
-    Left refusal -> assertFailure ("first leg must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let move = slotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded]
   rMove <- storeCommit s1 move
   assertEqual "first leg commits" Committed rMove
   storeClose s1
@@ -209,9 +207,7 @@ testInterruptedMoveRefuses open = do
   assertEqual "refused reopens preserve the mid-state exactly" bytesMid bytesRefused
   -- Complete the reroute explicitly: audit to slot 1, ops home
   -- to slot 2.
-  rest <- case planSlotMoves [(TokenId 3, SlotId 1), (TokenId 2, SlotId 2)] storedMid of
-    Left refusal -> assertFailure ("remaining legs must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let rest = slotMoves [(TokenId 3, SlotId 1), (TokenId 2, SlotId 2)] storedMid
   rRest <- storeCommit s2 rest
   assertEqual "remaining legs commit" Committed rRest
   loadedDone <- loadedOf s2
@@ -230,9 +226,7 @@ testDowngradeRefuses open = do
   s <- openClean open
   _ <- seedIdentityThree s
   loaded <- loadedOf s
-  swap <- case planSlotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded] of
-    Left refusal -> assertFailure ("swap must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let swap = slotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] [t | (t, _) <- loaded]
   rSwap <- storeCommit s swap
   assertEqual "swap commits" Committed rSwap
   storeClose s

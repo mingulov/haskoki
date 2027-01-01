@@ -70,7 +70,6 @@ module Haskoki.Recipe.Cipher
   , ctrDataOverflows
   , ctrDataConsumesLast
   , cipherRc2Codec
-  , encodeRc2EcbParams
   , encodeRc2CbcParams
   , decodeRc2Params
   , rc2Names
@@ -256,10 +255,6 @@ decodeCtrParams bs = do
   if bits < 0 || BS.length cb /= 16
     then Nothing
     else Just (bits, cb)
-
--- | Encode RC2 ECB parameters: the effective-bits word only.
-encodeRc2EcbParams :: Int -> ByteString
-encodeRc2EcbParams bits = u64be bits
 
 -- | Encode RC2 CBC parameters: the effective-bits word plus the
 -- 8-byte IV.

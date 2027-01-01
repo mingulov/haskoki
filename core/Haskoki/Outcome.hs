@@ -15,8 +15,6 @@ module Haskoki.Outcome
   , Reservation (..)
   , CryptoStep (..)
   , RevisionDep (..)
-  , EngineResult (..)
-  , BackendFailure (..)
   , EffectRequest (..)
   , EngineEnv (..)
   , ModelFault (..)
@@ -168,33 +166,6 @@ data CryptoStep = CryptoStep
   , csSession :: !SessionState
   , csBaseOps :: !SessionOps
   } deriving (Eq, Show)
-
--- | Typed backend failure. Native error codes are preserved for traces;
--- translation to 'ReturnCode' follows the calling function's policy.
--- Mirrors 'Haskoki.Engine.Backend.BackendError' constructor for
--- constructor, so the adapter between the layers is total
--- and lossless both ways.
-data BackendFailure
-  = BackendUnsupported !String !String
-  | BackendBadParam !String !String
-  | BackendBadKey !String !String
-  | BackendMechParamInvalid !String !String
-  | BackendAuthFailed !String
-  | BackendSigLenRange !String
-  | BackendInvalidState !String !String
-  | BackendNative !String !Int !String
-  | BackendResourceGone !String !EngineResourceId
-  deriving (Eq, Show)
-
--- | Effect outcome: owned bytes, a verification verdict, key
--- material, resource references, or a typed backend failure. Never
--- a pointer, never an unevaluated IO.
-data EngineResult
-  = EngineOkBytes !ByteString
-  | EngineOkValid !Bool
-  | EngineOkResource !EngineResourceId
-  | EngineFail !BackendFailure
-  deriving (Eq, Show)
 
 -- | A request for effect execution outside the model gate (crypto,
 -- callbacks, persistence IO). This converges the engine-facing

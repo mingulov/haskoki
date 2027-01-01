@@ -9,7 +9,6 @@ re-exported via the shell.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.KeyManagement.WrapComp
   ( planAesKwPkcs7WrapKey
-  , planAesKwPkcs7UnwrapKey
   , planEcdhCompWrapKey
   , planEcdhCompUnwrapKey
   , planRsaCompWrapKey
@@ -21,6 +20,7 @@ module Haskoki.Operation.KeyManagement.WrapComp
 import Data.Maybe (isNothing)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Haskoki.Bytes (pkcs7Pad)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
@@ -79,14 +79,14 @@ planAesKwPkcs7WrapKey
   -> ExternalHandle -> ExternalHandle -> OutputIntent
   -> KeyPlan
 planAesKwPkcs7WrapKey model st mech params wrapH targetH intent
-  | not (BS.null params) && BS.length params /= 8 =
+  | not (kwInitialValueOk mech params) =
       KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
         "AES-KW-PKCS7 wrap takes empty or 8-byte-IV mechanism parameters")
   | otherwise = case withWrappingKey model st AttrWrap "wrapping" mech wrapH of
       Left deny -> KeyDenied deny
       Right (wrapOid, _) -> case withWrapTarget model st targetH of
         Left deny -> KeyDenied deny
-        Right mat -> case padPkcs7 8 mat of
+        Right mat -> case pkcs7Pad 8 mat of
           Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
             "wrap payload escapes the PKCS#7 range")
           Just padded
@@ -94,41 +94,6 @@ planAesKwPkcs7WrapKey model st mech params wrapH targetH intent
                 "wrap payload pads below the 16-byte key-wrap minimum")
             | otherwise ->
                 answerWrapLength (BS.length padded + 8) intent (FxWrap mech (Just wrapOid) params padded)
-
--- | Plan one KW-PKCS7 unwrap: parameters are empty (default AIV)
--- or the 8-byte alternate IV, the blob frames like KW
--- (multiple-of-8 >= 24), the wrapping key needs the unwrap mark
--- (AES secret), and the template must name the new key's class
--- and key type explicitly (the blob carries no header). Admission
--- gates last (parse-first). The pending work strips the 8-quantum
--- PKCS#7 framing ('PwUnwrapPad8').
-planAesKwPkcs7UnwrapKey
-  :: Model -> SessionState -> MechanismId -> ByteString
-  -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
-  -> KeyPlan
-planAesKwPkcs7UnwrapKey model st mech params wrapH blob tmpl =
-  case validated of
-    Left deny -> KeyDenied deny
-    Right (pw, fx) -> KeyEffect pw fx
-  where
-    validated
-      | not (BS.null params) && BS.length params /= 8 =
-          Left (KeyDeny CKR_MECHANISM_PARAM_INVALID
-            "AES-KW-PKCS7 unwrap takes empty or 8-byte-IV mechanism parameters")
-      | not (kwBlobFramed mech (BS.length blob)) =
-          Left (KeyDeny CKR_WRAPPED_KEY_LEN_RANGE
-            "wrapped blob violates key-wrap framing")
-      | not (any ((== AttrKeyType) . fst) tmpl) =
-          Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-            "unwrap template must name the key type")
-      | otherwise = case withWrappingKey model st AttrUnwrap "unwrapping" mech wrapH of
-          Left deny -> Left deny
-          Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
-            Left deny -> Left deny
-            Right attrs -> Right
-              ( PwUnwrapPad8 (pendingFromAttrs st (stampKey Unwrapped attrs))
-              , FxUnwrap mech (Just wrapOid) params blob
-              )
 
 -- | Plan one ECDH-composition wrap: parameters validate against
 -- the composition recipe (malformed frames refuse argument-bad;

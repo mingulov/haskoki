@@ -6,8 +6,6 @@ module MessageTests.NativeParams
   , casePrehashSlhMessage
   , caseFamilyCodecMismatch
   , caseMessageParamsDecode
-  , caseNonceWriteback
-  , caseTagSplitWriteback
   , caseToyAeadEndToEnd
   , caseMessageInitFrames
   , caseMessageBeginFrames
@@ -34,7 +32,7 @@ import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
-import Foreign.Marshal.Array (peekArray, pokeArray)
+import Foreign.Marshal.Array (pokeArray)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Test.Tasty.HUnit
   ( assertBool
@@ -66,7 +64,6 @@ import Haskoki.Operation
   , slotAuth
   )
 import Haskoki.FFI.Decode (maxInputBytes)
-import Haskoki.FFI.Encode (BoundBuffer (..), EncodeReport (..), encodeWrites)
 import Haskoki.FFI.MessageParams
   ( MsgParamError (..)
   , MsgParams (..)
@@ -79,9 +76,6 @@ import Haskoki.FFI.MessageParams
   , decodeMessageCipherNextFrame
   , decodeMessageSignNextFrame
   , decodeMessageVerifyNextFrame
-  , planNonceWriteback
-  , planTagWriteback
-  , splitTag
   )
 import Haskoki.Operation.Codec
   ( decodeInitInput
@@ -97,9 +91,6 @@ import Haskoki.Outcome
   , PreparedCommit (..)
   , Rejection (..)
   , StateDelta (..)
-  )
-import Haskoki.Output
-  ( OutputPlan (..)
   )
 import Haskoki.Operation.Message
   ( MsgBegin (..)
@@ -378,63 +369,6 @@ caseMessageParamsDecode = do
         Left err -> assertFailure ("expected params, got " ++ show err)
 
 -- ---------------------------------------------------------------------------
--- Part C: nonce writeback through nested regions
--- ---------------------------------------------------------------------------
-
-caseNonceWriteback :: IO ()
-caseNonceWriteback = do
-  let nonce = BS.pack [1 .. 12]
-      plan = planNonceWriteback "msgparams" 12 nonce (IntentBuffer 12)
-  assertEqual "nonce plan ok" CKR_OK (opCode plan)
-  -- The write lands at its nested path; a trailing canary survives.
-  allocaBytes 13 $ \ptr -> do
-    pokeArray ptr (replicate 13 (0 :: Word8))
-    let bufs = [BoundBuffer ["msgparams", "nonce"] ptr 12]
-    reports <- encodeWrites bufs (opWrites plan)
-    case reports of
-      [r] -> do
-        assertEqual "write ok" CKR_OK (erCode r)
-        assertEqual "twelve written" 12 (erWritten r)
-      other -> assertFailure ("expected one report, got " ++ show other)
-    landed <- peekArray 13 ptr
-    assertEqual "nonce bytes land" ([1 .. 12] ++ [0]) landed
-  -- A wrong-length nonce rejects with no writes.
-  let bad = planNonceWriteback "msgparams" 12 (BS.pack [1, 2]) (IntentBuffer 12)
-  assertEqual "wrong length" CKR_ARGUMENTS_BAD (opCode bad)
-  assertEqual "no writes planned" [] (opWrites bad)
-  -- A short caller buffer reports short with the required length.
-  let short = planNonceWriteback "msgparams" 12 nonce (IntentBuffer 4)
-  assertEqual "short buffer" CKR_BUFFER_TOO_SMALL (opCode short)
-  assertEqual "required length" [(["msgparams", "nonce"], 12)] (opLengths short)
-  assertEqual "no short writes" [] (opWrites short)
-
--- ---------------------------------------------------------------------------
--- Part C: tag split and writeback
--- ---------------------------------------------------------------------------
-
-caseTagSplitWriteback :: IO ()
-caseTagSplitWriteback = do
-  let blob = BS.pack [1 .. 20] <> BS.pack [101 .. 116]
-  case splitTag 16 blob of
-    Right (ct, tag) -> do
-      assertEqual "ciphertext head" (BS.pack [1 .. 20]) ct
-      assertEqual "tag tail" (BS.pack [101 .. 116]) tag
-    Left err -> assertFailure ("expected split, got " ++ show err)
-  assertEqual "short blob" (Left MsgParamShortTag) (splitTag 16 (BS.pack [1, 2]))
-  -- The tag writes back through its nested region like the nonce.
-  let tag = BS.pack [101 .. 116]
-      plan = planTagWriteback "msgparams" 16 tag (IntentBuffer 16)
-  assertEqual "tag plan ok" CKR_OK (opCode plan)
-  allocaBytes 16 $ \ptr -> do
-    let bufs = [BoundBuffer ["msgparams", "tag"] ptr 16]
-    reports <- encodeWrites bufs (opWrites plan)
-    case reports of
-      [r] -> assertEqual "tag write ok" CKR_OK (erCode r)
-      other -> assertFailure ("expected one report, got " ++ show other)
-    landed <- peekArray 16 ptr
-    assertEqual "tag bytes land" [101 .. 116] landed
-
--- ---------------------------------------------------------------------------
 -- Part C: toy AEAD binds nonce, AAD, and tag end to end
 -- ---------------------------------------------------------------------------
 
@@ -502,9 +436,7 @@ caseToyAeadEndToEnd = do
   assertEqual "blob holds ct plus tag" (16 + tagLen) (BS.length blobBytes)
   -- The tag splits off the tail and the head decrypts with the same
   -- nonce and AAD.
-  (ctBytes, tagBytes) <- case splitTag (fromIntegral tagLen) blobBytes of
-    Right parts -> pure parts
-    Left err -> assertFailure ("expected split, got " ++ show err)
+  let (ctBytes, tagBytes) = BS.splitAt (BS.length blobBytes - tagLen) blobBytes
   let (ops3, _, oD) = planMessageOneShot ops2 testSession MsgDecrypt "pt"
         (MsgOneShotCipher nonce aad blobBytes)
   ops4 <- case soEffects oD of

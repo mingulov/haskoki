@@ -17,6 +17,7 @@ import qualified Data.ByteString as BS
 import Data.List (isInfixOf, sort)
 import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
+import StoreFixtures (slotMoves)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( addToken
@@ -34,18 +35,15 @@ import Haskoki.Runtime.Storage
   , ObjectPut (..)
   , ObjectRecord (..)
   , ReconcilePlan (..)
-  , SlotMoveRefusal (..)
   , Store (..)
   , StoreDelta (..)
   , StoredDoc (..)
   , TokenRecord (..)
   , emptyDelta
   , objectToRecord
-  , planSlotMoves
   , labelNotes
   , reconcileIdentities
   , renderIdentityRefusal
-  , renderSlotMoveRefusal
   )
 import Haskoki.Runtime.Catalog (desiredTokens, effectiveCatalog, identityCatalog)
 import Haskoki.Runtime.Config
@@ -183,8 +181,8 @@ testIdentityReorderRefuses o = withStore o $ \s -> do
   case reconcileIdentities (desiredTokens cfgSwap) [t | (t, _) <- loaded] of
     Left refusal@(RefuseSlotChanged tid _ _ _) -> do
       assertEqual "first drifted token" (TokenId 2) tid
-      assertBool "refusal names the explicit move"
-        ("planSlotMoves" `isInfixOf` renderIdentityRefusal refusal)
+      assertBool "refusal names the way back"
+        ("Restore the slot" `isInfixOf` renderIdentityRefusal refusal)
     Left refusal ->
       assertFailure ("reorder refused for the wrong reason: " ++ show refusal)
     Right plan -> assertFailure ("reorder accepted: " ++ show (planSeeds plan))
@@ -282,55 +280,16 @@ testIdentityLabelChangeKeepsStored o = withStore o $ \s -> do
     ["haskoki-ops"] -> pure ()
     other -> assertFailure ("durable label drifted: " ++ show other)
 
--- | The explicit slot move is the only path between serving
--- layouts: a swap commits atomically in one plan; occupied
--- targets, unknown tokens, the home anchor, clashing targets,
--- duplicated movers, and negative slots all refuse; settled
--- plans are the empty delta. Objects ride along under their
--- durable identity
--- throughout, and the reconciler accepts the matching pinned
--- catalog afterwards with the credentials following the
--- identities.
+-- | Tokens change places in one commit. Objects and credentials
+-- stay with the identity of their token, and the reconciler accepts
+-- the catalog that matches.
 testIdentitySlotMoves :: Opener -> IO ()
 testIdentitySlotMoves o = withStore o $ \s -> do
   _ <- seedThreeTokens s
   loaded0 <- expectLoaded s
   let stored0 = [t | (t, _) <- loaded0]
       owned m = sort [(orToken oo, orId oo, orRevision oo) | (_, os) <- m, oo <- os]
-  case planSlotMoves [(TokenId 2, SlotId 2)] stored0 of
-    Left refusal@(MoveSlotOccupied slot holder) -> do
-      assertEqual "occupied slot" (SlotId 2) slot
-      assertEqual "holder named" (TokenId 3) holder
-      assertBool "refusal reroutes through a free slot"
-        ("free slot" `isInfixOf` renderSlotMoveRefusal refusal)
-    other -> assertFailure
-      ("lone move onto an occupied slot must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 1, SlotId 1)] stored0 of
-    Left (MoveHomeAnchored tid slot) -> do
-      assertEqual "home token" (TokenId 1) tid
-      assertEqual "home target" (SlotId 1) slot
-    other -> assertFailure ("home move must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 2, SlotId 0)] stored0 of
-    Left (MoveHomeAnchored _ _) -> pure ()
-    other -> assertFailure ("move into slot 0 must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 9, SlotId 5)] stored0 of
-    Left (MoveUnknownToken tid) -> assertEqual "unknown token" (TokenId 9) tid
-    other -> assertFailure ("unknown move must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 2, SlotId 5), (TokenId 3, SlotId 5)] stored0 of
-    Left (MoveTargetClash slot) -> assertEqual "clashing slot" (SlotId 5) slot
-    other -> assertFailure ("clashing plan must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 2, SlotId 5), (TokenId 2, SlotId 6)] stored0 of
-    Left (MoveDuplicateMover tid) -> assertEqual "duplicated mover" (TokenId 2) tid
-    other -> assertFailure ("duplicated mover must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 2, SlotId (-1))] stored0 of
-    Left (MoveBadSlot slot) -> assertEqual "bad slot" (SlotId (-1)) slot
-    other -> assertFailure ("negative target must refuse: " ++ show other)
-  case planSlotMoves [(TokenId 2, SlotId 1)] stored0 of
-    Right delta -> assertEqual "settled plan is empty" emptyDelta delta
-    Left refusal -> assertFailure ("settled plan must be empty: " ++ show refusal)
-  swap <- case planSlotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] stored0 of
-    Left refusal -> assertFailure ("atomic swap must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let swap = slotMoves [(TokenId 2, SlotId 2), (TokenId 3, SlotId 1)] stored0
   rSwap <- storeCommit s swap
   assertEqual "atomic swap commits" Committed rSwap
   assertSlotProjection s [(TokenId 1, SlotId 0), (TokenId 2, SlotId 2), (TokenId 3, SlotId 1)]
@@ -349,16 +308,12 @@ testIdentitySlotMoves o = withStore o $ \s -> do
     , ("2345", TokenId 2, objsOf (TokenId 2))
     ]
     (credentialReach cfgSwap loaded1)
-  spare <- case planSlotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded1] of
-    Left refusal -> assertFailure ("spare move must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let spare = slotMoves [(TokenId 2, SlotId 7)] [t | (t, _) <- loaded1]
   rSpare <- storeCommit s spare
   assertEqual "spare move commits" Committed rSpare
   assertSlotProjection s [(TokenId 1, SlotId 0), (TokenId 2, SlotId 7), (TokenId 3, SlotId 1)]
   loadedSpare <- expectLoaded s
-  back <- case planSlotMoves [(TokenId 2, SlotId 2)] [t | (t, _) <- loadedSpare] of
-    Left refusal -> assertFailure ("return move must plan: " ++ show refusal)
-    Right delta -> pure delta
+  let back = slotMoves [(TokenId 2, SlotId 2)] [t | (t, _) <- loadedSpare]
   rBack <- storeCommit s back
   assertEqual "return move commits" Committed rBack
   assertSlotProjection s [(TokenId 1, SlotId 0), (TokenId 2, SlotId 2), (TokenId 3, SlotId 1)]

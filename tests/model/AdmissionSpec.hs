@@ -263,7 +263,7 @@ caseKeygenBound = do
   m1' <- loginAsUser rulesB m1 sid
   mFull <- fillObjects rulesB sid 8 m1'
   st <- sessionOf mFull sid
-  case admitted mFull st (planGenerateKey mFull st aesKeyGenMech BS.empty (aesTmpl 32)) of
+  case admitted mFull st (planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32)) of
     KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("keygen planned at a full store: " ++ show other)
 
@@ -273,12 +273,12 @@ caseKeypairCount = do
   m1' <- loginAsUser rulesB m1 sid
   m7 <- fillObjects rulesB sid 7 m1'
   st7 <- sessionOf m7 sid
-  case admitted m7 st7 (planGenerateKeyPair m7 st7 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
+  case admitted m7 st7 (planGenerateKeyPair st7 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
     KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("pair planned without room for two: " ++ show other)
   m6 <- fillObjects rulesB sid 6 m1'
   st6 <- sessionOf m6 sid
-  case admitted m6 st6 (planGenerateKeyPair m6 st6 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
+  case admitted m6 st6 (planGenerateKeyPair st6 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("pair refused with room for two: " ++ show other)
 

@@ -62,7 +62,6 @@ import Haskoki.Registry.Generated
   , ckm_TLS_KEY_AND_MAC_DERIVE
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)
@@ -79,7 +78,6 @@ spec = testGroup "TlsKeyMat recipe"
   , testCase "codec identity" caseCodec
   , testCase "params: per-kind matrix" caseParams
   , testCase "layout: RFC-ordered segments" caseLayout
-  , testCase "base key types" caseBaseTypes
   , testCase "planDerive: accept and deny" casePlan
   , testCase "driver maps the pair to the exec tuple" caseDriverMap
   , testCase "native structs translate" caseNative
@@ -166,21 +164,16 @@ caseLayout = do
     [ (KeyMatKeyClient, 16), (KeyMatKeyServer, 16)
     , (KeyMatIvClient, 16), (KeyMatIvServer, 16)
     ]
-    (tlsKeyMatLayout 0 16 16)
+    (keyMatLayout 0 16 16)
   assertEqual "mac160 layout"
     [ (KeyMatMacClient, 20), (KeyMatMacServer, 20)
     , (KeyMatKeyClient, 16), (KeyMatKeyServer, 16)
     , (KeyMatIvClient, 16), (KeyMatIvServer, 16)
     ]
-    (tlsKeyMatLayout 20 16 16)
+    (keyMatLayout 20 16 16)
   assertEqual "no-iv layout"
     [(KeyMatKeyClient, 16), (KeyMatKeyServer, 16)]
-    (tlsKeyMatLayout 0 16 0)
-
-caseBaseTypes :: IO ()
-caseBaseTypes = do
-  assertBool "generic ok" (tlsKeyMatBaseKeyOk ckkGenericSecret)
-  assertBool "aes refused" (not (tlsKeyMatBaseKeyOk ckkAes))
+    (keyMatLayout 0 16 0)
 
 baseOid :: ObjectId
 baseOid = ObjectId 44

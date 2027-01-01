@@ -42,8 +42,6 @@ module Haskoki.Recipe.RsaX931
   , rsaX931Codec
   , rsaX931CodecFor
   , rsaX931ParamsValid
-  , rsaX931DigestOfLen
-  , x931Digests
   , rsaX931BareDigest
   , X931Refusal (..)
   , rsaX931RawRefusal
@@ -51,7 +49,6 @@ module Haskoki.Recipe.RsaX931
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.Text (Text)
 
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -75,21 +72,6 @@ rsaX931CodecFor _ = rsaX931Codec
 -- | X9.31 parameter validation: empty-only, every row.
 rsaX931ParamsValid :: RsaX931Recipe -> ByteString -> Bool
 rsaX931ParamsValid _ params = BS.null params
-
--- | Raw-input digest rule: the (length, stem) pairs the pinned
--- provider accepts (its X9.31 hash-id set, proven by probe;
--- SHA-224 and MD5 lengths are absent - they refuse).
-x931Digests :: [(Int, Text)]
-x931Digests =
-  [ (20, "SHA1")
-  , (32, "SHA256")
-  , (48, "SHA384")
-  , (64, "SHA512")
-  ]
-
--- | The digest stem for a raw-input length, if servable.
-rsaX931DigestOfLen :: Int -> Maybe Text
-rsaX931DigestOfLen n = lookup n x931Digests
 
 -- | Drop the hash identifier byte from a raw input that carries
 -- the one matching its digest length (the provider appends it

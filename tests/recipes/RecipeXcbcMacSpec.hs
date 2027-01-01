@@ -42,7 +42,6 @@ import Haskoki.Recipe.XcbcMac
   ( XcbcRecipe (..)
   , xcbcCodec
   , xcbcCodecFor
-  , xcbcKeyLens
   , xcbcOutLen
   , xcbcParamsValid
   , xcbcRecipeFor
@@ -74,7 +73,7 @@ spec = testGroup "XCBC-MAC recipe"
   , testCase "lookup: ids resolve, others do not" caseLookup
   , testCase "codec identity" caseCodec
   , testCase "params: empty-only" caseParams
-  , testCase "key lengths and output widths" caseKeyLens
+  , testCase "output widths" caseWidths
   , testCase "init enforces parameters" caseInitParams
   , testCase "driver maps triples to specs" caseDriverMap
   ]
@@ -147,12 +146,8 @@ caseParams = do
       (not (xcbcParamsValid r "x"))
     ) groupShape
 
-caseKeyLens :: IO ()
-caseKeyLens = do
-  assertEqual "plain key lens" [16]
-    (xcbcKeyLens (recipeOf "CKM_AES_XCBC_MAC"))
-  assertEqual "truncated key lens" [16]
-    (xcbcKeyLens (recipeOf "CKM_AES_XCBC_MAC_96"))
+caseWidths :: IO ()
+caseWidths = do
   assertEqual "plain output" 16 (xcbcOutLen (recipeOf "CKM_AES_XCBC_MAC"))
   assertEqual "truncated output" 12 (xcbcOutLen (recipeOf "CKM_AES_XCBC_MAC_96"))
 

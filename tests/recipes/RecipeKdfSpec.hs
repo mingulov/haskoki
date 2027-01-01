@@ -41,7 +41,6 @@ import Haskoki.Model
   )
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
-  , maxDerivedTotal
   , planDerive
   )
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -52,6 +51,7 @@ import Haskoki.Operation.KeyManagement
   , ckkGenericSecret
   , ckoSecretKey
   )
+import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Kdf
   ( KdfRecipe (..)
@@ -83,7 +83,6 @@ import Haskoki.Registry.Generated
   , ckm_TLS12_KDF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

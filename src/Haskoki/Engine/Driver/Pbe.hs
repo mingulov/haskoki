@@ -17,7 +17,6 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   )
 import Haskoki.Engine.Driver.KeyGen (toKeyPair)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Operation.KeyManagement (encodeKeyPair)
 import Haskoki.Recipe.Pbe (pbeDesParity)
@@ -39,11 +38,11 @@ runPbe env iters pw salt keyLen parity ivLen = do
       pure $ case (rK, rV) of
         (EngineOk k, EngineOk v) ->
           GotBytes (encodeKeyPair (finish k) (Just v))
-        (EngineFail err, _) -> GotCryptoError (toCryptoError err)
-        (_, EngineFail err) -> GotCryptoError (toCryptoError err)
+        (EngineFail err, _) -> GotCryptoError err
+        (_, EngineFail err) -> GotCryptoError err
     else pure $ case rK of
       EngineOk k -> toKeyPair (EngineOk (KeyBytes (finish k), Nothing))
-      EngineFail err -> GotCryptoError (toCryptoError err)
+      EngineFail err -> GotCryptoError err
   where
     finish = if parity then pbeDesParity else id
     pbeDChain :: Word8 -> Int -> IO (EngineResult ByteString)
@@ -96,7 +95,7 @@ runPbkdf1 :: CryptoBackend b => BackendEnv b -> Word64 -> ByteString -> ByteStri
 runPbkdf1 env iters pw salt keyLen parity = do
   r <- chain (keyLen + 8) BS.empty []
   pure $ case r of
-    EngineFail err -> GotCryptoError (toCryptoError err)
+    EngineFail err -> GotCryptoError err
     EngineOk stream ->
       let (k, v) = BS.splitAt keyLen (BS.take (keyLen + 8) stream)
       in GotBytes (encodeKeyPair (finish k) (Just v))

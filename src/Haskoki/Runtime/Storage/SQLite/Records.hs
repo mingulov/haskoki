@@ -22,13 +22,9 @@ module Haskoki.Runtime.Storage.SQLite.Records
   , noteCred
   , loadMeta
   , checkRevisionsDb
-  , reconcileMetaReload
-  , quarantineTokens
   , firstFailure
   ) where
 
-import Control.Concurrent.MVar (MVar, modifyMVar_)
-import Data.IORef (IORef)
 import Data.List (nub)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -44,10 +40,8 @@ import Haskoki.Runtime.Storage
   , JobRecord (..)
   , ObjectPut (..)
   , ObjectRecord (..)
-  , Reconcile (..)
   , StoreDelta (..)
   , StoreError (..)
-  , StoreStats (..)
   , TokenRecord (..)
   , checkExpectedRevisions
   , coverDeletedJobIds
@@ -65,7 +59,6 @@ import Haskoki.Runtime.Storage
   , readAttrsDoc
   )
 import Haskoki.Runtime.Storage.SQLite.Statements
-import Haskoki.Runtime.Storage.Stats
 import Haskoki.Types (Generation (..), ObjectId (..), Revision (..), TokenId (..))
 
 -- | Read the job-id counter row ('Nothing' = the key is
@@ -376,23 +369,6 @@ checkRevisionsDb db delta = do
   pure (do
     stored <- mapM revisionRow . concat =<< sequence rows
     maybe (Right ()) Left (checkExpectedRevisions (`Map.lookup` Map.fromList stored) delta))
-
--- | Compare a delta's expected meta rows against reloaded meta
--- with full key/value equality. Every expected row must be
--- present; extra loaded rows (schema bookkeeping) are fine. A
--- metadata-only delta reconciles against meta alone.
-reconcileMetaReload :: StoreDelta -> [(String, String)] -> Reconcile
-reconcileMetaReload delta loaded
-  | all (\(k, v) -> lookup k loaded == Just v) (sdPutMeta delta) = ReconciledPresent
-  | otherwise = ReconciledAbsent
-
--- | Quarantine tokens with a reason, counting one event per token.
-quarantineTokens :: MVar [(TokenId, String)] -> IORef StoreStats -> [TokenId] -> String -> IO ()
-quarantineTokens qVar sVar tids why = do
-  modifyMVar_ qVar (\q -> pure (foldr insertOne q tids))
-  bumpQuarantines sVar (length tids)
-  where
-    insertOne tid q = (tid, why) : filter ((/= tid) . fst) q
 
 -- | Run the actions in order, stopping at the first 'Left': no
 -- action after a failure executes (its IO never starts), so a

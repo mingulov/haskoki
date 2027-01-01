@@ -531,12 +531,6 @@ finishSign fid ops kind name result intent
             , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
                 "driver answered a sign step with a resource")
                 (hmacRelease sc))
-          -- Unreachable via 'toCrypto'; loud on violation.
-          GotUnit ->
-            ( removeSingle SlotSign ops
-            , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
-                "driver answered a sign step with a feed unit")
-                (hmacRelease sc))
           GotCryptoError err ->
             ( removeSingle SlotSign ops
             , denyOutcomeR (mkDeny (interpretError fid (TyCrypto err))
@@ -585,8 +579,6 @@ finishHmacUpdate fid ops kind _name result _intent
                  (hmacRelease sc) Nothing
              )
         GotBytes _ ->
-          (o, StepOutcome CKR_OK [] Nothing ["HMAC feed complete"] [] Nothing)
-        GotUnit ->
           (o, StepOutcome CKR_OK [] Nothing ["HMAC feed complete"] [] Nothing)
         GotValid _ ->
           ( removeSingle k o
@@ -785,12 +777,6 @@ finishVerify fid ops kind name result _intent
           , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
               "driver answered a verify step with a resource")
               (hmacRelease sc))
-        -- Unreachable via 'toCrypto'; loud on violation.
-        GotUnit ->
-          ( removeSingle SlotVerify ops
-          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR
-              "driver answered a verify step with a feed unit")
-              (hmacRelease sc))
         GotCryptoError err ->
           ( removeSingle SlotVerify ops
           , denyOutcomeR (mkDeny (interpretError fid (TyCrypto err))
@@ -889,11 +875,6 @@ finishSignRecover fid ops kind name result intent
             ( removeSingle SlotSign ops
             , denyOutcome (mkDeny CKR_GENERAL_ERROR
                 "driver answered a sign-recover step with a resource"))
-          -- Unreachable via 'toCrypto'; loud on violation.
-          GotUnit ->
-            ( removeSingle SlotSign ops
-            , denyOutcome (mkDeny CKR_GENERAL_ERROR
-                "driver answered a sign-recover step with a feed unit"))
           GotCryptoError err ->
             ( removeSingle SlotSign ops
             , denyOutcome (mkDeny (interpretError fid (TyCrypto err))
@@ -1000,11 +981,6 @@ finishVerifyRecover fid ops kind name result intent
             ( removeSingle SlotVerify ops
             , denyOutcome (mkDeny CKR_GENERAL_ERROR
                 "driver answered a verify-recover step with a resource"))
-          -- Unreachable via 'toCrypto'; loud on violation.
-          GotUnit ->
-            ( removeSingle SlotVerify ops
-            , denyOutcome (mkDeny CKR_GENERAL_ERROR
-                "driver answered a verify-recover step with a feed unit"))
           GotCryptoError err ->
             ( removeSingle SlotVerify ops
             , denyOutcome (mkDeny (interpretError fid (TyCrypto err))

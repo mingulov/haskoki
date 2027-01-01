@@ -243,12 +243,6 @@ static int hsk_ossl4_dsa_raw_width(EVP_PKEY *pkey)
     return (int)((qbits + 7) / 8);
 }
 
-/* DSA has no degenerate-math mismatch case: a failure stays native. */
-static int hsk_ossl4_dsa_verify_post(int rc)
-{
-    return rc < 0 ? HSK_OSSL4_ERR_NATIVE : rc;
-}
-
 /* Is a raw r||s signature of this length worth verifying for this key?
  * 1 yes, 0 disproved by length alone, -1 the key sizes are unreadable.
  * ECDSA takes any even non-zero length up to the verify bound
@@ -302,7 +296,7 @@ static const hsk_dsa_kind_t hsk_kind_ecdsa = {
 static const hsk_dsa_kind_t hsk_kind_dsa = {
     hsk_ossl4_is_dsa,        hsk_ossl4_dsa_qbits,
     hsk_ossl4_dsa_raw_width, hsk_ossl4_dsa_raw_len,
-    hsk_ossl4_dsa_verify_post,
+    hsk_ossl4_verdict, /* DSA has no degenerate math */
     20 /* PKCS#11 20-byte digest floor */
 };
 
@@ -327,6 +321,29 @@ static int hsk_ossl4_rs_raw_input(const hsk_dsa_kind_t *kind, EVP_PKEY *pkey,
     return HSK_OSSL4_OK;
 }
 
+/* Load the key of an ECDSA or DSA operation. Another type is refused: it would
+ * reach the wrong provider operation. An input that is not hashed here is
+ * cut to the order bits. The caller frees *pkey and *trunc, also after
+ * an error. */
+static int rs_start(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
+                    const char *mdname, const char *propq,
+                    const unsigned char *der, size_t derlen, int is_private,
+                    int no_hash, const unsigned char **msg, size_t *msglen,
+                    EVP_PKEY **pkey, unsigned char **trunc, size_t *trunclen)
+{
+    if (ctx == NULL || propq == NULL || (*msg == NULL && *msglen > 0) ||
+        (no_hash != 0 && no_hash != 1) || (no_hash == 0 && mdname == NULL) ||
+        (no_hash && *msglen < kind->min_raw_msg))
+        return HSK_OSSL4_ERR_BADPARAM;
+    *pkey = is_private ? hsk_ossl4_load_priv(ctx, propq, der, derlen)
+                       : hsk_ossl4_load_pub(ctx, propq, der, derlen);
+    if (*pkey == NULL || !kind->is_key(*pkey))
+        return HSK_OSSL4_ERR_BADKEY;
+    return no_hash ? hsk_ossl4_rs_raw_input(kind, *pkey, msg, msglen, trunc,
+                                            trunclen)
+                   : HSK_OSSL4_OK;
+}
+
 static long hsk_ossl4_rs_sign(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
                               const char *mdname, const char *propq,
                               const unsigned char *priv_der, size_t priv_len,
@@ -344,32 +361,14 @@ static long hsk_ossl4_rs_sign(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
     size_t trunclen = 0;
     long rc = HSK_OSSL4_ERR_NATIVE;
 
-    if (ctx == NULL || propq == NULL || out == NULL ||
-        (msg == NULL && msglen > 0) ||
-        (no_hash != 0 && no_hash != 1) || (no_hash == 0 && mdname == NULL))
+    if (out == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-    if (no_hash && msglen < kind->min_raw_msg)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
-    if (pkey == NULL)
-        return HSK_OSSL4_ERR_BADKEY;
-    /* A well-formed foreign key would otherwise dispatch into the wrong
-     * provider operation, past the advertised cap set (DER mode would
-     * return that key's own signature). */
-    if (!kind->is_key(pkey)) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
+    rc = rs_start(kind, ctx, mdname, propq, priv_der, priv_len, 1, no_hash,
+                  &msg, &msglen, &pkey, &trunc, &trunclen);
+    if (rc != HSK_OSSL4_OK)
+        goto end;
+    rc = HSK_OSSL4_ERR_NATIVE;
     if (no_hash) {
-        /* Raw operation (CKM_ECDSA, CKM_DSA): sign the input directly
-         * with no hashing; overlong input truncates to the leftmost
-         * order bits. */
-        rc = hsk_ossl4_rs_raw_input(kind, pkey, &msg, &msglen, &trunc,
-                                    &trunclen);
-        if (rc != HSK_OSSL4_OK)
-            goto end;
-        rc = HSK_OSSL4_ERR_NATIVE;
         pctx = EVP_PKEY_CTX_new_from_pkey(ctx, pkey, propq);
         if (pctx == NULL)
             goto end;
@@ -460,34 +459,13 @@ static int hsk_ossl4_rs_verify(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
     size_t trunclen = 0;
     int rc = HSK_OSSL4_ERR_NATIVE;
 
-    if (ctx == NULL || propq == NULL || sig == NULL ||
-        (msg == NULL && msglen > 0) ||
-        (no_hash != 0 && no_hash != 1) || (no_hash == 0 && mdname == NULL))
+    if (sig == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-    if (no_hash && msglen < kind->min_raw_msg)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    pkey = hsk_ossl4_load_pub(ctx, propq, pub_der, pub_len);
-    if (pkey == NULL)
-        return HSK_OSSL4_ERR_BADKEY;
-    /* Same key-type rule as sign. */
-    if (!kind->is_key(pkey)) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
-    if (no_hash) {
-        /* Raw operation: overlong input truncates to the leftmost
-         * order bits. */
-        rc = hsk_ossl4_rs_raw_input(kind, pkey, &msg, &msglen, &trunc,
-                                    &trunclen);
-        if (rc != HSK_OSSL4_OK)
-            goto end;
-        rc = HSK_OSSL4_ERR_NATIVE;
-    } else {
-        mctx = EVP_MD_CTX_new();
-        if (mctx == NULL)
-            goto end;
-    }
+    rc = rs_start(kind, ctx, mdname, propq, pub_der, pub_len, 0, no_hash,
+                  &msg, &msglen, &pkey, &trunc, &trunclen);
+    if (rc != HSK_OSSL4_OK)
+        goto end;
+    rc = HSK_OSSL4_ERR_NATIVE;
 
     if (!is_raw) {
         /* Malformed DER can never verify: answer mismatch (0) without
@@ -572,7 +550,10 @@ static int hsk_ossl4_rs_verify(const hsk_dsa_kind_t *kind, OSSL_LIB_CTX *ctx,
         rc = EVP_PKEY_verify(pctx, der, derlen, msg, msglen);
     } else {
         /* OpenSSL 4 fetches the digest by name under libctx+propq here. */
-        if (!EVP_DigestVerifyInit_ex(mctx, NULL, mdname, ctx, propq, pkey, NULL))
+        mctx = EVP_MD_CTX_new();
+        if (mctx == NULL ||
+            !EVP_DigestVerifyInit_ex(mctx, NULL, mdname, ctx, propq, pkey,
+                                     NULL))
             goto end;
         rc = EVP_DigestVerify(mctx, der, derlen, msg, msglen);
     }
@@ -691,50 +672,19 @@ int hsk_ossl4_dsa_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
                               size_t *pub_len)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    OSSL_DECODER_CTX *dctx = NULL;
-    EVP_PKEY *params = NULL;
-    EVP_PKEY_CTX *pctx = NULL;
-    EVP_PKEY *pkey = NULL;
-    int rc = HSK_OSSL4_ERR_NATIVE;
+    EVP_PKEY *domain;
+    int rc;
 
     if (ctx == NULL || propq == NULL || params_der == NULL ||
         params_len == 0 || params_len > (size_t)INT_MAX ||
         priv_der == NULL || priv_len == NULL ||
         pub_der == NULL || pub_len == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-
-    /* Decode DER domain parameters into a provider key (libctx +
-     * propq bound); undecodable params are BADKEY. */
-    dctx = OSSL_DECODER_CTX_new_for_pkey(&params, "DER", NULL, "DSA",
-                                         OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS,
-                                         ctx, propq);
-    if (dctx == NULL)
-        goto end;
-    {
-        const unsigned char *p = params_der;
-        size_t len = params_len;
-        if (!OSSL_DECODER_from_data(dctx, &p, &len)) {
-            rc = HSK_OSSL4_ERR_BADKEY;
-            goto end;
-        }
-    }
-    if (params == NULL) {
-        rc = HSK_OSSL4_ERR_BADKEY;
-        goto end;
-    }
-    pctx = EVP_PKEY_CTX_new(params, NULL);
-    if (pctx == NULL)
-        goto end;
-    if (EVP_PKEY_keygen_init(pctx) <= 0 || EVP_PKEY_keygen(pctx, &pkey) <= 0)
-        goto end;
-    rc = hsk_ossl4_emit_keypair(pkey, 1, priv_der, priv_len, pub_der,
-                                pub_len);
-
-end:
-    EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(pctx);
-    EVP_PKEY_free(params);
-    OSSL_DECODER_CTX_free(dctx);
+    domain = hsk_ossl4_load_domain(ctx, propq, "DSA", params_der, params_len);
+    if (domain == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    rc = hsk_ossl4_gen_in_domain(domain, priv_der, priv_len, pub_der, pub_len);
+    EVP_PKEY_free(domain);
     return rc;
 }
 
@@ -771,6 +721,37 @@ static void hsk_ossl4_eddsa_params(OSSL_PARAM params[3], int nid, int prehash,
     params[2] = OSSL_PARAM_construct_end();
 }
 
+/* Load the key of a scheme and set up *mctx to sign (private key) or to
+ * verify. The key must be of that curve. The provider hashes the message,
+ * also for the prehash schemes. The caller frees both, also after an error. */
+static int eddsa_start(OSSL_LIB_CTX *ctx, const char *curvename,
+                       const char *propq, const unsigned char *der,
+                       size_t derlen, int sign, int prehash,
+                       const unsigned char *ctxstr, size_t ctxlen,
+                       EVP_PKEY **pkey, EVP_MD_CTX **mctx)
+{
+    OSSL_PARAM params[3];
+    int nid = hsk_ossl4_eddsa_nid(curvename);
+    int ok;
+
+    if (ctx == NULL || propq == NULL || nid == NID_undef ||
+        (ctxstr == NULL && ctxlen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+    *pkey = sign ? hsk_ossl4_load_priv(ctx, propq, der, derlen)
+                 : hsk_ossl4_load_pub(ctx, propq, der, derlen);
+    if (*pkey == NULL || EVP_PKEY_get_base_id(*pkey) != nid)
+        return HSK_OSSL4_ERR_BADKEY;
+    *mctx = EVP_MD_CTX_new();
+    if (*mctx == NULL)
+        return HSK_OSSL4_ERR_NATIVE;
+    hsk_ossl4_eddsa_params(params, nid, prehash, ctxstr, ctxlen);
+    ok = sign ? EVP_DigestSignInit_ex(*mctx, NULL, NULL, ctx, propq, *pkey,
+                                      params)
+              : EVP_DigestVerifyInit_ex(*mctx, NULL, NULL, ctx, propq, *pkey,
+                                        params);
+    return ok > 0 ? HSK_OSSL4_OK : HSK_OSSL4_ERR_NATIVE;
+}
+
 long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
                           const char *propq, const unsigned char *priv_der,
                           size_t priv_len, const unsigned char *msg,
@@ -778,41 +759,17 @@ long hsk_ossl4_eddsa_sign(OSSL_LIB_CTX *ctx, const char *curvename,
                           const unsigned char *ctxstr, size_t ctxlen,
                           unsigned char **out)
 {
-    OSSL_PARAM params[3];
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
     EVP_MD_CTX *mctx = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
-    int nid;
+    long rc;
 
-    if (ctx == NULL || propq == NULL || out == NULL ||
-        (msg == NULL && msglen > 0) || (ctxstr == NULL && ctxlen > 0))
+    if (out == NULL || (msg == NULL && msglen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
-    nid = hsk_ossl4_eddsa_nid(curvename);
-    if (nid == NID_undef)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    pkey = hsk_ossl4_load_priv(ctx, propq, priv_der, priv_len);
-    if (pkey == NULL)
-        return HSK_OSSL4_ERR_BADKEY;
-    /* The key's actual algorithm must match the requested curve:
-     * cross-curve execution refuses here rather than past the
-     * advertised cap set. */
-    if (EVP_PKEY_get_base_id(pkey) != nid) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
-    /* One-shot with a NULL digest: the provider hashes the message,
-     * also for the prehash schemes. */
-    hsk_ossl4_eddsa_params(params, nid, prehash, ctxstr, ctxlen);
-    mctx = EVP_MD_CTX_new();
-    if (mctx == NULL)
-        goto end;
-    if (!EVP_DigestSignInit_ex(mctx, NULL, NULL, ctx, propq, pkey, params))
-        goto end;
-    rc = hsk_ossl4_digest_sign_out(mctx, msg, msglen, out);
-
-end:
+    rc = eddsa_start(ctx, curvename, propq, priv_der, priv_len, 1, prehash,
+                     ctxstr, ctxlen, &pkey, &mctx);
+    if (rc == HSK_OSSL4_OK)
+        rc = hsk_ossl4_digest_sign_out(mctx, msg, msglen, out);
     EVP_MD_CTX_free(mctx);
     EVP_PKEY_free(pkey);
     return rc;
@@ -825,51 +782,21 @@ int hsk_ossl4_eddsa_verify(OSSL_LIB_CTX *ctx, const char *curvename,
                            const unsigned char *ctxstr, size_t ctxlen,
                            const unsigned char *sig, size_t siglen)
 {
-    OSSL_PARAM params[3];
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_PKEY *pkey = NULL;
     EVP_MD_CTX *mctx = NULL;
-    int rc = HSK_OSSL4_ERR_NATIVE;
-    int nid;
+    int rc;
 
-    if (ctx == NULL || propq == NULL || sig == NULL ||
-        (msg == NULL && msglen > 0) || (ctxstr == NULL && ctxlen > 0))
+    if (sig == NULL || (msg == NULL && msglen > 0))
         return HSK_OSSL4_ERR_BADPARAM;
-    nid = hsk_ossl4_eddsa_nid(curvename);
-    if (nid == NID_undef)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    pkey = hsk_ossl4_load_pub(ctx, propq, pub_der, pub_len);
-    if (pkey == NULL)
-        return HSK_OSSL4_ERR_BADKEY;
-    if (EVP_PKEY_get_base_id(pkey) != nid) {
-        EVP_PKEY_free(pkey);
-        return HSK_OSSL4_ERR_BADKEY;
-    }
-    /* Fixed widths (64/114): anything else is disproved by length
-     * alone (SIGLEN) without calling the provider; right-length
-     * bad signatures still answer mismatch (0) below. */
-    if ((nid == EVP_PKEY_ED25519 && siglen != 64) ||
-        (nid == EVP_PKEY_ED448 && siglen != 114)) {
-        EVP_PKEY_free(pkey);
-        ERR_clear_error();
-        return HSK_OSSL4_ERR_SIGLEN;
-    }
-    hsk_ossl4_eddsa_params(params, nid, prehash, ctxstr, ctxlen);
-    mctx = EVP_MD_CTX_new();
-    if (mctx == NULL)
-        goto end;
-    if (!EVP_DigestVerifyInit_ex(mctx, NULL, NULL, ctx, propq, pkey, params))
-        goto end;
-    rc = EVP_DigestVerify(mctx, sig, siglen, msg, msglen);
-    /* 1 (valid) or 0 (bad signature); provider-internal failures
-     * stay native. */
-    if (rc < 0)
-        rc = HSK_OSSL4_ERR_NATIVE;
-    else
-        ERR_clear_error();
-
-end:
+    rc = eddsa_start(ctx, curvename, propq, pub_der, pub_len, 0, prehash,
+                     ctxstr, ctxlen, &pkey, &mctx);
+    /* A signature has the one width of its curve. */
+    if (rc == HSK_OSSL4_OK && siglen != (size_t)EVP_PKEY_get_size(pkey))
+        rc = HSK_OSSL4_ERR_SIGLEN;
+    if (rc == HSK_OSSL4_OK)
+        rc = hsk_ossl4_verdict(EVP_DigestVerify(mctx, sig, siglen, msg,
+                                                msglen));
     EVP_MD_CTX_free(mctx);
     EVP_PKEY_free(pkey);
     return rc;

@@ -33,7 +33,6 @@ module Haskoki.Recipe.XcbcMac
   , xcbcCodec
   , xcbcCodecFor
   , xcbcParamsValid
-  , xcbcKeyLens
   , xcbcOutLen
   ) where
 
@@ -64,10 +63,6 @@ xcbcCodecFor _ = xcbcCodec
 -- | MAC parameter validation: empty parameters only.
 xcbcParamsValid :: XcbcRecipe -> ByteString -> Bool
 xcbcParamsValid _ params = BS.null params
-
--- | Accepted raw key lengths in bytes: 128-bit AES only.
-xcbcKeyLens :: XcbcRecipe -> [Int]
-xcbcKeyLens _ = [16]
 
 -- | Row output width in bytes (16 plain, 12 for _96).
 xcbcOutLen :: XcbcRecipe -> Int

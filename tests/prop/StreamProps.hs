@@ -16,7 +16,7 @@ import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 import Gen (chunking, lcgBytes, maxChunks)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
@@ -28,7 +28,6 @@ import Haskoki.Engine.OpenSSL4 (OpenSSL4)
 import Haskoki.Engine.Synthetic (Synthetic)
 import Haskoki.Operation
   ( CryptoEffect (..)
-  , CryptoError (..)
   , CryptoResult (..)
   )
 import Haskoki.Registry (MechanismId (..))
@@ -94,12 +93,11 @@ expectResource label res = case res of
   GotResource rid -> pure rid
   other -> assertFailure (label ++ ": wanted resource, got " ++ show other) >> undefined
 
--- | Feed answers keep their unit shape through the driver
--- helpers (no longer collapsing to empty bytes at 'toUnit').
+-- | A feed answers with no bytes.
 expectUnit :: String -> CryptoResult -> IO ()
 expectUnit label res = case res of
-  GotUnit -> pure ()
-  other -> assertFailure (label ++ ": wanted unit, got " ++ show other) >> undefined
+  GotBytes "" -> pure ()
+  other -> assertFailure (label ++ ": wanted no bytes, got " ++ show other) >> undefined
 
 -- | Stream one input through init-feed*-consume; the bytes must equal
 -- the one-shot over the same input.
@@ -151,7 +149,7 @@ ghostRid = EngineResourceId 9999
 
 assertGone :: Show a => String -> EngineResult a -> IO ()
 assertGone op res = case res of
-  EngineFail (BackendResourceGone gotOp gotRid) -> do
+  EngineFail (CryptoResourceGone gotOp gotRid) -> do
     assertEqual "gone op" op gotOp
     assertEqual "gone rid" ghostRid gotRid
   other -> assertFailure (op ++ ": wanted ResourceGone, got " ++ show other)
@@ -185,7 +183,7 @@ caseDoubleFinal = withBackends $ \synth ossl -> do
       other -> assertFailure ("final: " ++ show other) >> undefined
     assertGoneFinal :: EngineResourceId -> EngineResult ByteString -> IO ()
     assertGoneFinal rid res = case res of
-      EngineFail (BackendResourceGone gotOp gotRid) -> do
+      EngineFail (CryptoResourceGone gotOp gotRid) -> do
         assertEqual "gone op" "digestFinal" gotOp
         assertEqual "gone rid" rid gotRid
       other -> assertFailure ("refinal: wanted ResourceGone, got " ++ show other)
@@ -302,13 +300,13 @@ caseHmacDoubleFinal = withBackends $ \synth ossl -> do
       other -> assertFailure ("final: " ++ show other) >> undefined
     assertGoneFinal :: String -> EngineResourceId -> EngineResult ByteString -> IO ()
     assertGoneFinal op rid res = case res of
-      EngineFail (BackendResourceGone gotOp gotRid) -> do
+      EngineFail (CryptoResourceGone gotOp gotRid) -> do
         assertEqual "gone op" op gotOp
         assertEqual "gone rid" rid gotRid
       other -> assertFailure ("refinal: wanted ResourceGone, got " ++ show other)
     assertGoneUpdate :: EngineResourceId -> EngineResult () -> IO ()
     assertGoneUpdate rid res = case res of
-      EngineFail (BackendResourceGone gotOp gotRid) -> do
+      EngineFail (CryptoResourceGone gotOp gotRid) -> do
         assertEqual "gone op" "hmacUpdate" gotOp
         assertEqual "gone rid" rid gotRid
       other -> assertFailure ("feed after final: wanted ResourceGone, got " ++ show other)

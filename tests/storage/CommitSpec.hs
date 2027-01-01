@@ -1,8 +1,7 @@
 {- | Commit-protocol suite.
 
 Each case simulates the runtime rule: the in-memory model delta
-publishes if and only if the store reports 'Committed'
-('decidePublication'). Durable and model state must agree whenever
+publishes if and only if the store reports 'Committed'. Durable and model state must agree whenever
 a token is servable; any uncertainty quarantines the token until
 an authoritative reload resolves it.
 
@@ -50,7 +49,7 @@ import System.Directory (removeDirectoryRecursive)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase)
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStoreWith)
+import Memory (newMemoryWorld, openMemoryStoreWith)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith)
 import StoreSpec (makeTempDir)
 import Commit.Decisions
@@ -63,8 +62,7 @@ import Commit.Protocol
 spec :: TestTree
 spec = testGroup "commit protocol"
   [ testGroup "decisions"
-      [ testCase "publication advice follows classification" testAdvice
-      , testCase "reload reconciliation compares full records" testReconcile
+      [ testCase "reload reconciliation compares full records" testReconcile
       , testCase "the stored sizes are the document sizes" testKeptObjects
       , testCase "reservation step reconciles without lowering" testNextJobReservation
       , testCase "durable delta classification names every list" testDeltaClasses

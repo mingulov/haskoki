@@ -1,5 +1,6 @@
 {- | SQLite store read-only snapshots and owner probes.
 -}
+{-# LANGUAGE OrPatterns #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Runtime.Storage.SQLite.Snapshot
   ( FileIdentity (..)
@@ -139,41 +140,23 @@ foreignSidecar path = do
         Right st | fileSize st > 0 -> Just p
         _ -> Nothing)
 
--- | A journal or foreign sibling that refuses the snapshot: a
--- non-empty @-wal@ or @-shm@ file first (a cold journal must never
--- bypass it), else a hot or unknown journal, else a cold journal
--- (refused distinctly).
-journalBlocked :: FilePath -> IO (Maybe StoreError)
-journalBlocked path = do
-  side <- foreignSidecar path
-  case side of
-    Just p -> pure (Just (StoreForeignSidecar p))
-    Nothing -> do
-      cls <- classifyJournal path
-      pure (case cls of
-        JournalHot -> Just (StoreJournalPresent journal)
-        JournalUnknown -> Just (StoreJournalPresent journal)
-        JournalCold -> Just (StoreJournalCold journal)
-        JournalAbsent -> Nothing)
-  where
-    journal = path ++ "-journal"
+-- | A file next to the store that refuses the snapshot: a non-empty @-wal@
+-- or @-shm@ file first, then a hot or unknown journal, then a cold one.
+-- 'journalBlockedAllowCold' lets a cold journal pass: a migration decides
+-- first whether it may be cleared, and @store check@ reads past it.
+journalBlocked, journalBlockedAllowCold :: FilePath -> IO (Maybe StoreError)
+journalBlocked = journalBlockedWith (Just . StoreJournalCold)
+journalBlockedAllowCold = journalBlockedWith (const Nothing)
 
--- | Like 'journalBlocked' but a cold journal does not block: used
--- to plan a migration's verdict (before deciding whether the
--- cold journal may be cleared) and by 'store check''s
--- cold-tolerant retry. Hot, unknown and foreign siblings
--- still refuse.
-journalBlockedAllowCold :: FilePath -> IO (Maybe StoreError)
-journalBlockedAllowCold path = do
-  side <- foreignSidecar path
-  case side of
-    Just p -> pure (Just (StoreForeignSidecar p))
-    Nothing -> do
-      cls <- classifyJournal path
-      pure (case cls of
-        JournalHot -> Just (StoreJournalPresent journal)
-        JournalUnknown -> Just (StoreJournalPresent journal)
-        _ -> Nothing)
+journalBlockedWith :: (FilePath -> Maybe StoreError) -> FilePath -> IO (Maybe StoreError)
+journalBlockedWith cold path = foreignSidecar path >>= \case
+  Just p -> pure (Just (StoreForeignSidecar p))
+  Nothing -> do
+    cls <- classifyJournal path
+    pure $ case cls of
+      (JournalHot; JournalUnknown) -> Just (StoreJournalPresent journal)
+      JournalCold -> cold journal
+      JournalAbsent -> Nothing
   where
     journal = path ++ "-journal"
 
@@ -388,26 +371,17 @@ readStoreSnapshotWith blockedBy path = do
                           Left (StoreIO (path ++ ": changed while read; retry when no process uses the store"))
                       | otherwise -> Right (mk (fileIdentity st1))
   where
-    snapshotDb db = do
-      eTables <- queryRows db "SELECT name FROM sqlite_master WHERE type = 'table'" []
-      case eTables of
+    snapshotDb db = readSchema path db >>= \case
         Left err -> pure (Left err)
-        Right rows -> do
-          let names = [t | [S.SQLText t] <- rows]
-          eVer <- if "store_meta" `elem` names
-            then queryRows db "SELECT value FROM store_meta WHERE key = 'schema_version'" []
-            else pure (Right [])
-          case classifySchema path names eVer of
-            Left err -> pure (Left err)
-            Right v -> do
-              eToks <- loadTokens db
-              eJobs <- loadJobs db
-              eCreds <- if v >= 2 then loadCredentials db else pure (Right [])
-              eMeta <- loadMeta db
-              pure $ do
-                toks <- eToks
-                jobs <- eJobs
-                creds <- eCreds
-                meta <- eMeta
-                Right (StoreSnapshot v (map fst toks) (sum (map (length . snd) toks))
-                  (length jobs) (sort (map crToken creds)) (sort meta))
+        Right v -> do
+          eToks <- loadTokens db
+          eJobs <- loadJobs db
+          eCreds <- if v >= 2 then loadCredentials db else pure (Right [])
+          eMeta <- loadMeta db
+          pure $ do
+            toks <- eToks
+            jobs <- eJobs
+            creds <- eCreds
+            meta <- eMeta
+            Right (StoreSnapshot v (map fst toks) (sum (map (length . snd) toks))
+              (length jobs) (sort (map crToken creds)) (sort meta))

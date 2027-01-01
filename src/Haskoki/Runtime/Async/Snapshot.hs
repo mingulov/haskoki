@@ -139,10 +139,6 @@ toSnapshot job = JobSnapshot
       JobPending n -> SnapPending n
       JobRunning -> SnapRunning
       JobReady (GotBytes bs) -> SnapReady bs
-      -- A unit holding snapshots as empty-ready (rejoin
-      -- seeds empty bytes - identical to the pre-change
-      -- held-empty-bytes behavior).
-      JobReady GotUnit -> SnapReady BS.empty
       JobReady (GotValid _) -> SnapHeld "verdict"
       JobReady (GotResource _) -> SnapHeld "resource"
       JobReady (GotCryptoError e) -> SnapHeld (show (interpretError (jobExactFid job) (TyCrypto e)))

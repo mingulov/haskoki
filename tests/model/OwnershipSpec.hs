@@ -98,8 +98,6 @@ spec = testGroup "Ownership"
         (guarded "feed-unit-shape" caseFeedUnitShape)
     , testCase "verify answer stays verdict-typed"
         (guarded "verify-verdict" caseVerifyVerdict)
-    , testCase "driver error categories preserved"
-        (guarded "driver-error-cats" caseDriverErrorCats)
     ]
   , testGroup "aux-output scope"
     [ testCase "call completion admits engine bytes and single bytes"
@@ -108,9 +106,7 @@ spec = testGroup "Ownership"
         (guarded "call-completion-out" caseCallCompletionOut)
     ]
   , testGroup "retention scope"
-    [ testCase "reap eligibility admits terminal only"
-        (guarded "reap-eligibility" caseReapEligibilityMatrix)
-    , testCase "tombstones accumulate until reaped; live cap unaffected"
+    [ testCase "tombstones do not count against the live cap"
         (guarded "tombstone-census" caseTombstoneCensus)
     , testCase "cancel after detach is unknown"
         (guarded "cancel-after-detach" caseCancelAfterDetach)

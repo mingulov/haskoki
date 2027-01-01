@@ -30,7 +30,6 @@ module Haskoki.FFI.Standard.Session
   , haskokiStdTokenSerial
   , haskokiStdTokenUserInit
   , registerSessionNotify
-  , decodeOperationCode
   ) where
 
 import Control.Exception
@@ -48,7 +47,7 @@ import Data.Char (ord)
 import Data.IORef ( readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Maybe ( fromMaybe, isJust, mapMaybe)
-import Data.Word ( Word64, Word8)
+import Data.Word ( Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr (FunPtr, Ptr, castPtr, nullFunPtr, nullPtr)
 import Foreign.StablePtr
@@ -59,6 +58,7 @@ import Foreign.Marshal.Alloc (alloca)
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.CShared (operationOfCode)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
@@ -126,8 +126,7 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Registry
-  ( Operation (..)
-  , lookupBehavior
+  ( lookupBehavior
   )
 import Haskoki.Request
   ( FunctionId (..)
@@ -349,12 +348,8 @@ haskokiStdOpenSessionWithNotifyWithKey observe ctx slot (CULong ro) (CULong asyn
                         when (async /= 0) (enableAsyncSession (siAsyncTable inst) sid)
                         poke phSession (CULong (fromIntegral (unSessionId sid)))
                         pure ckrOk) `onException` rollback
-                | otherwise -> do
-                    pr <- publishCommit inst pc
-                    pure $ either (const ckrGeneralError) (const (rvOf (pcCode pc))) pr
-              Reject rej -> do
-                publishRejection inst rej
-                pure (rvOf (rejCode rej))
+                | otherwise -> commitWith inst pc
+              Reject rej -> refuseWith inst rej
               Execute _ _ -> pure ckrGeneralError
   where
     firstUnderLock inst act = do
@@ -402,21 +397,15 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
         if sRv /= ckrOk
           then pure sRv
           else do
-            pr <- publishCommit inst pc
-            case pr of
-              Left fault -> pure (faultRv fault)
-              Right ()
-                | pcCode pc == CKR_OK -> do
-                    -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
-                    when (flags .&. 0x40 /= 0) $
-                      clearCursor inst sid
-                    mPost <- snapshotModel (siEnv inst)
-                    usdtFlushAbandoned inst m0 mPost sid
-                    pure ckrOk
-                | otherwise -> pure (rvOf (pcCode pc))
-      Reject rej -> do
-        publishRejection inst rej
-        pure (rvOf (rejCode rej))
+            rv <- commitWith inst pc
+            when (rv == ckrOk) $ do
+              -- CKF_FIND_OBJECTS is 0x40 in the pinned header.
+              when (flags .&. 0x40 /= 0) $
+                clearCursor inst sid
+              mPost <- snapshotModel (siEnv inst)
+              usdtFlushAbandoned inst m0 mPost sid
+            pure rv
+      Reject rej -> refuseWith inst rej
       Execute _ _ -> pure ckrGeneralError
 
 -- | An Init call with a NULL mechanism: end that function's active
@@ -424,42 +413,10 @@ haskokiStdSessionCancel ctx (CULong h) (CULong flags) =
 haskokiStdTerminateOperation
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 haskokiStdTerminateOperation ctx (CULong h) (CULong code) =
-  withStdCtx ctx $ \inst -> case decodeOperationCode (fromIntegral code) of
+  withStdCtx ctx $ \inst -> case operationOfCode (fromIntegral code) of
     Nothing -> pure ckrGeneralError
     Just op -> terminateOperation inst (SessionId (fromIntegral h)) op
 
-
--- | Operation codes mirrored from @HSK_OP_*@ (cbits/stdsurf_internal.h,
--- the single authority for the values).
-hskOpDigest, hskOpSign, hskOpVerify, hskOpEncrypt, hskOpDecrypt :: Word64
-hskOpDigest = 0
-hskOpSign = 1
-hskOpVerify = 2
-hskOpEncrypt = 3
-hskOpDecrypt = 4
-hskOpSignRecover, hskOpVerifyRecover :: Word64
-hskOpSignRecover = 5
-hskOpVerifyRecover = 6
-hskOpMessageEncrypt, hskOpMessageDecrypt, hskOpMessageSign, hskOpMessageVerify :: Word64
-hskOpMessageEncrypt = 7
-hskOpMessageDecrypt = 8
-hskOpMessageSign = 9
-hskOpMessageVerify = 10
-
-decodeOperationCode :: Word64 -> Maybe Operation
-decodeOperationCode code = lookup code
-  [ (hskOpDigest, OpDigest)
-  , (hskOpSign, OpSign)
-  , (hskOpVerify, OpVerify)
-  , (hskOpEncrypt, OpEncrypt)
-  , (hskOpDecrypt, OpDecrypt)
-  , (hskOpSignRecover, OpSignRecover)
-  , (hskOpVerifyRecover, OpVerifyRecover)
-  , (hskOpMessageEncrypt, OpMessageEncrypt)
-  , (hskOpMessageDecrypt, OpMessageDecrypt)
-  , (hskOpMessageSign, OpMessageSign)
-  , (hskOpMessageVerify, OpMessageVerify)
-  ]
 
 -- | C_GetOperationState under the two-call length convention. The
 -- session's operations are not touched.
@@ -735,21 +692,29 @@ foreign export ccall "haskoki_std_slot_present" haskokiStdSlotPresent
 -- with @SLOT_ID_INVALID@, checked before the buffer (the "bad
 -- slots rejected first" discipline).
 haskokiStdTokenLabel :: StablePtr StdInstance -> CULong -> Ptr Word8 -> IO CULong
-haskokiStdTokenLabel ctx slot pOut =
-  withLiveStdCtx ctx $ \inst -> do
-    slots <- snapshotSlots (siSlots inst)
-    case tokenSlot slots slot of
-      Left rv -> pure rv
-      Right sid
-        | pOut == nullPtr -> pure ckrArgsBad
-        | otherwise -> do
-            clean <- refreshServing inst sid
-            if not clean
-              then pure ckrGeneralError
-              else do
-                serving <- readIORef (siServing inst)
-                pokeArray pOut (padLabel32 (scLabel (servingFor serving sid)))
-                pure ckrOk
+haskokiStdTokenLabel ctx slot pOut = withSeatedToken ctx slot pOut $ \inst sid ->
+  withServing inst sid $ \entry -> pokeArray pOut (padLabel32 (scLabel entry))
+
+-- | Read a field of the token in a slot into a buffer. A slot without a
+-- token answers before a null buffer does.
+withSeatedToken
+  :: StablePtr StdInstance -> CULong -> Ptr a -> (StdInstance -> SlotId -> IO CULong) -> IO CULong
+withSeatedToken ctx slot pOut k = withLiveStdCtx ctx $ \inst -> do
+  slots <- snapshotSlots (siSlots inst)
+  case tokenSlot slots slot of
+    Left rv -> pure rv
+    Right sid
+      | pOut == nullPtr -> pure ckrArgsBad
+      | otherwise -> k inst sid
+
+-- | The label and PINs of a token as they are now. They come from the store
+-- again after a change; if that fails, the call does too.
+withServing :: StdInstance -> SlotId -> (ServingCredential -> IO ()) -> IO CULong
+withServing inst sid k = do
+  clean <- refreshServing inst sid
+  if not clean then pure ckrGeneralError else do
+    serving <- readIORef (siServing inst)
+    ckrOk <$ k (servingFor serving sid)
 
 -- | Project a seated slot's durable identity onto the 16-byte
 -- @CK_TOKEN_INFO@ serial field ('tokenSerial': canonical
@@ -761,16 +726,8 @@ haskokiStdTokenLabel ctx slot pOut =
 -- refuse with @SLOT_ID_INVALID@ and a null buffer with
 -- @ARGUMENTS_BAD@, both before any byte is written.
 haskokiStdTokenSerial :: StablePtr StdInstance -> CULong -> Ptr Word8 -> IO CULong
-haskokiStdTokenSerial ctx slot pOut =
-  withLiveStdCtx ctx $ \inst -> do
-    slots <- snapshotSlots (siSlots inst)
-    case tokenSlot slots slot of
-      Left rv -> pure rv
-      Right sid
-        | pOut == nullPtr -> pure ckrArgsBad
-        | otherwise -> do
-            pokeArray pOut (map (fromIntegral . ord) (tokenSerial (slotTokenId inst sid)))
-            pure ckrOk
+haskokiStdTokenSerial ctx slot pOut = withSeatedToken ctx slot pOut $ \inst sid ->
+  ckrOk <$ pokeArray pOut (map (fromIntegral . ord) (tokenSerial (slotTokenId inst sid)))
 
 -- | Token-required check for mechanism callers. Empty configured slots refuse
 -- TOKEN_NOT_PRESENT; only the slot-info adapter uses existence alone.
@@ -806,22 +763,10 @@ foreign export ccall "haskoki_std_token_user_init" haskokiStdTokenUserInit
 -- writes nothing.
 haskokiStdTokenUserInit
   :: StablePtr StdInstance -> CULong -> Ptr CULong -> IO CULong
-haskokiStdTokenUserInit ctx slot pInit =
-  withLiveStdCtx ctx $ \inst -> do
-    slots <- snapshotSlots (siSlots inst)
-    case tokenSlot slots slot of
-      Left rv -> pure rv
-      Right sid
-        | pInit == nullPtr -> pure ckrArgsBad
-        | otherwise -> do
-            clean <- refreshServing inst sid
-            if not clean
-              then pure ckrGeneralError
-              else do
-                serving <- readIORef (siServing inst)
-                let entry = servingFor serving sid
-                poke pInit (if scBlank entry then 2 else if isJust (scUserPin entry) then 1 else 0)
-                pure ckrOk
+haskokiStdTokenUserInit ctx slot pInit = withSeatedToken ctx slot pInit $ \inst sid ->
+  withServing inst sid $ \entry ->
+    poke pInit (if scBlank entry then 2 else if isJust (scUserPin entry) then 1 else 0)
+
 
 
 -- ---------------------------------------------------------------------------
@@ -930,13 +875,7 @@ haskokiStdLoginUser ctx (CULong h) (CULong userType) pPin (CULong pinLen)
                     (Just (SessionId (fromIntegral h))) Nothing
                     (who <> ":" <> verdict) []
               case planCall (envRules (siEnv inst)) m0 req of
-                Immediate pc -> do
-                  pr <- publishCommit inst pc
-                  case pr of
-                    Left fault -> pure (faultRv fault)
-                    Right ()
-                      | pcCode pc == CKR_OK -> pure ckrOk
-                      | otherwise -> pure (rvOf (pcCode pc))
+                Immediate pc -> commitWith inst pc
                 Reject rej -> do
                   pr <- publishRejectionE inst rej
                   case pr of
@@ -969,25 +908,19 @@ haskokiStdLogout ctx (CULong h) =
         req = Request Pkcs11_3_2 F_Logout (Just sid) Nothing BS.empty []
     case planCall (envRules (siEnv inst)) m0 req of
       Immediate pc -> do
-        pr <- publishCommit inst pc
-        case pr of
-          Left fault -> pure (faultRv fault)
-          Right ()
-            | pcCode pc == CKR_OK -> do
-                case lookupSession m0 sid of
-                  Nothing -> clearCursor inst sid
-                  Just st -> clearSlotCursors inst m0 (ssSlot st)
-                mPost <- snapshotModel (siEnv inst)
-                -- Logout retires private-key ops on EVERY session of
-                -- the slot: flush each, or abandoned ends drop and
-                -- retained metadata goes stale behind later records.
-                case lookupSession m0 sid of
-                  Nothing -> usdtFlushAbandoned inst m0 mPost sid
-                  Just st -> forM_ (sessionsOnSlot m0 (ssSlot st)) $
-                    usdtFlushAbandoned inst m0 mPost . ssId
-                pure ckrOk
-            | otherwise -> pure (rvOf (pcCode pc))
-      Reject rej -> do
-        publishRejection inst rej
-        pure (rvOf (rejCode rej))
+        rv <- commitWith inst pc
+        when (rv == ckrOk) $ do
+          case lookupSession m0 sid of
+            Nothing -> clearCursor inst sid
+            Just st -> clearSlotCursors inst m0 (ssSlot st)
+          mPost <- snapshotModel (siEnv inst)
+          -- Logout retires private-key ops on EVERY session of
+          -- the slot: flush each, or abandoned ends drop and
+          -- retained metadata goes stale behind later records.
+          case lookupSession m0 sid of
+            Nothing -> usdtFlushAbandoned inst m0 mPost sid
+            Just st -> forM_ (sessionsOnSlot m0 (ssSlot st)) $
+              usdtFlushAbandoned inst m0 mPost . ssId
+        pure rv
+      Reject rej -> refuseWith inst rej
       Execute _ _ -> pure ckrGeneralError

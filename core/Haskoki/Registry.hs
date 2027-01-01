@@ -34,33 +34,25 @@ module Haskoki.Registry
   , emptyRegistry
   , addInventory
   , registerDescriptor
-  , promoteInventory
   , setCatalog
   , lookupBehavior
-  , lookupByName
   , behaviorRoutes
   , mechanismList
   , behaviorIds
   , inventoryIds
   , describeStatus
   , isExecutable
-    -- * Curated population and dump
+    -- * Curated population
   , curatedRegistry
-  , renderMechId
-  , dumpRegistry
   ) where
 
 import Control.Monad (foldM)
-import Data.Char (toUpper)
-import Data.List (sort, sortOn)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
-import qualified Data.Text as T
 import Data.Word (Word64)
-import Numeric (showHex)
 
 import Haskoki.Registry.SymKeygen (symKeygenDescs)
 import Haskoki.Registry.ExplicitTables
@@ -76,7 +68,6 @@ data RegistryError
   | DuplicateMechanism !MechanismId
   | AliasConflict !MechanismName !MechanismId !MechanismId
   | UnknownCatalogMember !MechanismId
-  | PromoteMismatch !MechanismId !MechanismName !MechanismName
   deriving (Eq, Show)
 
 -- | Official-inventory row: identity and aliases only, no behavior.
@@ -169,40 +160,6 @@ registerDescriptor reg d = do
     , regNames = names
     }
 
--- | Promote a catalog-only inventory row to a behavior descriptor.
--- The id must already be in the inventory WITHOUT behavior, and the
--- descriptor's canonical name must match the inventory row exactly;
--- anything else is rejected (no silent renames, no double behavior,
--- no promotion of unknown ids). This is the catalog-to-behavior
--- path: identity comes from the generated inventory, behavior from
--- the reviewed descriptor.
-promoteInventory :: Registry -> Descriptor -> Either RegistryError Registry
-promoteInventory reg d = do
-  case descCodec d of
-    Nothing -> Left (MissingCodec (descCanonical d))
-    Just _ -> Right ()
-  case descRoutes d of
-    [] -> Left (MissingPolicy (descCanonical d) "no operation routes")
-    routes -> case [ r | r <- routes, null (routeSources r) ] of
-      [] -> Right ()
-      (r : _) -> Left (MissingPolicy (descCanonical d)
-        ("operation " <> operationName (routeOperation r) <> " has no source refs"))
-  case Map.lookup (descId d) (regInventory reg) of
-    Nothing -> Left (UnknownCatalogMember (descId d))
-    Just inv
-      | Map.member (descId d) (regBehavior reg) ->
-          Left (DuplicateMechanism (descId d))
-      | invCanonical inv /= descCanonical d ->
-          Left (PromoteMismatch (descId d) (invCanonical inv) (descCanonical d))
-      | otherwise -> do
-          names <- claimNames reg (descId d) (descCanonical d) (descAliases d)
-          let entry = InventoryEntry (descCanonical d) (descAliases d)
-          Right reg
-            { regInventory = Map.insert (descId d) entry (regInventory reg)
-            , regBehavior = Map.insert (descId d) d (regBehavior reg)
-            , regNames = names
-            }
-
 -- | Replace the catalog projection. Every member must already be in
 -- the inventory.
 setCatalog :: Registry -> [MechanismId] -> Either RegistryError Registry
@@ -214,11 +171,6 @@ setCatalog reg mids =
 -- | Behavior lookup: 'Nothing' for unknown and catalog-only ids.
 lookupBehavior :: Registry -> MechanismId -> Maybe Descriptor
 lookupBehavior reg mid = Map.lookup mid (regBehavior reg)
-
--- | Resolve a canonical or alias name to its behavior descriptor.
-lookupByName :: Registry -> MechanismName -> Maybe Descriptor
-lookupByName reg name =
-  Map.lookup name (regNames reg) >>= Map.lookup `flip` regBehavior reg
 
 -- | Every behavior-backed @(mechanism, operation)@ pair, ascending by
 -- id. Backends derive their capabilities from this so that only
@@ -296,55 +248,3 @@ curatedRegistry =
       r1 <- foldM registerDescriptor r0 behaviorDescs
       r2 <- foldM addGenerated r1 generatedInventory
       setCatalog r2 [MechanismId w | (w, _, _) <- generatedInventory]
-
--- ---------------------------------------------------------------------------
--- Canonical dump (consistency projection for spec/mechanisms.json)
--- ---------------------------------------------------------------------------
-
--- | Render @0x00000250@-style ids (lowercase prefix, 8 uppercase hex).
-renderMechId :: MechanismId -> Text
-renderMechId (MechanismId w) =
-  T.pack ("0x" ++ map toUpper (padLeft 8 '0' (showHex w "")))
-  where
-    padLeft :: Int -> Char -> String -> String
-    padLeft n c s = replicate (n - length s) c ++ s
-
-renderCodec :: ParameterCodec -> Text
-renderCodec c = codecName c <> "/" <> T.pack (show (codecVersion c))
-
-renderRoute :: RoutePolicy -> Text
-renderRoute r =
-  operationName (routeOperation r) <> ":" <> T.intercalate "," (sort (routeAcceptance r))
-
-dumpMech :: Descriptor -> Text
-dumpMech d = T.intercalate "|"
-  [ "mech"
-  , renderMechId (descId d)
-  , descCanonical d
-  , T.intercalate "," (sort (descAliases d))
-  , familyName (descFamily d)
-  , maybe "none/0" renderCodec (descCodec d)
-  , keyUnitName (descKeyUnit d) <> ":" <> T.pack (show (descMinKey d))
-      <> "-" <> T.pack (show (descMaxKey d))
-  , T.intercalate ";" (map renderRoute (sortOn (operationName . routeOperation) (descRoutes d)))
-  ]
-
-dumpInv :: MechanismId -> InventoryEntry -> Text
-dumpInv mid e = T.intercalate "|"
-  [ "inv"
-  , renderMechId mid
-  , invCanonical e
-  , T.intercalate "," (sort (invAliases e))
-  , "catalog-only"
-  ]
-
--- | Canonical projection of the registry, line-oriented so that
--- @scripts/check-mechanisms.py@ can render the same text from
--- @spec/mechanisms.json@ without a Haskell JSON dependency.
-dumpRegistry :: Registry -> Text
-dumpRegistry reg = T.unlines $
-  ["schema 1"]
-  ++ [ dumpMech d | (_, d) <- Map.toAscList (regBehavior reg) ]
-  ++ [ dumpInv i e | (i, e) <- Map.toAscList (regInventory reg)
-                  , not (Map.member i (regBehavior reg)) ]
-  ++ ["catalog|" <> T.intercalate "," (map renderMechId (mechanismList reg))]

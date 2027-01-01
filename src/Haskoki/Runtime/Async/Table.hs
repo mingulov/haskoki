@@ -294,9 +294,6 @@ jobReadyNeed table jid = do
     Just job -> case jbState job of
       JobReady (GotBytes bs) ->
         Just (fromIntegral (BS.length bs))
-      -- A unit-held job needs no byte payload (preserves the
-      -- pre-change held-empty-bytes answer exactly).
-      JobReady GotUnit -> Just 0
       _ -> Nothing
     Nothing -> Nothing
 

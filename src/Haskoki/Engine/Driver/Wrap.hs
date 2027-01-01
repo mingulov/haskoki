@@ -27,7 +27,6 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Engine.Driver.Cipher (runCipher)
 import Haskoki.Engine.Driver.Common (compSpec, digestOfStem, x963Kdf)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Der (rsaDerModulusBytes)
@@ -98,7 +97,7 @@ runEcdhCompWrap env r wrapKey params target = let wrapB = keyMaterialBytes wrapK
         Just recipPub -> do
           g <- generateKey env (transportGen dom)
           case g of
-            EngineFail err -> pure (GotCryptoError (toCryptoError err))
+            EngineFail err -> pure (GotCryptoError err)
             EngineOk (KeyDer tpriv, Just (KeyDer tpub)) ->
               case ( wrapCompTransportPrefix r dom tpub
                    , wrapCompTransportLen r dom ) of
@@ -106,7 +105,7 @@ runEcdhCompWrap env r wrapKey params target = let wrapB = keyMaterialBytes wrapK
                   | BS.length prefix == preLen -> do
                       s <- ecdhDerive env (compSpec r) (KeyDer tpriv) (KeyDer recipPub)
                       case s of
-                        EngineFail err -> pure (GotCryptoError (toCryptoError err))
+                        EngineFail err -> pure (GotCryptoError err)
                         EngineOk secret -> do
                           mKek <- compKek env params secret aesBytes
                           case mKek of
@@ -148,7 +147,7 @@ runEcdhCompUnwrap env r unwrapKey params blob = let wrapB = keyMaterialBytes unw
             Just peer -> do
               s <- ecdhDerive env (compSpec r) unwrapKey (KeyDer peer)
               case s of
-                EngineFail err -> pure (GotCryptoError (toCryptoError err))
+                EngineFail err -> pure (GotCryptoError err)
                 EngineOk secret -> do
                   mKek <- compKek env params secret aesBytes
                   case mKek of
@@ -170,7 +169,7 @@ compKek env params secret n =
       | Just alg <- ecdhKdfStem kdf >>= digestOfStem -> do
           k <- x963Kdf env alg secret shared n
           pure $ case k of
-            EngineFail err -> Left (GotCryptoError (toCryptoError err))
+            EngineFail err -> Left (GotCryptoError err)
             EngineOk kek -> Right kek
     _
       | BS.length secret < n -> pure (Left (GotCryptoError (CryptoFailed
@@ -195,7 +194,7 @@ runRsaCompWrap env _ wrapKey params target = let wrapB = keyMaterialBytes wrapKe
               | BS.length kek == aesBytes -> do
                   s <- pkeyEncrypt env (RsaOaep (OaepParams dh mh label)) wrapKey kek
                   case s of
-                    EngineFail err -> pure (GotCryptoError (toCryptoError err))
+                    EngineFail err -> pure (GotCryptoError err)
                     EngineOk raw -> case wrapCompRsaFrameHead k (aesBytes + 16) raw of
                       Nothing -> pure (GotCryptoError (CryptoFailed
                         "driver: OAEP head escapes the modulus width"))
@@ -207,7 +206,7 @@ runRsaCompWrap env _ wrapKey params target = let wrapB = keyMaterialBytes wrapKe
                           other -> pure other
             EngineOk _ -> pure (GotCryptoError (CryptoFailed
               "driver: temp KEK keygen shape rejected"))
-            EngineFail err -> pure (GotCryptoError (toCryptoError err))
+            EngineFail err -> pure (GotCryptoError err)
         _ -> pure (GotCryptoError (CryptoFailed
           "driver: OAEP digest stems rejected"))
       _ -> pure (GotCryptoError (CryptoFailed
@@ -229,7 +228,7 @@ runRsaCompUnwrap env _ unwrapKey params blob = let wrapB = keyMaterialBytes unwr
               let inner = wrapCompRsaUnframeHead k (aesBytes + 16) framed
               o <- pkeyDecrypt env (RsaOaep (OaepParams dh mh label)) unwrapKey inner
               case o of
-                EngineFail err -> pure (GotCryptoError (toCryptoError err))
+                EngineFail err -> pure (GotCryptoError err)
                 EngineOk kek
                   | BS.length kek == aesBytes ->
                       runCipher env DirDecrypt aesKwpMech

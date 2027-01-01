@@ -5,7 +5,6 @@ module Haskoki.Operation.Derive.Framing
   , pubPrivMech
   , hkdfDataMech
   , maxXofTotal
-  , maxDerivedTotal
   , maxDeriveKeys
   , maxDeriveInfo
   , encodeDeriveParams
@@ -54,10 +53,6 @@ hkdfDataMech = MechanismId ckm_HKDF_DATA
 -- sane derived object while template lengths below it pass through.
 maxXofTotal :: Int
 maxXofTotal = 65536
-
--- | HKDF-Expand-SHA256 output ceiling: 255 blocks of 32 bytes.
-maxDerivedTotal :: Int
-maxDerivedTotal = 255 * 32
 
 -- | Bounded fan-out: at most 16 keys per derive call.
 maxDeriveKeys :: Int

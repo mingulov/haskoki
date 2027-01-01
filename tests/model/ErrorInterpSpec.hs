@@ -31,15 +31,12 @@ import Haskoki.Operation
   , keptCause
   , mkDeny
   )
-import qualified Haskoki.Outcome as O
 import Haskoki.Request (FunctionId (..))
-import qualified Haskoki.Transition as T
 import Haskoki.Types (EngineResourceId (..), ReturnCode (..))
 
 spec :: TestTree
 spec = testGroup "Single interpreter"
   [ testCase "every crypto error maps to its pinned code" caseCryptoCodes
-  , testCase "every core failure maps to its pinned code" caseCoreCodes
   , testCase "every denial keeps its code through the interpreter" caseDenyCodes
   , testCase "cryptoCode delegates to the interpreter" caseDelegates
   , testCase "denyOutcome routes through the interpreter" caseDenyRoutes
@@ -64,19 +61,6 @@ sampleCryptos =
   , (CryptoResourceGone "o" (EngineResourceId 9), CKR_GENERAL_ERROR)
   ]
 
-sampleFailures :: [(O.BackendFailure, ReturnCode)]
-sampleFailures =
-  [ (O.BackendUnsupported "o" "w", CKR_MECHANISM_INVALID)
-  , (O.BackendBadParam "o" "w", CKR_GENERAL_ERROR)
-  , (O.BackendBadKey "o" "w", CKR_GENERAL_ERROR)
-  , (O.BackendMechParamInvalid "o" "w", CKR_MECHANISM_PARAM_INVALID)
-  , (O.BackendAuthFailed "o", CKR_ENCRYPTED_DATA_INVALID)
-  , (O.BackendSigLenRange "o", CKR_SIGNATURE_LEN_RANGE)
-  , (O.BackendInvalidState "o" "w", CKR_GENERAL_ERROR)
-  , (O.BackendNative "o" 7 "w", CKR_GENERAL_ERROR)
-  , (O.BackendResourceGone "o" (EngineResourceId 9), CKR_GENERAL_ERROR)
-  ]
-
 sampleDenies :: [(ReturnCode, String)]
 sampleDenies =
   [ (CKR_MECHANISM_INVALID, "unknown mechanism")
@@ -93,11 +77,6 @@ caseCryptoCodes :: IO ()
 caseCryptoCodes =
   mapM_ (\(e, c) -> assertEqual ("interpret " ++ show e) c
     (interpretError F_GetInfo (TyCrypto e))) sampleCryptos
-
-caseCoreCodes :: IO ()
-caseCoreCodes =
-  mapM_ (\(f, c) -> assertEqual ("interpret " ++ show f) c
-    (interpretError F_GetInfo (TyCrypto (T.toCryptoError f)))) sampleFailures
 
 caseDenyCodes :: IO ()
 caseDenyCodes = do
@@ -270,7 +249,7 @@ keptCauseCells =
   , (F_DigestFinal, GotCryptoError (CryptoResourceGone "op" (EngineResourceId 9)), CKR_DEVICE_ERROR, Nothing)
   , (F_Sign, GotCryptoError (CryptoFailed "boom"), CKR_FUNCTION_FAILED, Nothing)
   , (F_Sign, GotValid True, CKR_OK, Nothing)
-  , (F_Sign, GotUnit, CKR_GENERAL_ERROR, Nothing)
+  , (F_Sign, GotBytes mempty, CKR_GENERAL_ERROR, Nothing)
   ]
 
 caseKeptCause :: IO ()

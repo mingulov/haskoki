@@ -18,7 +18,7 @@ import System.Directory (removeDirectoryRecursive)
 import System.FilePath ((</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (testCase)
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStoreWith)
+import Memory (newMemoryWorld, openMemoryStoreWith)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith)
 import StoreSpec (EnvScope, makeTempDir)
 import MultiSession.Auth

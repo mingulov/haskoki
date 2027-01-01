@@ -63,7 +63,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , EngineResult (..)
   )
@@ -79,7 +79,7 @@ import Haskoki.FFI.Standard
   , stdAcquisition
   )
 import Haskoki.FFI.Instance (haskokiInstanceClose, haskokiInstanceOpen)
-import Haskoki.Operation (CryptoCause (..), CryptoError (..))
+import Haskoki.Operation (CryptoCause (..))
 import Haskoki.Outcome (Rejection (..), StateDelta (..))
 import Haskoki.Request (FunctionId (..))
 import Haskoki.Runtime.Config
@@ -137,7 +137,7 @@ withTimeout label action = do
 
 injectedBackend :: EngineResult a
 injectedBackend =
-  EngineFail (BackendUnsupported "acquire-probe" "injected backend failure")
+  EngineFail (CryptoUnsupported "acquire-probe" "injected backend failure")
 
 -- ---------------------------------------------------------------------------
 -- Standard-surface acquisition

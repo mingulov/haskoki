@@ -550,66 +550,33 @@ int hsk_ossl4_dh_gen_keypair(OSSL_LIB_CTX *ctx, const char *propq,
                              size_t *pub_len)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    OSSL_DECODER_CTX *dctx = NULL;
-    EVP_PKEY *params = NULL;
-    EVP_PKEY_CTX *pctx = NULL;
+    EVP_PKEY *domain;
     EVP_PKEY *pkey = NULL;
-    int rc = HSK_OSSL4_ERR_NATIVE;
+    int rc;
 
     if (ctx == NULL || propq == NULL || params_der == NULL ||
         params_len == 0 || params_len > (size_t)INT_MAX ||
         priv_der == NULL || priv_len == NULL ||
         pub_der == NULL || pub_len == NULL)
         return HSK_OSSL4_ERR_BADPARAM;
-
-    /* Decode DER domain parameters into a provider key (libctx +
-     * propq bound): PKCS#3 SEQ{p, g} under "DH", X9.42 SEQ{p, g,
-     * q} under "DHX" (each decoder takes exactly its shape -
-     * proven by probe). Undecodable params are BADKEY. */
-    {
-        const char *kinds[2] = { "DH", "DHX" };
-        int i;
-        for (i = 0; i < 2 && params == NULL; i++) {
-            const unsigned char *p = params_der;
-            size_t len = params_len;
-            dctx = OSSL_DECODER_CTX_new_for_pkey(&params, "DER", NULL,
-                                                kinds[i],
-                                                OSSL_KEYMGMT_SELECT_DOMAIN_PARAMETERS,
-                                                ctx, propq);
-            if (dctx == NULL)
-                goto end;
-            if (!OSSL_DECODER_from_data(dctx, &p, &len)) {
-                EVP_PKEY_free(params);
-                params = NULL;
-            }
-            OSSL_DECODER_CTX_free(dctx);
-            dctx = NULL;
-        }
-    }
-    if (params == NULL) {
-        rc = HSK_OSSL4_ERR_BADKEY;
-        goto end;
-    }
-    if (priv_bits != 0) {
-        rc = hsk_ossl4_dh_sized(ctx, propq, params, priv_bits, &pkey);
-        if (rc != HSK_OSSL4_OK)
-            goto end;
-        rc = HSK_OSSL4_ERR_NATIVE;
+    /* PKCS#3 {p, g} is a DH key and X9.42 {p, g, q} a DHX key; each decoder
+     * takes only its own shape. */
+    domain = hsk_ossl4_load_domain(ctx, propq, "DH", params_der, params_len);
+    if (domain == NULL)
+        domain = hsk_ossl4_load_domain(ctx, propq, "DHX", params_der,
+                                       params_len);
+    if (domain == NULL)
+        return HSK_OSSL4_ERR_BADKEY;
+    if (priv_bits == 0) {
+        rc = hsk_ossl4_gen_in_domain(domain, priv_der, priv_len, pub_der,
+                                     pub_len);
     } else {
-        pctx = EVP_PKEY_CTX_new(params, NULL);
-        if (pctx == NULL)
-            goto end;
-        if (EVP_PKEY_keygen_init(pctx) <= 0 ||
-            EVP_PKEY_keygen(pctx, &pkey) <= 0)
-            goto end;
+        rc = hsk_ossl4_dh_sized(ctx, propq, domain, priv_bits, &pkey);
+        if (rc == HSK_OSSL4_OK)
+            rc = hsk_ossl4_emit_keypair(pkey, 1, priv_der, priv_len, pub_der,
+                                        pub_len);
+        EVP_PKEY_free(pkey);
     }
-    rc = hsk_ossl4_emit_keypair(pkey, 1, priv_der, priv_len, pub_der,
-                                pub_len);
-
-end:
-    EVP_PKEY_free(pkey);
-    EVP_PKEY_CTX_free(pctx);
-    EVP_PKEY_free(params);
-    OSSL_DECODER_CTX_free(dctx);
+    EVP_PKEY_free(domain);
     return rc;
 }

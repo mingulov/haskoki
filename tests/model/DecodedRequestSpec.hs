@@ -1065,8 +1065,7 @@ caseSubmitRefusesInit = do
   let jr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork sid
-            (Reservation "construct" [] Nothing Nothing)
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "construct" [] Nothing Nothing)
             (EffectCrypto (FxDigestInit sha256Mech)))
         , jrTicks = 1
         , jrCapacity = 64
@@ -1085,8 +1084,7 @@ caseSubmitAcceptsCoherent = do
   let signJr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork sid
-            (Reservation "construct-sign" [] Nothing Nothing)
+        , jrWork = WorkCall (mkFixtureCallWork (Reservation "construct-sign" [] Nothing Nothing)
             (EffectCrypto (FxSign hmacMech Nothing BS.empty "hello")))
         , jrTicks = 1
         , jrCapacity = 64
@@ -1096,7 +1094,7 @@ caseSubmitAcceptsCoherent = do
     Right _ -> pure ()
     Left deny -> assertFailure ("fixture sign submit refused: " ++ show deny)
   st <- sessionOf m0 sid
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let keyJr = JobRequest
@@ -1239,7 +1237,7 @@ caseDriveRefusesMismatch = do
   (sid, m0) <- openSession defaultRules seeded
   enableAsyncSession table sid
   st <- sessionOf m0 sid
-  (pw, _) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, _) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 _ -> pure (pw0, ())
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   -- Holdable (bytes-producing) but finisher-incoherent: a wrap
@@ -1325,7 +1323,7 @@ caseKeygenDoubleFault = do
   (sid, m1) <- openSession rulesB seeded
   mFull <- fillObjects rulesB sid 8 m1
   st <- sessionOf mFull sid
-  code <- denyCodeOf (planGenerateKey mFull st aesKeyGenMech BS.empty contradictoryTmpl)
+  code <- denyCodeOf (planGenerateKey st aesKeyGenMech BS.empty contradictoryTmpl)
   assertEqual "keygen double-fault code" CKR_TEMPLATE_INCONSISTENT code
 
 -- | Keypair generation at a full store refuses the validation
@@ -1339,11 +1337,11 @@ caseKeypairDoubleFault = do
   st <- sessionOf mFull sid
   let privT = [(AttrClass, ValULong 3), (AttrKeyType, ValULong 3)]
   codeT <- denyCodeOf
-    (planGenerateKeyPair mFull st ecKeyPairGenMech contradictoryTmpl privT)
+    (planGenerateKeyPair st ecKeyPairGenMech contradictoryTmpl privT)
   assertEqual "keypair double-fault (template) code" CKR_TEMPLATE_INCONSISTENT codeT
   let pubT = [(AttrClass, ValULong 2), (AttrKeyType, ValULong 3)]
   codeM <- denyCodeOf
-    (planGenerateKeyPair mFull st (MechanismId 0xFFFF) pubT privT)
+    (planGenerateKeyPair st (MechanismId 0xFFFF) pubT privT)
   assertEqual "keypair double-fault (mechanism) code" CKR_MECHANISM_INVALID codeM
 
 -- | Fill to the bound holding one unwrap-capable AES wrapping key;

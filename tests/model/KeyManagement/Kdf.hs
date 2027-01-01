@@ -341,7 +341,7 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
         >> undefined
       Execute _ _ -> assertFailure (tag ++ ": read must not execute") >> undefined
     genEcPair ans m st0 pubT privT =
-      case planGenerateKeyPair m st0 ecKeyPairGenMech pubT privT of
+      case planGenerateKeyPair st0 ecKeyPairGenMech pubT privT of
         KeyEffect pw fx -> do
           res <- ans m fx
           c <- finishCommit m st0 pw res 2
@@ -565,7 +565,7 @@ caseDeriveEcdhBadParams = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
       mech = MechanismId ckm_ECDH1_DERIVE
-  (m1, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl privTmpl of
+  (m1, privH) <- case planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl privTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -1464,6 +1464,11 @@ caseSsl3DerivePlans = do
     KeyDenied (KeyDeny code _) ->
       assertEqual "base code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("AES base must deny, got: " ++ show other)
+  case planDerive m2 st ssl3KeyMatMech aesH
+      (encodeDeriveParams fk [keyMatKid]) of
+    KeyDenied (KeyDeny code _) ->
+      assertEqual "keymat base code" CKR_KEY_TYPE_INCONSISTENT code
+    other -> assertFailure ("AES keymat base must deny, got: " ++ show other)
   -- A template length other than the write key length refuses.
   case planDerive m1 st ssl3KeyMatMech baseH
       (encodeDeriveParams fk [keyMatKid ++ [(AttrValueLen, ValULong 20)]]) of

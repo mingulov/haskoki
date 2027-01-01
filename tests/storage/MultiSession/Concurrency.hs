@@ -29,6 +29,7 @@ import Data.IORef (atomicModifyIORef', newIORef)
 import Data.Word (Word64)
 import GHC.Clock (getMonotonicTime)
 
+import StoreFixtures (slotMoves)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( addToken
@@ -52,7 +53,6 @@ import Haskoki.Runtime.Storage
   , emptyDelta
   , noFaults
   , objectToRecord
-  , planSlotMoves
   , reserveRestoredIds
   , scriptedFaults
   , withMaskHook
@@ -733,12 +733,8 @@ testConcurrentMove openWith =
     _ <- seedMoveThree store
     loaded <- storeLoadTokens store >>= expectRight "load tokens"
     let stored = [t | (t, _) <- loaded]
-    planA <- case planSlotMoves [(TokenId 2, SlotId 7)] stored of
-      Left refusal -> assertFailure ("plan A must validate: " ++ show refusal)
-      Right delta -> pure delta
-    planB <- case planSlotMoves [(TokenId 3, SlotId 7)] stored of
-      Left refusal -> assertFailure ("plan B must validate: " ++ show refusal)
-      Right delta -> pure delta
+    let planA = slotMoves [(TokenId 2, SlotId 7)] stored
+    let planB = slotMoves [(TokenId 3, SlotId 7)] stored
     varA <- newEmptyMVar
     varB <- newEmptyMVar
     withWorkers

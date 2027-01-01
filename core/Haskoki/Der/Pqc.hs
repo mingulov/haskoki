@@ -31,6 +31,7 @@ module Haskoki.Der.Pqc
   ) where
 
 
+import Control.Monad (guard)
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (find)
@@ -217,219 +218,50 @@ slhdsaPublicDer :: ByteString -> ByteString -> ByteString
 slhdsaPublicDer oid point =
   derSeq [derSeq [oid], derBitString point]
 
--- | The algorithm OID plus the raw public key from an ML-DSA
--- SPKI: outer SEQ of [algId, BIT STRING] where the algorithm
--- identifier is the bare OID (a served 'mldsaTable' row) and
--- the bit string (past its zero unused-bits octet) is the
--- width-exact key. 'Nothing' on any framing, tag, OID, or
--- width mismatch.
+-- | The OID and the raw public key of an ML-DSA SPKI.
 mldsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-mldsaSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid] -> do
-          (pubW, _, _) <- mldsaWidthsOfOid oid
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, point)
-              | BS.length point == pubW -> pure (oid, point)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+mldsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . mldsaWidthsOfOid)
 
--- | The algorithm OID plus the seed and the raw expanded key
--- from a provider-form ML-DSA PKCS#8: outer SEQ of [version
--- INTEGER 0, algId, OCTET STRING] where the algorithm
--- identifier is the bare OID (a served 'mldsaTable' row) and
--- the octet string wraps SEQ { seed OCTET (32), expanded OCTET
--- (width-exact) }. This is the provider's own encoding (what
--- keygen stores; the seed feeds @CKA_SEED@, the expanded key
--- @CKA_VALUE@); our import assembly is the flat form instead
--- ('mldsaPrivateDer'), which this reader does not accept.
--- 'Nothing' on any framing, tag, version, OID, or width
--- mismatch.
+-- | The OID, the seed and the expanded key of an ML-DSA PKCS#8 that holds
+-- both, as OpenSSL writes it. An import
+-- without a seed has another form ('mldsaPrivateDer'), which this does
+-- not read.
 mldsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, ByteString)
 mldsaPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              (_, privW, _) <- mldsaWidthsOfOid oid
-              inner <- whole 0x04 oct
-              parts1 <- whole 0x30 inner >>= seqTop
-              case parts1 of
-                [seedOct, expOct] -> do
-                  seed <- whole 0x04 seedOct
-                  expanded <- whole 0x04 expOct
-                  if BS.length seed == 32 && BS.length expanded == privW
-                    then pure (oid, seed, expanded)
-                    else Nothing
-                _ -> Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+  (algorithm, key) <- pkcs8Parts der
+  (seed, expanded) <- seedAndKey 32 key
+  (oid, _) <- ofWidth (fmap privateWidth . mldsaWidthsOfOid) (algorithm, expanded)
+  pure (oid, seed, expanded)
 
--- | The raw expanded key from a stored ML-DSA private value:
--- the provider nested form (what keygen stores, read like
--- 'mldsaPkcs8Fields') or the flat import form
--- ('mldsaPrivateDer', one OCTET STRING holding the expanded
--- key). FIPS 204 lays tr at bytes 64..127 of the expanded
--- key in every parameter set. 'Nothing' on any framing,
--- version, OID, or width mismatch.
+-- | The expanded key of a stored ML-DSA private key, with a seed or
+-- without. Bytes 64 to 127 are tr (FIPS 204).
 mldsaPrivateExpanded :: ByteString -> Maybe ByteString
 mldsaPrivateExpanded der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              (_, privW, _) <- mldsaWidthsOfOid oid
-              inner <- whole 0x04 oct
-              expanded <- case whole 0x30 inner >>= seqTop of
-                Just [seedOct, expOct] -> do
-                  seed <- whole 0x04 seedOct
-                  ex <- whole 0x04 expOct
-                  case BS.length seed == 32 of
-                    True -> pure ex
-                    False -> Nothing
-                _ -> pure inner
-              if BS.length expanded == privW
-                then pure expanded
-                else Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+  (algorithm, key) <- pkcs8Parts der
+  let expanded = maybe key snd (seedAndKey 32 key)
+  snd <$> ofWidth (fmap privateWidth . mldsaWidthsOfOid) (algorithm, expanded)
 
--- | The algorithm OID plus the raw public key from an SLH-DSA
--- SPKI: outer SEQ of [algId, BIT STRING] where the algorithm
--- identifier is the bare OID (a served 'slhdsaTable' row) and
--- the bit string (past its zero unused-bits octet) is the
--- width-exact key. 'Nothing' on any framing, tag, OID, or
--- width mismatch.
+-- | The OID and the raw public key of an SLH-DSA SPKI.
 slhdsaSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-slhdsaSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid] -> do
-          (pubW, _, _) <- slhdsaWidthsOfOid oid
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, point)
-              | BS.length point == pubW -> pure (oid, point)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+slhdsaSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . slhdsaWidthsOfOid)
 
--- | The algorithm OID plus the raw 4n secret from an SLH-DSA
--- PKCS#8: outer SEQ of [version INTEGER 0, algId, OCTET STRING]
--- where the algorithm identifier is the bare OID (a served
--- 'slhdsaTable' row) and the octet string carries the flat
--- secret directly (the provider's own shape - assembly and
--- the keygen-stored form agree, unlike ML-DSA's SEQ form).
--- 'Nothing' on any framing, tag, version, OID, or width
--- mismatch.
+-- | The OID and the raw secret of an SLH-DSA PKCS#8.
 slhdsaPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
-slhdsaPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              (_, privW, _) <- slhdsaWidthsOfOid oid
-              raw <- whole 0x04 oct
-              if BS.length raw == privW
-                then pure (oid, raw)
-                else Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+slhdsaPkcs8Fields der = pkcs8Parts der >>= ofWidth (fmap privateWidth . slhdsaWidthsOfOid)
 
--- | The algorithm OID plus the raw encapsulation key from an
--- ML-KEM SPKI: outer SEQ of [algId, BIT STRING] where the
--- algorithm identifier is the bare OID (a served 'mlkemTable'
--- row) and the bit string (past its zero unused-bits octet)
--- is the width-exact key. 'Nothing' on any framing, tag, OID,
--- or width mismatch.
+-- | The OID and the raw public key of an ML-KEM SPKI.
 mlkemSpkiFields :: ByteString -> Maybe (ByteString, ByteString)
-mlkemSpkiFields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [algId, bits] -> do
-      algParts <- whole 0x30 algId >>= seqTop
-      case algParts of
-        [oid] -> do
-          (ekW, _, _) <- mlkemWidthsOfOid oid
-          content <- whole 0x03 bits
-          case BS.uncons content of
-            Just (0, ek)
-              | BS.length ek == ekW -> pure (oid, ek)
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+mlkemSpkiFields der = spkiParts der >>= ofWidth (fmap publicWidth . mlkemWidthsOfOid)
 
--- | The algorithm OID plus the seed and the raw
--- decapsulation key from a provider-form ML-KEM PKCS#8: outer
--- SEQ of [version INTEGER 0, algId, OCTET STRING] where the
--- algorithm identifier is the bare OID (a served 'mlkemTable'
--- row) and the octet string wraps SEQ { seed OCTET (64,
--- @d || z@), dk OCTET (width-exact) }. This is the provider's
--- own encoding (what keygen stores; the seed feeds
--- @CKA_SEED@, the dk @CKA_VALUE@); dk-only import stores raw
--- bytes instead (no decodable DER exists without the seed),
--- and seed+dk import assembles this same form
--- ('mlkemPrivateDer'). 'Nothing' on any framing, tag,
--- version, OID, or width mismatch.
+-- | The OID, the seed and the expanded key of an ML-KEM PKCS#8 that holds
+-- both, as OpenSSL writes it. An
+-- import without a seed is stored as raw bytes, not as DER.
 mlkemPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, ByteString)
 mlkemPkcs8Fields der = do
-  outer <- whole 0x30 der
-  parts0 <- seqTop outer
-  case parts0 of
-    [ver, algId, oct] -> do
-      v <- derInt ver
-      case BS.uncons v of
-        Just (0, rest) | BS.null rest -> do
-          algParts <- whole 0x30 algId >>= seqTop
-          case algParts of
-            [oid] -> do
-              (_, dkW, _) <- mlkemWidthsOfOid oid
-              inner <- whole 0x04 oct
-              parts1 <- whole 0x30 inner >>= seqTop
-              case parts1 of
-                [seedOct, dkOct] -> do
-                  seed <- whole 0x04 seedOct
-                  dk <- whole 0x04 dkOct
-                  if BS.length seed == 64 && BS.length dk == dkW
-                    then pure (oid, seed, dk)
-                    else Nothing
-                _ -> Nothing
-            _ -> Nothing
-        _ -> Nothing
-    _ -> Nothing
+  (algorithm, key) <- pkcs8Parts der
+  (seed, expanded) <- seedAndKey 64 key
+  (oid, _) <- ofWidth (fmap privateWidth . mlkemWidthsOfOid) (algorithm, expanded)
+  pure (oid, seed, expanded)
 
 -- | The expanded key inside ML-DSA or ML-KEM PKCS#8 key octets: SEQ
 -- { seed, expanded }, a lone expanded OCTET STRING, or the bare key.
@@ -449,3 +281,15 @@ pqcExpandedKey oct = case whole 0x30 oct >>= seqTop of
 pqcSeedDer :: ByteString -> ByteString -> ByteString
 pqcSeedDer oid seed =
   derSeq [derSmallInt 0, derSeq [oid], derOctet (tagged 0x80 seed)]
+
+publicWidth, privateWidth :: (Int, Int, Int) -> Int
+publicWidth (w, _, _) = w
+privateWidth (_, w, _) = w
+
+-- | The seed of this many bytes and the expanded key behind it.
+seedAndKey :: Int -> ByteString -> Maybe (ByteString, ByteString)
+seedAndKey width key = do
+  [seedOct, keyOct] <- whole 0x30 key >>= seqTop
+  seed <- whole 0x04 seedOct
+  guard (BS.length seed == width)
+  (,) seed <$> whole 0x04 keyOct

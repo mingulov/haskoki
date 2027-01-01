@@ -36,7 +36,6 @@ import Haskoki.Recipe.WrapComp
   , wrapCompEcdhKdfServed
   , wrapCompEcdhParamsWellFormed
   , wrapCompEcdhKeyOk
-  , wrapCompEcdhParamsValid
   , wrapCompEcdhRecipeFor
   , wrapCompEcdhRecipes
   , wrapCompSplitBlob
@@ -88,29 +87,31 @@ plainR = recipeOf "CKM_ECDH_AES_KEY_WRAP"
 cofR = recipeOf "CKM_ECDH_COF_AES_KEY_WRAP"
 xR = recipeOf "CKM_ECDH_X_AES_KEY_WRAP"
 
+-- | What the wrap planner asks of the parameters, in one check.
+paramsValid :: BS.ByteString -> Bool
+paramsValid p = wrapCompEcdhParamsWellFormed p && wrapCompEcdhKdfServed p
+
 caseParams :: IO ()
 caseParams = do
   let good = encodeWrapCompEcdhParams 0 BS.empty 128
   assertEqual "roundtrip" (Just (0, BS.empty, 128)) (decodeWrapCompEcdhParams good)
-  assertBool "null kdf + 128 valid" (wrapCompEcdhParamsValid plainR good)
+  assertBool "null kdf + 128 valid" (paramsValid good)
   mapM_ (\b ->
     assertBool ("strength valid: " ++ show b)
-      (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams 0 BS.empty b))
+      (paramsValid (encodeWrapCompEcdhParams 0 BS.empty b))
     ) [128, 192, 256]
   assertEqual "aes bytes 128" (Just 16) (wrapCompAesBytes good)
   assertEqual "aes bytes 256" (Just 32)
     (wrapCompAesBytes (encodeWrapCompEcdhParams 0 BS.empty 256))
   assertBool "shared data ignored, still valid"
-    (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams 0 "shared" 192))
-  assertBool "rows share validation"
-    (wrapCompEcdhParamsValid cofR good && wrapCompEcdhParamsValid xR good)
+    (paramsValid (encodeWrapCompEcdhParams 0 "shared" 192))
   -- The X9.63 selectors are served; every other nonzero KDF
   -- selector is refused - but stays
   -- well-formed (open enum: unserved feature, refused as a
   -- parameter error downstream, not a malformed struct).
   mapM_ (\k ->
     assertBool ("kdf refused: " ++ show k)
-      (not (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams k BS.empty 128))
+      (not (paramsValid (encodeWrapCompEcdhParams k BS.empty 128))
         && wrapCompEcdhParamsWellFormed (encodeWrapCompEcdhParams k BS.empty 128)
         && not (wrapCompEcdhKdfServed (encodeWrapCompEcdhParams k BS.empty 128))
         && wrapCompAesBytes (encodeWrapCompEcdhParams k BS.empty 128) == Nothing)
@@ -126,7 +127,7 @@ caseParams = do
   -- Off-set strengths are refused.
   mapM_ (\b ->
     assertBool ("strength refused: " ++ show b)
-      (not (wrapCompEcdhParamsValid plainR (encodeWrapCompEcdhParams 0 BS.empty b)))
+      (not (paramsValid (encodeWrapCompEcdhParams 0 BS.empty b)))
     ) [0, 64, 100, 257, 512]
   -- Framing faults refuse.
   assertBool "truncated refuses"

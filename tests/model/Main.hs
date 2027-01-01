@@ -18,7 +18,6 @@ import qualified DetachedSpec
 import qualified ErrorDetailSpec
 import qualified ErrorInterpSpec
 import qualified ErrorPinSpec
-import qualified ErrorUnifySpec
 import qualified ExperimentalRegistrySpec
 import qualified MechanismObjectsSpec
 import qualified FfiAsyncSpec
@@ -186,7 +185,6 @@ tests = testGroup "haskoki model + lifecycle"
   , ErrorDetailSpec.spec
   , ErrorInterpSpec.spec
   , ErrorPinSpec.spec
-  , ErrorUnifySpec.spec
   , ExperimentalRegistrySpec.spec
   , MechanismObjectsSpec.spec
   , ConfigHonestySpec.spec

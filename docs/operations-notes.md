@@ -184,9 +184,10 @@ revisions, then perform the masked durable section. SQLite uses one
 commit stays committed across a power loss closely following it, at the
 cost of one directory fsync per commit; removing a cold journal at open
 likewise syncs the store directory after the unlink (`syncParentDir`).
-The implementations are in
-[Memory.hs](../src/Haskoki/Runtime/Storage/Memory.hs) and
-the [SQLite/](../src/Haskoki/Runtime/Storage/SQLite/) backend family.
+The implementation is the
+[SQLite/](../src/Haskoki/Runtime/Storage/SQLite/) backend family; the
+test suites have an in-memory one in
+[Memory.hs](../tests/support/Memory.hs).
 
 A token in quarantine refuses another commit with `StoreQuarantined`.
 After an ambiguous write, a reload determines whether the projected delta
@@ -287,20 +288,10 @@ nothing (see Upgrade, backup and recovery).
 | stored token missing from the catalog | `RefuseStoredUnconfigured` | restore the entry with its pinned id; a token cannot be removed by editing the catalog |
 | a new entry has the label of a stored token | `RefuseLabelTaken` | give the new entry another label |
 | label differs and the token has no PINs yet (a store of 0.4 or older) | `RefuseLabelChanged` | restore the label, then migrate |
-| durable slot differs (reorder, shifting insert) | `RefuseSlotChanged` | restore the slot, or move explicitly first |
+| durable slot differs (reorder, shifting insert) | `RefuseSlotChanged` | restore the slot |
 | duplicate desired identity | `RefuseDuplicateDesired` | give each entry its own id |
 
-Additional slots move only through `planSlotMoves`, a Haskell library
-operation (no installed command): one atomic delta, validated against the projected
-layout (unknown tokens, occupied targets, clashing targets,
-duplicated movers, negative slots, and home-anchor violations
-refuse; see `renderSlotMoveRefusal`). Swaps and rotation chains
-commit atomically in one plan; a lone move onto an occupied slot
-reroutes through a free slot first. Objects, jobs, labels,
-generations, and auth counters ride along untouched. An
-interrupted sequence reopens refused under both the old and the
-target catalog until the remaining legs commit (see the
-interrupted fixture in `tests/storage/CommitSpec.hs`).
+No command moves a token to another slot.
 
 Versions: configuration keeps `schema_version = 1`
 (`token_ids` is optional and additive), durable documents keep
@@ -543,7 +534,7 @@ so the first gate aborts (inside comments and quoted values
 they parse normally). `ZSP` is required in both blocks:
 POSIX-only matching would miss exotic-space sections, so an
 unset `ZSP` aborts instead of degrading. See `caseNbspPath`,
-`caseDupPathLastWins`, `caseNbspSection`, `caseEmSpacePath`,
+`caseNbspSection`, `caseEmSpacePath`,
 `caseEmSpaceSection` and `caseNonFoldedRejected` in
 `tests/model/ConfigSpec.hs`.
 Copy only after that gate passes. The gate pins the positive
@@ -1052,24 +1043,12 @@ journal takes precedence in both commands (clear it first — see
 Interrupted migration above — then recheck; the version refusal
 surfaces only if the marker is still newer).
 
-### Stores created through the async open
-
-A store created through the async open (the detached-job API) carries
-its home token under the label `haskoki-async`. A config that does not
-name that label on slot 0 (the default catalog does not) refuses
-such a store and the C surface reports only `CKR_GENERAL_ERROR`: a v0.4
-store refuses as migration-required (the schema), a schema-3 store with
-matching rows refuses on the label (`casePlanAsyncV04` and
-`casePlanAsyncSeededV3` in `tests/storage/PreflightSpec.hs`). Only the C
-tests of this repository make such stores, and no command migrates them.
-
 ### Catalog drift and quarantine
 
 An identity refusal (a stored token missing from the catalog, a changed
 slot) is fixed by restoring the catalog the store was
 written with: its slots and `token_ids`. There is no token
-editor or slot-move command; `C_InitToken` renames a token. `planSlotMoves` is a Haskell
-library operation, not an installed command. A quarantined token
+editor or slot-move command; `C_InitToken` renames a token. A quarantined token
 (`StoreQuarantined`, after a write whose outcome could not be verified)
 is a runtime state, not a migration matter: an authoritative reload
 clears it, and a restart reloads from the durable rows.
@@ -1086,8 +1065,8 @@ completes them, by the exact `C_Sign` spelling, and GetID refuses
 `CKR_STATE_UNSAVEABLE` with the job intact (no signing input or key
 material is written to the job store). Ordinary sessions, queries,
 short buffers, and staged recalls retain the synchronous dialogue.
-Sign finals, sign recover, message operations, multipart Digest, other
-mechanisms, and key generation gain no async submission path.
+Every other call, such as the finals, the message calls, a digest in
+parts and key generation, answers at once on an async session.
 
 Keep the output allocation passed to the pending Digest or Sign, or a
 successful Join, live and writable while that binding exists: until terminal
@@ -1164,11 +1143,7 @@ works, but GetID for a resolved live job reports
 `CKR_GENERAL_ERROR`. SQLite uses the existing store with
 one detached context per token: each session detaches and joins
 through its own token's context, never under another token's
-identity. The private proof API's owned
-memory store and its close/reopen proof are separate from standard
-memory sessions. Private exports continue to own their context/job
-tokens, publish version `1`, return `CKR_PENDING` on successful Join,
-and support their existing query/short-buffer and optional-need dialogue.
+identity.
 
 At the pinned proxy v0.3.1 (`ed803d46`),
 `async_routed` is explicitly `DIRECT-ONLY` in the parity driver under
@@ -1235,13 +1210,12 @@ and 64 MiB of retained bytes. Commits evict the oldest terminal records when
 either bound is exceeded; live jobs have their separate capacity limit.
 A newly completed job larger than the byte budget is retained for that
 commit and can be evicted by the next terminal commit. Delivered payloads
-remain until eviction or explicit terminal-only `reapJob`.
+remain until eviction.
 
-There is no background reaper. An evicted or reaped id becomes unknown.
+There is no background reaper. An evicted id becomes unknown.
 See `maxRetainedTombstones` and `maxRetainedBytes` in
-[Lease.hs](../src/Haskoki/Runtime/Async/Lease.hs) and `reapEligibility`
-in [Operations.hs](../src/Haskoki/Runtime/Async/Operations.hs), with
-count/byte bounds in [AsyncSpec](../tests/model/AsyncSpec.hs).
+[Lease.hs](../src/Haskoki/Runtime/Async/Lease.hs), with count/byte
+bounds in [AsyncSpec](../tests/model/AsyncSpec.hs).
 
 ## Live generation allowlists
 
@@ -1317,8 +1291,7 @@ cancels the PKCS#11 surface's attached jobs, retires still-live
 joined attachments as canceled (best effort; already-terminal ones
 keep their fate), keeps detached idle records for a later interval,
 and ends the provider interval without stopping the RTS
-(`cbits/rts_bootstrap.c`); caller-owned native async contexts are
-unaffected; closing the backend releases digest
+(`cbits/rts_bootstrap.c`); closing the backend releases digest
 contexts and drops the key maps. `validateFinalize` in
 `src/Haskoki/Runtime/Lifecycle.hs` governs only the internal
 `Lifecycle.finalize` API, not the shipped `C_Finalize` path. The provider starts the RTS with
@@ -1328,10 +1301,8 @@ count. Unload is pinned (`-z nodelete`
 in `haskoki.cabal`), and fork children of a booted process fail
 without entering Haskell. Async terminal tombstones have per-table
 retention limits of 4096 records and 64 MiB; commits evict the oldest
-terminal records when either limit is exceeded. Owners may also use
-`reapJob` for eager removal (see Async expiry/GC above and
-`maxRetainedTombstones` / `maxRetainedBytes` in
-`src/Haskoki/Runtime/Async/Lease.hs`).
+terminal records when either limit is exceeded (see Async expiry/GC
+above).
 
 Memory handling. Tag comparison inside the engines uses the full
 xor-fold shape (`ctEq`); no uniform running-time guarantee is made
@@ -1354,7 +1325,7 @@ handle.
 |---|---|---|---|
 | Lifecycle interval (`Haskoki.Runtime.Lifecycle`) | The instance owns the interval | Finalize closes every open session, cancels the PKCS#11 surface's attached jobs, retires still-live joined attachments as canceled (best effort; already-terminal ones keep their fate), keeps detached idle records, and never stops the RTS | State lock; the module stays pinned (`-z nodelete`) |
 | Storage handle (`Haskoki.Runtime.Storage` + backends) | The open handle owns token/object rows; SQLite shares them with other processes, memory has an in-memory ownership token | Close releases the shared lock on the database file or the memory ownership token and drops the handle; the SQLite journal follows the write transaction | One write transaction at a time, over all processes; quarantine refuses until an authoritative reload clears it |
-| Attached async tables (`Haskoki.Runtime.Async`) | The instance owns tables and retained bytes | Attached terminal tombstones are bounded (4096 records, 64 MiB); the just-committed job is always retained and may transiently exceed the byte bound; owners may reap attached tombstones eagerly with `reapJob`; detached terminal records (`Haskoki.Runtime.Detached`) stay stored; submit admits only checked, outer-coherent work, and fixtures use the named test-only admission | STM; no background reaper |
+| Attached async tables (`Haskoki.Runtime.Async`) | The instance owns tables and retained bytes | Attached terminal tombstones are bounded (4096 records, 64 MiB); the just-committed job is always retained and may transiently exceed the byte bound; detached terminal records (`Haskoki.Runtime.Detached`) stay stored; submit admits only checked, outer-coherent work, and fixtures use the named test-only admission | STM; no background reaper |
 | Slot service (`Haskoki.Runtime.SlotEvents`) | The interval owns flags and the hub | Close discards pending flags and wakes undecided waiters with `CKR_CRYPTOKI_NOT_INITIALIZED` | One flag has one consumer; no broadcast |
 | Serving backend (`Haskoki.Engine.OpenSSL4`) | The instance binds one backend for serving | Close releases digest contexts and drops the key maps | Backend operations hold the exclusive environment gate (environment-then-registry order), atomic with close; digest contexts are borrowed under the registry lock while used |
 | Trace queue (`Haskoki.Runtime.Trace`) | The `Tracer` owns a bounded STM queue with drop/failure counters; the sink is caller-supplied | Drains write queued lines through the sink; failures counted, never thrown; the serving sink appends per line | Queue operations are STM; concurrent drains share the sink with no ordering across drains |

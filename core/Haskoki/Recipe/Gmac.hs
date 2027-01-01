@@ -34,7 +34,6 @@ module Haskoki.Recipe.Gmac
   , gmacCodec
   , gmacCodecFor
   , gmacParamsValid
-  , gmacKeyLens
   , gmacTagLens
   , gmacIvMax
   ) where
@@ -80,10 +79,6 @@ gmacParamsValid _ bs = case decodeGcmParams bs of
       && BS.length iv >= 1
       && BS.length iv <= gmacIvMax
   Nothing -> False
-
--- | Accepted raw key lengths in bytes: 128\/192\/256-bit AES.
-gmacKeyLens :: GmacRecipe -> [Int]
-gmacKeyLens _ = [16, 24, 32]
 
 -- | The covered mechanism.
 gmacRecipes :: [GmacRecipe]

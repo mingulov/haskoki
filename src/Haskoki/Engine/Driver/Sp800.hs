@@ -14,7 +14,7 @@ import Control.Monad (guard)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , digestOutLen
@@ -25,8 +25,7 @@ import Haskoki.Engine.Backend
 import Haskoki.Engine.Driver.BlockMac (cmacTag)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
 import Haskoki.Engine.Driver.Common (digestOfStem)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
 import Haskoki.Recipe.Sp800108
   ( Sp800Int (..)
@@ -96,7 +95,7 @@ runSp800 env ex key lens = case key of
     , sp800LengthFits (Sp800Params 0 BS.empty (seInput ex)) h (map toInteger lens) -> do
         r <- sp800Expand env ex kb lens
         pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk out -> GotBytes (perKey lens out)
     | otherwise -> pure (GotCryptoError (CryptoFailed
         "driver: SP800-108 length out of range or widths do not fit"))
@@ -124,7 +123,7 @@ sp800Expand env ex kb lens = case seMode ex of
       Sp800Hmac alg -> macSign env (MacHMAC alg Nothing) key msg
       Sp800Cmac -> case cipherCtor "CKM_AES_CBC" (BS.length kb) of
         Just spec -> cmacTag env spec key msg
-        Nothing -> pure (EngineFail (BackendBadKey "sp800Expand"
+        Nothing -> pure (EngineFail (CryptoBadKey "sp800Expand"
           "AES-CMAC needs a 16, 24 or 32 byte key"))
     h = seHashLen ex
     blocks = sum (map (sp800Blocks h) lens)

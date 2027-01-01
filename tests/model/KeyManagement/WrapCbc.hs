@@ -244,7 +244,7 @@ generated c mech kty extra = do
   let pub = [ (AttrClass, ValULong ckoPublicKey), (AttrKeyType, ValULong kty)
             , (AttrToken, ValBool False) ] ++ extra
       m = cModel c
-  case planGenerateKeyPair m (cSt c) mech pub (privateT kty ++ extra) of
+  case planGenerateKeyPair (cSt c) mech pub (privateT kty ++ extra) of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
       cm <- finishCommit m (cSt c) pw res 2

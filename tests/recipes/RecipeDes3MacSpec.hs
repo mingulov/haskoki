@@ -45,7 +45,6 @@ import Haskoki.Recipe.Des3Mac
   ( Des3MacRecipe (..)
   , des3macBlockLen
   , des3macCodecFor
-  , des3macKeyLens
   , des3macParamsValid
   , des3macPlainCodec
   , des3macGeneralCodec
@@ -80,7 +79,7 @@ spec = testGroup "3DES-MAC recipe"
   , testCase "lookup: ids resolve, others do not" caseLookup
   , testCase "codec identity" caseCodec
   , testCase "params: valid and refused shapes" caseParams
-  , testCase "key lengths and block widths" caseKeyLens
+  , testCase "block and output widths" caseWidths
   , testCase "init enforces parameters" caseInitParams
   , testCase "driver maps triples to specs" caseDriverMap
   ]
@@ -160,12 +159,8 @@ caseParams = do
   assertBool "general truncated refused"
     (not (des3macParamsValid gen (BS.take 4 (encodeMacGeneral 8))))
 
-caseKeyLens :: IO ()
-caseKeyLens = do
-  assertEqual "plain key lens" [16, 24]
-    (des3macKeyLens (recipeOf "CKM_DES3_MAC"))
-  assertEqual "general key lens" [16, 24]
-    (des3macKeyLens (recipeOf "CKM_DES3_MAC_GENERAL"))
+caseWidths :: IO ()
+caseWidths = do
   assertEqual "block" 8 (des3macBlockLen (recipeOf "CKM_DES3_MAC"))
   assertEqual "plain output" 4 (des3macPlainOutLen (recipeOf "CKM_DES3_MAC"))
   assertEqual "general output" 4 (des3macPlainOutLen (recipeOf "CKM_DES3_MAC_GENERAL"))

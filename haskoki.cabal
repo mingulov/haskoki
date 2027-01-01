@@ -306,8 +306,8 @@ library haskoki-internal
     Haskoki.FFI.Decode
     Haskoki.FFI.Encode
     Haskoki.FFI.Guards
-    Haskoki.FFI.KeyOutputs
     Haskoki.FFI.MessageParams
+    Haskoki.FFI.CShared
     Haskoki.FFI.NativeParams
     Haskoki.FFI.NativeTemplates
     Haskoki.FFI.Struct
@@ -329,6 +329,7 @@ library haskoki-internal
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
     Haskoki.Runtime
+    Haskoki.Runtime.Attach
     Haskoki.Runtime.Async
     Haskoki.Runtime.Async.Completion
     Haskoki.Runtime.Async.Jobs
@@ -370,9 +371,9 @@ library haskoki-internal
     Haskoki.Runtime.Storage.CredDocs
     Haskoki.Runtime.Storage.ObjectDocs
     Haskoki.Runtime.Storage.JobDocs
-    Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
     Haskoki.Runtime.Storage.SQLite
+    Haskoki.Runtime.Storage.Resolve
     Haskoki.Runtime.Storage.Stats
     Haskoki.Runtime.Storage.SQLite.Conn
     Haskoki.Runtime.Storage.SQLite.Commit
@@ -388,12 +389,9 @@ library haskoki-internal
     Haskoki.Runtime.Storage.SQLite.Txn
     Haskoki.Runtime.Trace
     Haskoki.Runtime.Usdt
-  -- Private provider-only OpenSSL 4 raw bindings (not a public API),
-  -- and the private store-handle-owned detached-job claim authority
-  -- (keeps the AsyncTableId constructor out of the public API).
+  -- Private provider-only OpenSSL 4 raw bindings (not a public API).
   other-modules:
     Haskoki.FFI.OpenSSL4.Raw
-    Haskoki.Runtime.Attach
   -- Narrow ossl4 shim, linked against the pinned static libcrypto
   -- at $OPENSSL4_PREFIX (/opt/openssl in the image; bind-mount the
   -- staged prefix there when building outside the rebuilt image).
@@ -508,6 +506,7 @@ foreign-library haskoki
     Haskoki.FFI.Guards
     Haskoki.FFI.MessageParams
     Haskoki.FFI.OpenSSL4.Raw
+    Haskoki.FFI.CShared
     Haskoki.FFI.NativeParams
     Haskoki.FFI.NativeTemplates
     Haskoki.FFI.Struct
@@ -570,9 +569,9 @@ foreign-library haskoki
     Haskoki.Runtime.Storage.CredDocs
     Haskoki.Runtime.Storage.ObjectDocs
     Haskoki.Runtime.Storage.JobDocs
-    Haskoki.Runtime.Storage.Memory
     Haskoki.Runtime.Storage.Preflight
     Haskoki.Runtime.Storage.SQLite
+    Haskoki.Runtime.Storage.Resolve
     Haskoki.Runtime.Storage.Stats
     Haskoki.Runtime.Storage.SQLite.Conn
     Haskoki.Runtime.Storage.SQLite.Commit
@@ -613,6 +612,7 @@ foreign-library haskoki
   -- Plus the pinned OpenSSL 4 headers; the module links the pinned
   -- static libcrypto ($OPENSSL4_PREFIX=/opt/openssl in the image).
   include-dirs:
+    cbits
     spec/vendor
     /opt/openssl/include
   extra-lib-dirs:
@@ -728,6 +728,7 @@ test-suite haskoki-model-tests
   -- home). Engine-executed recipe cases extend the engine suites.
   hs-source-dirs:   tests/model tests/recipes tests/support tests/synthetic
   other-modules:
+    Memory
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -762,7 +763,6 @@ test-suite haskoki-model-tests
     ErrorDetailSpec
     ErrorInterpSpec
     ErrorPinSpec
-    ErrorUnifySpec
     ExperimentalRegistrySpec
     MechanismObjectsSpec
     FfiAsyncSpec
@@ -906,6 +906,7 @@ test-suite haskoki-engine-tests
   c-sources:        tests/engine/notifications_adapter.c
   include-dirs:     spec/vendor cbits
   other-modules:
+    Memory
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -986,8 +987,9 @@ test-suite haskoki-storage-tests
   import:           fatal-omissions
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
-  hs-source-dirs:   tests/storage
+  hs-source-dirs:   tests/storage tests/support
   other-modules:
+    Memory
     CommitSpec
     Commit.Decisions
     Commit.Failures

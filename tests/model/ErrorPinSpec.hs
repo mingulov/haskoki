@@ -12,12 +12,10 @@ import Data.Map.Strict (Map)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 
-import Haskoki.Engine.Driver (encodeResult)
 import Haskoki.Model (SessionState (..), emptyModel, initialOpRevs)
 import Haskoki.Operation
   ( CipherSpec (..)
   , CryptoError (..)
-  , CryptoResult (..)
   , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
@@ -26,7 +24,6 @@ import Haskoki.Operation
   , emptySessionOps
   , initOperation
   )
-import qualified Haskoki.Outcome as O
 import Haskoki.Registry (MechanismId (..), Operation (..), curatedRegistry, mkCapabilities)
 import Haskoki.Request (FunctionId (..))
 import Haskoki.Session (SessionLogin (..))
@@ -42,7 +39,6 @@ import Haskoki.Types
 spec :: TestTree
 spec = testGroup "Code snapshot pins"
   [ testCase "cryptoCode table matches snapshot" caseCryptoCode
-  , testCase "encodeResult taxonomy matches snapshot" caseEncode
   , testCase "init deny codes match snapshot" caseDenyInit
   , testCase "init deny reasons match snapshot" caseDenyReason
   , testCase "per-function cells match snapshot" casePerFunctionCells
@@ -51,7 +47,6 @@ spec = testGroup "Code snapshot pins"
 snapshotPaths :: [FilePath]
 snapshotPaths =
   [ "tests/fixtures/code-snapshot.txt"
-  , "tests/fixtures/taxonomy.txt"
   ]
 
 loadSnapshot :: IO (Map String String)
@@ -98,23 +93,6 @@ cryptoTag err = case err of
   CryptoNative {} -> "CryptoNative"
   CryptoResourceGone _ _ -> "CryptoResourceGone"
 
-failureTag :: O.BackendFailure -> String
-failureTag f = case f of
-  O.BackendUnsupported _ _ -> "BackendUnsupported"
-  O.BackendBadParam _ _ -> "BackendBadParam"
-  O.BackendBadKey _ _ -> "BackendBadKey"
-  O.BackendMechParamInvalid _ _ -> "BackendMechParamInvalid"
-  O.BackendAuthFailed _ -> "BackendAuthFailed"
-  O.BackendSigLenRange _ -> "BackendSigLenRange"
-  O.BackendInvalidState _ _ -> "BackendInvalidState"
-  O.BackendNative {} -> "BackendNative"
-  O.BackendResourceGone _ _ -> "BackendResourceGone"
-
-encodeTag :: CryptoError -> String
-encodeTag err = case encodeResult (GotCryptoError err) of
-  O.EngineFail f -> failureTag f
-  _ -> "unexpected-success"
-
 -- Representative function id (F_GetInfo, arbitrary): the interpreter ignores it, so these collapsing pins evaluate under one id; they expand per function when the per-function error cells land.
 caseCryptoCode :: IO ()
 caseCryptoCode = do
@@ -129,17 +107,6 @@ caseCryptoCode = do
   -- The snapshot must pin exactly these four original ctors.
   assertEqual "cryptoCode row count" 4
     (length (filter ("cryptoCode." `isPrefixOfStr`) (Map.keys snap)))
-
-caseEncode :: IO ()
-caseEncode = do
-  snap <- loadSnapshot
-  let errs =
-        [ CryptoUnsupported "o" "x"
-        , CryptoBadKey "o" "x"
-        , CryptoAuthFailed "x"
-        , CryptoFailed "x"
-        ]
-  mapM_ (\e -> expect snap ("encode." ++ cryptoTag e) (encodeTag e)) errs
 
 caseDenyInit :: IO ()
 caseDenyInit = do

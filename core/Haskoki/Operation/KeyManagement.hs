@@ -126,38 +126,8 @@ module Haskoki.Operation.KeyManagement
   , aesKeyGenMech
   , des3KeyGenMech
   , hotpKeyGenMech
-  , blake2b512KeyGenMech
   , chacha20KeyGenMech
   , genericSecretKeyGenMech
-  , desKeyGenMech
-  , des2KeyGenMech
-  , castKeyGenMech
-  , cast3KeyGenMech
-  , cast128KeyGenMech
-  , rc2KeyGenMech
-  , rc4KeyGenMech
-  , ideaKeyGenMech
-  , blowfishKeyGenMech
-  , seedKeyGenMech
-  , ariaKeyGenMech
-  , camelliaKeyGenMech
-  , poly1305KeyGenMech
-  , aesXtsKeyGenMech
-  , hkdfKeyGenMech
-  , sha1KeyGenMech
-  , sha224KeyGenMech
-  , sha256KeyGenMech
-  , sha384KeyGenMech
-  , sha512KeyGenMech
-  , sha512_224KeyGenMech
-  , sha512_256KeyGenMech
-  , sha3_224KeyGenMech
-  , sha3_256KeyGenMech
-  , sha3_384KeyGenMech
-  , sha3_512KeyGenMech
-  , blake2b160KeyGenMech
-  , blake2b256KeyGenMech
-  , blake2b384KeyGenMech
   , ssl3PremasterKeyGenMech
   , tlsPremasterKeyGenMech
   , pbkd2KeyGenMech
@@ -172,7 +142,6 @@ module Haskoki.Operation.KeyManagement
   , pbeMd5CastKeyGenMech
   , pbeMd5Cast3KeyGenMech
   , pbeMd5Cast128KeyGenMech
-  , pbkd2KeygenMaxBytes
   , ecKeyPairGenMech
   , ecExtraBitsKeyPairGenMech
   , rsaKeyPairGenMech
@@ -220,9 +189,6 @@ module Haskoki.Operation.KeyManagement
   , decodeKeyPair
   , encodeWrapParams
   , decodeWrapParams
-    -- * Wrap padding (mirrors Haskoki.Operation.Cipher)
-  , padPkcs7
-  , unpadPkcs7
     -- * Planners
   , planGenerateKeyPair
   , planGenerateKey
@@ -319,8 +285,7 @@ planWrapKey model st mech params wrapH targetH intent
 
 -- | Plan one unwrap: the CBC rows align through 'planCbcUnwrapKey',
 -- the AES key-wrap rows frame through 'planAesKwUnwrapKey',
--- KW-PKCS7 frames plus strips through
--- 'planAesKwPkcs7UnwrapKey', the ECDH compositions split through
+-- the ECDH compositions split through
 -- 'planEcdhCompUnwrapKey', the RSA composition splits through
 -- 'planRsaCompUnwrapKey', the RSA mechanisms measure
 -- modulus-wide through 'planRsaUnwrapKey'.
@@ -330,10 +295,8 @@ planUnwrapKey
   -> KeyPlan
 planUnwrapKey model st mech params wrapH blob tmpl
   | isCbcWrapMech mech = planCbcUnwrapKey model st mech params wrapH blob tmpl
-  | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech =
+  | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech || mech == aesKwp7Mech =
       planAesKwUnwrapKey model st mech params wrapH blob tmpl
-  | mech == aesKwp7Mech =
-      planAesKwPkcs7UnwrapKey model st mech params wrapH blob tmpl
   | mech == ecdhAesKwMech || mech == ecdhCofAesKwMech || mech == ecdhXAesKwMech =
       planEcdhCompUnwrapKey model st mech params wrapH blob tmpl
   | mech == rsaAesKwMech =

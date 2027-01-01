@@ -33,7 +33,7 @@ import NativeContexts (assertDigestGone)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
-import Haskoki.Engine.Backend (BackendError (..), EngineResult (..))
+import Haskoki.Engine.Backend (CryptoError (..), EngineResult (..))
 import Haskoki.Engine.Driver (drainReleases)
 import AsyncContexts (liveCount)
 import Haskoki.FFI.Async (AsyncCtx (..))
@@ -176,7 +176,7 @@ assertCapacity8 :: StdInstance -> Assertion
 assertCapacity8 std = do
   let table = siAsyncTable std
       sid = SessionId 919
-      req = JobRequest sid JobSign (WorkCall (mkFixtureCallWork sid (Reservation "T-N02" [] Nothing Nothing)
+      req = JobRequest sid JobSign (WorkCall (mkFixtureCallWork (Reservation "T-N02" [] Nothing Nothing)
               (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "abc")))) 2 64
   enableAsyncSession table sid
   accepted <- replicateM 8 (startFixtureJob table req)
@@ -216,7 +216,7 @@ caseServingAcquisitionUnwind = withPrivateDir $ \tmp ->
           base = counted note
           sa = base
             { saOpenStore = if stage == "store" then \_ _ -> pure (Left (StdStoreSeating AdmitTokensFull)) else saOpenStore base
-            , saOpenBackend = if stage == "backend" then pure (EngineFail (BackendUnsupported "T-N02" "injected")) else saOpenBackend base
+            , saOpenBackend = if stage == "backend" then pure (EngineFail (CryptoUnsupported "T-N02" "injected")) else saOpenBackend base
             , saAssemble = if stage == "assembly" then \_ -> ioError (userError "assembly") else saAssemble base
             }
       sp <- openStdInstanceWithSlots sa cfg (instSlots ops)

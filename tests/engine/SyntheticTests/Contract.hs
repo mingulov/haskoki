@@ -51,7 +51,7 @@ import Haskoki.Engine.Backend
   ( AeadSpec (..)
   , BackendCaps (..)
   , BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CipherCaps (..)
   , CipherSpec (..)
   , cipherIvLen
@@ -73,7 +73,7 @@ import Haskoki.Engine.Backend
   , SigCaps (..)
   , SigSpec (..)
   )
-import Haskoki.Engine.Driver (encodeResult, runEffect)
+import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.Synthetic
   ( synthCapsBuild
   , Synthetic (..)
@@ -81,11 +81,10 @@ import Haskoki.Engine.Synthetic
   , synthMacLength
   , synthSigLength
   )
-import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..), cryptoCode)
+import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..), cryptoCode)
 import Haskoki.Operation.KeyManagement
   (GenArgs (..), encodeGenArgs)
 import Haskoki.Operation.State (CipherDir (..))
-import qualified Haskoki.Outcome as O
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Request (FunctionId (..))
@@ -94,9 +93,9 @@ import SyntheticTests.Fixtures
 
 expectSigLenRange :: String -> EngineResult a -> IO ()
 expectSigLenRange label r = case r of
-  EngineFail (BackendSigLenRange _) -> pure ()
-  EngineFail e -> assertFailure (label ++ ": expected BackendSigLenRange, got " ++ show e)
-  EngineOk _ -> assertFailure (label ++ ": expected BackendSigLenRange, got EngineOk")
+  EngineFail (CryptoSigLenRange _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected CryptoSigLenRange, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected CryptoSigLenRange, got EngineOk")
 
 -- | Golden digest bytes as hex: characterization value observed
 -- from the first passing run (cf. the fixture goldens, likewise
@@ -160,7 +159,7 @@ ecdsaRaw :: SigSpec
 ecdsaRaw = SigECDSA (EcSpec "P-256" "RAW") (Just D_SHA256)
 
 -- | Blanket pin for the unmigrated surface: everything outside the
--- migrated set answers BackendUnsupported (the class-law default), so
+-- migrated set answers CryptoUnsupported (the class-law default), so
 -- each slice demonstrably narrows it. Permanent outsiders stay;
 -- temporary entries migrated out part by part (multipart digest,
 -- mac + sign/verify, cipher, generateKey). What remains is the permanent unsupported set.
@@ -204,7 +203,7 @@ caseClosedGuards = do
   closeBackend env
   dr <- digestOneShot env D_SHA256 "abc"
   case dr of
-    EngineFail (BackendInvalidState _ _) -> pure ()
+    EngineFail (CryptoInvalidState _ _) -> pure ()
     other -> assertFailure ("expected InvalidState, got " ++ show other)
   -- Guard-before-state: a capability miss still reports
   -- Unsupported on a closed backend, never InvalidState.
@@ -396,7 +395,7 @@ caseMac = withSynth "11" $ \env -> do
     macSign env (MacCMAC C_AES256_CBC) key32 "hello"
   r <- macSign env hmacFull (KeyBytes BS.empty) "hello"
   case r of
-    EngineFail (BackendBadKey _ _) -> pure ()
+    EngineFail (CryptoBadKey _ _) -> pure ()
     EngineFail e -> assertFailure ("empty key must be BadKey, got " ++ show e)
     EngineOk _ -> assertFailure "empty key must be BadKey, got EngineOk"
 
@@ -487,7 +486,7 @@ caseCapsFull = withSynth "11" $ \env -> do
 
 -- | A non-auth backend failure on a verify path keeps its
 -- category through the verify adapter (empty HMAC key ->
--- 'BackendBadKey' -> 'CryptoBadKey'), instead of collapsing to
+-- 'CryptoBadKey' -> 'CryptoBadKey'), instead of collapsing to
 -- 'CryptoFailed' (previously collapsed).
 caseVerifyCategory :: IO ()
 caseVerifyCategory = withSynth "11" $ \env -> do
@@ -562,13 +561,6 @@ caseDriverBridge = withSynth "11" $ \env -> do
   case ures of
     GotCryptoError (CryptoUnsupported _ _) -> pure ()
     other -> assertFailure ("unknown mech must be unsupported, got " ++ show other)
-  -- The Backend/Outcome seam survives convergence.
-  case encodeResult (GotValid True) of
-    O.EngineOkValid True -> pure ()
-    other -> assertFailure ("seam must keep verdicts, got " ++ show other)
-  case encodeResult (GotBytes "b") of
-    O.EngineOkBytes b | b == "b" -> pure ()
-    other -> assertFailure ("seam must keep bytes, got " ++ show other)
 
 -- ---------------------------------------------------------------------------
 -- The 23-spec block-cipher set

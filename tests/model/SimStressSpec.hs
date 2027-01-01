@@ -98,7 +98,7 @@ import Haskoki.Runtime.Storage
   , emptyDelta
   , noFaults
   )
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStoreWith)
+import Memory (newMemoryWorld, openMemoryStoreWith)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Types
@@ -254,8 +254,7 @@ signRequest :: SessionId -> Int -> JobRequest
 signRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "stress-sign" [] Nothing Nothing)
+  , jrWork = WorkCall (mkFixtureCallWork (Reservation "stress-sign" [] Nothing Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = 64

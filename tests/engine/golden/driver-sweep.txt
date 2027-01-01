@@ -10110,7 +10110,7 @@ CKM_SHA512_224|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA512_224|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA512_224|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA512_224|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA512_224|digest-chain|feed|present|GotUnit
+CKM_SHA512_224|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA512_224|digest-chain|consume|present|GotBytes len=28 fnv=dad2c812d60a749b
 CKM_SHA512_224|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA512_224_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -10695,7 +10695,7 @@ CKM_SHA512_256|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA512_256|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA512_256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA512_256|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA512_256|digest-chain|feed|present|GotUnit
+CKM_SHA512_256|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA512_256|digest-chain|consume|present|GotBytes len=32 fnv=c39b437e742c2d6c
 CKM_SHA512_256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA512_256_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -18585,7 +18585,7 @@ CKM_MD5|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_MD5|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_MD5|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_MD5|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_MD5|digest-chain|feed|present|GotUnit
+CKM_MD5|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_MD5|digest-chain|consume|present|GotBytes len=16 fnv=377dc9e16ae4f828
 CKM_MD5|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_MD5_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -19024,7 +19024,7 @@ CKM_SHA_1|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA_1|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA_1|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA_1|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA_1|digest-chain|feed|present|GotUnit
+CKM_SHA_1|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA_1|digest-chain|consume|present|GotBytes len=20 fnv=30aeb99544d1ea52
 CKM_SHA_1|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA_1_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -19901,7 +19901,7 @@ CKM_RIPEMD160|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_RIPEMD160|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_RIPEMD160|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_RIPEMD160|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_RIPEMD160|digest-chain|feed|present|GotUnit
+CKM_RIPEMD160|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_RIPEMD160|digest-chain|consume|present|GotBytes len=20 fnv=dfe630412c1b5325
 CKM_RIPEMD160|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_RIPEMD160_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -20340,7 +20340,7 @@ CKM_SHA256|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA256|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA256|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA256|digest-chain|feed|present|GotUnit
+CKM_SHA256|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA256|digest-chain|consume|present|GotBytes len=32 fnv=bce1ca7015138401
 CKM_SHA256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA256_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -20779,7 +20779,7 @@ CKM_SHA224|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA224|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA224|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA224|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA224|digest-chain|feed|present|GotUnit
+CKM_SHA224|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA224|digest-chain|consume|present|GotBytes len=28 fnv=65b2563a2330da4b
 CKM_SHA224|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA224_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -21218,7 +21218,7 @@ CKM_SHA384|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA384|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA384|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA384|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA384|digest-chain|feed|present|GotUnit
+CKM_SHA384|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA384|digest-chain|consume|present|GotBytes len=48 fnv=c27799be9f961946
 CKM_SHA384|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA384_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -21657,7 +21657,7 @@ CKM_SHA512|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA512|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA512|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA512|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA512|digest-chain|feed|present|GotUnit
+CKM_SHA512|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA512|digest-chain|consume|present|GotBytes len=64 fnv=3aec301fe84b52e4
 CKM_SHA512|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA512_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -22972,7 +22972,7 @@ CKM_SHA3_256|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA3_256|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA3_256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA3_256|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA3_256|digest-chain|feed|present|GotUnit
+CKM_SHA3_256|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA3_256|digest-chain|consume|present|GotBytes len=32 fnv=0c338ab7e84369ab
 CKM_SHA3_256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA3_256_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -23557,7 +23557,7 @@ CKM_SHA3_224|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA3_224|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA3_224|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA3_224|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA3_224|digest-chain|feed|present|GotUnit
+CKM_SHA3_224|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA3_224|digest-chain|consume|present|GotBytes len=28 fnv=d1eb2c470c95c4ce
 CKM_SHA3_224|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA3_224_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -24142,7 +24142,7 @@ CKM_SHA3_384|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA3_384|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA3_384|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA3_384|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA3_384|digest-chain|feed|present|GotUnit
+CKM_SHA3_384|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA3_384|digest-chain|consume|present|GotBytes len=48 fnv=dc9a86cb71b1d540
 CKM_SHA3_384|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA3_384_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -24727,7 +24727,7 @@ CKM_SHA3_512|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_SHA3_512|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_SHA3_512|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_SHA3_512|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_SHA3_512|digest-chain|feed|present|GotUnit
+CKM_SHA3_512|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_SHA3_512|digest-chain|consume|present|GotBytes len=64 fnv=7ad790e9e6d0e984
 CKM_SHA3_512|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_SHA3_512_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -60957,7 +60957,7 @@ CKM_BLAKE2B_160|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_BLAKE2B_160|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_160|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_BLAKE2B_160|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_BLAKE2B_160|digest-chain|feed|present|GotUnit
+CKM_BLAKE2B_160|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_BLAKE2B_160|digest-chain|consume|present|GotBytes len=20 fnv=269e74c713aa1032
 CKM_BLAKE2B_160|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_160_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -61688,7 +61688,7 @@ CKM_BLAKE2B_256|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_BLAKE2B_256|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_256|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_BLAKE2B_256|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_BLAKE2B_256|digest-chain|feed|present|GotUnit
+CKM_BLAKE2B_256|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_BLAKE2B_256|digest-chain|consume|present|GotBytes len=32 fnv=04d5b4a0dfda8452
 CKM_BLAKE2B_256|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_256_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -62419,7 +62419,7 @@ CKM_BLAKE2B_384|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_BLAKE2B_384|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_384|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_BLAKE2B_384|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_BLAKE2B_384|digest-chain|feed|present|GotUnit
+CKM_BLAKE2B_384|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_BLAKE2B_384|digest-chain|consume|present|GotBytes len=48 fnv=cc0eb4d27d8cdec0
 CKM_BLAKE2B_384|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_384_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>
@@ -63150,7 +63150,7 @@ CKM_BLAKE2B_512|kem-decaps|malformed|missing|CryptoUnsupported<=fx>
 CKM_BLAKE2B_512|kem-decaps|malformed|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_512|kem-decaps|malformed|present-der|CryptoUnsupported<=fx>
 CKM_BLAKE2B_512|digest-chain|init|present|GotResource EngineResourceId {unEngineResourceId = 3}
-CKM_BLAKE2B_512|digest-chain|feed|present|GotUnit
+CKM_BLAKE2B_512|digest-chain|feed|present|GotBytes len=0 fnv=cbf29ce484222325
 CKM_BLAKE2B_512|digest-chain|consume|present|GotBytes len=64 fnv=10bd194bc75c387f
 CKM_BLAKE2B_512|derive-2key|empty|present|CryptoUnsupported<=fx>
 CKM_BLAKE2B_512_HMAC|digest|empty|keyless|CryptoUnsupported<=fx>

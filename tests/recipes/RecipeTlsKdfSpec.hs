@@ -72,7 +72,6 @@ import Haskoki.Registry.Generated
   , ckm_MD2_HMAC
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

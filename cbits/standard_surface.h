@@ -24,10 +24,6 @@
 
 #include <stdint.h>
 
-/* Bound on attributes per template frame (mirrors
- * Haskoki.FFI.Standard.maxTemplateAttrs; both sides enforce it). */
-#define HASKOKI_STD_TEMPLATE_MAX_ATTRS 64UL
-
 void *haskoki_std_open_fresh(void *ops_instance_cell);
 void haskoki_std_install(void *instance);
 void *haskoki_std_get(void);

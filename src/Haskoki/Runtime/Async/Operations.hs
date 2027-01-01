@@ -1,3 +1,4 @@
+{-# LANGUAGE OrPatterns #-}
 {- | Async job lifecycle operations.
 -}
 module Haskoki.Runtime.Async.Operations
@@ -6,9 +7,6 @@ module Haskoki.Runtime.Async.Operations
   , startFixtureJob
   , callCompletion
   , cancelJob
-  , ReapEligibility (..)
-  , reapEligibility
-  , reapJob
   , pollJob
   , completeJob
   ) where
@@ -39,16 +37,14 @@ import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Haskoki.CallWork
-  ( CallFamily (..)
-  , callWorkEffect
-  , callWorkFamily
+  ( callWorkEffect
   , callWorkReservation
+  , callWorkSlot
   , checkedCallWork
   )
-import Haskoki.Engine.Driver (encodeResult)
 import Haskoki.Model (lookupSession)
 import Haskoki.Object (decodeHandle)
-import Haskoki.Operation (TypedError (..), interpretError, keptCause)
+import Haskoki.Operation (SlotKind (..), TypedError (..), interpretError, keptCause)
 import Haskoki.Operation.Effect
   ( CryptoError
   , CryptoResult (..)
@@ -97,7 +93,7 @@ import Haskoki.Runtime.Async.Lease
 -- id and leaves the table unchanged. Check order: holdability,
 -- call coherence, outer coherence, session, attached capacity,
 -- live capacity. Terminal tombstones never count toward live
--- capacity (reap them with 'reapJob').
+-- capacity; 'maxRetainedTombstones' bounds them.
 startJob :: AsyncTable -> JobRequest -> IO (Either StartDeny JobId)
 startJob table req = startJobChecked table req (JobPending (jrTicks req)) True
 
@@ -191,55 +187,16 @@ callWorkAdmissible sid (WorkCall w) =
     Left _ -> False
 callWorkAdmissible _ (WorkKey {}) = True
 
--- | Submit-time outer-function coherence: the stored 'JobFunction'
--- must serve the inner work's family - sign work under 'JobSign',
--- digest work under 'JobDigest' (families from 'callWorkFamily'),
--- single-key work under 'JobGenKey', pair work under 'JobGenKeyPair'.
--- Key matching is PendingWork-shape based and effect-blind: inner
--- key/effect coherence stays a drive-time refusal, unchanged. All
--- eight outer arms are explicit (no wildcard), and each inner
--- 'PendingWork' case covers all 13 shapes explicitly: a new function
--- or work shape breaks the build here. Non-keygen shapes pair with
--- no outer and refuse.
+-- | Whether a job does what its function says: single keys belong to
+-- 'JobGenKey' and pairs to 'JobGenKeyPair'. A mismatch between the work and
+-- its effect is found when the job runs.
 jobFunctionCoherent :: JobFunction -> AsyncWork -> Bool
-jobFunctionCoherent JobSign (WorkCall w) =
-  callWorkFamily w == FamilySign
-jobFunctionCoherent JobSign (WorkKey {}) = False
-jobFunctionCoherent JobDigest (WorkCall w) =
-  callWorkFamily w == FamilyDigest
-jobFunctionCoherent JobDigest (WorkKey {}) = False
-jobFunctionCoherent JobGenKey (WorkCall _) = False
-jobFunctionCoherent JobGenKey (WorkKey _ pw _) = case pw of
-  PwGenerateKey _ -> True
-  PwGenerateKeyIv _ _ -> True
-  PwGeneratePair _ _ -> False
-  PwEncaps {} -> False
-  PwDecaps _ -> False
-  PwBlobOut _ _ -> False
-  PwUnwrap _ _ -> False
-  PwUnwrapRaw _ -> False
-  PwUnwrapZeros _ _ -> False
-  PwUnwrapPad8 _ -> False
-  PwUnwrapTail {} -> False
-  PwDerive _ _ -> False
-  PwDeriveIv {} -> False
-  PwDerivePub _ _ -> False
-jobFunctionCoherent JobGenKeyPair (WorkCall _) = False
-jobFunctionCoherent JobGenKeyPair (WorkKey _ pw _) = case pw of
-  PwGenerateKey _ -> False
-  PwGenerateKeyIv _ _ -> False
-  PwGeneratePair _ _ -> True
-  PwEncaps {} -> False
-  PwDecaps _ -> False
-  PwBlobOut _ _ -> False
-  PwUnwrap _ _ -> False
-  PwUnwrapRaw _ -> False
-  PwUnwrapZeros _ _ -> False
-  PwUnwrapPad8 _ -> False
-  PwUnwrapTail {} -> False
-  PwDerive _ _ -> False
-  PwDeriveIv {} -> False
-  PwDerivePub _ _ -> False
+jobFunctionCoherent function work = case (function, work) of
+  (JobSign, WorkCall w) -> callWorkSlot w == Just SlotSign
+  (JobDigest, WorkCall w) -> callWorkSlot w == Just SlotDigest
+  (JobGenKey, WorkKey _ (PwGenerateKey _; PwGenerateKeyIv _ _) _) -> True
+  (JobGenKeyPair, WorkKey _ (PwGeneratePair _ _) _) -> True
+  _ -> False
 
 -- | Poll a job. A wrong-function poll is refused with the job
 -- untouched; a correct-function poll on a pending job counts down,
@@ -342,10 +299,6 @@ driveJob run env table jid job
               "stepJob EvHold breached its contract"))
       in case res of
         GotBytes _ -> holdStep
-        -- A unit-held answer holds like bytes (the
-        -- distinction survives the hold; delivery encodes it as
-        -- empty bytes).
-        GotUnit -> holdStep
         GotValid _ -> failDrive
           (EvFail CKR_GENERAL_ERROR "verdict answer to a bytes job") st e
           (TermFailed CKR_GENERAL_ERROR "verdict answer to a bytes job")
@@ -406,9 +359,6 @@ completeJob env table func jid del release =
         JobTerminal t -> pure (CompleteAlready t)
         JobPending n -> pure (CompletePending n)
         JobRunning -> pure (CompletePending 0)
-        -- Bytes-like held answers (bytes or unit) complete;
-        -- the held shape flows to the finishers, collapsing only at
-        -- 'encodeResult'.
         JobReady h | isBytesLike h -> case jbWork job of
           WorkCall w -> callComplete env table jid job del
             (callWorkReservation w) h release
@@ -433,7 +383,6 @@ completeJob env table func jid del release =
     heldTag _ (GotBytes _) = "bytes"
     heldTag _ (GotValid _) = "verdict"
     heldTag _ (GotResource _) = "resource"
-    heldTag _ GotUnit = "unit"
     heldTag fid (GotCryptoError e) = show (interpretError fid (TyCrypto e))
 
 -- | The byte-payload length a completion would deliver: the raw
@@ -445,13 +394,9 @@ deliveryNeed (CompBytes bs) = fromIntegral (BS.length bs)
 deliveryNeed (CompOneHandle _) = 0
 deliveryNeed (CompTwoHandles _ _) = 0
 
--- | Bytes-like held answers: bytes carry their payload, a
--- unit answer delivers as empty bytes (the completion codec has no
--- unit shape - wire-identical to the pre-change held-empty-bytes
--- behavior). 'Nothing' for verdict, resource, and error holdings.
+-- | The bytes of a held answer, 'Nothing' for any other answer.
 heldBytesLike :: CryptoResult -> Maybe ByteString
 heldBytesLike (GotBytes bs) = Just bs
-heldBytesLike GotUnit = Just BS.empty
 heldBytesLike _ = Nothing
 
 -- | Whether a held answer may complete ('heldBytesLike' admits it).
@@ -562,7 +507,7 @@ callComplete
   -> IO CompleteOutcome
 callComplete env table jid job del res held release = do
   m <- snapshotModel env
-  case finishEffect (envRules env) m res (encodeResult held) of
+  case finishEffect (envRules env) m res held of
     Left rej -> do
       _ <- publish env (rejDelta rej)
       mapM_ release (rejReleases rej)
@@ -656,69 +601,3 @@ cancelJob table jid = withJobLock table jid CancelUnknown $ \job ->
     Left (JobReject _ (JobTerminal t)) -> pure (CancelAlready t)
     Left _ -> pure (CancelAlready (TermFailed CKR_GENERAL_ERROR
       "stepJob EvCancel breached its contract"))
-
--- | Whether a job state may be reaped.
---
--- Retention\/expiry ruling (rule-with-criteria): retention
--- bound - DUAL: at most 'maxRetainedTombstones' terminal
--- tombstones per table AND at most 'maxRetainedBytes' retained
--- bytes; every commit past either bound evicts the oldest
--- (lowest-id) terminal tombstones first, so repeated jobs
--- cannot grow provider memory without bound - by count or by
--- bytes (tombstones retain full inputs plus completion
--- payloads, so a count cap alone still admits tens of GiB).
--- The live cap counts LIVE ONLY (tombstones never block
--- submits; delivered tombstones retain their completion
--- payload until evicted or reaped). Who reaps when - the job
--- OWNER via manual terminal-only 'reapJob' (synchronous, under
--- the job lease) for eager release, plus automatic
--- oldest-first eviction on commit; no background reaper
--- (discipline: no background threads). Cancel-after-detach -
--- 'CancelUnknown' at the source (revoked from the table);
--- cancel routes to the table that HOLDS the job, which
--- post-revoke is the rejoin-side table ('joinJob' side), never
--- the source. Why caps, not reap-on-read: reaping on read
--- cannot bound fire-and-forget workloads (nothing re-reads, so
--- nothing is reaped) and would change every delivered job's
--- re-read outcome; the caps keep observe semantics exact for
--- all retained jobs (an evicted job observes unknown, exactly
--- as if the owner had reaped it). Why DUAL: inputs are
--- attacker-sized and outputs run to 16 MiB, so the count cap
--- alone still admits tens of GiB; the byte budget prices every
--- retained payload byte (see 'retainedBytes') while the count
--- cap backstops the many-small case the suites pin.
---
--- Eviction invariant: eviction removes only terminal tombstones,
--- never the just-committed job and never a live job - so it can
--- never resurrect a job, break a pending delivery, or change a
--- live job's cancelability ('CancelOk' still wins on live; a
--- concurrent loser still observes the winner). An EVICTED
--- elder's later cancel observes 'CancelUnknown' rather than
--- 'CancelAlready' - exactly as if the owner had reaped it
--- (reaping and eviction agree on unknown). A poll\/complete that
--- admitted its lease before the eviction and re-reads after it
--- likewise observes unknown - never a fabricated terminal.
-data ReapEligibility = EligibleTerminal | BlockedLive
-  deriving (Eq, Show)
-
--- | The reaping rule: terminal tombstones drop, live states stay.
-reapEligibility :: JobState -> ReapEligibility
-reapEligibility (JobTerminal _) = EligibleTerminal
-reapEligibility _ = BlockedLive
-
--- | Reap a terminal job's tombstone under its lease. Live jobs
--- report 'ReapLive' with the job untouched; unknown ids report
--- 'ReapUnknown'.
-reapJob :: AsyncTable -> JobId -> IO ReapOutcome
-reapJob table jid = withJobLock table jid ReapUnknown $ \job ->
-  -- The job arrives current under the held lease (a job missing
-  -- there already took 'ReapUnknown').
-  case reapEligibility (jbState job) of
-    EligibleTerminal -> do
-      atomically $ do
-        jobs <- readTVar (atJobs table)
-        -- Forced: see the forcing invariant on 'commitStep'.
-        let jobs' = Map.delete jid jobs
-        jobs' `seq` writeTVar (atJobs table) jobs'
-      pure Reaped
-    BlockedLive -> pure ReapLive

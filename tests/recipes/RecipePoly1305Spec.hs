@@ -1,13 +1,13 @@
 {- | Poly1305 recipe tests (slice 11o, stage 1).
 
 'Haskoki.Recipe.Poly1305' owns the group's canonical codec,
-parameter validation, key rule, and mechanism table;
+parameter validation and mechanism table;
 'Haskoki.Operation.validateInit' enforces empty parameters and
-the CKK_POLY1305 key type; 'Haskoki.Engine.Driver.poly1305MacFor'
+the CKK_POLY1305 key type (the key matrix); 'Haskoki.Engine.Driver.poly1305MacFor'
 maps the covered (mechanism, params) pair to its backend
-'MacSpec' (the key rule lives at init; the provider refuses
+'MacSpec' (the key type is judged at init; the provider refuses
 off-length keys). This spec pins the table, id resolution, codec
-identity, the empty-only parameter matrix, the key rule, and
+identity, the empty-only parameter matrix, the key type, and
 the driver mapping.
 
 Ground truth (OpenSSL 4.0.2 CLI @openssl mac POLY1305@ vs
@@ -34,15 +34,14 @@ import Haskoki.Recipe.Poly1305
   ( Poly1305Recipe (..)
   , poly1305Codec
   , poly1305CodecFor
-  , poly1305KeyLen
-  , poly1305KeyOk
   , poly1305ParamsValid
   , poly1305RecipeFor
   , poly1305Recipes
-  , poly1305TagLen
   )
 import Haskoki.Registry.Generated (ckm_POLY1305)
-import Haskoki.Registry.Types (MechanismId (..), ParameterCodec (..))
+import Haskoki.Registry.KeyMatrix (matrixKeyTypes)
+import Haskoki.Registry.Types
+  (MechanismId (..), Operation (..), ParameterCodec (..))
 
 spec :: TestTree
 spec = testGroup "Poly1305 recipe"
@@ -88,14 +87,9 @@ caseParams =
 
 caseKey :: IO ()
 caseKey = do
-  assertEqual "key length" 32 poly1305KeyLen
-  assertEqual "tag length" 16 poly1305TagLen
-  let poly = mustKeyTypeId "CKK_POLY1305"
-      generic = mustKeyTypeId "CKK_GENERIC_SECRET"
-  assertBool "poly1305 32-byte key ok" (poly1305KeyOk poly 32)
-  assertBool "short key refuses" (not (poly1305KeyOk poly 16))
-  assertBool "long key refuses" (not (poly1305KeyOk poly 64))
-  assertBool "foreign key type refuses" (not (poly1305KeyOk generic 32))
+  let poly = Just [mustKeyTypeId "CKK_POLY1305"]
+  assertEqual "sign takes a Poly1305 key" poly (matrixKeyTypes polyMech OpSign)
+  assertEqual "verify takes a Poly1305 key" poly (matrixKeyTypes polyMech OpVerify)
 
 caseDriver :: IO ()
 caseDriver = do

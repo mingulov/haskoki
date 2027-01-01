@@ -7,10 +7,8 @@ module OwnershipTests.Publication
   , caseKeygenDeliveryRetry
   , caseFeedUnitShape
   , caseVerifyVerdict
-  , caseDriverErrorCats
   , caseCallCompletionIn
   , caseCallCompletionOut
-  , caseReapEligibilityMatrix
   , caseTombstoneCensus
   , caseCancelAfterDetach
   , caseTableIdUnique
@@ -56,7 +54,7 @@ import OwnershipCounters (assertCensusZero)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import qualified Haskoki.Engine.Backend as B
-import Haskoki.Engine.Driver (encodeResult, runEffect, toCryptoError)
+import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.Synthetic (Synthetic (..))
 import Haskoki.FFI.Standard
   ( StdInstance (..)
@@ -80,12 +78,11 @@ import Haskoki.Operation.KeyManagement
   , encodeKeyPair
   , planGenerateKey
   )
-import Haskoki.Operation (CryptoEffect (..), CryptoError (..), CryptoResult (..))
+import Haskoki.Operation (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.Codec (encodeInitInput)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , EffectRequest (..)
-  , EngineResult (..)
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -111,10 +108,7 @@ import Haskoki.Runtime.Async
   , Delivery (..)
   , JobFunction (..)
   , JobRequest (..)
-  , JobState (..)
   , PollOutcome (..)
-  , ReapEligibility (..)
-  , ReapOutcome (..)
   , StartDeny (..)
   , TerminalState (..)
   , asyncTableId
@@ -128,8 +122,6 @@ import Haskoki.Runtime.Async
   , isAsyncSession
   , newAsyncTable
   , pollJob
-  , reapEligibility
-  , reapJob
   , startFixtureJob
   , startJob
   , tableStats
@@ -176,7 +168,7 @@ import Haskoki.Runtime.Storage
   , TokenRecord (..)
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory (newMemoryWorld, openMemoryStore)
+import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
@@ -217,7 +209,7 @@ caseFaultedPublishDrains = do
   case planCall defaultRules m2 initReq of
     Execute resI (EffectCrypto _) -> do
       m3 <- snapshotModel env
-      case finishEffect defaultRules m3 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m3 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)
@@ -286,7 +278,7 @@ caseKeygenDeliveryRetry = do
   enableAsyncSession table sid
   let pre = mNextHandle m0
       privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let req = JobRequest
@@ -368,22 +360,8 @@ caseCallCompletionOut = do
   assertEqual "mixed bytes+handle rejected"
     Nothing (callCompletion "eng" [bytesOut, handleOut])
 
--- | S5b rule matrix: terminal tombstones are reaping-eligible,
--- every live state is blocked.
-caseReapEligibilityMatrix :: IO ()
-caseReapEligibilityMatrix = do
-  assertEqual "terminal eligible"
-    EligibleTerminal (reapEligibility (JobTerminal TermCanceled))
-  assertEqual "pending blocked"
-    BlockedLive (reapEligibility (JobPending 3))
-  assertEqual "running blocked"
-    BlockedLive (reapEligibility JobRunning)
-  assertEqual "ready blocked"
-    BlockedLive (reapEligibility (JobReady (GotBytes "x")))
-
--- | S5b retention pin: tombstones accumulate unbounded until the
--- owner reaps them, and the live cap counts live jobs only - full
--- tombstones never block submits.
+-- | The live cap counts live jobs only: tombstones never block
+-- submits.
 caseTombstoneCensus :: IO ()
 caseTombstoneCensus = do
   table <- newAsyncTable 2
@@ -402,7 +380,7 @@ caseTombstoneCensus = do
   (live, tomb, _) <- tableStats table
   assertEqual "no live left" 0 live
   assertEqual "two tombstones retained" 2 tomb
-  Right j2 <- startFixtureJob table (signRequest sid1 1)
+  Right _j2 <- startFixtureJob table (signRequest sid1 1)
   Right _j3 <- startFixtureJob table (signRequest sid1 1)
   rFull2 <- startFixtureJob table (signRequest sid1 1)
   case rFull2 of
@@ -410,11 +388,7 @@ caseTombstoneCensus = do
     other -> assertFailure ("expected over-capacity, got " ++ show other)
   (live2, tomb2, _) <- tableStats table
   assertEqual "live at cap" 2 live2
-  assertEqual "tombstones unbounded until reaped" 2 tomb2
-  rp <- reapJob table j0
-  assertEqual "owner reaps terminal" Reaped rp
-  rl <- reapJob table j2
-  assertEqual "live untouched" ReapLive rl
+  assertEqual "tombstones stay beside live jobs" 2 tomb2
 
 -- | S5b detach pin: after detach-revoke the source table holds
 -- nothing, so cancel (and poll) report unknown - cancel routes to
@@ -441,11 +415,7 @@ openSynthetic = do
     B.EngineOk env -> pure env
     B.EngineFail err -> assertFailure ("synthetic open failed: " ++ show err)
 
--- | A feed answer must keep its unit shape through the
--- driver helpers - collapsing early to 'GotBytes BS.empty' would
--- be indistinguishable from a genuine empty-bytes answer. The
--- helper-level distinction is preserved while 'encodeResult'
--- collapses byte-identically (the ONLY collapse point).
+-- | A step that only feeds a stream answers with no bytes.
 caseFeedUnitShape :: IO ()
 caseFeedUnitShape = do
   be <- openSynthetic
@@ -454,13 +424,7 @@ caseFeedUnitShape = do
     B.EngineOk r -> pure r
     B.EngineFail err -> assertFailure ("synthetic init failed: " ++ show err)
   feedRes <- runEffect be (const Nothing) (FxDigestFeed rid "hello")
-  assertBool ("feed answer keeps unit shape, got " ++ show feedRes)
-    (feedRes /= GotBytes BS.empty)
-  -- The compat collapse stays byte-identical on both sides.
-  assertEqual "collapse is empty bytes"
-    (EngineOkBytes BS.empty) (encodeResult feedRes)
-  assertEqual "collapse matches genuine empty bytes"
-    (encodeResult (GotBytes BS.empty)) (encodeResult feedRes)
+  assertEqual "no bytes" (GotBytes BS.empty) feedRes
 
 -- | Preservation pin: verify answers stay
 -- verdict-typed through the driver helpers.
@@ -474,28 +438,6 @@ caseVerifyVerdict = do
     GotValid _ -> pure ()
     other -> assertFailure ("verify must stay verdict-typed, got " ++ show other)
 
--- | Preservation pin: 'toCryptoError' keeps
--- every backend-error category across the typed-driver change.
-caseDriverErrorCats :: IO ()
-caseDriverErrorCats = do
-  let rid = EngineResourceId 9
-  assertEqual "unsupported"
-    (CryptoUnsupported "o" "w") (toCryptoError (B.BackendUnsupported "o" "w"))
-  assertEqual "badparam"
-    (CryptoBadParam "o" "w") (toCryptoError (B.BackendBadParam "o" "w"))
-  assertEqual "badkey"
-    (CryptoBadKey "o" "w") (toCryptoError (B.BackendBadKey "o" "w"))
-  assertEqual "authfailed"
-    (CryptoAuthFailed "o") (toCryptoError (B.BackendAuthFailed "o"))
-  assertEqual "siglenrange"
-    (CryptoSigLenRange "o") (toCryptoError (B.BackendSigLenRange "o"))
-  assertEqual "invalidstate"
-    (CryptoInvalidState "o" "w") (toCryptoError (B.BackendInvalidState "o" "w"))
-  assertEqual "native"
-    (CryptoNative "o" 3 "w") (toCryptoError (B.BackendNative "o" 3 "w"))
-  assertEqual "resourcegone"
-    (CryptoResourceGone "o" rid) (toCryptoError (B.BackendResourceGone "o" rid))
-
 -- | A hand-planned digest submit (no model planning): the detach
 -- source. Rejoin replays the recipe against the real model, so
 -- the world below still carries a digest-initialized session.
@@ -503,8 +445,7 @@ digestHandRequest :: SessionId -> Int -> JobRequest
 digestHandRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork sid
-      (Reservation "m5-claim-test" [] Nothing Nothing)
+  , jrWork = WorkCall (mkFixtureCallWork (Reservation "m5-claim-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -559,7 +500,7 @@ mkM5World = do
     Execute eff (EffectCrypto _) -> do
       m3 <- snapshotModel env
       case finishEffect defaultRules m3 eff
-          (EngineOkResource (EngineResourceId 51)) of
+          (GotResource (EngineResourceId 51)) of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
         Right pc -> do
           pr <- publish env (pcDelta pc)

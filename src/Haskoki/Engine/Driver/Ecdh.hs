@@ -21,7 +21,6 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   )
 import Haskoki.Engine.Driver.Common (digestOfStem, x963Kdf)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ecdh
   ( EcdhRecipe (..)
@@ -80,10 +79,10 @@ runEcdh env spec mKdf key peer outLen
         (EngineOk secret, Just (alg, shared)) -> do
           k <- x963Kdf env alg secret shared outLen
           pure $ case k of
-            EngineFail err -> GotCryptoError (toCryptoError err)
+            EngineFail err -> GotCryptoError err
             EngineOk out -> GotBytes out
         _ -> pure $ case r of
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
           EngineOk secret
             | BS.length secret < outLen -> GotCryptoError (CryptoFailed
                 "driver: derive length exceeds the agreement secret")

@@ -63,22 +63,13 @@ CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                       CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulCount, CK_OBJECT_HANDLE_PTR phKey,
                       int64_t entry_mech, int64_t entry_rev) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (pMechanism == NULL_PTR || phKey == NULL_PTR || null_input(pTemplate, ulCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_generate_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+  STD_RETURN_TEMPLATE(pTemplate, ulCount, haskoki_std_generate_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                                         frame, frameLen, (uint8_t *)pMechanism->pParameter,
                                         (uint64_t)pMechanism->ulParameterLen, (uint64_t *)phKey,
                                         entry_mech, entry_rev));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
@@ -472,25 +463,16 @@ CK_RV std_UnwrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_ULONG ulWrappedKeyLen, CK_ATTRIBUTE_PTR pTemplate, CK_ULONG ulAttributeCount,
                     CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
       null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
       null_input(pWrappedKey, ulWrappedKeyLen) || null_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_unwrap_key(
+  STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_unwrap_key(
                    inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                    (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
                    (uint64_t)hUnwrappingKey, (uint8_t *)pWrappedKey, (uint64_t)ulWrappedKeyLen,
                    frame, frameLen, (uint64_t *)phKey));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_WrapKeyAuthenticated(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
@@ -516,27 +498,18 @@ CK_RV std_UnwrapKeyAuthenticated(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pM
                                  CK_ULONG ulAttributeCount, CK_BYTE_PTR pAssociatedData,
                                  CK_ULONG ulAssociatedDataLen, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
       null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
       null_input(pWrappedKey, ulWrappedKeyLen) || null_input(pTemplate, ulAttributeCount) ||
       null_input(pAssociatedData, ulAssociatedDataLen)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_unwrap_key_authenticated(
+  STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_unwrap_key_authenticated(
                    inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                    (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
                    (uint64_t)hUnwrappingKey, (uint8_t *)pWrappedKey, (uint64_t)ulWrappedKeyLen,
                    frame, frameLen, (uint8_t *)pAssociatedData, (uint64_t)ulAssociatedDataLen,
                    (uint64_t *)phKey));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_EncapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
@@ -544,9 +517,6 @@ CK_RV std_EncapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
                          CK_ULONG ulAttributeCount, CK_BYTE_PTR pCiphertext,
                          CK_ULONG_PTR pulCiphertextLen, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   /* NULL pCiphertext is the length query (legal); the length
    * out-word and the key handle out-pointer are mandatory. */
   if (pMechanism == NULL_PTR || pulCiphertextLen == NULL_PTR || phKey == NULL_PTR ||
@@ -554,17 +524,11 @@ CK_RV std_EncapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
       null_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_encapsulate_key(
+  STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_encapsulate_key(
                    inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                    (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
                    (uint64_t)hPublicKey, frame, frameLen, (uint8_t *)pCiphertext,
                    (uint64_t *)pulCiphertextLen, (uint64_t *)phKey));
-  free(frame);
-  return rv;
 }
 
 CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
@@ -572,25 +536,16 @@ CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
                          CK_ULONG ulAttributeCount, CK_BYTE_PTR pCiphertext,
                          CK_ULONG ulCiphertextLen, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (pMechanism == NULL_PTR || phKey == NULL_PTR ||
       null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
       null_input(pCiphertext, ulCiphertextLen) || null_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_decapsulate_key(
+  STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_decapsulate_key(
                    inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                    (uint8_t *)pMechanism->pParameter, (uint64_t)pMechanism->ulParameterLen,
                    (uint64_t)hPrivateKey, (uint8_t *)pCiphertext, (uint64_t)ulCiphertextLen, frame,
                    frameLen, (uint64_t *)phKey));
-  free(frame);
-  return rv;
 }
 
 /* All checks of the mechanism and its parameters are in Haskell, because
@@ -599,21 +554,12 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_OBJECT_HANDLE hBaseKey, CK_ATTRIBUTE_PTR pTemplate,
                     CK_ULONG ulAttributeCount, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
   if (pMechanism == NULL_PTR || null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
       null_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_derive_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+  STD_RETURN_TEMPLATE(pTemplate, ulAttributeCount, haskoki_std_derive_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
                                       (uint8_t *)pMechanism->pParameter,
                                       (uint64_t)pMechanism->ulParameterLen, (uint64_t)hBaseKey,
                                       frame, frameLen, (uint64_t *)phKey));
-  free(frame);
-  return rv;
 }

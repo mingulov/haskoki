@@ -30,11 +30,9 @@ import Data.Text (Text)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Ssl3
-  ( Ssl3KeyMatRole (..)
-  , Ssl3Kind (..)
+  ( Ssl3Kind (..)
   , Ssl3Recipe (..)
   , decodeSsl3KeyMatParams
   , decodeSsl3MasterParams
@@ -42,10 +40,7 @@ import Haskoki.Recipe.Ssl3
   , encodeSsl3MasterParams
   , maxSsl3KeyBlock
   , maxSsl3Material
-  , ssl3BaseKeyOk
   , ssl3CodecFor
-  , ssl3KeyMatLayout
-  , ssl3MacOutLen
   , ssl3ParamsValid
   , ssl3RecipeFor
   , ssl3Recipes
@@ -125,18 +120,10 @@ spec = testGroup "SSL3 recipes"
         not (ssl3ParamsValid r
           (encodeSsl3MasterParams
             (BS.replicate (maxSsl3Material - BS.length sr28 + 1) 1) sr28))
-  , testCase "keymat frame roundtrips with RFC 6101 layout" $ do
+  , testCase "keymat frame roundtrips" $ do
       let frame = encodeSsl3KeyMatParams 16 16 16 cr28 sr28
       assertEqual "decode identity" (Just (16, 16, 16, cr28, sr28))
         (decodeSsl3KeyMatParams frame)
-      assertEqual "layout order"
-        [ (Ssl3MacClient, 16), (Ssl3MacServer, 16)
-        , (Ssl3KeyClient, 16), (Ssl3KeyServer, 16)
-        , (Ssl3IvClient, 16), (Ssl3IvServer, 16)
-        ]
-        (ssl3KeyMatLayout 16 16 16)
-      assertEqual "zero MAC/IV elide" [(Ssl3KeyClient, 16), (Ssl3KeyServer, 16)]
-        (ssl3KeyMatLayout 0 16 0)
   , testCase "keymat validation enforces keys plus ceilings" $ do
       let r = recipeNamed "CKM_SSL3_KEY_AND_MAC_DERIVE"
           good = encodeSsl3KeyMatParams 16 16 16 cr28 sr28
@@ -154,8 +141,6 @@ spec = testGroup "SSL3 recipes"
   , testCase "MAC lengths are bytes, 4 to 8" $ do
       let md5 = recipeNamed "CKM_SSL3_MD5_MAC"
           sha1 = recipeNamed "CKM_SSL3_SHA1_MAC"
-      assertEqual "MD5 output width" 16 (ssl3MacOutLen Ssl3Md5Mac)
-      assertEqual "SHA-1 output width" 20 (ssl3MacOutLen Ssl3Sha1Mac)
       mapM_ (\r -> do
         mapM_ (\n -> assertBool ("accepts " ++ show n)
           (ssl3ParamsValid r (encodeMacGeneral n))) [4 .. 8]
@@ -163,11 +148,6 @@ spec = testGroup "SSL3 recipes"
           (not (ssl3ParamsValid r (encodeMacGeneral n)))) [0, 3, 9, 16, 64, 128])
         [md5, sha1]
       assertBool "short image refuses" (not (ssl3ParamsValid md5 (BS.replicate 7 0)))
-  , testCase "bases are generic secrets only" $ do
-      assertBool "generic secret accepts"
-        (ssl3BaseKeyOk (mustKeyTypeId "CKK_GENERIC_SECRET"))
-      assertBool "AES refuses"
-        (not (ssl3BaseKeyOk (mustKeyTypeId "CKK_AES")))
   , testCase "ceilings pin the construction bound" $ do
       assertEqual "key-block ceiling (191 rounds)" 3056 maxSsl3KeyBlock
       assertEqual "material ceiling" 65536 maxSsl3Material

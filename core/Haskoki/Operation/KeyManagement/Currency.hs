@@ -36,7 +36,7 @@ import Haskoki.Attribute
   , AttributeValue (..)
   , encodeValue
   )
-import Haskoki.Bytes (bitsOf)
+import Haskoki.Bytes (bitsOf, pkcs7Unpad)
 import Haskoki.Der (RsaCrt (..), derOctet, dhPkcs8Fields, dhSpkiFields, dsaPkcs8Fields, dsaSpkiFields, ecSpkiFields, eddsaPkcs8Fields, eddsaSpkiFields, mldsaPkcs8Fields, mldsaSpkiFields, mlkemPkcs8Fields, mlkemSpkiFields, montgomeryPkcs8Fields, montgomerySpkiFields, parseDsaParams, parseRsaPrivate, parseRsaPublic, slhdsaPkcs8Fields, slhdsaSpkiFields, spkiPoint)
 import Haskoki.Der.Primitives (tlv)
 import Haskoki.Model (Model (..), SessionState (..), liveRules, nextObjectIds, pinExpired, tokenProtected)
@@ -304,7 +304,7 @@ finishWork rules model st pw res
   -- An authenticated unwrap answers the key itself.
   (PwUnwrap po WrapAuthenticated, GotBytes bs) ->
     publishUnwrap bs po
-  (PwUnwrap po WrapOrdinary, GotBytes bs) -> case unpadPkcs7 16 bs of
+  (PwUnwrap po WrapOrdinary, GotBytes bs) -> case pkcs7Unpad 16 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject (refusal CKR_WRAPPED_KEY_INVALID ["unwrap padding check failed"])
   -- RSA unwrap answers raw key material (the asymmetric padding
@@ -323,7 +323,7 @@ finishWork rules model st pw res
   -- KW-PKCS7 answers the padded image: strip the 8-quantum
   -- framing (a corrupt pad is WRAPPED_KEY_INVALID, like the
   -- CBC path, and publishes nothing).
-  (PwUnwrapPad8 po, GotBytes bs) -> case unpadPkcs7 8 bs of
+  (PwUnwrapPad8 po, GotBytes bs) -> case pkcs7Unpad 8 bs of
     Just mat -> publishUnwrap mat po
     Nothing -> Reject (refusal CKR_WRAPPED_KEY_INVALID ["unwrap padding check failed"])
   -- X.509 unwrap answers a full k-block; the key is the trailing
@@ -400,10 +400,6 @@ finishWork rules model st pw res
     publish1 (storeMaterial bs (stampPub kty po bs)) [] ["derived public key"]
   (_, GotValid _) -> internal "verdict answer to key management"
   (_, GotResource _) -> internal "resource answer to key management"
-  -- A feed answer never reaches a key finisher; loud on
-  -- violation (same failure class as the pre-change empty-bytes
-  -- mis-shape, which failed its frame decode).
-  (_, GotUnit) -> internal "unit answer to key management"
   (w, ans@(GotCryptoError e)) ->
     let code = interpretError (workFunction w) (TyCrypto e)
     in Reject (refusal code ["driver: " ++ show e])

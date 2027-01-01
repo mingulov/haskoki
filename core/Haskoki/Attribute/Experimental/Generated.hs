@@ -11,9 +11,7 @@ the pinned 3.2 header). Documented-only ids stay JSON-only.
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Attribute.Experimental.Generated
   ( experimentalAttributes
-  , experimentalAttributeByName
   , experimentalAttributeNameById
-  , mustExperimentalAttributeId
   , xcka_FLAGS
   , xcka_SUPPORTED_PARAMETER_SETS
   ) where
@@ -21,7 +19,7 @@ module Haskoki.Attribute.Experimental.Generated
 import Data.Text (Text)
 import Data.Word (Word64)
 
-import Haskoki.NameTable (NameTable, idOfName, mustIdOfName, nameOfId, nameTable)
+import Haskoki.NameTable (NameTable, nameOfId, nameTable)
 
 -- | Enabled experimental attributes @(numeric id, canonical name)@
 -- in ID order.
@@ -31,22 +29,12 @@ experimentalAttributes =
   , (0x639, "CKA_SUPPORTED_PARAMETER_SETS")
   ]
 
--- | Resolve an enabled experimental attribute name to its id.
-experimentalAttributeByName :: Text -> Maybe Word64
-experimentalAttributeByName = idOfName attributeNames
-
 -- | Name an enabled experimental attribute by id.
 experimentalAttributeNameById :: Word64 -> Maybe Text
 experimentalAttributeNameById = nameOfId attributeNames
 
 attributeNames :: NameTable
 attributeNames = nameTable [(w, n, []) | (w, n) <- experimentalAttributes]
-
--- | Resolve an enabled experimental attribute id by name. PARTIAL:
--- calls 'error' on unknown text; static call sites use the
--- generated 'xcka_*' constants instead.
-mustExperimentalAttributeId :: Text -> Word64
-mustExperimentalAttributeId = mustIdOfName attributeNames
 
 -- | Named experimental attribute ids, one per enabled row.
 xcka_FLAGS :: Word64

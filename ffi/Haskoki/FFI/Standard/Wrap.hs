@@ -83,7 +83,6 @@ import Haskoki.Operation.Kem
 import Haskoki.Outcome
   ( NativeOutput (..)
   , PlanResult (..)
-  , PreparedCommit (..)
   , Rejection (..)
   )
 import Haskoki.Registry
@@ -92,7 +91,6 @@ import Haskoki.Registry
 import Haskoki.Request
   ( FunctionId (..)
   , OutputIntent (..)
-  , OutputRegion (..)
   )
 import Haskoki.Registry.Experimental (experimentalEnabled)
 import Haskoki.Rules (Rules (..))
@@ -124,46 +122,30 @@ foreign export ccall "haskoki_std_decapsulate_key" haskokiStdDecapsulateKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
 
--- | Publish one encapsulate-plan result: the query and
--- short-buffer legs report the ciphertext length (no key
--- created); a sufficient buffer lands the ciphertext bytes
--- plus exactly one secret handle. Anything off-shape fails
--- closed.
-publishEncapsResult
-  :: StdInstance -> PlanResult -> Ptr Word8 -> Ptr CULong -> Ptr CULong -> IO CULong
-publishEncapsResult inst pr pOut pLen phKey = case pr of
-  Reject rej -> do
-    publishRejection inst rej
-    case rejCode rej of
-      CKR_BUFFER_TOO_SMALL -> pokeLenOut (rejOutputs rej) pLen
-        (rvOf CKR_BUFFER_TOO_SMALL)
-      _ -> pure (rvOf (rejCode rej))
-  Immediate pc -> do
-    ePub <- publishCommit inst pc
-    case ePub of
-      Left fault -> pure (faultRv fault)
-      Right ()
-        | pcCode pc /= CKR_OK -> pure (rvOf (pcCode pc))
-        | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk
-        | otherwise -> case pcOutputs pc of
-            [NativeOutput (RegionBytes "ciphertext" _) ct, hout] ->
-              case decodeHandles [hout] of
-                Just [w] -> do
-                  BSU.unsafeUseAsCString ct $ \src ->
-                    copyBytes (castPtr pOut) src (BS.length ct)
-                  poke pLen (CULong (fromIntegral (BS.length ct)))
-                  poke phKey (CULong w)
-                  pure ckrOk
-                _ -> pure ckrGeneralError
-            _ -> pure ckrGeneralError
-  Execute _ _ -> pure ckrGeneralError
-
--- | Execute one encapsulate plan through the instance backend.
+-- | Encapsulate: the ciphertext goes to the buffer and the handle of the
+-- secret to @phKey@.
 runEncapsPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan
   -> Ptr Word8 -> Ptr CULong -> Ptr CULong -> IO CULong
 runEncapsPlan inst m st kp pOut pLen phKey =
-  runPlanWith inst m st kp id $ \pr -> publishEncapsResult inst pr pOut pLen phKey
+  runPlanWith inst m st kp id $ \pr -> publishSized inst pr pOut pLen $ \case
+    [ciphertext, handle] | Just [w] <- decodeHandles [handle] -> do
+      rv <- pokeBlob [ciphertext] pOut pLen
+      when (rv == ckrOk) $ poke phKey (CULong w)
+      pure rv
+    _ -> pure ckrGeneralError
+
+-- | A KEM takes no mechanism parameters.
+withoutParams :: Ptr Word8 -> Word64 -> IO CULong -> IO CULong
+withoutParams p n k = withInput p n $ \raw ->
+  if BS.null raw then k else pure (rvOf CKR_MECHANISM_PARAM_INVALID)
+
+-- | Report the end of a call that answers bytes. An answer with only the
+-- length did no work, so it is not reported.
+reportSized :: Ptr Word8 -> (CULong -> IO CULong) -> CULong -> IO CULong
+reportSized pOut report rv
+  | rv == ckrBufferTooSmall || (pOut == nullPtr && rv == ckrOk) = pure rv
+  | otherwise = report rv
 
 -- | Encapsulate to a KEM public key: @CKM_ML_KEM@ takes no
 -- mechanism parameters (anything non-empty is
@@ -181,32 +163,19 @@ haskokiStdEncapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
     if pLen == nullPtr || phKey == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eParams <- decodeInputBytes pParams paramsLen
-        case eParams of
-          Left _ -> pure ckrArgsBad
-          Right raw
-            | not (BS.null raw) -> pure (rvOf CKR_MECHANISM_PARAM_INVALID)
-            | otherwise -> do
-                eTmpl <- readCreationFrame pFrame (CULong frameLen)
-                case eTmpl of
-                  Left ferr -> pure (frameErrorRV ferr)
-                  Right entries -> do
-                    CULong cap <- peek pLen
-                    let intent = if pOut == nullPtr then IntentNull
-                                 else IntentBuffer (fromIntegral cap)
-                        mid = MechanismId (fromIntegral mech)
-                        kh = ExternalHandle (fromIntegral keyH)
-                    m <- snapshotModel (siEnv inst)
-                    rv <- runEncapsPlan inst m st
-                      (withKeyTemplate AttrEncapsulateTemplate m st kh [entries] $ \merged ->
-                        planKemEncaps m st mid kh (kemAlgOfKey m kh) (concat merged) intent)
-                      pOut pLen phKey
-                    -- Successful NULL/short queries answer lengths
-                    -- without crypto; refused queries report through
-                    -- the hook (policy denials must reject).
-                    if (pOut == nullPtr && rv == ckrOk) || rv == ckrBufferTooSmall
-                      then pure rv
-                      else usdtTerminalKey inst F_EncapsulateKey mid BS.empty (Just kh) rv
+        withoutParams pParams paramsLen $ do
+          withCreationFrame pFrame (CULong frameLen) $ \entries -> do
+            CULong cap <- peek pLen
+            let intent = if pOut == nullPtr then IntentNull
+                         else IntentBuffer (fromIntegral cap)
+                mid = MechanismId (fromIntegral mech)
+                kh = ExternalHandle (fromIntegral keyH)
+            m <- snapshotModel (siEnv inst)
+            rv <- runEncapsPlan inst m st
+              (withKeyTemplate AttrEncapsulateTemplate m st kh [entries] $ \merged ->
+                planKemEncaps m st mid kh (kemAlgOfKey m kh) (concat merged) intent)
+              pOut pLen phKey
+            reportSized pOut (usdtTerminalKey inst F_EncapsulateKey mid BS.empty (Just kh)) rv
 
 -- | Decapsulate with a KEM private key: the parameter rule
 -- matches encapsulate; the ciphertext is the whole input and
@@ -220,35 +189,16 @@ haskokiStdDecapsulateKey ctx h (CULong mech) pParams (CULong paramsLen)
     if phKey == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eParams <- decodeInputBytes pParams paramsLen
-        case eParams of
-          Left _ -> pure ckrArgsBad
-          Right raw
-            | not (BS.null raw) -> pure (rvOf CKR_MECHANISM_PARAM_INVALID)
-            | otherwise -> do
-                eCt <- decodeInputBytes pCt ctLen
-                case eCt of
-                  Left _ -> pure ckrArgsBad
-                  Right ct -> do
-                    eTmpl <- readCreationFrame pFrame (CULong frameLen)
-                    case eTmpl of
-                      Left ferr -> pure (frameErrorRV ferr)
-                      Right entries -> do
-                        let mid = MechanismId (fromIntegral mech)
-                            kh = ExternalHandle (fromIntegral keyH)
-                        m <- snapshotModel (siEnv inst)
-                        eHs <- runKeyPlan inst m st
-                          (withKeyTemplate AttrDecapsulateTemplate m st kh [entries] $
-                            planKemDecaps m st mid kh (kemAlgOfKey m kh) ct . concat)
-                        case eHs of
-                          Left rv ->
-                            usdtTerminalKey inst F_DecapsulateKey mid BS.empty (Just kh) rv
-                          Right [oh] -> do
-                            poke phKey (CULong oh)
-                            usdtTerminalKey inst F_DecapsulateKey mid BS.empty (Just kh) ckrOk
-                          Right _ ->
-                            usdtTerminalKey inst F_DecapsulateKey mid BS.empty (Just kh)
-                              ckrGeneralError
+        withoutParams pParams paramsLen $ do
+          withInput pCt ctLen $ \ct -> do
+            withCreationFrame pFrame (CULong frameLen) $ \entries -> do
+              let mid = MechanismId (fromIntegral mech)
+                  kh = ExternalHandle (fromIntegral keyH)
+              m <- snapshotModel (siEnv inst)
+              eHs <- runKeyPlan inst m st
+                (withKeyTemplate AttrDecapsulateTemplate m st kh [entries] $
+                  planKemDecaps m st mid kh (kemAlgOfKey m kh) ct . concat)
+              landNewKey phKey (usdtTerminalKey inst F_DecapsulateKey mid BS.empty (Just kh)) eHs
 
 -- ---------------------------------------------------------------------------
 -- wrap/unwrap/derive
@@ -289,26 +239,19 @@ pokeLenOut [NativeOutput _ bs] pLen rv = case beWord64 bs of
   Nothing -> pure ckrGeneralError
 pokeLenOut _ _ _ = pure ckrGeneralError
 
--- | Publish one wrap-plan result: the query and short-buffer legs
--- report the padded length; a sufficient buffer lands the blob.
-publishWrapResult
-  :: StdInstance -> PlanResult -> Ptr Word8 -> Ptr CULong -> IO CULong
-publishWrapResult inst pr pOut pLen = case pr of
-  Reject rej -> do
-    publishRejection inst rej
-    case rejCode rej of
-      CKR_BUFFER_TOO_SMALL -> pokeLenOut (rejOutputs rej) pLen
-        (rvOf CKR_BUFFER_TOO_SMALL)
-      _ -> pure (rvOf (rejCode rej))
-  Immediate pc -> do
-    ePub <- publishCommit inst pc
-    case ePub of
-      Left fault -> pure (faultRv fault)
-      Right ()
-        | pcCode pc /= CKR_OK -> pure (rvOf (pcCode pc))
-        | pOut == nullPtr -> pokeLenOut (pcOutputs pc) pLen ckrOk
-        | otherwise -> pokeBlob (pcOutputs pc) pOut pLen
-  Execute _ _ -> pure ckrGeneralError
+-- | Publish a result that goes to a buffer. A call without a buffer and one
+-- with a short buffer learn the length; otherwise @land@ takes the outputs.
+publishSized
+  :: StdInstance -> PlanResult -> Ptr Word8 -> Ptr CULong
+  -> ([NativeOutput] -> IO CULong) -> IO CULong
+publishSized inst pr pOut pLen land = case pr of
+  Reject rej | rejCode rej == CKR_BUFFER_TOO_SMALL ->
+    refuseWith inst rej >>= pokeLenOut (rejOutputs rej) pLen
+  _ -> publishPlan inst pr >>= \case
+    Left rv -> pure rv
+    Right outputs
+      | pOut == nullPtr -> pokeLenOut outputs pLen ckrOk
+      | otherwise -> land outputs
 
 -- | The terminal-event identity for a wrap/unwrap plan: effects
 -- attribute through the pending work's carried identity
@@ -324,7 +267,8 @@ runWrapPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> Ptr Word8 -> Ptr CULong
   -> IO CULong
 runWrapPlan inst m st kp pOut pLen =
-  runPlanWith inst m st kp id $ \pr -> publishWrapResult inst pr pOut pLen
+  runPlanWith inst m st kp id $ \pr ->
+    publishSized inst pr pOut pLen (\outputs -> pokeBlob outputs pOut pLen)
 
 -- | 'obeyWrapTemplate' with the computed attributes of the target that
 -- the template of the wrapping key names.
@@ -348,28 +292,20 @@ haskokiStdWrapKey ctx h (CULong mech) pIv (CULong ivLen)
     if pLen == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eIv <- decodeInputBytes pIv ivLen
-        case eIv of
-          Left _ -> pure ckrArgsBad
-          Right raw -> do
-            CULong cap <- peek pLen
-            let intent = if pOut == nullPtr then IntentNull
-                         else IntentBuffer (fromIntegral cap)
-                mid = MechanismId (fromIntegral mech)
-            params <- normalizeMechParams mid pIv ivLen raw
-            m <- snapshotModel (siEnv inst)
-            obeyed <- wrapTemplateCheck inst m st wrapH targetH
-            let plan = obeyed $ planWrapKey m st mid params
-                  (ExternalHandle (fromIntegral wrapH))
-                  (ExternalHandle (fromIntegral targetH)) intent
-            rv <- runWrapPlan inst m st plan pOut pLen
-            -- Successful NULL/short queries answer lengths
-            -- without crypto; refused queries report through
-            -- the hook (policy denials must reject).
-            if (pOut == nullPtr && rv == ckrOk) || rv == ckrBufferTooSmall
-              then pure rv
-              else usdtTerminalKey inst (keyPlanFunction F_WrapKey plan) mid params
-                (Just (ExternalHandle (fromIntegral wrapH))) rv
+        withInput pIv ivLen $ \raw -> do
+          CULong cap <- peek pLen
+          let intent = if pOut == nullPtr then IntentNull
+                       else IntentBuffer (fromIntegral cap)
+              mid = MechanismId (fromIntegral mech)
+          params <- normalizeMechParams mid pIv ivLen raw
+          m <- snapshotModel (siEnv inst)
+          obeyed <- wrapTemplateCheck inst m st wrapH targetH
+          let plan = obeyed $ planWrapKey m st mid params
+                (ExternalHandle (fromIntegral wrapH))
+                (ExternalHandle (fromIntegral targetH)) intent
+          rv <- runWrapPlan inst m st plan pOut pLen
+          reportSized pOut (usdtTerminalKey inst (keyPlanFunction F_WrapKey plan) mid params
+            (Just (ExternalHandle (fromIntegral wrapH)))) rv
 
 -- | The message structure of an authenticated wrap or unwrap, with the
 -- IV in the parameters: the caller's, or made here. A mechanism without
@@ -455,35 +391,20 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
     if phKey == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eIv <- decodeInputBytes pIv ivLen
-        case eIv of
-          Left _ -> pure ckrArgsBad
-          Right raw -> do
-            eBlob <- decodeInputBytes pBlob blobLen
-            case eBlob of
-              Left _ -> pure ckrArgsBad
-              Right blob -> do
-                eTmpl <- readCreationFrame pFrame (CULong frameLen)
-                case eTmpl of
-                  Left ferr -> pure (frameErrorRV ferr)
-                  Right entries -> do
-                    let mid = MechanismId (fromIntegral mech)
-                    params <- normalizeMechParams mid pIv ivLen raw
-                    m <- snapshotModel (siEnv inst)
-                    let plan = withKeyTemplate AttrUnwrapTemplate m st
-                          (ExternalHandle (fromIntegral wrapH)) [entries] $
-                          planUnwrapKey m st mid params
-                            (ExternalHandle (fromIntegral wrapH)) blob . concat
-                        fid = keyPlanFunction F_UnwrapKey plan
-                    eHs <- runKeyPlan inst m st plan
-                    let wh = ExternalHandle (fromIntegral wrapH)
-                    case eHs of
-                      Left rv -> usdtTerminalKey inst fid mid params (Just wh) rv
-                      Right [oh] -> do
-                        poke phKey (CULong oh)
-                        usdtTerminalKey inst fid mid params (Just wh) ckrOk
-                      Right _ -> usdtTerminalKey inst fid mid params (Just wh)
-                        ckrGeneralError
+        withInput pIv ivLen $ \raw -> do
+          withInput pBlob blobLen $ \blob -> do
+            withCreationFrame pFrame (CULong frameLen) $ \entries -> do
+              let mid = MechanismId (fromIntegral mech)
+              params <- normalizeMechParams mid pIv ivLen raw
+              m <- snapshotModel (siEnv inst)
+              let plan = withKeyTemplate AttrUnwrapTemplate m st
+                    (ExternalHandle (fromIntegral wrapH)) [entries] $
+                    planUnwrapKey m st mid params
+                      (ExternalHandle (fromIntegral wrapH)) blob . concat
+                  fid = keyPlanFunction F_UnwrapKey plan
+              eHs <- runKeyPlan inst m st plan
+              landNewKey phKey (usdtTerminalKey inst fid mid params
+                (Just (ExternalHandle (fromIntegral wrapH)))) eHs
 
 -- | Unwrap one authenticated blob into a key from a template
 -- frame: the tag is verified against the associated data before
@@ -498,44 +419,26 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
     if phKey == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eIv <- decodeInputBytes pIv ivLen
-        case eIv of
-          Left _ -> pure ckrArgsBad
-          Right raw -> do
-            eBlob <- decodeInputBytes pBlob blobLen
-            case eBlob of
-              Left _ -> pure ckrArgsBad
-              Right blob -> do
-                eTmpl <- readCreationFrame pFrame (CULong frameLen)
-                case eTmpl of
-                  Left ferr -> pure (frameErrorRV ferr)
-                  Right entries -> do
-                    eAad <- decodeInputBytes pAad aadLen
-                    case eAad of
-                      Left _ -> pure ckrArgsBad
-                      Right aad -> do
-                        let mid = MechanismId (fromIntegral mech)
-                        withAuthWrapParams inst False mid pIv (CULong ivLen) raw $ \params made -> do
-                          -- The planner takes the tag behind the wrapped key.
-                          tag <- maybe (pure BS.empty)
-                            (\(call, _) -> BS.packCStringLen
-                              (castPtr (acTag call), acTagLen call)) made
-                          m <- snapshotModel (siEnv inst)
-                          let plan = withKeyTemplate AttrUnwrapTemplate m st
-                                (ExternalHandle (fromIntegral wrapH)) [entries] $
-                                planAuthUnwrapKey m st mid params
-                                  (ExternalHandle (fromIntegral wrapH)) (blob <> tag)
-                                  aad . concat
-                              fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
-                          eHs <- runKeyPlan inst m st plan
-                          let wh = ExternalHandle (fromIntegral wrapH)
-                          case eHs of
-                            Left rv -> usdtTerminalKey inst fid mid params (Just wh) rv
-                            Right [oh] -> do
-                              poke phKey (CULong oh)
-                              usdtTerminalKey inst fid mid params (Just wh) ckrOk
-                            Right _ -> usdtTerminalKey inst fid mid params (Just wh)
-                              ckrGeneralError
+        withInput pIv ivLen $ \raw -> do
+          withInput pBlob blobLen $ \blob -> do
+            withCreationFrame pFrame (CULong frameLen) $ \entries -> do
+              withInput pAad aadLen $ \aad -> do
+                let mid = MechanismId (fromIntegral mech)
+                withAuthWrapParams inst False mid pIv (CULong ivLen) raw $ \params made -> do
+                  -- The planner takes the tag behind the wrapped key.
+                  tag <- maybe (pure BS.empty)
+                    (\(call, _) -> BS.packCStringLen
+                      (castPtr (acTag call), acTagLen call)) made
+                  m <- snapshotModel (siEnv inst)
+                  let plan = withKeyTemplate AttrUnwrapTemplate m st
+                        (ExternalHandle (fromIntegral wrapH)) [entries] $
+                        planAuthUnwrapKey m st mid params
+                          (ExternalHandle (fromIntegral wrapH)) (blob <> tag)
+                          aad . concat
+                      fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
+                  eHs <- runKeyPlan inst m st plan
+                  landNewKey phKey (usdtTerminalKey inst fid mid params
+                    (Just (ExternalHandle (fromIntegral wrapH)))) eHs
 
 -- | Derive one or more keys. The parameter structs are translated here;
 -- 'planDerive' checks the base key first, so a base of the wrong type
@@ -553,59 +456,53 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
     in if phKey == nullPtr && not (isKeyMatMulti mid)
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        eParams <- decodeInputBytes pParams paramsLen
-        case eParams of
-          Left _ -> pure ckrArgsBad
-          Right raw -> do
-            eTmpl <- readCreationFrame pFrame (CULong frameLen)
-            case eTmpl of
-              Left ferr -> pure (frameErrorRV ferr)
-              Right entries ->
-                if not (isDeriveMech mid)
-                  then pure (rvOf CKR_MECHANISM_INVALID)
-                  -- The derive path bypasses the registry, so the
-                  -- intake gates experimental rows on the opt-in
-                  -- itself (the Init path gets this from
-                  -- 'lookupBehavior').
-                  else if isExperimentalDeriveMech mid
-                          && not (experimentalEnabled
-                            (rulesRegistry (envRules (siEnv inst))))
-                    then pure (rvOf CKR_MECHANISM_INVALID)
-                    else deriveBlobEx mid raw >>= \case
-                   -- An additional-key template that the shared
-                   -- frame decoder refuses answers the primary
-                   -- template's code, before planning.
-                   Left rv -> pure rv
-                   Right (blob, extraTmpls, wb) -> do
-                    m <- snapshotModel (siEnv inst)
-                    let base = ExternalHandle (fromIntegral baseH)
-                        planned = planDerive m st mid base . encodeDeriveParams blob
-                        -- The template of the base key is for keys, and
-                        -- HKDF-DATA makes a data object.
-                        plan
-                          | mid == hkdfDataMech = planned [entries]
-                          | otherwise = withKeyTemplate AttrDeriveTemplate m st base
-                              (entries : extraTmpls) planned
-                    case wb of
-                      WbKeyMat slots -> do
-                        eOut <- runKeyPlanFull inst m st plan
-                        case eOut of
-                          Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty
-                            (Just (ExternalHandle (fromIntegral baseH))) rv
-                          Right outs -> do
-                            rv <- publishKeyMat slots outs phKey
-                            usdtTerminalKey inst F_DeriveKey mid BS.empty
-                              (Just (ExternalHandle (fromIntegral baseH))) rv
-                      _ -> do
-                        eHs <- runKeyPlan inst m st plan
-                        case eHs of
-                          Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty
-                            (Just (ExternalHandle (fromIntegral baseH))) rv
-                          Right hs -> do
-                            rv <- publishHandles wb hs
-                            when (rv == ckrOk) (publishVersion m mid)
-                            usdtTerminalKey inst F_DeriveKey mid BS.empty
-                              (Just (ExternalHandle (fromIntegral baseH))) rv
+        withInput pParams paramsLen $ \raw -> do
+          withCreationFrame pFrame (CULong frameLen) $ \entries ->
+            if not (isDeriveMech mid)
+              then pure (rvOf CKR_MECHANISM_INVALID)
+              -- The derive path bypasses the registry, so the
+              -- intake gates experimental rows on the opt-in
+              -- itself (the Init path gets this from
+              -- 'lookupBehavior').
+              else if isExperimentalDeriveMech mid
+                      && not (experimentalEnabled
+                        (rulesRegistry (envRules (siEnv inst))))
+                then pure (rvOf CKR_MECHANISM_INVALID)
+                else deriveBlobEx mid raw >>= \case
+               -- An additional-key template that the shared
+               -- frame decoder refuses answers the primary
+               -- template's code, before planning.
+               Left rv -> pure rv
+               Right (blob, extraTmpls, wb) -> do
+                m <- snapshotModel (siEnv inst)
+                let base = ExternalHandle (fromIntegral baseH)
+                    planned = planDerive m st mid base . encodeDeriveParams blob
+                    -- The template of the base key is for keys, and
+                    -- HKDF-DATA makes a data object.
+                    plan
+                      | mid == hkdfDataMech = planned [entries]
+                      | otherwise = withKeyTemplate AttrDeriveTemplate m st base
+                          (entries : extraTmpls) planned
+                case wb of
+                  WbKeyMat slots -> do
+                    eOut <- runKeyPlanFull inst m st plan
+                    case eOut of
+                      Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty
+                        (Just (ExternalHandle (fromIntegral baseH))) rv
+                      Right outs -> do
+                        rv <- publishKeyMat slots outs phKey
+                        usdtTerminalKey inst F_DeriveKey mid BS.empty
+                          (Just (ExternalHandle (fromIntegral baseH))) rv
+                  _ -> do
+                    eHs <- runKeyPlan inst m st plan
+                    case eHs of
+                      Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty
+                        (Just (ExternalHandle (fromIntegral baseH))) rv
+                      Right hs -> do
+                        rv <- publishHandles wb hs
+                        when (rv == ckrOk) (publishVersion m mid)
+                        usdtTerminalKey inst F_DeriveKey mid BS.empty
+                          (Just (ExternalHandle (fromIntegral baseH))) rv
   where
     -- A master-key derive tells the caller which protocol version
     -- the client put into the pre-master key: a server compares it

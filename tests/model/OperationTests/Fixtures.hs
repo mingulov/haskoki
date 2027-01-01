@@ -65,7 +65,7 @@ import Haskoki.Operation
   , mkActiveDigest
   , setLive
   )
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
+import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Registry
   ( Descriptor (..)
   , Family (..)
@@ -244,7 +244,7 @@ runCipherEffect fx = GotCryptoError (CryptoFailed ("unexpected effect: " ++ show
 stagedBytes :: StepOutcome -> Maybe ByteString
 stagedBytes out = case soPlan out of
   Just plan -> case opWrites plan of
-    [TypedWrite _ _ (PayloadBytes bs)] -> Just bs
+    [TypedWrite _ _ bs] -> Just bs
     _ -> Nothing
   Nothing -> Nothing
 

@@ -1,3 +1,4 @@
+{-# LANGUAGE OrPatterns #-}
 {- | Planned-crypto currency between planners and drivers (pure).
 
 'CryptoEffect' is one planned unit of crypto, 'CryptoResult' the
@@ -44,22 +45,25 @@ import Haskoki.Types
   , redactShown
   )
 
--- | A typed crypto failure reported by a driver. The eight structured
--- cases mirror the backend failure taxonomy one-to-one, so
--- adapters preserve every category with its fields instead of
--- concatenating strings; 'CryptoFailed' is the unclassified
--- driver-malfunction bucket only. Finishers map failures onto return
--- codes ('cryptoCode').
+-- | Why the engine refused or failed, from the backend up to the return
+-- code ('interpretError'). The first text names the operation.
 data CryptoError
   = CryptoFailed !String
+    -- ^ The driver's own refusal, with no better category.
   | CryptoUnsupported !String !String
+    -- ^ The backend does not offer it. Never tried again another way.
   | CryptoBadParam !String !String
   | CryptoBadKey !String !String
   | CryptoMechParamInvalid !String !String
+    -- ^ Parameters that only the backend can check, such as an ECDH peer
+    -- point that is not on the curve.
   | CryptoAuthFailed !String
+    -- ^ A signature or a tag that does not match.
   | CryptoSigLenRange !String
+    -- ^ The length alone shows that the signature is wrong.
   | CryptoInvalidState !String !String
   | CryptoNative !String !Int !String
+    -- ^ The native call failed with this code.
   | CryptoResourceGone !String !EngineResourceId
   deriving (Eq, Show)
 
@@ -191,9 +195,7 @@ data TypedError
 -- native failures keep the general collapse deliberately (see
 -- docs/dev/adr/ADR-20.md - the typed failure reaches the trace
 -- sink). Verify-shaped calls report authentication as
--- a verdict ('GotValid False'), never through an error. Backend
--- failures normalize through the adapters first ('toCryptoError'
--- in either layer, then 'TyCrypto'). Every crypto-to-code leg
+-- a verdict ('GotValid False'), never through an error. Every crypto-to-code leg
 -- routes through here (pinned by the funnel test). Per-function
 -- rows are pinned in tests/fixtures/code-snapshot.txt.
 -- | A kept-general-error cause: the function whose cell served
@@ -239,14 +241,14 @@ interpretError fid terr = case terr of
   TyCrypto e -> case e of
     CryptoFailed _ -> CKR_GENERAL_ERROR
     CryptoUnsupported _ _ -> CKR_MECHANISM_INVALID
-    CryptoBadParam _ _ -> badParamCode fid
-    CryptoBadKey _ _ -> badKeyCode fid
+    CryptoBadParam _ _ -> badParamCode (failureCodes fid)
+    CryptoBadKey _ _ -> badKeyCode (failureCodes fid)
     CryptoMechParamInvalid _ _ -> CKR_MECHANISM_PARAM_INVALID
     CryptoAuthFailed _ -> authFailedCode fid
     CryptoSigLenRange _ -> CKR_SIGNATURE_LEN_RANGE
     CryptoInvalidState _ _ -> CKR_GENERAL_ERROR
     CryptoNative {} -> CKR_GENERAL_ERROR
-    CryptoResourceGone _ _ -> resourceGoneCode fid
+    CryptoResourceGone _ _ -> resourceGoneCode (failureCodes fid)
 
 -- | Failed-authentication cell: unwrap legs name the wrapped key,
 -- encrypt and sign legs the data (raw RSA input that is not below the
@@ -259,306 +261,43 @@ authFailedCode fid = case fid of
                  , F_EncryptMessage, F_SignMessage ] -> CKR_DATA_INVALID
   _ -> CKR_ENCRYPTED_DATA_INVALID
 
--- | Bad-key cell: the backend rejected bound key material. Sign,
--- verify, cipher and message execution legs take the 5.1.1
--- fallback (KEY_FUNCTION_NOT_PERMITTED is a 5.1.6
--- usage-attribute denial, absent from the 5.8-5.16 execution
--- sets); wrap, unwrap and KEM legs take it for bare bound-key
--- refusals; generation takes attribute-value-invalid (5.18.1)
--- and pair generation domain-params-invalid (5.18.2 + 5.1.6);
--- derivation takes key-type-inconsistent (5.18.5). Legs without
--- a finishing route keep the general collapse (totality only).
-badKeyCode :: FunctionId -> ReturnCode
-badKeyCode fid = case fid of
-  -- Digest legs (5.12).
-  F_DigestInit -> CKR_GENERAL_ERROR
-  F_Digest -> CKR_GENERAL_ERROR
-  F_DigestUpdate -> CKR_GENERAL_ERROR
-  F_DigestFinal -> CKR_GENERAL_ERROR
-  -- Sign legs (5.13-5.14). The update leg executes HMAC
-  -- stream effects, so it takes the fallback like the cipher
-  -- update legs below.
-  F_SignInit -> CKR_GENERAL_ERROR
-  F_Sign -> CKR_FUNCTION_FAILED
-  F_SignUpdate -> CKR_FUNCTION_FAILED
-  F_SignFinal -> CKR_FUNCTION_FAILED
-  F_SignRecoverInit -> CKR_GENERAL_ERROR
-  F_SignRecover -> CKR_FUNCTION_FAILED
-  -- Verify legs (5.15-5.16); the update legs execute like the
-  -- sign update leg.
-  F_VerifyInit -> CKR_GENERAL_ERROR
-  F_Verify -> CKR_FUNCTION_FAILED
-  F_VerifyUpdate -> CKR_FUNCTION_FAILED
-  F_VerifyFinal -> CKR_FUNCTION_FAILED
-  F_VerifySignatureInit -> CKR_GENERAL_ERROR
-  F_VerifySignature -> CKR_FUNCTION_FAILED
-  F_VerifySignatureUpdate -> CKR_FUNCTION_FAILED
-  F_VerifySignatureFinal -> CKR_FUNCTION_FAILED
-  F_VerifyRecoverInit -> CKR_GENERAL_ERROR
-  F_VerifyRecover -> CKR_FUNCTION_FAILED
-  -- Cipher legs (5.8-5.11).
-  F_EncryptInit -> CKR_GENERAL_ERROR
-  F_Encrypt -> CKR_FUNCTION_FAILED
-  F_EncryptUpdate -> CKR_FUNCTION_FAILED
-  F_EncryptFinal -> CKR_FUNCTION_FAILED
-  F_DecryptInit -> CKR_GENERAL_ERROR
-  F_Decrypt -> CKR_FUNCTION_FAILED
-  F_DecryptUpdate -> CKR_FUNCTION_FAILED
-  F_DecryptFinal -> CKR_FUNCTION_FAILED
-  -- Message legs (5.9/5.11/5.14/5.16).
-  F_MessageEncryptInit -> CKR_GENERAL_ERROR
-  F_MessageDecryptInit -> CKR_GENERAL_ERROR
-  F_MessageSignInit -> CKR_GENERAL_ERROR
-  F_MessageVerifyInit -> CKR_GENERAL_ERROR
-  F_EncryptMessage -> CKR_FUNCTION_FAILED
-  F_DecryptMessage -> CKR_FUNCTION_FAILED
-  F_SignMessage -> CKR_FUNCTION_FAILED
-  F_VerifyMessage -> CKR_FUNCTION_FAILED
-  F_EncryptMessageBegin -> CKR_GENERAL_ERROR
-  F_DecryptMessageBegin -> CKR_GENERAL_ERROR
-  F_SignMessageBegin -> CKR_GENERAL_ERROR
-  F_VerifyMessageBegin -> CKR_GENERAL_ERROR
-  F_EncryptMessageNext -> CKR_FUNCTION_FAILED
-  F_DecryptMessageNext -> CKR_FUNCTION_FAILED
-  F_SignMessageNext -> CKR_FUNCTION_FAILED
-  F_VerifyMessageNext -> CKR_FUNCTION_FAILED
-  F_MessageEncryptFinal -> CKR_GENERAL_ERROR
-  F_MessageDecryptFinal -> CKR_GENERAL_ERROR
-  F_MessageSignFinal -> CKR_GENERAL_ERROR
-  F_MessageVerifyFinal -> CKR_GENERAL_ERROR
-  -- Key management (5.18).
-  F_GenerateKey -> CKR_ATTRIBUTE_VALUE_INVALID
-  F_GenerateKeyPair -> CKR_DOMAIN_PARAMS_INVALID
-  F_DeriveKey -> CKR_KEY_TYPE_INCONSISTENT
-  F_WrapKey -> CKR_FUNCTION_FAILED
-  F_UnwrapKey -> CKR_FUNCTION_FAILED
-  F_WrapKeyAuthenticated -> CKR_FUNCTION_FAILED
-  F_UnwrapKeyAuthenticated -> CKR_FUNCTION_FAILED
-  F_EncapsulateKey -> CKR_FUNCTION_FAILED
-  F_DecapsulateKey -> CKR_FUNCTION_FAILED
-  -- Dual functions are composed of two single ones, and fail under
-  -- the name of the part.
-  F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
-  F_SignEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptVerifyUpdate -> CKR_GENERAL_ERROR
-  -- Session, object and lifecycle (no crypto leg).
-  F_GetInfo -> CKR_GENERAL_ERROR
-  F_GetSlotList -> CKR_GENERAL_ERROR
-  F_GetSessionInfo -> CKR_GENERAL_ERROR
-  F_OpenSession -> CKR_GENERAL_ERROR
-  F_CloseSession -> CKR_GENERAL_ERROR
-  F_Login -> CKR_GENERAL_ERROR
-  F_Logout -> CKR_GENERAL_ERROR
-  F_CreateObject -> CKR_GENERAL_ERROR
-  F_DestroyObject -> CKR_GENERAL_ERROR
-  F_CopyObject -> CKR_GENERAL_ERROR
-  F_FindObjects -> CKR_GENERAL_ERROR
-  F_GetAttributeValue -> CKR_GENERAL_ERROR
-  F_GetObjectSize -> CKR_GENERAL_ERROR
-  F_SetAttributeValue -> CKR_GENERAL_ERROR
-  F_SessionCancel -> CKR_GENERAL_ERROR
-  F_InitToken -> CKR_GENERAL_ERROR
-  F_InitPIN -> CKR_GENERAL_ERROR
-  F_SetPIN -> CKR_GENERAL_ERROR
+-- | The answers of a function when the engine refuses the key, refuses the
+-- input or has lost a resource. The standard lists different codes for
+-- each function (5.8 to 5.18). A function that starts no engine work, or
+-- whose list has no better code, answers @CKR_GENERAL_ERROR@. So do the
+-- dual functions: each part fails under its own name.
+data FailureCodes = FailureCodes
+  { badKeyCode, badParamCode, resourceGoneCode :: !ReturnCode }
 
--- | Bad-param cell: input widths and floors after the
--- mechanism-param-shaped producers reclassify to
--- 'CryptoMechParamInvalid'. Message/plaintext widths take
--- data-len-range (5.8-5.9, 5.13-5.16); ciphertext widths take
--- encrypted-data-len-range (5.10-5.11); verify-recover takes
--- signature-len-range (5.15.6); wrap takes key-size-range
--- (5.18.3); unwrap and decapsulation take wrapped-key-len-range
--- (5.18.4, 5.18.9); generation takes attribute-value-invalid
--- (5.18.1-5.18.2). Legs without a finishing route keep the
--- general collapse (totality only).
-badParamCode :: FunctionId -> ReturnCode
-badParamCode fid = case fid of
-  -- Digest legs (5.12).
-  F_DigestInit -> CKR_GENERAL_ERROR
-  F_Digest -> CKR_GENERAL_ERROR
-  F_DigestUpdate -> CKR_GENERAL_ERROR
-  F_DigestFinal -> CKR_GENERAL_ERROR
-  -- Sign legs (5.13-5.14).
-  F_SignInit -> CKR_GENERAL_ERROR
-  F_Sign -> CKR_DATA_LEN_RANGE
-  F_SignUpdate -> CKR_GENERAL_ERROR
-  F_SignFinal -> CKR_DATA_LEN_RANGE
-  F_SignRecoverInit -> CKR_GENERAL_ERROR
-  F_SignRecover -> CKR_DATA_LEN_RANGE
-  -- Verify legs (5.15-5.16).
-  F_VerifyInit -> CKR_GENERAL_ERROR
-  F_Verify -> CKR_DATA_LEN_RANGE
-  F_VerifyUpdate -> CKR_GENERAL_ERROR
-  F_VerifyFinal -> CKR_DATA_LEN_RANGE
-  F_VerifySignatureInit -> CKR_GENERAL_ERROR
-  F_VerifySignature -> CKR_DATA_LEN_RANGE
-  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
-  F_VerifySignatureFinal -> CKR_DATA_LEN_RANGE
-  F_VerifyRecoverInit -> CKR_GENERAL_ERROR
-  F_VerifyRecover -> CKR_SIGNATURE_LEN_RANGE
-  -- Cipher legs (5.8-5.11).
-  F_EncryptInit -> CKR_GENERAL_ERROR
-  F_Encrypt -> CKR_DATA_LEN_RANGE
-  F_EncryptUpdate -> CKR_DATA_LEN_RANGE
-  F_EncryptFinal -> CKR_DATA_LEN_RANGE
-  F_DecryptInit -> CKR_GENERAL_ERROR
-  F_Decrypt -> CKR_ENCRYPTED_DATA_LEN_RANGE
-  F_DecryptUpdate -> CKR_ENCRYPTED_DATA_LEN_RANGE
-  F_DecryptFinal -> CKR_ENCRYPTED_DATA_LEN_RANGE
-  -- Message legs (5.9/5.11/5.14/5.16).
-  F_MessageEncryptInit -> CKR_GENERAL_ERROR
-  F_MessageDecryptInit -> CKR_GENERAL_ERROR
-  F_MessageSignInit -> CKR_GENERAL_ERROR
-  F_MessageVerifyInit -> CKR_GENERAL_ERROR
-  F_EncryptMessage -> CKR_DATA_LEN_RANGE
-  F_DecryptMessage -> CKR_ENCRYPTED_DATA_LEN_RANGE
-  F_SignMessage -> CKR_DATA_LEN_RANGE
-  F_VerifyMessage -> CKR_DATA_LEN_RANGE
-  F_EncryptMessageBegin -> CKR_GENERAL_ERROR
-  F_DecryptMessageBegin -> CKR_GENERAL_ERROR
-  F_SignMessageBegin -> CKR_GENERAL_ERROR
-  F_VerifyMessageBegin -> CKR_GENERAL_ERROR
-  F_EncryptMessageNext -> CKR_DATA_LEN_RANGE
-  F_DecryptMessageNext -> CKR_ENCRYPTED_DATA_LEN_RANGE
-  F_SignMessageNext -> CKR_DATA_LEN_RANGE
-  F_VerifyMessageNext -> CKR_DATA_LEN_RANGE
-  F_MessageEncryptFinal -> CKR_GENERAL_ERROR
-  F_MessageDecryptFinal -> CKR_GENERAL_ERROR
-  F_MessageSignFinal -> CKR_GENERAL_ERROR
-  F_MessageVerifyFinal -> CKR_GENERAL_ERROR
-  -- Key management (5.18).
-  F_GenerateKey -> CKR_ATTRIBUTE_VALUE_INVALID
-  F_GenerateKeyPair -> CKR_ATTRIBUTE_VALUE_INVALID
-  F_DeriveKey -> CKR_GENERAL_ERROR
-  F_WrapKey -> CKR_KEY_SIZE_RANGE
-  F_UnwrapKey -> CKR_WRAPPED_KEY_LEN_RANGE
-  F_WrapKeyAuthenticated -> CKR_KEY_SIZE_RANGE
-  F_UnwrapKeyAuthenticated -> CKR_WRAPPED_KEY_LEN_RANGE
-  F_EncapsulateKey -> CKR_GENERAL_ERROR
-  F_DecapsulateKey -> CKR_WRAPPED_KEY_LEN_RANGE
-  -- Dual functions are composed of two single ones, and fail under
-  -- the name of the part.
-  F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
-  F_SignEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptVerifyUpdate -> CKR_GENERAL_ERROR
-  -- Session, object and lifecycle (no crypto leg).
-  F_GetInfo -> CKR_GENERAL_ERROR
-  F_GetSlotList -> CKR_GENERAL_ERROR
-  F_GetSessionInfo -> CKR_GENERAL_ERROR
-  F_OpenSession -> CKR_GENERAL_ERROR
-  F_CloseSession -> CKR_GENERAL_ERROR
-  F_Login -> CKR_GENERAL_ERROR
-  F_Logout -> CKR_GENERAL_ERROR
-  F_CreateObject -> CKR_GENERAL_ERROR
-  F_DestroyObject -> CKR_GENERAL_ERROR
-  F_CopyObject -> CKR_GENERAL_ERROR
-  F_FindObjects -> CKR_GENERAL_ERROR
-  F_GetAttributeValue -> CKR_GENERAL_ERROR
-  F_GetObjectSize -> CKR_GENERAL_ERROR
-  F_SetAttributeValue -> CKR_GENERAL_ERROR
-  F_SessionCancel -> CKR_GENERAL_ERROR
-  F_InitToken -> CKR_GENERAL_ERROR
-  F_InitPIN -> CKR_GENERAL_ERROR
-  F_SetPIN -> CKR_GENERAL_ERROR
-
--- | Resource-gone cell: the backend lost a referenced stream
--- or key - a 5.1.3 device-side state failure, listed in every
--- execution set below (digest 5.12.3/5.12.5, sign 5.13-5.14,
--- verify 5.15-5.16, cipher 5.8-5.11, key 5.18.3-5.18.9).
--- Legs that resolve no backend resources keep the general
--- collapse (totality only).
-resourceGoneCode :: FunctionId -> ReturnCode
-resourceGoneCode fid = case fid of
-  -- Digest legs (5.12).
-  F_DigestInit -> CKR_GENERAL_ERROR
-  F_Digest -> CKR_GENERAL_ERROR
-  F_DigestUpdate -> CKR_DEVICE_ERROR
-  F_DigestFinal -> CKR_DEVICE_ERROR
-  -- Sign legs (5.13-5.14).
-  F_SignInit -> CKR_GENERAL_ERROR
-  F_Sign -> CKR_DEVICE_ERROR
-  F_SignUpdate -> CKR_GENERAL_ERROR
-  F_SignFinal -> CKR_DEVICE_ERROR
-  F_SignRecoverInit -> CKR_GENERAL_ERROR
-  F_SignRecover -> CKR_DEVICE_ERROR
-  -- Verify legs (5.15-5.16).
-  F_VerifyInit -> CKR_GENERAL_ERROR
-  F_Verify -> CKR_DEVICE_ERROR
-  F_VerifyUpdate -> CKR_GENERAL_ERROR
-  F_VerifyFinal -> CKR_DEVICE_ERROR
-  F_VerifySignatureInit -> CKR_GENERAL_ERROR
-  F_VerifySignature -> CKR_DEVICE_ERROR
-  F_VerifySignatureUpdate -> CKR_GENERAL_ERROR
-  F_VerifySignatureFinal -> CKR_DEVICE_ERROR
-  F_VerifyRecoverInit -> CKR_GENERAL_ERROR
-  F_VerifyRecover -> CKR_DEVICE_ERROR
-  -- Cipher legs (5.8-5.11).
-  F_EncryptInit -> CKR_GENERAL_ERROR
-  F_Encrypt -> CKR_DEVICE_ERROR
-  F_EncryptUpdate -> CKR_DEVICE_ERROR
-  F_EncryptFinal -> CKR_DEVICE_ERROR
-  F_DecryptInit -> CKR_GENERAL_ERROR
-  F_Decrypt -> CKR_DEVICE_ERROR
-  F_DecryptUpdate -> CKR_DEVICE_ERROR
-  F_DecryptFinal -> CKR_DEVICE_ERROR
-  -- Message legs (5.9/5.11/5.14/5.16).
-  F_MessageEncryptInit -> CKR_GENERAL_ERROR
-  F_MessageDecryptInit -> CKR_GENERAL_ERROR
-  F_MessageSignInit -> CKR_GENERAL_ERROR
-  F_MessageVerifyInit -> CKR_GENERAL_ERROR
-  F_EncryptMessage -> CKR_DEVICE_ERROR
-  F_DecryptMessage -> CKR_DEVICE_ERROR
-  F_SignMessage -> CKR_DEVICE_ERROR
-  F_VerifyMessage -> CKR_DEVICE_ERROR
-  F_EncryptMessageBegin -> CKR_GENERAL_ERROR
-  F_DecryptMessageBegin -> CKR_GENERAL_ERROR
-  F_SignMessageBegin -> CKR_GENERAL_ERROR
-  F_VerifyMessageBegin -> CKR_GENERAL_ERROR
-  F_EncryptMessageNext -> CKR_DEVICE_ERROR
-  F_DecryptMessageNext -> CKR_DEVICE_ERROR
-  F_SignMessageNext -> CKR_DEVICE_ERROR
-  F_VerifyMessageNext -> CKR_DEVICE_ERROR
-  F_MessageEncryptFinal -> CKR_GENERAL_ERROR
-  F_MessageDecryptFinal -> CKR_GENERAL_ERROR
-  F_MessageSignFinal -> CKR_GENERAL_ERROR
-  F_MessageVerifyFinal -> CKR_GENERAL_ERROR
-  -- Key management (5.18).
-  F_GenerateKey -> CKR_GENERAL_ERROR
-  F_GenerateKeyPair -> CKR_GENERAL_ERROR
-  F_DeriveKey -> CKR_DEVICE_ERROR
-  F_WrapKey -> CKR_DEVICE_ERROR
-  F_UnwrapKey -> CKR_DEVICE_ERROR
-  F_WrapKeyAuthenticated -> CKR_DEVICE_ERROR
-  F_UnwrapKeyAuthenticated -> CKR_DEVICE_ERROR
-  F_EncapsulateKey -> CKR_DEVICE_ERROR
-  F_DecapsulateKey -> CKR_DEVICE_ERROR
-  -- Dual functions are composed of two single ones, and fail under
-  -- the name of the part.
-  F_DigestEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptDigestUpdate -> CKR_GENERAL_ERROR
-  F_SignEncryptUpdate -> CKR_GENERAL_ERROR
-  F_DecryptVerifyUpdate -> CKR_GENERAL_ERROR
-  -- Session, object and lifecycle (no crypto leg).
-  F_GetInfo -> CKR_GENERAL_ERROR
-  F_GetSlotList -> CKR_GENERAL_ERROR
-  F_GetSessionInfo -> CKR_GENERAL_ERROR
-  F_OpenSession -> CKR_GENERAL_ERROR
-  F_CloseSession -> CKR_GENERAL_ERROR
-  F_Login -> CKR_GENERAL_ERROR
-  F_Logout -> CKR_GENERAL_ERROR
-  F_CreateObject -> CKR_GENERAL_ERROR
-  F_DestroyObject -> CKR_GENERAL_ERROR
-  F_CopyObject -> CKR_GENERAL_ERROR
-  F_FindObjects -> CKR_GENERAL_ERROR
-  F_GetAttributeValue -> CKR_GENERAL_ERROR
-  F_GetObjectSize -> CKR_GENERAL_ERROR
-  F_SetAttributeValue -> CKR_GENERAL_ERROR
-  F_SessionCancel -> CKR_GENERAL_ERROR
-  F_InitToken -> CKR_GENERAL_ERROR
-  F_InitPIN -> CKR_GENERAL_ERROR
-  F_SetPIN -> CKR_GENERAL_ERROR
+failureCodes :: FunctionId -> FailureCodes
+failureCodes fid = case fid of
+  (F_Sign; F_SignFinal; F_SignRecover
+    ; F_Verify; F_VerifyFinal; F_VerifySignature; F_VerifySignatureFinal
+    ; F_Encrypt; F_EncryptUpdate; F_EncryptFinal
+    ; F_EncryptMessage; F_EncryptMessageNext; F_SignMessage; F_SignMessageNext
+    ; F_VerifyMessage; F_VerifyMessageNext) ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_DATA_LEN_RANGE CKR_DEVICE_ERROR
+  (F_Decrypt; F_DecryptUpdate; F_DecryptFinal; F_DecryptMessage; F_DecryptMessageNext) ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_ENCRYPTED_DATA_LEN_RANGE CKR_DEVICE_ERROR
+  F_VerifyRecover ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_SIGNATURE_LEN_RANGE CKR_DEVICE_ERROR
+  (F_SignUpdate; F_VerifyUpdate; F_VerifySignatureUpdate) ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_GENERAL_ERROR CKR_GENERAL_ERROR
+  (F_DigestUpdate; F_DigestFinal) ->
+      FailureCodes CKR_GENERAL_ERROR CKR_GENERAL_ERROR CKR_DEVICE_ERROR
+  F_GenerateKey ->
+      FailureCodes CKR_ATTRIBUTE_VALUE_INVALID CKR_ATTRIBUTE_VALUE_INVALID CKR_GENERAL_ERROR
+  F_GenerateKeyPair ->
+      FailureCodes CKR_DOMAIN_PARAMS_INVALID CKR_ATTRIBUTE_VALUE_INVALID CKR_GENERAL_ERROR
+  F_DeriveKey ->
+      FailureCodes CKR_KEY_TYPE_INCONSISTENT CKR_GENERAL_ERROR CKR_DEVICE_ERROR
+  (F_WrapKey; F_WrapKeyAuthenticated) ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_KEY_SIZE_RANGE CKR_DEVICE_ERROR
+  (F_UnwrapKey; F_UnwrapKeyAuthenticated; F_DecapsulateKey) ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_WRAPPED_KEY_LEN_RANGE CKR_DEVICE_ERROR
+  F_EncapsulateKey ->
+      FailureCodes CKR_FUNCTION_FAILED CKR_GENERAL_ERROR CKR_DEVICE_ERROR
+  _ -> FailureCodes CKR_GENERAL_ERROR CKR_GENERAL_ERROR CKR_GENERAL_ERROR
 
 -- | One planned unit of crypto: the family, mechanism, bound key
 -- object, opaque parameters, and the full input the driver executes
@@ -862,18 +601,13 @@ showFx name fields =
     join _ [x] = x
     join sep (x : xs) = x ++ sep ++ join sep xs
 
--- | The driver's answer to one planned effect: output bytes, a
--- verification verdict, an allocated backend resource, a unit feed
--- acknowledgment, or a typed failure. A resource answer belongs
--- only to allocation finishers; a unit answer belongs only to feed
--- steps - anywhere else they are driver-protocol violations. 'GotUnit'
--- keeps feed answers unit-typed through the driver
--- helpers, distinct from empty bytes, until 'encodeResult'.
+-- | The driver's answer to a planned effect: bytes (none for a step that
+-- only feeds a stream), a verdict, a new backend resource or a failure. A
+-- finisher that gets an answer of another kind fails its step.
 data CryptoResult
   = GotBytes !ByteString
   | GotValid !Bool
   | GotResource !EngineResourceId
-  | GotUnit
   | GotCryptoError !CryptoError
   deriving (Eq)
 
@@ -887,5 +621,4 @@ instance Show CryptoResult where
   show (GotBytes bs) = "GotBytes " ++ redactShown "bytes" (BS.length bs)
   show (GotValid b) = "GotValid " ++ show b
   show (GotResource r) = "GotResource " ++ show r
-  show GotUnit = "GotUnit"
   show (GotCryptoError e) = "GotCryptoError " ++ show e

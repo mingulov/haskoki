@@ -30,7 +30,7 @@ import Test.Tasty.HUnit (assertEqual, assertFailure)
 import HexBytes (hex)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EcSpec (..)
@@ -62,27 +62,27 @@ expectOk label r = case r of
 
 expectUnsupported :: String -> EngineResult a -> IO ()
 expectUnsupported label r = case r of
-  EngineFail (BackendUnsupported _ _) -> pure ()
-  EngineFail e -> assertFailure (label ++ ": expected BackendUnsupported, got " ++ show e)
-  EngineOk _ -> assertFailure (label ++ ": expected BackendUnsupported, got EngineOk")
+  EngineFail (CryptoUnsupported _ _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected CryptoUnsupported, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected CryptoUnsupported, got EngineOk")
 
 expectBadParam :: String -> EngineResult a -> IO ()
 expectBadParam label r = case r of
-  EngineFail (BackendBadParam _ _) -> pure ()
-  EngineFail e -> assertFailure (label ++ ": expected BackendBadParam, got " ++ show e)
-  EngineOk _ -> assertFailure (label ++ ": expected BackendBadParam, got EngineOk")
+  EngineFail (CryptoBadParam _ _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected CryptoBadParam, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected CryptoBadParam, got EngineOk")
 
 expectResourceGone :: String -> EngineResult a -> IO ()
 expectResourceGone label r = case r of
-  EngineFail (BackendResourceGone _ _) -> pure ()
-  EngineFail e -> assertFailure (label ++ ": expected BackendResourceGone, got " ++ show e)
-  EngineOk _ -> assertFailure (label ++ ": expected BackendResourceGone, got EngineOk")
+  EngineFail (CryptoResourceGone _ _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected CryptoResourceGone, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected CryptoResourceGone, got EngineOk")
 
 expectAuthFailed :: String -> EngineResult a -> IO ()
 expectAuthFailed label r = case r of
-  EngineFail (BackendAuthFailed _) -> pure ()
-  EngineFail e -> assertFailure (label ++ ": expected BackendAuthFailed, got " ++ show e)
-  EngineOk _ -> assertFailure (label ++ ": expected BackendAuthFailed, got EngineOk")
+  EngineFail (CryptoAuthFailed _) -> pure ()
+  EngineFail e -> assertFailure (label ++ ": expected CryptoAuthFailed, got " ++ show e)
+  EngineOk _ -> assertFailure (label ++ ": expected CryptoAuthFailed, got EngineOk")
 
 hexBytes :: ByteString -> String
 hexBytes bs = concatMap byte (BS.unpack bs)
@@ -114,7 +114,7 @@ openSynth seed = do
 
 expectBadKey :: Show a => String -> EngineResult a -> IO ()
 expectBadKey label r = case r of
-  EngineFail (BackendBadKey _ _) -> pure ()
+  EngineFail (CryptoBadKey _ _) -> pure ()
   other -> assertFailure (label ++ ": expected BadKey, got " ++ show other)
 
 des3Key24 :: KeyMaterial

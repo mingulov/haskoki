@@ -1,5 +1,6 @@
 {- | Haskoki.Der.Primitives: DER tag-length-value readers and writers, algorithm OIDs.
 -}
+{-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Der.Primitives
   ( integerToBE
   , derOctet
@@ -20,10 +21,14 @@ module Haskoki.Der.Primitives
   , derInt
   , whole
   , pkcs8KeyOctets
+  , spkiParts
+  , pkcs8Parts
+  , ofWidth
   , pkcs8Bare
   ) where
 
 
+import Control.Monad (guard)
 import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
@@ -171,6 +176,40 @@ whole tag el = do
   case (t, BS.null rest) of
     (tag', True) | tag' == tag -> Just content
     _ -> Nothing
+
+-- | The parts of the algorithm identifier and the key bits of an SPKI. The
+-- bit string must be whole bytes.
+spkiParts :: ByteString -> Maybe ([ByteString], ByteString)
+spkiParts der = do
+  [algId, bits] <- whole 0x30 der >>= seqTop
+  algorithm <- whole 0x30 algId >>= seqTop
+  (0, key) <- whole 0x03 bits >>= BS.uncons
+  pure (algorithm, key)
+
+-- | The parts of the algorithm identifier and the key octets of a PKCS#8
+-- of version 0 without optional parts ('pkcs8Bare').
+pkcs8Parts :: ByteString -> Maybe ([ByteString], ByteString)
+pkcs8Parts der = do
+  [version, algId, oct] <- whole 0x30 der >>= seqTop
+  0 <- derInt version >>= lone
+  algorithm <- whole 0x30 algId >>= seqTop
+  key <- whole 0x04 oct
+  pure (algorithm, key)
+  where
+    lone bs = do
+      (b, "") <- BS.uncons bs
+      pure b
+
+-- | The algorithm OID, which must be the only part, and a key of the width
+-- that belongs to it.
+ofWidth
+  :: (ByteString -> Maybe Int) -> ([ByteString], ByteString)
+  -> Maybe (ByteString, ByteString)
+ofWidth widthOf (algorithm, key) = do
+  [oid] <- pure algorithm
+  width <- widthOf oid
+  guard (BS.length key == width)
+  pure (oid, key)
 
 -- | A PKCS#8 structure without its optional attributes and public
 -- key, as version 0: the one form that the per-algorithm readers

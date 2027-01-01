@@ -22,7 +22,7 @@ import Data.Word (Word8)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , digestOutLen
@@ -31,8 +31,7 @@ import Haskoki.Engine.Backend
   , MacSpec (..)
   )
 import Haskoki.Engine.Driver.Common (digestOfStem)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
   , IkeRecipe (..)
@@ -122,7 +121,7 @@ runIke env ex key mAux prev outLen = case key of
         , (outLen + h - 1) `div` h <= 255 -> do
             r <- ikePrfPlusExpand env (ieAlg ex) kb (ieBlob1 ex) outLen
             pure $ case r of
-              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineFail err -> GotCryptoError err
               EngineOk d -> GotBytes (BS.take outLen d)
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE prf+ length out of range"))
@@ -133,7 +132,7 @@ runIke env ex key mAux prev outLen = case key of
                   else (kb, ieBlob1 ex <> ieBlob2 ex)
             r <- macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kk) msg
             pure $ case r of
-              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineFail err -> GotCryptoError err
               EngineOk d -> GotBytes (BS.take outLen d)
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE PRF length out of range"))
@@ -147,7 +146,7 @@ runIke env ex key mAux prev outLen = case key of
               let msg = prev <> gx <> ieBlob1 ex <> ieBlob2 ex <> BS.singleton (ieKeyNum ex)
               r <- macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kb) msg
               pure $ case r of
-                EngineFail err -> GotCryptoError (toCryptoError err)
+                EngineFail err -> GotCryptoError err
                 EngineOk d -> GotBytes (BS.take outLen d)
           | otherwise -> pure (GotCryptoError (CryptoFailed
               "driver: IKEv1-PRF length out of range"))
@@ -156,7 +155,7 @@ runIke env ex key mAux prev outLen = case key of
         , extTruncOk auxB (ieBlob1 ex) (BS.length kb) outLen -> do
             r <- ikeExtExpand env (ieAlg ex) kb auxB (ieBlob1 ex) outLen
             pure $ case r of
-              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineFail err -> GotCryptoError err
               EngineOk d -> GotBytes (BS.take outLen d)
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE extended length out of range"))
@@ -250,7 +249,7 @@ runIke2Multi env ex kb sks outLen
         | (outLen + h - 1) `div` h <= 255 -> do
             r <- ikePrfPlusExpand env (eAlg ex) kb seed outLen
             pure $ case r of
-              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineFail err -> GotCryptoError err
               EngineOk d -> GotBytes (BS.take outLen d)
       _ -> pure (GotCryptoError (CryptoFailed
         "driver: IKEv2 multi-key prf+ length out of range"))
@@ -259,7 +258,7 @@ runIke2Multi env ex kb sks outLen
         | outLen <= h -> do
             r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
             pure $ case r of
-              EngineFail err -> GotCryptoError (toCryptoError err)
+              EngineFail err -> GotCryptoError err
               EngineOk d -> GotBytes (BS.take outLen d)
       _ -> pure (GotCryptoError (CryptoFailed
         "driver: IKEv2 multi-key PRF length out of range"))
@@ -281,7 +280,7 @@ runIke2Resume env ex key outLen = case key of
           | outLen >= 1 && outLen <= h -> do
               r <- macSign env (MacHMAC (eAlg ex) Nothing) (KeyBytes kb) seed
               pure $ case r of
-                EngineFail err -> GotCryptoError (toCryptoError err)
+                EngineFail err -> GotCryptoError err
                 EngineOk d -> GotBytes (BS.take outLen d)
         _ -> pure (GotCryptoError (CryptoFailed
           "driver: IKEv2 resumption length out of range"))
@@ -297,12 +296,12 @@ runIke2Resume env ex key outLen = case key of
 -- (never wraps: past 255 blocks refuses).
 ikePrfPlusExpand :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
 ikePrfPlusExpand env alg kb seed outLen = case digestOutLen alg of
-  Nothing -> pure (EngineFail (BackendBadParam "ikePrfPlusExpand"
+  Nothing -> pure (EngineFail (CryptoBadParam "ikePrfPlusExpand"
     "IKE prf+ needs a fixed-width HMAC"))
   Just h
-    | outLen < 1 -> pure (EngineFail (BackendBadParam "ikePrfPlusExpand"
+    | outLen < 1 -> pure (EngineFail (CryptoBadParam "ikePrfPlusExpand"
         "IKE prf+ length out of range"))
-    | n > 255 -> pure (EngineFail (BackendBadParam "ikePrfPlusExpand"
+    | n > 255 -> pure (EngineFail (CryptoBadParam "ikePrfPlusExpand"
         "IKE prf+ length exceeds the counter capacity"))
     | otherwise -> go 1 BS.empty []
     where
@@ -324,18 +323,18 @@ ikePrfPlusExpand env alg kb seed outLen = case digestOutLen alg of
 -- truncates (RFC 2409 appendix B).
 ikeExtExpand :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> Maybe ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
 ikeExtExpand env alg kb mGx extra outLen
-  | outLen < 1 = pure (EngineFail (BackendBadParam "ikeExtExpand"
+  | outLen < 1 = pure (EngineFail (CryptoBadParam "ikeExtExpand"
       "IKE extended length out of range"))
   | otherwise = case (mGx, BS.null extra) of
       (Nothing, True)
         | maybe False (outLen >) (digestOutLen alg) -> expand
         | outLen <= BS.length kb -> pure (EngineOk (BS.take outLen kb))
-        | otherwise -> pure (EngineFail (BackendBadParam "ikeExtExpand"
+        | otherwise -> pure (EngineFail (CryptoBadParam "ikeExtExpand"
             "IKE extended truncation exceeds the base length"))
       _ -> expand
   where
     expand = case digestOutLen alg of
-        Nothing -> pure (EngineFail (BackendBadParam "ikeExtExpand"
+        Nothing -> pure (EngineFail (CryptoBadParam "ikeExtExpand"
           "IKE extended needs a fixed-width HMAC"))
         Just h ->
           let seed = maybe BS.empty id mGx <> extra

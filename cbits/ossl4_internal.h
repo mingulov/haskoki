@@ -175,5 +175,19 @@ HSK_HIDDEN EVP_PKEY *hsk_ossl4_load_priv(OSSL_LIB_CTX *ctx, const char *propq,
 HSK_HIDDEN EVP_PKEY *hsk_ossl4_load_pub(OSSL_LIB_CTX *ctx, const char *propq,
                                         const unsigned char *der,
                                         size_t derlen);
+/* Decode DER domain parameters of one type (DH, DHX or DSA), NULL when they
+ * are not of that type; generate a key pair in a domain. */
+HSK_HIDDEN EVP_PKEY *hsk_ossl4_load_domain(OSSL_LIB_CTX *ctx,
+                                           const char *propq, const char *type,
+                                           const unsigned char *der,
+                                           size_t derlen);
+HSK_HIDDEN int hsk_ossl4_gen_in_domain(EVP_PKEY *domain,
+                                       unsigned char **priv_der,
+                                       size_t *priv_len,
+                                       unsigned char **pub_der,
+                                       size_t *pub_len);
+/* The answer of a provider verify call: 1 good, 0 bad signature, which is
+ * no error, or HSK_OSSL4_ERR_NATIVE. */
+HSK_HIDDEN int hsk_ossl4_verdict(int answer);
 
 #endif /* HSK_OSSL4_INTERNAL_H */

@@ -36,7 +36,7 @@ import EngineVectors (aes256Iv, aes256Pt, hmacKey1, hmacMsg1, sha256Abc)
 import HexBytes (hex)
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
+  , CryptoError (..)
   , CryptoBackend (..)
   , EcSpec (..)
   , EngineResult (..)
@@ -59,28 +59,28 @@ expectOk label r = case r of
 
 expectUnsupported :: Show a => String -> EngineResult a -> IO ()
 expectUnsupported label r = case r of
-  EngineFail (BackendUnsupported _ _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendUnsupported, got " ++ show other)
+  EngineFail (CryptoUnsupported _ _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoUnsupported, got " ++ show other)
 
 expectAuthFailed :: Show a => String -> EngineResult a -> IO ()
 expectAuthFailed label r = case r of
-  EngineFail (BackendAuthFailed _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendAuthFailed, got " ++ show other)
+  EngineFail (CryptoAuthFailed _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoAuthFailed, got " ++ show other)
 
 expectSigLenRange :: Show a => String -> EngineResult a -> IO ()
 expectSigLenRange label r = case r of
-  EngineFail (BackendSigLenRange _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendSigLenRange, got " ++ show other)
+  EngineFail (CryptoSigLenRange _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoSigLenRange, got " ++ show other)
 
 expectBadParam :: Show a => String -> EngineResult a -> IO ()
 expectBadParam label r = case r of
-  EngineFail (BackendBadParam _ _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendBadParam, got " ++ show other)
+  EngineFail (CryptoBadParam _ _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoBadParam, got " ++ show other)
 
 expectBadKey :: Show a => String -> EngineResult a -> IO ()
 expectBadKey label r = case r of
-  EngineFail (BackendBadKey _ _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendBadKey, got " ++ show other)
+  EngineFail (CryptoBadKey _ _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoBadKey, got " ++ show other)
 
 -- NIST SP 800-38A F.1/F.2 AES rows (128/192 CBC+ECB, 256
 -- ECB; 256 CBC is caseAesKat). Generated on the OpenSSL 4.0.2 CLI,
@@ -133,7 +133,7 @@ tamperLast bs = BS.init bs <> BS.singleton (BS.last bs + 1)
 -- | Off-set-curve fixtures: a well-formed brainpoolP160r1 key
 -- pair (CLI genpkey; curve OID @1.3.36.3.3.2.8.1.1.1@ - real but
 -- uncollected, so outside the covered set). The real backend must
--- refuse these with 'BackendBadKey' - never execute past the
+-- refuse these with 'CryptoBadKey' - never execute past the
 -- advertised cap set.
 ecBp160Priv :: ByteString
 ecBp160Priv = hex $ concat

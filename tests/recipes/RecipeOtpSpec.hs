@@ -78,7 +78,6 @@ import Haskoki.Registry
   , mkCapabilities
   )
 import Haskoki.Registry.Generated (ckm_HOTP, ckm_SHA_1_HMAC)
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ReturnCode (..)
@@ -283,7 +282,7 @@ hotpTmpl n =
 
 caseKeygenPlan :: IO ()
 caseKeygenPlan =
-  mapM_ (\n -> case planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl n) of
+  mapM_ (\n -> case planGenerateKey testSession hotpKeyGenMech BS.empty (hotpTmpl n) of
     KeyEffect _ (FxGenerateKey m params input)
       | m == hotpKeyGenMech
       , BS.null params
@@ -299,27 +298,27 @@ denyCode plan = case plan of
 caseKeygenRefuse :: IO ()
 caseKeygenRefuse = do
   assertEqual "8 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
-    (planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 8))
+    (planGenerateKey testSession hotpKeyGenMech BS.empty (hotpTmpl 8))
   assertEqual "15 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
-    (planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 15))
+    (planGenerateKey testSession hotpKeyGenMech BS.empty (hotpTmpl 15))
   assertEqual "65 bytes refused" CKR_ATTRIBUTE_VALUE_INVALID =<< denyCode
-    (planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty (hotpTmpl 65))
+    (planGenerateKey testSession hotpKeyGenMech BS.empty (hotpTmpl 65))
   assertEqual "missing length incomplete" CKR_TEMPLATE_INCOMPLETE =<< denyCode
-    (planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty
+    (planGenerateKey testSession hotpKeyGenMech BS.empty
       (filter ((/= AttrValueLen) . fst) (hotpTmpl 20)))
   -- A missing class defaults to the mechanism's class (no longer
   -- incomplete); the classless HOTP template plans.
-  case planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty
+  case planGenerateKey testSession hotpKeyGenMech BS.empty
       (filter ((/= AttrClass) . fst) (hotpTmpl 20)) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("classless HOTP must plan, got: " ++ show other)
   assertEqual "HOTP sign mech is not keygen" CKR_MECHANISM_INVALID =<< denyCode
-    (planGenerateKey emptyModel testSession hotpMech BS.empty (hotpTmpl 20))
+    (planGenerateKey testSession hotpMech BS.empty (hotpTmpl 20))
   assertEqual "unknown mech is not keygen" CKR_MECHANISM_INVALID =<< denyCode
-    (planGenerateKey emptyModel testSession (MechanismId 0x4712) BS.empty (hotpTmpl 20))
+    (planGenerateKey testSession (MechanismId 0x4712) BS.empty (hotpTmpl 20))
   -- A CKK_AES key type contradicts the HOTP keygen mechanism.
   assertEqual "wrong key type refused" CKR_TEMPLATE_INCONSISTENT =<< denyCode
-    (planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty
+    (planGenerateKey testSession hotpKeyGenMech BS.empty
       [ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong ckkAes)
       , (AttrValueLen, ValULong 20)

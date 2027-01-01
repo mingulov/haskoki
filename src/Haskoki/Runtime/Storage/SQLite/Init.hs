@@ -5,7 +5,7 @@ module Haskoki.Runtime.Storage.SQLite.Init
   ( configure
   , verifyPragmas
   , initSchema
-  , classifySchema
+  , readSchema
   , verifyExisting
   , schemaStatements
   , createCredentialsTable
@@ -128,20 +128,23 @@ classifySchema path names eRows
 -- refuses as unsupported or corrupt, in every case WITHOUT writing a
 -- byte. Never closes the handle (owned by 'openAndInit').
 verifyExisting :: S.Database -> FilePath -> IO (Either StoreError S.Database)
-verifyExisting db path = do
+verifyExisting db path = (>>= current) <$> readSchema path db
+  where
+    current v
+      | v == sqliteSchemaVersion = Right db
+      | otherwise = Left (StoreNeedsMigration v sqliteSchemaVersion)
+
+-- | The schema version of an existing file ('classifySchema').
+readSchema :: FilePath -> S.Database -> IO (Either StoreError Int)
+readSchema path db = do
   eTables <- queryRows db "SELECT name FROM sqlite_master WHERE type = 'table'" []
   case eTables of
     Left err -> pure (Left err)
     Right rows -> do
       let names = [t | [S.SQLText t] <- rows]
-      eVer <- if "store_meta" `elem` names
+      classifySchema path names <$> if "store_meta" `elem` names
         then queryRows db "SELECT value FROM store_meta WHERE key = 'schema_version'" []
         else pure (Right [])
-      pure $ case classifySchema path names eVer of
-        Left err -> Left err
-        Right v
-          | v == sqliteSchemaVersion -> Right db
-          | otherwise -> Left (StoreNeedsMigration v sqliteSchemaVersion)
 
 -- | The schema (mirrors @spec\/storage-schema.sql@).
 schemaStatements :: [Text]

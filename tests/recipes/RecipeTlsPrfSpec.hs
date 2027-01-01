@@ -64,7 +64,6 @@ import Haskoki.Registry.Generated
   , ckm_TLS_PRF
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

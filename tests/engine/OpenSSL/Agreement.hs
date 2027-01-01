@@ -19,7 +19,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Haskoki.Engine.Backend
-  ( BackendError (..)
+  ( CryptoError (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , EcdhSpec (..)
@@ -40,8 +40,8 @@ import OpenSSL.Fixtures
 
 expectMechParamInvalid :: Show a => String -> EngineResult a -> IO ()
 expectMechParamInvalid label r = case r of
-  EngineFail (BackendMechParamInvalid _ _) -> pure ()
-  other -> assertFailure (label ++ ": expected BackendMechParamInvalid, got " ++ show other)
+  EngineFail (CryptoMechParamInvalid _ _) -> pure ()
+  other -> assertFailure (label ++ ": expected CryptoMechParamInvalid, got " ++ show other)
 
 ecdhPointE :: ByteString
 ecdhPointE = hex $ concat
@@ -470,8 +470,8 @@ caseRawVsDer = withBackend $ \env -> do
   -- sniffs or converts encodings silently.
   r1 <- verify env derSpec pub ecMsg ecSigRaw
   case r1 of
-    EngineFail (BackendAuthFailed _) -> pure ()
-    EngineFail (BackendBadParam _ _) -> pure ()
+    EngineFail (CryptoAuthFailed _) -> pure ()
+    EngineFail (CryptoBadParam _ _) -> pure ()
     other -> assertFailure ("raw-as-der must be rejected, got " ++ show other)
   -- The 71-byte DER fixture is odd, so length alone disproves
   -- it on the raw row: pin the length refusal exactly.

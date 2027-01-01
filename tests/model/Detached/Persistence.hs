@@ -105,7 +105,7 @@ import Haskoki.Runtime.Storage
   , noFaults
   , scriptedFaults
   )
-import Haskoki.Runtime.Storage.Memory
+import Memory
   ( newMemoryWorld
   , openMemoryStore
   , openMemoryStoreWith

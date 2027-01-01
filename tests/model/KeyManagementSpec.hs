@@ -238,10 +238,6 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "KEM accepts AES-256 secret templates" caseKemAesTemplate
   , testCase "KEM keygen honors CKA_PARAMETER_SET" caseKemKeygenParamSet
   , testCase "KEM outputs stamp creation history" caseKemStampsOutputHistory
-  , testCase "Handle writeback plans one exact handle" caseHandleWriteback
-  , testCase "Wrapped writeback plans query/short/exact" caseWrappedWriteback
-  , testCase "Ciphertext writeback enforces the length" caseCiphertextWriteback
-  , testCase "Wrapped/KEM inputs decode with checks" caseKeyInputDecode
   , testGroup "T-C03f"
     [ testCase "caseKeygenTrustedUserRefused" caseKeygenTrustedUserRefused
     , testCase "caseKeypairTrustedUserRefused" caseKeypairTrustedUserRefused

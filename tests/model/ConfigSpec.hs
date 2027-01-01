@@ -201,18 +201,13 @@ caseTraceOverrideAlone = do
       assertEqual "override swaps path" "/tmp/haskoki-override.jsonl" (tcPath (cfgTrace cfg))
     Left err -> assertFailure ("override resolve must succeed, got: " ++ show err)
 
--- | The effective template bounds are pinned constants, enforced
--- on both sides of the FFI (C packer + Haskell frame decode for
--- entries; codec + frame decode under a C ceiling for bytes) and
--- by the core codec on in-process planCall paths (same 64, single
--- source of truth). Any change fails loudly here first.
+-- | The bounds of a template. C refuses a longer one before it copies it,
+-- with the number from the shared header; the core has its own constant.
 caseTemplatePins :: IO ()
 caseTemplatePins = do
   assertEqual "max template attrs" 64 maxTemplateAttrs
   assertEqual "max attribute bytes" 4194304 maxAttributeBytes
-  -- The FFI bound is an alias of the core source of truth,
-  -- not a second literal.
-  assertEqual "ffi aliases core" maxTemplateAttrs
+  assertEqual "C and the core agree" maxTemplateAttrs
     (fromIntegral maxTemplateEntries)
 
 -- | A fresh private directory under the temp root, removed on exit.

@@ -1,10 +1,9 @@
-{- | Async poll/complete/cancel/reap outcomes.
+{- | Async poll/complete/cancel outcomes.
 -}
 module Haskoki.Runtime.Async.Outcomes
   ( PollOutcome (..)
   , CompleteOutcome (..)
   , CancelOutcome (..)
-  , ReapOutcome (..)
   , Delivery (..)
   , EffectRunner
   ) where
@@ -55,14 +54,6 @@ data CancelOutcome
   | CancelAlready !TerminalState
   | CancelUnknown
   | CancelFailed
-  deriving (Eq, Show)
-
--- | One reap's outcome: terminal tombstones drop, live jobs and
--- unknown ids report without touching the table.
-data ReapOutcome
-  = Reaped
-  | ReapLive
-  | ReapUnknown
   deriving (Eq, Show)
 
 -- | The attached delivery sink: caller byte-payload capacity, the

@@ -293,7 +293,7 @@ caseWrapAllowedMechanisms = withSynth $ \answer -> do
       ecPubOther = ecPubTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True), (AttrAllowedMechanisms, otherList)]
       ecPrivOther = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True), (AttrAllowedMechanisms, otherList)]
       genEcPair m pubT privT =
-        case planGenerateKeyPair m st ecKeyPairGenMech pubT privT of
+        case planGenerateKeyPair st ecKeyPairGenMech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -337,7 +337,7 @@ caseKemAllowedMechanisms = withSynth $ \answer -> do
   let otherList = allowedList [aesCbcMech]
       listed = allowedList [mlKemMech]
       genPair m pubT privT =
-        case planGenerateKeyPair m st mlKemKeyPairGenMech pubT privT of
+        case planGenerateKeyPair st mlKemKeyPairGenMech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -653,17 +653,17 @@ caseEcParamsDisagree = withSynth $ \answer -> do
       barePrivTmpl = dropT AttrEcParams ecPrivTmpl
   -- Disagreeing halves refuse at plan time, before any driver
   -- call: the public result is CKR_TEMPLATE_INCONSISTENT.
-  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl disagreePriv of
+  case planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl disagreePriv of
     KeyDenied (KeyDeny code _) ->
       assertEqual "disagreeing curves refuse" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("disagreeing curves must refuse at plan time: " ++ show other)
   -- Equal values are accepted.
-  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  case planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("equal curves must plan: " ++ show other)
   -- A private template lacking CKA_EC_PARAMS plans, and the
   -- minted private object carries the public curve.
-  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl barePrivTmpl of
+  case planGenerateKeyPair st ecKeyPairGenMech ecPubTmpl barePrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2

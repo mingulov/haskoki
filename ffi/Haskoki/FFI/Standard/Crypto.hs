@@ -34,6 +34,7 @@ module Haskoki.FFI.Standard.Crypto
   , runKeyPlanFull
   , stdResolver
   , usdtTerminalKey
+  , landNewKey
   , withSessionState
   , withWriteFor
   , refuseArgsTerminate
@@ -78,6 +79,7 @@ import Foreign.StablePtr
 import Foreign.Marshal.Utils (copyBytes)
 import Foreign.Storable ( peek, poke)
 
+import Haskoki.FFI.CShared (slotOfCode)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -89,7 +91,7 @@ import Haskoki.Der
 import Haskoki.Engine.Backend
   ( KeyMaterial (..)
   )
-import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
+import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , cancelAsync
@@ -132,6 +134,7 @@ import Haskoki.Operation
   , stagedOf
   )
 import Haskoki.Operation.Codec (decodeInitInput, encodeCancelInput)
+import Haskoki.Operation.Effect (functionCName)
 import Haskoki.Recipe.Digest (DigestRecipe (drOutLen), digestRecipeFor)
 import Haskoki.Recipe.Kdf (KdfRecipe (..), kdfRecipeFor)
 import Haskoki.Recipe.Pbe (PbeRecipe (pbeKind), pbeIvLen, pbeRecipeFor)
@@ -155,7 +158,6 @@ import Haskoki.Outcome
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
-  , Rejection (..)
   , ResourceRelease (..)
   , StateDelta (..)
   )
@@ -470,9 +472,7 @@ runCryptoPlan inst m req = runCryptoPlanOn inst m (planCall (envRules (siEnv ins
 -- 'planDecoded'; everything downstream is identical.
 runCryptoPlanOn :: StdInstance -> Model -> PlanResult -> IO (Either CULong PreparedCommit)
 runCryptoPlanOn inst m planned = case planned of
-  Reject rej -> do
-    publishRejection inst rej
-    pure (Left (rvOf (rejCode rej)))
+  Reject rej -> Left <$> refuseWith inst rej
   Immediate pc -> do
     pr <- publishCommit inst pc
     case pr of
@@ -481,10 +481,8 @@ runCryptoPlanOn inst m planned = case planned of
   Execute res (EffectCrypto fx) -> do
     crypto <- runEffect (siBackend inst) (stdResolver m) fx
     m2 <- snapshotModel (siEnv inst)
-    case finishEffect (envRules (siEnv inst)) m2 res (encodeResult crypto) of
-      Left rej -> do
-        publishRejection inst rej
-        pure (Left (rvOf (rejCode rej)))
+    case finishEffect (envRules (siEnv inst)) m2 res crypto of
+      Left rej -> Left <$> refuseWith inst rej
       Right pc -> do
         pr <- publishCommit inst pc
         case pr of
@@ -812,18 +810,15 @@ haskokiStdDigestInit
   -> IO CULong
 haskokiStdDigestInit ctx h (CULong mech) pParams (CULong paramsLen) =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    eParams <- decodeInputBytes pParams paramsLen
-    case eParams of
-      Left _ -> pure ckrArgsBad
-      Right raw -> withStdAsyncIdle inst sid $ do
-        let mid = MechanismId (fromIntegral mech)
-        -- Caller-native structs (the external-mu row) onto the
-        -- canonical codecs; plain digests pass through.
-        params <- normalizeMechParams mid pParams paramsLen raw
-        let -- Decoded init arguments straight to the
-            -- planner (no init frame to re-parse).
-            dreq = DRInit sid InitDigest Nothing mid [] False params
-        runCryptoSilentDecoded inst dreq
+    withInput pParams paramsLen $ \raw -> withStdAsyncIdle inst sid $ do
+      let mid = MechanismId (fromIntegral mech)
+      -- Caller-native structs (the external-mu row) onto the
+      -- canonical codecs; plain digests pass through.
+      params <- normalizeMechParams mid pParams paramsLen raw
+      let -- Decoded init arguments straight to the
+          -- planner (no init frame to re-parse).
+          dreq = DRInit sid InitDigest Nothing mid [] False params
+      runCryptoSilentDecoded inst dreq
 
 -- | Digest one-shot (init must precede it; size-query and
 -- short-buffer recall per the shared dialogue).
@@ -1031,24 +1026,7 @@ foreign export ccall "haskoki_std_generate_key_pair" haskokiStdGenerateKeyPair
 -- their handle outputs decode; anything off-shape fails closed.
 publishKeyResult :: StdInstance -> PlanResult -> IO (Either CULong [Word64])
 publishKeyResult inst pr =
-  (>>= maybe (Left ckrGeneralError) Right . decodeHandles) <$> publishKeyResultFull inst pr
-
--- | Publish one key-plan result with full outputs (the
--- key-material path: handles plus IV bytes, which
--- 'decodeHandles' cannot carry).
-publishKeyResultFull :: StdInstance -> PlanResult -> IO (Either CULong [NativeOutput])
-publishKeyResultFull inst pr = case pr of
-  Reject rej -> do
-    publishRejection inst rej
-    pure (Left (rvOf (rejCode rej)))
-  Immediate pc -> do
-    ePub <- publishCommit inst pc
-    case ePub of
-      Left fault -> pure (Left (faultRv fault))
-      Right ()
-        | pcCode pc == CKR_OK -> pure (Right (pcOutputs pc))
-        | otherwise -> pure (Left (rvOf (pcCode pc)))
-  Execute _ _ -> pure (Left ckrGeneralError)
+  (>>= maybe (Left ckrGeneralError) Right . decodeHandles) <$> publishPlan inst pr
 
 -- | Finish key work under the write lock when it makes token objects.
 -- The engine work is done by then: a slow key generation does not keep
@@ -1089,7 +1067,7 @@ runKeyPlan inst m st kp = runPlanWith inst m st kp Left (publishKeyResult inst)
 -- key-material derivation.
 runKeyPlanFull
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [NativeOutput])
-runKeyPlanFull inst m st kp = runPlanWith inst m st kp Left (publishKeyResultFull inst)
+runKeyPlanFull inst m st kp = runPlanWith inst m st kp Left (publishPlan inst)
 
 -- | Publish one key-material result: handles into the ordered
 -- slots, IV bytes into the sized buffers (zero-length IVs
@@ -1178,32 +1156,35 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
             -- One revision per call, as for pairs: a set that lands
             -- mid-delay cannot smuggle a removed mechanism through.
             if mechanismRefused settings (fromIntegral mech)
-              then do
-                forM_ (siLive inst) $ \(LiveControl watch _) -> do
-                  fr <- mechanismRefusalRow watch (Just (unSlotId (ssSlot st)))
-                    (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
-                  liveRuleRow inst "C_GenerateKey" (Just (unSlotId (ssSlot st))) 0x70 fr
-                usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
-                  (rvOf CKR_MECHANISM_INVALID)
+              then mechanismRefusal inst st F_GenerateKey mech cEntryMech cEntryRev >>= report inst mid
               else case mIvSlot of
-              Just slot -> do
-                eOut <- runKeyPlanFull inst m st
-                  (planGenerateKey m st mid params entries)
-                case eOut of
-                  Left rv -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
-                  Right outs -> do
-                    rv <- publishPbeKey slot outs phKey
-                    usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
-              Nothing -> do
-                eHs <- runKeyPlan inst m st
-                  (planGenerateKey m st mid params entries)
-                case eHs of
-                  Left rv -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
-                  Right [oh] -> do
-                    poke phKey (CULong oh)
-                    usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing ckrOk
-                  Right _ -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
-                    ckrGeneralError
+                Just slot -> do
+                  eOut <- runKeyPlanFull inst m st (planGenerateKey st mid params entries)
+                  either pure (\outs -> publishPbeKey slot outs phKey) eOut >>= report inst mid
+                Nothing ->
+                  runKeyPlan inst m st (planGenerateKey st mid params entries)
+                    >>= landNewKey phKey (report inst mid)
+  where
+    report inst mid = usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing
+
+-- | Refuse a mechanism that the control file took away while the call
+-- waited, with a row in the trace.
+mechanismRefusal
+  :: StdInstance -> SessionState -> FunctionId -> Word64 -> Int64 -> Int64 -> IO CULong
+mechanismRefusal inst st func mech cEntryMech cEntryRev = do
+  forM_ (siLive inst) $ \(LiveControl watch _) -> do
+    row <- mechanismRefusalRow watch slot mech (fromIntegral cEntryMech) (fromIntegral cEntryRev)
+    liveRuleRow inst (functionCName func) slot 0x70 row
+  pure (rvOf CKR_MECHANISM_INVALID)
+  where
+    slot = Just (unSlotId (ssSlot st))
+
+-- | Give out the handle of one new key and report the end of the call.
+landNewKey :: Ptr CULong -> (CULong -> IO CULong) -> Either CULong [Word64] -> IO CULong
+landNewKey phKey report = \case
+  Left rv -> report rv
+  Right [handle] -> poke phKey (CULong handle) >> report ckrOk
+  Right _ -> report ckrGeneralError
 
 -- | Publish one PBE keygen result: the handle into the caller
 -- slot and the 8 IV bytes into the params-embedded buffer.
@@ -1231,46 +1212,36 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
     if phPub == nullPtr || phPriv == nullPtr
       then pure ckrArgsBad
       else withSessionState inst h $ \st -> do
-        ePub <- readCreationFrame pPubFrame (CULong pubLen)
-        case ePub of
-          Left ferr -> pure (frameErrorRV ferr)
-          Right pubT -> do
-            ePriv <- readCreationFrame pPrivFrame (CULong privLen)
-            case ePriv of
-              Left ferr -> pure (frameErrorRV ferr)
-              Right privT -> do
-                m <- snapshotModel (siEnv inst)
-                let mid = MechanismId (fromIntegral mech)
-                    plan = planGenerateKeyPair m st mid pubT privT
-                settings <- liveSettings inst (Just (ssSlot st))
-                eHs <- case (plan, genAllowance settings mid pubT) of
-                  -- One revision per call: the mechanism is re-checked
-                  -- against the same settings the allowlist reads, so
-                  -- a set that lands mid-delay cannot mix the entry
-                  -- mechanisms with the later allowlist.
-                  (KeyEffect _ _, _)
-                    | mechanismRefused settings (fromIntegral mech) -> do
-                        forM_ (siLive inst) $ \(LiveControl watch _) -> do
-                          fr <- mechanismRefusalRow watch (Just (unSlotId (ssSlot st)))
-                            (fromIntegral mech) (fromIntegral cEntryMech) (fromIntegral cEntryRev)
-                          liveRuleRow inst "C_GenerateKeyPair" (Just (unSlotId (ssSlot st))) 0x70 fr
-                        pure (Left (rvOf CKR_MECHANISM_INVALID))
-                  -- The planner's denial wins: a malformed template
-                  -- keeps its error, and only a clean plan meets the
-                  -- allowlist, before either object is made.
-                  (KeyEffect _ _, Just code) -> pure (Left (rvOf code))
-                  _ -> runKeyPlan inst m st plan
-                case eHs of
-                  Left rv ->
-                    usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing rv
-                  Right [ohPub, ohPriv] -> do
-                    poke phPub (CULong ohPub)
-                    poke phPriv (CULong ohPriv)
-                    usdtTerminalKey inst F_GenerateKeyPair mid BS.empty
-                      (Just (ExternalHandle (fromIntegral ohPriv))) ckrOk
-                  Right _ ->
-                    usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing
-                      ckrGeneralError
+        withCreationFrame pPubFrame (CULong pubLen) $ \pubT -> do
+          withCreationFrame pPrivFrame (CULong privLen) $ \privT -> do
+            m <- snapshotModel (siEnv inst)
+            let mid = MechanismId (fromIntegral mech)
+                plan = planGenerateKeyPair st mid pubT privT
+            settings <- liveSettings inst (Just (ssSlot st))
+            eHs <- case (plan, genAllowance settings mid pubT) of
+              -- One revision per call: the mechanism is re-checked
+              -- against the same settings the allowlist reads, so
+              -- a set that lands mid-delay cannot mix the entry
+              -- mechanisms with the later allowlist.
+              (KeyEffect _ _, _)
+                | mechanismRefused settings (fromIntegral mech) ->
+                    Left <$> mechanismRefusal inst st F_GenerateKeyPair mech cEntryMech cEntryRev
+              -- The planner's denial wins: a malformed template
+              -- keeps its error, and only a clean plan meets the
+              -- allowlist, before either object is made.
+              (KeyEffect _ _, Just code) -> pure (Left (rvOf code))
+              _ -> runKeyPlan inst m st plan
+            case eHs of
+              Left rv ->
+                usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing rv
+              Right [ohPub, ohPriv] -> do
+                poke phPub (CULong ohPub)
+                poke phPriv (CULong ohPriv)
+                usdtTerminalKey inst F_GenerateKeyPair mid BS.empty
+                  (Just (ExternalHandle (fromIntegral ohPriv))) ckrOk
+              Right _ ->
+                usdtTerminalKey inst F_GenerateKeyPair mid BS.empty Nothing
+                  ckrGeneralError
 
 -- | Fixed output width for the async-eligible sign rows (#123):
 -- plain CKM_SHA256_HMAC signs 32 bytes; CKM_SHA256_RSA_PKCS signs
@@ -1435,16 +1406,6 @@ refuseDecodeTerminate
 refuseDecodeTerminate inst sid kind tooLarge err =
   terminateSlot inst sid kind >> pure (rvOf (decodeFailureRv tooLarge err))
 
--- | Slot codes mirrored from @HSK_SLOT_*@ (cbits/stdsurf_internal.h,
--- the single authority for the values).
-hskSlotDigest, hskSlotSign, hskSlotVerify, hskSlotEncrypt, hskSlotDecrypt :: Word64
-hskSlotDigest = 0
-hskSlotSign = 1
-hskSlotVerify = 2
-hskSlotEncrypt = 3
-hskSlotDecrypt = 4
-
-
 terminateSlotDelta :: SessionState -> SlotKind -> StateDelta
 terminateSlotDelta st kind = StateDelta (opsDelta ++ loginDelta)
   where
@@ -1478,22 +1439,7 @@ haskokiStdTerminateSlot
   :: StablePtr StdInstance -> CULong -> CULong -> IO CULong
 haskokiStdTerminateSlot ctx (CULong h) (CULong slot) =
   withStdCtx ctx $ \inst -> do
-    case decodeSlotKind (fromIntegral slot) of
+    case slotOfCode (fromIntegral slot) of
       Nothing -> pure ()
       Just kind -> terminateSlot inst (SessionId (fromIntegral h)) kind
     pure ckrOk
-
-
--- ---------------------------------------------------------------------------
--- message operations
--- ---------------------------------------------------------------------------
-
-
-decodeSlotKind :: Word64 -> Maybe SlotKind
-decodeSlotKind w
-  | w == hskSlotDigest = Just SlotDigest
-  | w == hskSlotSign = Just SlotSign
-  | w == hskSlotVerify = Just SlotVerify
-  | w == hskSlotEncrypt = Just SlotEncrypt
-  | w == hskSlotDecrypt = Just SlotDecrypt
-  | otherwise = Nothing

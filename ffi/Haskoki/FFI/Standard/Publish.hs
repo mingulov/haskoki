@@ -17,6 +17,9 @@ module Haskoki.FFI.Standard.Publish
   , InitTokenOutcome (..)
   , faultRv
   , publishCommit
+  , commitWith
+  , refuseWith
+  , publishPlan
   , publishRejection
   , publishStd
   , genAllowance
@@ -50,7 +53,6 @@ import Control.Monad (foldM, forM, forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
-import Data.Char (ord)
 import Data.List (find)
 import Data.IORef ( atomicModifyIORef', modifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
@@ -58,17 +60,15 @@ import Data.Map.Strict (Map)
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing)
 import qualified Data.Set as Set
 import Data.Int (Int64)
-import Data.Word (Word32, Word64, Word8)
+import Data.Word (Word32, Word64)
 import Foreign.C.String (CString)
 import Foreign.C.Types (CInt (..), CULong (..))
-import Foreign.Ptr ( Ptr, castPtr, nullPtr, plusPtr)
+import Foreign.Ptr ( Ptr, castPtr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
   , deRefStablePtr
   )
-import Foreign.Marshal.Array (pokeArray)
-import Foreign.Marshal.Utils ( fillBytes)
-import Foreign.Storable ( peek, poke, pokeByteOff)
+import Foreign.Storable ( peek, poke)
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
@@ -80,6 +80,7 @@ import Haskoki.Der
   )
 import Haskoki.Engine.Computed ( settleComputed)
 import Haskoki.Engine.Driver ( drainReleases)
+import Haskoki.FFI.CShared (LiveEffect, liveSession, liveSlot, pokeEffect)
 import Haskoki.FFI.Async
   ( AsyncCtx (..)
   , cancelAsync
@@ -112,6 +113,7 @@ import Haskoki.Operation.KeyManagement
   )
 import Haskoki.Outcome
   ( DeltaOp (..)
+  , NativeOutput (..)
   , ModelFault (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -143,7 +145,6 @@ import Haskoki.Runtime.Live
   , News (..)
   , Effect (..)
   , FiredRule (..)
-  , Output (..)
   , checkFile
   , countCall
   , currentSettings
@@ -261,20 +262,20 @@ haskokiStdLiveOn ctx = do
   pure (if isJust (siLive inst) then 1 else 0)
 
 foreign export ccall "haskoki_std_live_enter" haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> CString -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr LiveEffect -> CString -> IO CULong
 
 -- | The live-control step before a call, under the C state lock: look
 -- at the file, apply what changed, then count the call. Answers the code
 -- the call must fail with (or OK) and writes the rest of its effect, the
--- words of @live_effect@ in cbits/exports.c. The call names the module
--- (0), a slot (1) or a session (2), and the mechanism that it takes.
+-- 'LiveEffect'. The call names the module, a slot or a session, and the
+-- mechanism that it takes.
 -- A call that must fail ends its operation, as any error does. A call
 -- with a refused mechanism does no work even when the report says that
 -- it succeeded.
 -- A NULL name only looks: a waiting call does that between its polls.
 -- Trouble in here never fails the client's call.
 haskokiStdLiveEnter
-  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr CULong -> CString -> IO CULong
+  :: StablePtr StdInstance -> CString -> CInt -> CULong -> Ptr CULong -> Ptr LiveEffect -> CString -> IO CULong
 haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect pSelector = do
   r <- try enter
   pure $ case r of
@@ -295,50 +296,22 @@ haskokiStdLiveEnter ctx pName kind (CULong handle) pMechanism pEffect pSelector 
           if pName == nullPtr then pure ckrOk else do
             name <- BC8.unpack <$> BS.packCString pName
             m <- snapshotModel (siEnv inst)
-            let slot = case kind of
-                  1 -> Just (fromIntegral handle)
-                  2 -> unSlotId . ssSlot <$> lookupSession m (SessionId (fromIntegral handle))
-                  _ -> Nothing
+            let slot
+                  | kind == liveSlot = Just (fromIntegral handle)
+                  | kind == liveSession = unSlotId . ssSlot <$> lookupSession m (SessionId (fromIntegral handle))
+                  | otherwise = Nothing
             -- Without a session there is no token to refuse the mechanism.
             mech <- if pMechanism == nullPtr || isNothing slot then pure Nothing
               else (\(CULong w) -> Just w) <$> peek pMechanism
             effect <- countCall watch slot name mech
             let code = CULong (maybe 0 fromIntegral (efFail effect))
-                (output, amount) = case efOutput effect of
-                  Nothing -> (0, 0)
-                  Just (Longer n, _) -> (1, n)
-                  Just (Length n, _) -> (2, n)
-                  Just (Flip, _) -> (3, 0)
-            pokeArray pEffect
-              [ fromIntegral (efDelay effect), if efCrash effect then 1 else 0
-              , maybe 0 (const 1) (efReport effect), maybe 0 fromIntegral (efReport effect)
-              , output, fromIntegral amount, if efRefused effect then 1 else 0 ]
-            -- live_effect rule fields after the seven words and fired[96];
-            -- offsets match cbits/exports.c (asserted there).
-            forM_ (efOutput effect) $ \(_, fr) -> do
-              let sel = take 63 (frSelector fr) ++ "\0"
-              pokeArray (castPtr pEffect `plusPtr` 56)
-                (map (fromIntegral . ord) (take 95 (frText fr) ++ "\0") :: [Word8])
-              pokeByteOff (castPtr pEffect) 152 (maybe (-1) fromIntegral slot :: Int64)
-              pokeByteOff (castPtr pEffect) 160 ((if frOrigin fr == "slot" then 1 else 0) :: Int64)
-              pokeArray (castPtr pEffect `plusPtr` 168)
-                (map (fromIntegral . ord) sel :: [Word8])
-              fillBytes ((castPtr pEffect `plusPtr` 168) `plusPtr` length sel) 0 (64 - length sel)
-              pokeByteOff (castPtr pEffect) 232 (fromIntegral (frOrdinal fr) :: Int64)
-              pokeByteOff (castPtr pEffect) 240 (maybe (-1) fromIntegral (frIndex fr) :: Int64)
-              pokeByteOff (castPtr pEffect) 248 (fromIntegral (frRevision fr) :: Int64)
-            -- Every call numbers itself at entry for the trace
-            -- callbacks, which run after the delay.
-            pokeByteOff (castPtr pEffect) 256 (fromIntegral (efEntryHide effect) :: Int64)
-            pokeByteOff (castPtr pEffect) 264 (fromIntegral (efEntryAttr effect) :: Int64)
-            pokeByteOff (castPtr pEffect) 272 (fromIntegral (efEntryMech effect) :: Int64)
-            pokeByteOff (castPtr pEffect) 280 (fromIntegral (efEntryRevision effect) :: Int64)
+            pokeEffect pEffect slot effect
             forM_ (efFired effect) $ \fr -> liveRuleRow inst name slot
               (fromMaybe (if efCrash effect then 0 else fromMaybe 0 (efReport effect)) (efFail effect))
               fr
             -- A refusal ends the operation even when the report hides its
             -- code: the state follows the refusal, only the code is replaced.
-            when (kind == 2 && (efRefused effect
+            when (kind == liveSession && (efRefused effect
               || code `notElem` [ckrOk, ckrBufferTooSmall, rvOf CKR_PENDING])) $
               endAfterError inst (SessionId (fromIntegral handle)) name pSelector
             pure code
@@ -988,6 +961,24 @@ publishCommitWithCred inst mCred pc = do
       drainReleases (siBackend inst) (pcReleases pc)
       pure (Right ())
 
+-- | Publish a commit and answer its code, or the code of the fault.
+commitWith :: StdInstance -> PreparedCommit -> IO CULong
+commitWith inst pc = either faultRv (const (rvOf (pcCode pc))) <$> publishCommit inst pc
+
+-- | Publish a refusal and answer its code.
+refuseWith :: StdInstance -> Rejection -> IO CULong
+refuseWith inst rej = rvOf (rejCode rej) <$ publishRejection inst rej
+
+-- | Publish a plan that needs no engine work: its outputs, or the code of
+-- the failure.
+publishPlan :: StdInstance -> PlanResult -> IO (Either CULong [NativeOutput])
+publishPlan inst = \case
+  Reject rej -> Left <$> refuseWith inst rej
+  Immediate pc -> do
+    rv <- commitWith inst pc
+    pure (if rv == ckrOk then Right (pcOutputs pc) else Left rv)
+  Execute _ _ -> pure (Left ckrGeneralError)
+
 -- | Publish a rejection's termination, then drain its releases
 -- through the instance backend (stale-alloc orphans ride
 -- rejections). Plan-time rejections carry none.
@@ -1154,9 +1145,7 @@ haskokiStdCloseSession ctx (CULong h) =
                 usdtPurgeSession inst sid
                 pure ckrOk
             | otherwise -> pure (rvOf (pcCode pc))
-      Reject rej -> do
-        publishRejection inst rej
-        pure (rvOf (rejCode rej))
+      Reject rej -> refuseWith inst rej
       Execute _ _ -> pure ckrGeneralError
 
 
@@ -1216,9 +1205,7 @@ terminateOperation inst sid op = do
               mPost <- snapshotModel (siEnv inst)
               usdtFlushAbandoned inst m0 mPost sid
               pure ckrOk
-    Reject rej -> do
-      publishRejection inst rej
-      pure (rvOf (rejCode rej))
+    Reject rej -> refuseWith inst rej
     Execute _ _ -> pure ckrGeneralError
 
 

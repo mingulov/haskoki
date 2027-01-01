@@ -13,15 +13,13 @@ module Haskoki.Operation.KeyManagement.Codec
   , decodeWrapParams
   , encodeKeyPair
   , decodeKeyPair
-  , padPkcs7
-  , unpadPkcs7
   ) where
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word (Word8)
 
-import Haskoki.Bytes (foldBE, pkcs7Pad, pkcs7Unpad, takeU32be, u16be, u32be, u64be)
+import Haskoki.Bytes (foldBE, takeU32be, u16be, u32be, u64be)
 
 
 -- | Key-generation arguments framed for the driver: AES length in
@@ -181,12 +179,3 @@ decodeKeyPair bs = case takeU32be bs of
 
 -- Integer framing lives in Haskoki.Bytes (u16be/u32be/u64be/foldBE).
 
--- | Pad one wrap payload with PKCS#7 (alias of 'Haskoki.Bytes.pkcs7Pad';
--- the name stays for the KeyManagement facade). Premaster pins fixed
--- vectors through this alias.
-padPkcs7 :: Int -> ByteString -> Maybe ByteString
-padPkcs7 = pkcs7Pad
-
--- | Strip PKCS#7 padding (alias of 'Haskoki.Bytes.pkcs7Unpad').
-unpadPkcs7 :: Int -> ByteString -> Maybe ByteString
-unpadPkcs7 = pkcs7Unpad

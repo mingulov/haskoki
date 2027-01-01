@@ -73,7 +73,6 @@ import Haskoki.Outcome
   ( CryptoStep (..)
   , DeltaOp (..)
   , EffectRequest (..)
-  , EngineResult (..)
   , PlanResult (..)
   , PreparedCommit (..)
   , Reservation (..)
@@ -187,7 +186,7 @@ realDigestPlan = do
       (Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
         (encodeInitInput (MechanismId 0x250) [] False BS.empty) []) of
     Execute resI (EffectCrypto _) ->
-      case finishEffect defaultRules m1 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m1 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> case publishDelta m1 (pcDelta pc) of
           Left fault -> assertFailure ("init delta fault: " ++ show fault)
@@ -221,7 +220,7 @@ caseCompletionKeepsUnrelatedSlot = do
       (Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
         (encodeInitInput (MechanismId 0x250) [] False BS.empty) []) of
     Execute resI (EffectCrypto _) ->
-      case finishEffect defaultRules m1 resI (EngineOkResource rid) of
+      case finishEffect defaultRules m1 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> case publishDelta m1 (pcDelta pc) of
           Left fault -> assertFailure ("init delta fault: " ++ show fault)
@@ -242,7 +241,7 @@ caseCompletionKeepsUnrelatedSlot = do
   m3 <- case publishDelta m2 (StateDelta [DeltaSetSessionOps sid ops3]) of
     Left fault -> assertFailure ("unrelated delta fault: " ++ show fault)
     Right m' -> pure m'
-  pc <- case finishEffect defaultRules m3 res (EngineOkBytes "digest-bytes") of
+  pc <- case finishEffect defaultRules m3 res (GotBytes "digest-bytes") of
     Left rej -> assertFailure ("digest finish rejected: " ++ show rej)
     Right p -> pure p
   m4 <- case publishDelta m3 (pcDelta pc) of
@@ -274,7 +273,7 @@ caseCallMismatchRefused = do
             r <- startJob table JobRequest
               { jrSession = sid
               , jrFunction = JobSign
-              , jrWork = WorkCall (mkFixtureCallWork sid res (EffectCrypto fx))
+              , jrWork = WorkCall (mkFixtureCallWork res (EffectCrypto fx))
               , jrTicks = 1
               , jrCapacity = 64
               }
@@ -293,7 +292,7 @@ caseCallMismatchRefused = do
   rSlot <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork sid wrongSlot (EffectCrypto fxSign))
+    , jrWork = WorkCall (mkFixtureCallWork wrongSlot (EffectCrypto fxSign))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -302,7 +301,7 @@ caseCallMismatchRefused = do
   rLeg <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork sid noLeg (EffectCrypto fxSign))
+    , jrWork = WorkCall (mkFixtureCallWork noLeg (EffectCrypto fxSign))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -336,7 +335,7 @@ caseCallSessionRefused = do
   r <- startJob table JobRequest
     { jrSession = other
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork other res (EffectCrypto fx))
+    , jrWork = WorkCall (mkFixtureCallWork res (EffectCrypto fx))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -356,8 +355,7 @@ caseLegacyUnsteppedAdmitted = do
   r <- startFixtureJob table JobRequest
     { jrSession = sid1
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork sid1
-        (Reservation "legacy-blind" [] Nothing Nothing)
+    , jrWork = WorkCall (mkFixtureCallWork (Reservation "legacy-blind" [] Nothing Nothing)
         (EffectCrypto (FxGenerateKey (MechanismId 0x1082) BS.empty "genargs")))
     , jrTicks = 1
     , jrCapacity = 64
@@ -431,7 +429,7 @@ caseSubmitUnsteppedRefused = do
         r <- startJob table JobRequest
           { jrSession = sid
           , jrFunction = JobSign
-          , jrWork = WorkCall (mkFixtureCallWork sid resBad effBad)
+          , jrWork = WorkCall (mkFixtureCallWork resBad effBad)
           , jrTicks = 1
           , jrCapacity = 64
           }
@@ -477,7 +475,7 @@ caseFixtureAdmitsUnstepped = do
       req resBad effBad = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork sid1 resBad effBad)
+        , jrWork = WorkCall (mkFixtureCallWork resBad effBad)
         , jrTicks = 1
         , jrCapacity = 64
         }
@@ -592,7 +590,7 @@ caseOuterDigestUnderSignRefused = do
 
 caseOuterCallUnderKeyRefused :: IO ()
 caseOuterCallUnderKeyRefused = do
-  (env, m0, st) <- openEnvSession
+  (env, _, st) <- openEnvSession
   table <- newAsyncTable 8
   let sid = ssId st
   enableAsyncSession table sid
@@ -624,7 +622,7 @@ caseOuterCallUnderKeyRefused = do
   assertRefusalsUnknown table env [JobGenKey, JobGenKeyPair] next0 runs del
   assertEqual "runner never fired" 0 =<< readIORef runs
   assertEqual "sink never written" [] =<< writesOf cap
-  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech
+  (pw, fx) <- case planGenerateKey st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
@@ -643,18 +641,18 @@ caseOuterCallUnderKeyRefused = do
 
 caseOuterKeyUnderCallRefused :: IO ()
 caseOuterKeyUnderCallRefused = do
-  (env, m0, st) <- openEnvSession
+  (env, _, st) <- openEnvSession
   table <- newAsyncTable 8
   let sid = ssId st
   enableAsyncSession table sid
   runs <- newIORef (0 :: Int)
   cap <- newCapture
   let del = captureDelivery 64 cap
-  (pw1, fx1) <- case planGenerateKey m0 st aesKeyGenMech
+  (pw1, fx1) <- case planGenerateKey st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair m0 st
+  (pwP, fxP) <- case planGenerateKeyPair st
       mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)
@@ -721,15 +719,15 @@ caseRealPlansSubmitFirstTry = do
     , jrCapacity = 64
     }
   assertEqual "call pairs take the first ids" [JobId 0, JobId 1] [jS, jD]
-  (env, m0, st) <- openEnvSession
+  (env, _, st) <- openEnvSession
   ktable <- newAsyncTable 8
   let ksid = ssId st
   enableAsyncSession ktable ksid
-  (pw1, fx1) <- case planGenerateKey m0 st aesKeyGenMech
+  (pw1, fx1) <- case planGenerateKey st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair m0 st
+  (pwP, fxP) <- case planGenerateKeyPair st
       mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)

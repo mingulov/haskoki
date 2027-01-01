@@ -38,14 +38,12 @@ import Haskoki.Runtime.Storage
   , FaultPoint (..)
   , JobRecord (..)
   , ObjectRecord (..)
-  , PublicationAdvice (..)
   , Reconcile (..)
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
   , StoreStats (..)
   , TokenRecord (..)
-  , decidePublication
   , defaultLimits
   , emptyDelta
   , encodeHexWord64
@@ -192,7 +190,6 @@ testAmbiguousUnknown openWith = do
   case result of
     CommitUnknown _ -> pure ()
     other -> assertFailure ("expected CommitUnknown, got: " ++ show other)
-  assertEqual "unknown reloads first" ReloadFirst (decidePublication result)
   mHeld <- publishOn result mBefore mdelta
   assertBool "model held back" (lookupObject mHeld oid == Nothing)
   quarantined <- storeQuarantined sFaulty
@@ -354,7 +351,6 @@ testAuthAmbiguousUnknown openWith = do
   case result of
     CommitUnknown _ -> pure ()
     other -> assertFailure ("expected CommitUnknown, got: " ++ show other)
-  assertEqual "unknown reloads first" ReloadFirst (decidePublication result)
   quarantined <- storeQuarantined sFaulty
   assertEqual "token quarantined" [trId tok] (map fst quarantined)
   eReload <- storeReload sFaulty
@@ -1121,6 +1117,6 @@ testReserveInsertGap openWith = do
 -- | The runtime publication rule: publish the model delta if and
 -- only if the store committed.
 publishOn :: CommitResult -> Model -> StateDelta -> IO Model
-publishOn result mBefore mdelta = case decidePublication result of
-  PublishDelta -> expectRight "runtime publish" (publishDelta mBefore mdelta)
+publishOn result mBefore mdelta = case result of
+  Committed -> expectRight "runtime publish" (publishDelta mBefore mdelta)
   _ -> pure mBefore

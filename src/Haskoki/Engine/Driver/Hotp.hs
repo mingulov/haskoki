@@ -20,8 +20,7 @@ import Haskoki.Engine.Backend
   , MacSpec (..)
   )
 import Haskoki.Engine.Driver.Common (Tagger)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Operation.Effect (CryptoError (..))
 import Haskoki.Recipe.Otp
   ( decodeHotpParams
   , encodeHotpCounter
@@ -56,7 +55,7 @@ hotpFor env mech params
         | otherwise -> do
             r <- macSign env (MacHMAC D_SHA1 Nothing) key (encodeHotpCounter counter)
             case r of
-              EngineFail err -> pure (Left (toCryptoError err))
+              EngineFail err -> pure (Left err)
               EngineOk mac -> maybe (refuse "HOTP backend MAC too short to truncate")
                 (pure . Right) (hotpTruncate mac digits)
       (KeyBytes _, Nothing) -> refuse "HOTP takes hotp-params/1 (counter, 6-8 digits)"

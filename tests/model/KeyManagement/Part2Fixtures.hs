@@ -77,7 +77,6 @@ import Haskoki.Operation.KeyManagement
 import Haskoki.Outcome
   ( PreparedCommit (..)
   )
-import Haskoki.Rules (defaultRules)
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -95,7 +94,7 @@ iv16 = "0123456789abcdef"
 genAesKey :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genAesKey answer m st tmpl = case planGenerateKey m st aesKeyGenMech BS.empty tmpl of
+genAesKey answer m st tmpl = case planGenerateKey st aesKeyGenMech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -121,7 +120,7 @@ aesTmpl n =
 genDes3Key :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genDes3Key answer m st tmpl = case planGenerateKey m st des3KeyGenMech BS.empty tmpl of
+genDes3Key answer m st tmpl = case planGenerateKey st des3KeyGenMech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1

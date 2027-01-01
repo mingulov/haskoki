@@ -60,7 +60,6 @@ module Haskoki.Recipe.WrapComp
   , wrapCompEcdhCodecFor
   , encodeWrapCompEcdhParams
   , decodeWrapCompEcdhParams
-  , wrapCompEcdhParamsValid
   , wrapCompEcdhParamsWellFormed
   , wrapCompEcdhKdfServed
   , wrapCompEcdhKeyOk
@@ -79,7 +78,7 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 import Data.Word (Word64)
 
-import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Bytes (exactU64be, takeSized, takeU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (derOctet, montgomerySpkiFields, spkiPoint, unwrapEcPoint)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhKdfServed, xdhCurveOfDer, xdhSecretWidth)
@@ -139,30 +138,14 @@ encodeWrapCompEcdhParams kdf shared aesBits =
 -- partial read).
 decodeWrapCompEcdhParams :: ByteString -> Maybe (Int, ByteString, Int)
 decodeWrapCompEcdhParams bs = do
-  let (w0, r0) = BS.splitAt 8 bs
-      (w1, r1) = BS.splitAt 8 r0
-  kdf <- exactU64be w0
-  sLen <- exactU64be w1
-  let (shared, r2) = BS.splitAt sLen r1
-  if BS.length shared /= sLen
-    then Nothing
-    else do
-      let (w3, rest) = BS.splitAt 8 r2
-      aesBits <- exactU64be w3
-      if BS.null rest
-        then pure (kdf, shared, aesBits)
-        else Nothing
+  (kdf, r1) <- takeU64be bs
+  (shared, r2) <- takeSized r1
+  aesBits <- exactU64be r2
+  Just (kdf, shared, aesBits)
 
 -- | Served AES strengths in bits.
 wrapCompAesBitsSet :: [Int]
 wrapCompAesBitsSet = [128, 192, 256]
-
--- | Parameter validation: a served KDF selector (the ECDH1 rule)
--- with a served AES strength. Every other selector and every
--- off-set strength is refused, never silently downgraded.
-wrapCompEcdhParamsValid :: WrapCompEcdhRecipe -> ByteString -> Bool
-wrapCompEcdhParamsValid _ params =
-  wrapCompEcdhParamsWellFormed params && wrapCompEcdhKdfServed params
 
 -- | Structural well-formedness: decodable with a served AES
 -- strength (any KDF selector). Malformed frames refuse as

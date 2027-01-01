@@ -1643,6 +1643,11 @@ caseDriverPoly1305 = withBackend $ \env -> do
         | oid == keyOid = Just (KeyBytes (hex "60ae20bd9302aea34cafbc620011e17b7774e97764b9bb6e035ffb2b8b63be9f"))
         | otherwise = Nothing
       msg = "Poly1305 KAT message, second vector"
+  short <- runEffect env (const (Just (KeyBytes (BS.replicate 16 7))))
+    (FxSign poly (Just keyOid) BS.empty msg)
+  case short of
+    GotCryptoError _ -> pure ()
+    other -> assertFailure ("a 16-byte key must refuse, got: " ++ show other)
   t1 <- runEffect env res (FxSign poly (Just keyOid) BS.empty msg)
     >>= expectBytes
   assertEqual "poly vector" (hex "f70a350ed794a7e0660bba7638f5a6d2") t1

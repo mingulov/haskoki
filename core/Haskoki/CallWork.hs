@@ -1,3 +1,4 @@
+{-# LANGUAGE OrPatterns #-}
 {- | Checked call-work construction (pure).
 
 A 'CallWork' is one executable call unit - the submitting session,
@@ -14,10 +15,7 @@ never through normal submission. Normal submission never
 content-fallbacks: a missing
 step is a hard 'WorkUnstepped', never a guessed coherence.
 
-This is a pure leaf over the domain types ('Haskoki.Outcome',
-'Haskoki.Request', 'Haskoki.Operation.State',
-'Haskoki.Operation.Effect', 'Haskoki.Model', 'Haskoki.Types').
-It never imports the async runtime or any effect interpreter; the
+This is pure and it never imports the async runtime or any effect interpreter; the
 boundaries that enforce it ('Haskoki.Runtime.Async',
 'Haskoki.Runtime.Detached', the FFI submit legs) depend on it,
 never the reverse.
@@ -28,20 +26,30 @@ module Haskoki.CallWork
   , checkedCallWork
   , callFunctionSlot
   , callFunctionEffect
-  , callWorkSession
   , callWorkReservation
   , callWorkEffect
   , mkFixtureCallWork
-  , CallFamily (..)
-  , callFunctionFamily
-  , callWorkFamily
+  , callWorkSlot
+  , runFinisher
   ) where
 
 import Haskoki.Model (SessionState (..))
-import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.State (CipherDir (..), SlotKind (..))
+import Haskoki.Operation
+  ( CipherDir (..)
+  , CryptoEffect (..)
+  , CryptoResult
+  , MsgFamily (..)
+  , SessionOps
+  , SlotKind (..)
+  , StepOutcome
+  )
+import Haskoki.Operation.Cipher (finishCipher, finishCipherUpdate)
+import Haskoki.Operation.Digest (finishDigest, finishDigestFeed, finishDigestInit)
+import Haskoki.Operation.Message (finishMessage)
+import Haskoki.Operation.Signature
+  (finishHmacUpdate, finishSign, finishSignRecover, finishVerify, finishVerifyRecover)
 import Haskoki.Outcome (CryptoStep (..), EffectRequest (..), Reservation (..))
-import Haskoki.Request (FunctionId (..))
+import Haskoki.Request (FunctionId (..), OutputIntent)
 import Haskoki.Types (SessionId)
 
 -- | Why a (session, reservation, effect) triple is not executable
@@ -70,14 +78,9 @@ data WorkMismatch
 -- 'mkFixtureCallWork' builds unchecked test-only values. Read
 -- through the accessors below; the record fields stay internal.
 data CallWork = CallWork
-  { cwSession :: !SessionId
-  , cwReservation :: !Reservation
+  { cwReservation :: !Reservation
   , cwEffect :: !EffectRequest
   } deriving (Eq, Show)
-
--- | The submitting session behind checked call work.
-callWorkSession :: CallWork -> SessionId
-callWorkSession = cwSession
 
 -- | The guarding reservation behind checked call work.
 callWorkReservation :: CallWork -> Reservation
@@ -144,193 +147,82 @@ effectShape fx = case fx of
   FxKemEncaps {} -> ShapeKeyMgmt
   FxKemDecaps {} -> ShapeKeyMgmt
 
--- | The slot a finishing function runs over, if it has a finishing
--- leg. Mirrors 'Haskoki.Transition.runFinisher' arm for arm: the
--- Just-set pin in @TransitionSpec@ fails if either table drifts.
--- Exhaustive over 'FunctionId' (no wildcard): a new function
--- breaks the build here, forcing an explicit slot verdict.
-callFunctionSlot :: FunctionId -> Maybe SlotKind
-callFunctionSlot fid = case fid of
-  F_Digest -> Just SlotDigest
-  F_DigestInit -> Just SlotDigest
-  F_DigestUpdate -> Just SlotDigest
-  F_DigestFinal -> Just SlotDigest
-  F_Sign -> Just SlotSign
-  F_SignUpdate -> Just SlotSign
-  F_SignFinal -> Just SlotSign
-  F_SignRecover -> Just SlotSign
-  F_Verify -> Just SlotVerify
-  F_VerifyUpdate -> Just SlotVerify
-  F_VerifyFinal -> Just SlotVerify
-  F_VerifySignature -> Just SlotVerify
-  F_VerifySignatureUpdate -> Just SlotVerify
-  F_VerifySignatureFinal -> Just SlotVerify
-  F_VerifyRecover -> Just SlotVerify
-  F_Encrypt -> Just SlotEncrypt
-  F_EncryptUpdate -> Just SlotEncrypt
-  F_EncryptFinal -> Just SlotEncrypt
-  F_Decrypt -> Just SlotDecrypt
-  F_DecryptUpdate -> Just SlotDecrypt
-  F_DecryptFinal -> Just SlotDecrypt
-  F_EncryptMessage -> Just SlotEncrypt
-  F_DecryptMessage -> Just SlotDecrypt
-  F_SignMessage -> Just SlotSign
-  F_VerifyMessage -> Just SlotVerify
-  F_EncryptMessageNext -> Just SlotEncrypt
-  F_DecryptMessageNext -> Just SlotDecrypt
-  F_SignMessageNext -> Just SlotSign
-  F_VerifyMessageNext -> Just SlotVerify
-  -- Functions without a finishing leg map to 'Nothing' (no
-  -- wildcard): a new constructor breaks the build here, forcing
-  -- an explicit arm choice, exactly as in 'runFinisher'.
-  F_GetInfo -> Nothing
-  F_GetSlotList -> Nothing
-  F_GetSessionInfo -> Nothing
-  F_OpenSession -> Nothing
-  F_CloseSession -> Nothing
-  F_Login -> Nothing
-  F_Logout -> Nothing
-  F_SignInit -> Nothing
-  F_SignRecoverInit -> Nothing
-  F_CreateObject -> Nothing
-  F_DestroyObject -> Nothing
-  F_CopyObject -> Nothing
-  F_FindObjects -> Nothing
-  F_GetAttributeValue -> Nothing
-  F_GetObjectSize -> Nothing
-  F_SetAttributeValue -> Nothing
-  F_VerifyInit -> Nothing
-  F_VerifyRecoverInit -> Nothing
-  F_VerifySignatureInit -> Nothing
-  F_EncryptInit -> Nothing
-  F_DecryptInit -> Nothing
-  F_MessageEncryptInit -> Nothing
-  F_MessageDecryptInit -> Nothing
-  F_MessageSignInit -> Nothing
-  F_MessageVerifyInit -> Nothing
-  F_EncryptMessageBegin -> Nothing
-  F_DecryptMessageBegin -> Nothing
-  F_SignMessageBegin -> Nothing
-  F_VerifyMessageBegin -> Nothing
-  F_MessageEncryptFinal -> Nothing
-  F_MessageDecryptFinal -> Nothing
-  F_MessageSignFinal -> Nothing
-  F_MessageVerifyFinal -> Nothing
-  F_SessionCancel -> Nothing
-  F_InitToken -> Nothing
-  F_InitPIN -> Nothing
-  F_SetPIN -> Nothing
-  F_GenerateKey -> Nothing
-  F_GenerateKeyPair -> Nothing
-  F_DeriveKey -> Nothing
-  F_WrapKey -> Nothing
-  F_UnwrapKey -> Nothing
-  F_WrapKeyAuthenticated -> Nothing
-  F_UnwrapKeyAuthenticated -> Nothing
-  F_EncapsulateKey -> Nothing
-  F_DecapsulateKey -> Nothing
-  F_DigestEncryptUpdate -> Nothing
-  F_DecryptDigestUpdate -> Nothing
-  F_SignEncryptUpdate -> Nothing
-  F_DecryptVerifyUpdate -> Nothing
+-- | What a function does when its effect has run.
+data CallLeg = CallLeg
+  { legSlot :: !SlotKind
+  , legEffects :: ![CallEffectShape] -- ^ what its planner can ask for
+  , legFinish :: !Finisher
+  }
 
--- | Whether a finishing function accepts one planned effect: the
--- exact per-function shape sets the planners emit (the producing
--- planner per arm: 'Haskoki.Operation.Digest',
--- 'Haskoki.Operation.Signature', 'Haskoki.Operation.Cipher',
--- 'Haskoki.Operation.Message', and the decoded-init arm for
--- digest allocation). Cipher directions pin exactly (encrypt
--- legs take 'DirEncrypt' only, decrypt legs 'DirDecrypt'
--- only - 'withCipherSlot' guarantees the planner side);
--- key-management shapes pair with nothing. Exhaustive over
--- 'FunctionId' (no wildcard); effect coverage is forced
--- through 'effectShape'.
+type Finisher = FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
+  -> (SessionOps, StepOutcome)
+
+-- | The one table of the functions that run an effect and then finish on
+-- an operation slot. A new function does not build until it is here.
+callLeg :: FunctionId -> Maybe CallLeg
+callLeg fid = case fid of
+  F_Digest -> leg SlotDigest [ShapeDigest] finishDigest
+  F_DigestInit -> leg SlotDigest [ShapeDigestInit] finishDigestInit
+  F_DigestUpdate -> leg SlotDigest [ShapeDigestFeed] finishDigestFeed
+  F_DigestFinal -> leg SlotDigest [ShapeDigest, ShapeDigestConsume] finishDigest
+  F_Sign -> leg SlotSign [ShapeSign] finishSign
+  F_SignUpdate -> leg SlotSign [ShapeHmacStart, ShapeHmacFeed] finishHmacUpdate
+  F_SignFinal -> leg SlotSign [ShapeSign, ShapeHmacSign] finishSign
+  F_SignRecover -> leg SlotSign [ShapeSignRecover] finishSignRecover
+  F_Verify -> leg SlotVerify [ShapeVerify] finishVerify
+  F_VerifyUpdate -> leg SlotVerify [ShapeHmacStart, ShapeHmacFeed] finishHmacUpdate
+  F_VerifyFinal -> leg SlotVerify [ShapeVerify, ShapeHmacVerify] finishVerify
+  F_VerifySignature -> leg SlotVerify [ShapeVerify] finishVerify
+  F_VerifySignatureUpdate -> leg SlotVerify [ShapeHmacStart, ShapeHmacFeed] finishHmacUpdate
+  F_VerifySignatureFinal -> leg SlotVerify [ShapeVerify, ShapeHmacVerify] finishVerify
+  F_VerifyRecover -> leg SlotVerify [ShapeVerifyRecover] finishVerifyRecover
+  F_Encrypt -> leg SlotEncrypt [ShapeCipher DirEncrypt] finishCipher
+  F_EncryptUpdate -> leg SlotEncrypt [ShapeCipher DirEncrypt] finishCipherUpdate
+  F_EncryptFinal -> leg SlotEncrypt [ShapeCipher DirEncrypt] finishCipher
+  F_Decrypt -> leg SlotDecrypt [ShapeCipher DirDecrypt] finishCipher
+  F_DecryptUpdate -> leg SlotDecrypt [ShapeCipher DirDecrypt] finishCipherUpdate
+  F_DecryptFinal -> leg SlotDecrypt [ShapeCipher DirDecrypt] finishCipher
+  F_EncryptMessage -> leg SlotEncrypt [ShapeMsgCipher DirEncrypt] (message MsgEncrypt)
+  F_DecryptMessage -> leg SlotDecrypt [ShapeMsgCipher DirDecrypt] (message MsgDecrypt)
+  F_SignMessage -> leg SlotSign [ShapeMsgSign] (message MsgSign)
+  F_VerifyMessage -> leg SlotVerify [ShapeMsgVerify] (message MsgVerify)
+  F_EncryptMessageNext -> leg SlotEncrypt [ShapeMsgCipher DirEncrypt] (message MsgEncrypt)
+  F_DecryptMessageNext -> leg SlotDecrypt [ShapeMsgCipher DirDecrypt] (message MsgDecrypt)
+  F_SignMessageNext -> leg SlotSign [ShapeMsgSign] (message MsgSign)
+  F_VerifyMessageNext -> leg SlotVerify [ShapeMsgVerify] (message MsgVerify)
+  -- Key work finishes over pending work, and the combined functions are
+  -- made of their parts.
+  (F_GetInfo; F_GetSlotList; F_GetSessionInfo; F_OpenSession; F_CloseSession; F_Login;
+    F_Logout; F_SignInit; F_SignRecoverInit; F_CreateObject; F_DestroyObject;
+    F_CopyObject; F_FindObjects; F_GetAttributeValue; F_GetObjectSize;
+    F_SetAttributeValue; F_VerifyInit; F_VerifyRecoverInit; F_VerifySignatureInit;
+    F_EncryptInit; F_DecryptInit; F_MessageEncryptInit; F_MessageDecryptInit;
+    F_MessageSignInit; F_MessageVerifyInit; F_EncryptMessageBegin;
+    F_DecryptMessageBegin; F_SignMessageBegin; F_VerifyMessageBegin;
+    F_MessageEncryptFinal; F_MessageDecryptFinal; F_MessageSignFinal;
+    F_MessageVerifyFinal; F_SessionCancel; F_InitToken; F_InitPIN; F_SetPIN;
+    F_GenerateKey; F_GenerateKeyPair; F_DeriveKey; F_WrapKey; F_UnwrapKey;
+    F_WrapKeyAuthenticated; F_UnwrapKeyAuthenticated; F_EncapsulateKey;
+    F_DecapsulateKey; F_DigestEncryptUpdate; F_DecryptDigestUpdate;
+    F_SignEncryptUpdate; F_DecryptVerifyUpdate) -> Nothing
+  where
+    leg slot effects finish = Just (CallLeg slot effects finish)
+    message family function = finishMessage function family
+
+-- | The slot a function finishes on.
+callFunctionSlot :: FunctionId -> Maybe SlotKind
+callFunctionSlot = fmap legSlot . callLeg
+
+-- | Whether a function can finish this effect.
 callFunctionEffect :: FunctionId -> CryptoEffect -> Bool
-callFunctionEffect fid fx =
-  let shape = effectShape fx
-  in case fid of
-    F_Digest -> shape == ShapeDigest
-    F_DigestInit -> shape == ShapeDigestInit
-    F_DigestUpdate -> shape == ShapeDigestFeed
-    F_DigestFinal -> shape == ShapeDigest || shape == ShapeDigestConsume
-    F_Sign -> shape == ShapeSign
-    F_SignUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
-    F_SignFinal -> shape == ShapeSign || shape == ShapeHmacSign
-    F_SignRecover -> shape == ShapeSignRecover
-    F_Verify -> shape == ShapeVerify
-    F_VerifyUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
-    F_VerifyFinal -> shape == ShapeVerify || shape == ShapeHmacVerify
-    F_VerifySignature -> shape == ShapeVerify
-    F_VerifySignatureUpdate -> shape == ShapeHmacStart || shape == ShapeHmacFeed
-    F_VerifySignatureFinal -> shape == ShapeVerify || shape == ShapeHmacVerify
-    F_VerifyRecover -> shape == ShapeVerifyRecover
-    F_Encrypt -> shape == ShapeCipher DirEncrypt
-    F_EncryptUpdate -> shape == ShapeCipher DirEncrypt
-    F_EncryptFinal -> shape == ShapeCipher DirEncrypt
-    F_Decrypt -> shape == ShapeCipher DirDecrypt
-    F_DecryptUpdate -> shape == ShapeCipher DirDecrypt
-    F_DecryptFinal -> shape == ShapeCipher DirDecrypt
-    F_EncryptMessage -> shape == ShapeMsgCipher DirEncrypt
-    F_DecryptMessage -> shape == ShapeMsgCipher DirDecrypt
-    F_SignMessage -> shape == ShapeMsgSign
-    F_VerifyMessage -> shape == ShapeMsgVerify
-    F_EncryptMessageNext -> shape == ShapeMsgCipher DirEncrypt
-    F_DecryptMessageNext -> shape == ShapeMsgCipher DirDecrypt
-    F_SignMessageNext -> shape == ShapeMsgSign
-    F_VerifyMessageNext -> shape == ShapeMsgVerify
-    -- Functions without a finishing leg accept nothing (no
-    -- wildcard): a new constructor breaks the build here,
-    -- forcing an explicit arm choice.
-    F_GetInfo -> False
-    F_GetSlotList -> False
-    F_GetSessionInfo -> False
-    F_OpenSession -> False
-    F_CloseSession -> False
-    F_Login -> False
-    F_Logout -> False
-    F_SignInit -> False
-    F_SignRecoverInit -> False
-    F_CreateObject -> False
-    F_DestroyObject -> False
-    F_CopyObject -> False
-    F_FindObjects -> False
-    F_GetAttributeValue -> False
-    F_GetObjectSize -> False
-    F_SetAttributeValue -> False
-    F_VerifyInit -> False
-    F_VerifyRecoverInit -> False
-    F_VerifySignatureInit -> False
-    F_EncryptInit -> False
-    F_DecryptInit -> False
-    F_MessageEncryptInit -> False
-    F_MessageDecryptInit -> False
-    F_MessageSignInit -> False
-    F_MessageVerifyInit -> False
-    F_EncryptMessageBegin -> False
-    F_DecryptMessageBegin -> False
-    F_SignMessageBegin -> False
-    F_VerifyMessageBegin -> False
-    F_MessageEncryptFinal -> False
-    F_MessageDecryptFinal -> False
-    F_MessageSignFinal -> False
-    F_MessageVerifyFinal -> False
-    F_SessionCancel -> False
-    F_InitToken -> False
-    F_InitPIN -> False
-    F_SetPIN -> False
-    F_GenerateKey -> False
-    F_GenerateKeyPair -> False
-    F_DeriveKey -> False
-    F_WrapKey -> False
-    F_UnwrapKey -> False
-    F_WrapKeyAuthenticated -> False
-    F_UnwrapKeyAuthenticated -> False
-    F_EncapsulateKey -> False
-    F_DecapsulateKey -> False
-    F_DigestEncryptUpdate -> False
-    F_DecryptDigestUpdate -> False
-    F_SignEncryptUpdate -> False
-    F_DecryptVerifyUpdate -> False
+callFunctionEffect fid fx = maybe False ((effectShape fx `elem`) . legEffects) (callLeg fid)
+
+-- | Run the finisher of the function that the step names.
+runFinisher :: CryptoStep -> CryptoResult -> Maybe (SessionOps, StepOutcome)
+runFinisher step result = do
+  leg <- callLeg fid
+  pure (legFinish leg fid (csOps step) (csKind step) (csName step) result (csIntent step))
+  where fid = csFunction step
 
 -- | Check one (submitting session, reservation, effect) triple into
 -- executable call work: the step must exist, its session must be
@@ -348,117 +240,15 @@ checkedCallWork sid res eff = case resStep res of
           Left (WorkFunctionSlotMismatch (csFunction step) (csKind step))
       | not (callFunctionEffect (csFunction step) fx) ->
           Left (WorkEffectMismatch (csFunction step) fx)
-      | otherwise -> Right (CallWork sid res eff)
+      | otherwise -> Right (CallWork res eff)
 
 -- | INTERNAL TEST-ONLY: build call work without checking. Hand-built
 -- fixtures predate pinned steps; they construct here and submit
 -- through the fixture submit entrypoint. Normal submission
 -- never calls this: production triples come from 'checkedCallWork'.
-mkFixtureCallWork :: SessionId -> Reservation -> EffectRequest -> CallWork
-mkFixtureCallWork sid res eff = CallWork sid res eff
+mkFixtureCallWork :: Reservation -> EffectRequest -> CallWork
+mkFixtureCallWork = CallWork
 
--- | The serving family of a finishing function: the outer
--- 'Haskoki.Runtime.Async.JobFunction' coherence relation groups by
--- this. Sign and digest families serve async jobs; every other
--- function (cipher, verify, message-cipher, legless) pairs with no
--- outer function.
-data CallFamily = FamilySign | FamilyDigest | FamilyOther
-  deriving (Eq, Show)
-
--- | The serving family of one function. Exhaustive over
--- 'FunctionId' (no wildcard): a new constructor breaks the build
--- here, forcing an explicit family verdict, exactly as in
--- 'callFunctionSlot'. The table is deliberately asymmetric:
--- 'F_DigestInit' and 'F_DigestUpdate' share the digest family while
--- 'F_SignInit' and 'F_SignUpdate' stay 'FamilyOther'. Only 'F_Sign'
--- and 'F_Digest' submit jobs, so the Init\/Update rows never pair
--- either way and the asymmetry is unobservable.
-callFunctionFamily :: FunctionId -> CallFamily
-callFunctionFamily fid = case fid of
-  F_Sign -> FamilySign
-  F_SignFinal -> FamilySign
-  F_SignRecover -> FamilySign
-  F_SignMessage -> FamilySign
-  F_SignMessageNext -> FamilySign
-  F_Digest -> FamilyDigest
-  F_DigestInit -> FamilyDigest
-  F_DigestUpdate -> FamilyDigest
-  F_DigestFinal -> FamilyDigest
-  F_Verify -> FamilyOther
-  F_VerifyFinal -> FamilyOther
-  F_VerifySignature -> FamilyOther
-  F_VerifySignatureFinal -> FamilyOther
-  F_VerifyRecover -> FamilyOther
-  F_Encrypt -> FamilyOther
-  F_EncryptUpdate -> FamilyOther
-  F_EncryptFinal -> FamilyOther
-  F_Decrypt -> FamilyOther
-  F_DecryptUpdate -> FamilyOther
-  F_DecryptFinal -> FamilyOther
-  F_EncryptMessage -> FamilyOther
-  F_DecryptMessage -> FamilyOther
-  F_VerifyMessage -> FamilyOther
-  F_EncryptMessageNext -> FamilyOther
-  F_DecryptMessageNext -> FamilyOther
-  F_VerifyMessageNext -> FamilyOther
-  F_GetInfo -> FamilyOther
-  F_GetSlotList -> FamilyOther
-  F_GetSessionInfo -> FamilyOther
-  F_OpenSession -> FamilyOther
-  F_CloseSession -> FamilyOther
-  F_Login -> FamilyOther
-  F_Logout -> FamilyOther
-  F_SignInit -> FamilyOther
-  F_SignRecoverInit -> FamilyOther
-  F_CreateObject -> FamilyOther
-  F_DestroyObject -> FamilyOther
-  F_CopyObject -> FamilyOther
-  F_FindObjects -> FamilyOther
-  F_GetAttributeValue -> FamilyOther
-  F_GetObjectSize -> FamilyOther
-  F_SetAttributeValue -> FamilyOther
-  F_SignUpdate -> FamilyOther
-  F_VerifyInit -> FamilyOther
-  F_VerifyRecoverInit -> FamilyOther
-  F_VerifyUpdate -> FamilyOther
-  F_VerifySignatureInit -> FamilyOther
-  F_VerifySignatureUpdate -> FamilyOther
-  F_EncryptInit -> FamilyOther
-  F_DecryptInit -> FamilyOther
-  F_MessageEncryptInit -> FamilyOther
-  F_MessageDecryptInit -> FamilyOther
-  F_MessageSignInit -> FamilyOther
-  F_MessageVerifyInit -> FamilyOther
-  F_EncryptMessageBegin -> FamilyOther
-  F_DecryptMessageBegin -> FamilyOther
-  F_SignMessageBegin -> FamilyOther
-  F_VerifyMessageBegin -> FamilyOther
-  F_MessageEncryptFinal -> FamilyOther
-  F_MessageDecryptFinal -> FamilyOther
-  F_MessageSignFinal -> FamilyOther
-  F_MessageVerifyFinal -> FamilyOther
-  F_SessionCancel -> FamilyOther
-  F_InitToken -> FamilyOther
-  F_InitPIN -> FamilyOther
-  F_SetPIN -> FamilyOther
-  F_GenerateKey -> FamilyOther
-  F_GenerateKeyPair -> FamilyOther
-  F_DeriveKey -> FamilyOther
-  F_WrapKey -> FamilyOther
-  F_UnwrapKey -> FamilyOther
-  F_WrapKeyAuthenticated -> FamilyOther
-  F_UnwrapKeyAuthenticated -> FamilyOther
-  F_EncapsulateKey -> FamilyOther
-  F_DecapsulateKey -> FamilyOther
-  F_DigestEncryptUpdate -> FamilyOther
-  F_DecryptDigestUpdate -> FamilyOther
-  F_SignEncryptUpdate -> FamilyOther
-  F_DecryptVerifyUpdate -> FamilyOther
-
--- | The serving family of checked call work: the pinned step's
--- function family, or 'FamilyOther' for unstepped fixture work
--- (which normal submission refuses before this is ever consulted).
-callWorkFamily :: CallWork -> CallFamily
-callWorkFamily w = case resStep (callWorkReservation w) of
-  Nothing -> FamilyOther
-  Just step -> callFunctionFamily (csFunction step)
+-- | The slot that the work finishes on, if it has a step.
+callWorkSlot :: CallWork -> Maybe SlotKind
+callWorkSlot w = resStep (callWorkReservation w) >>= callFunctionSlot . csFunction

@@ -22,13 +22,12 @@ module Haskoki.Attribute
   , encodeValue
   , decodeValue
   , maxAttributeBytes
+  , attributeName
   , attributeTypeByName
   , Shape (..)
   , shapeOf
   , shapeMatches
   , templateAttrs
-  , hasTextContract
-  , decodeTextAttribute
   ) where
 
 import Data.ByteString (ByteString)
@@ -36,7 +35,6 @@ import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Text (Text)
-import qualified Data.Text.Encoding as TE
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustClassId)
@@ -461,129 +459,111 @@ decodeValue t bs = case shapeOf t of
     | BS.length bs <= maxAttributeBytes -> Just (ValBytes bs)
     | otherwise -> Nothing
 
--- | Whether an attribute type's bytes carry a text contract.
--- Exactly 'AttrLabel' and 'AttrApplication' do (PKCS#11 string
--- attributes); every other bytes-typed attribute ('AttrValue',
--- 'AttrEcParams', 'AttrId', 'AttrPublicExponent') is opaque binary
--- even when some layer stores ASCII in it (engine curve names stay
--- byte-compared, never text-decoded). Pinned by BytesSpec: a new
--- inventory entry defaults to non-contract until this predicate
--- says otherwise, explicitly.
-hasTextContract :: AttributeType -> Bool
-hasTextContract AttrLabel = True
-hasTextContract AttrApplication = True
-hasTextContract _ = False
-
--- | Decode a text-contract attribute's bytes as strict UTF-8: the
--- ONLY sanctioned text decoding of attribute bytes.
--- 'Nothing' for non-contract types (even over valid UTF-8 bytes)
--- and for invalid UTF-8.
-decodeTextAttribute :: AttributeType -> ByteString -> Maybe Text
-decodeTextAttribute t bs
-  | hasTextContract t = either (const Nothing) Just (TE.decodeUtf8' bs)
-  | otherwise = Nothing
-
 -- | 8-byte big-endian encoding of an unsigned-long value.
 -- Total: every 'Word64' encodes (same bytes as before for
 -- in-range values).
 encodeULong :: Word64 -> ByteString
 encodeULong w = u64be (fromIntegral w)
 
--- | Standard @CKA_*@ name back to its inventory type. @AttrKemAlg@
--- is model-local (no standard @CKA_*@ names ML-KEM parameter sets in
--- the byte-locked headers), so it has no mapping; every other
--- constructor maps. Used by 'Haskoki.Object.checkRules' to interpret
--- template rules; pinned by TemplateRulesSpec.
+-- | The name of an attribute. Every other table of names comes from this
+-- one. @AttrKemAlg@ is local to the model: no header names it.
+attributeName :: AttributeType -> Text
+attributeName t = case t of
+  AttrClass -> "CKA_CLASS"
+  AttrToken -> "CKA_TOKEN"
+  AttrPrivate -> "CKA_PRIVATE"
+  AttrLabel -> "CKA_LABEL"
+  AttrApplication -> "CKA_APPLICATION"
+  AttrValue -> "CKA_VALUE"
+  AttrSensitive -> "CKA_SENSITIVE"
+  AttrExtractable -> "CKA_EXTRACTABLE"
+  AttrKeyType -> "CKA_KEY_TYPE"
+  AttrValueLen -> "CKA_VALUE_LEN"
+  AttrEncrypt -> "CKA_ENCRYPT"
+  AttrDecrypt -> "CKA_DECRYPT"
+  AttrSign -> "CKA_SIGN"
+  AttrVerify -> "CKA_VERIFY"
+  AttrWrap -> "CKA_WRAP"
+  AttrUnwrap -> "CKA_UNWRAP"
+  AttrDerive -> "CKA_DERIVE"
+  AttrAlwaysAuthenticate -> "CKA_ALWAYS_AUTHENTICATE"
+  AttrEcParams -> "CKA_EC_PARAMS"
+  AttrModulusBits -> "CKA_MODULUS_BITS"
+  AttrKemAlg -> "kem_alg"
+  AttrEncapsulate -> "CKA_ENCAPSULATE"
+  AttrDecapsulate -> "CKA_DECAPSULATE"
+  AttrId -> "CKA_ID"
+  AttrPublicExponent -> "CKA_PUBLIC_EXPONENT"
+  AttrModulus -> "CKA_MODULUS"
+  AttrPrivateExponent -> "CKA_PRIVATE_EXPONENT"
+  AttrPrime1 -> "CKA_PRIME_1"
+  AttrPrime2 -> "CKA_PRIME_2"
+  AttrExponent1 -> "CKA_EXPONENT_1"
+  AttrExponent2 -> "CKA_EXPONENT_2"
+  AttrCoefficient -> "CKA_COEFFICIENT"
+  AttrEcPoint -> "CKA_EC_POINT"
+  AttrAllowedMechanisms -> "CKA_ALLOWED_MECHANISMS"
+  AttrCopyable -> "CKA_COPYABLE"
+  AttrDestroyable -> "CKA_DESTROYABLE"
+  AttrCertificateType -> "CKA_CERTIFICATE_TYPE"
+  AttrSubject -> "CKA_SUBJECT"
+  AttrIssuer -> "CKA_ISSUER"
+  AttrSerialNumber -> "CKA_SERIAL_NUMBER"
+  AttrPublicKeyInfo -> "CKA_PUBLIC_KEY_INFO"
+  AttrHashOfSubjectPublicKey -> "CKA_HASH_OF_SUBJECT_PUBLIC_KEY"
+  AttrHashOfIssuerPublicKey -> "CKA_HASH_OF_ISSUER_PUBLIC_KEY"
+  AttrModifiable -> "CKA_MODIFIABLE"
+  AttrPrime -> "CKA_PRIME"
+  AttrSubprime -> "CKA_SUBPRIME"
+  AttrBase -> "CKA_BASE"
+  AttrPrimeBits -> "CKA_PRIME_BITS"
+  AttrSubprimeBits -> "CKA_SUBPRIME_BITS"
+  AttrParameterSet -> "CKA_PARAMETER_SET"
+  AttrSeed -> "CKA_SEED"
+  AttrSignRecover -> "CKA_SIGN_RECOVER"
+  AttrVerifyRecover -> "CKA_VERIFY_RECOVER"
+  AttrTrusted -> "CKA_TRUSTED"
+  AttrCertificateCategory -> "CKA_CERTIFICATE_CATEGORY"
+  AttrStartDate -> "CKA_START_DATE"
+  AttrEndDate -> "CKA_END_DATE"
+  AttrAlwaysSensitive -> "CKA_ALWAYS_SENSITIVE"
+  AttrNeverExtractable -> "CKA_NEVER_EXTRACTABLE"
+  AttrLocal -> "CKA_LOCAL"
+  AttrKeyGenMechanism -> "CKA_KEY_GEN_MECHANISM"
+  AttrUniqueId -> "CKA_UNIQUE_ID"
+  AttrNameHashAlgorithm -> "CKA_NAME_HASH_ALGORITHM"
+  AttrWrapWithTrusted -> "CKA_WRAP_WITH_TRUSTED"
+  AttrValueBits -> "CKA_VALUE_BITS"
+  AttrObjectId -> "CKA_OBJECT_ID"
+  AttrUrl -> "CKA_URL"
+  AttrCheckValue -> "CKA_CHECK_VALUE"
+  AttrHashOfCertificate -> "CKA_HASH_OF_CERTIFICATE"
+  AttrTrustServerAuth -> "CKA_TRUST_SERVER_AUTH"
+  AttrTrustClientAuth -> "CKA_TRUST_CLIENT_AUTH"
+  AttrTrustCodeSigning -> "CKA_TRUST_CODE_SIGNING"
+  AttrTrustEmailProtection -> "CKA_TRUST_EMAIL_PROTECTION"
+  AttrTrustIpsecIke -> "CKA_TRUST_IPSEC_IKE"
+  AttrTrustTimeStamping -> "CKA_TRUST_TIME_STAMPING"
+  AttrTrustOcspSigning -> "CKA_TRUST_OCSP_SIGNING"
+  AttrOwner -> "CKA_OWNER"
+  AttrAcIssuer -> "CKA_AC_ISSUER"
+  AttrAttrTypes -> "CKA_ATTR_TYPES"
+  AttrProfileId -> "CKA_PROFILE_ID"
+  AttrWrapTemplate -> "CKA_WRAP_TEMPLATE"
+  AttrUnwrapTemplate -> "CKA_UNWRAP_TEMPLATE"
+  AttrDeriveTemplate -> "CKA_DERIVE_TEMPLATE"
+  AttrEncapsulateTemplate -> "CKA_ENCAPSULATE_TEMPLATE"
+  AttrDecapsulateTemplate -> "CKA_DECAPSULATE_TEMPLATE"
+  AttrMechanismType -> "CKA_MECHANISM_TYPE"
+  AttrFlags -> "CKA_FLAGS"
+  AttrSupportedParameterSets -> "CKA_SUPPORTED_PARAMETER_SETS"
+
+-- | The attribute with this name.
 attributeTypeByName :: Text -> Maybe AttributeType
-attributeTypeByName name = case name of
-  "CKA_CLASS" -> Just AttrClass
-  "CKA_TOKEN" -> Just AttrToken
-  "CKA_PRIVATE" -> Just AttrPrivate
-  "CKA_LABEL" -> Just AttrLabel
-  "CKA_APPLICATION" -> Just AttrApplication
-  "CKA_VALUE" -> Just AttrValue
-  "CKA_SENSITIVE" -> Just AttrSensitive
-  "CKA_EXTRACTABLE" -> Just AttrExtractable
-  "CKA_KEY_TYPE" -> Just AttrKeyType
-  "CKA_VALUE_LEN" -> Just AttrValueLen
-  "CKA_ENCRYPT" -> Just AttrEncrypt
-  "CKA_DECRYPT" -> Just AttrDecrypt
-  "CKA_SIGN" -> Just AttrSign
-  "CKA_SIGN_RECOVER" -> Just AttrSignRecover
-  "CKA_VERIFY" -> Just AttrVerify
-  "CKA_VERIFY_RECOVER" -> Just AttrVerifyRecover
-  "CKA_WRAP" -> Just AttrWrap
-  "CKA_UNWRAP" -> Just AttrUnwrap
-  "CKA_DERIVE" -> Just AttrDerive
-  "CKA_ALWAYS_AUTHENTICATE" -> Just AttrAlwaysAuthenticate
-  "CKA_EC_PARAMS" -> Just AttrEcParams
-  "CKA_MODULUS_BITS" -> Just AttrModulusBits
-  "CKA_ENCAPSULATE" -> Just AttrEncapsulate
-  "CKA_DECAPSULATE" -> Just AttrDecapsulate
-  "CKA_ID" -> Just AttrId
-  "CKA_PUBLIC_EXPONENT" -> Just AttrPublicExponent
-  "CKA_MODULUS" -> Just AttrModulus
-  "CKA_PRIVATE_EXPONENT" -> Just AttrPrivateExponent
-  "CKA_PRIME_1" -> Just AttrPrime1
-  "CKA_PRIME_2" -> Just AttrPrime2
-  "CKA_EXPONENT_1" -> Just AttrExponent1
-  "CKA_EXPONENT_2" -> Just AttrExponent2
-  "CKA_COEFFICIENT" -> Just AttrCoefficient
-  "CKA_EC_POINT" -> Just AttrEcPoint
-  "CKA_ALLOWED_MECHANISMS" -> Just AttrAllowedMechanisms
-  "CKA_COPYABLE" -> Just AttrCopyable
-  "CKA_DESTROYABLE" -> Just AttrDestroyable
-  "CKA_MODIFIABLE" -> Just AttrModifiable
-  "CKA_CERTIFICATE_TYPE" -> Just AttrCertificateType
-  "CKA_SUBJECT" -> Just AttrSubject
-  "CKA_ISSUER" -> Just AttrIssuer
-  "CKA_SERIAL_NUMBER" -> Just AttrSerialNumber
-  "CKA_PUBLIC_KEY_INFO" -> Just AttrPublicKeyInfo
-  "CKA_HASH_OF_SUBJECT_PUBLIC_KEY" -> Just AttrHashOfSubjectPublicKey
-  "CKA_HASH_OF_ISSUER_PUBLIC_KEY" -> Just AttrHashOfIssuerPublicKey
-  "CKA_NAME_HASH_ALGORITHM" -> Just AttrNameHashAlgorithm
-  "CKA_PRIME" -> Just AttrPrime
-  "CKA_SUBPRIME" -> Just AttrSubprime
-  "CKA_BASE" -> Just AttrBase
-  "CKA_PRIME_BITS" -> Just AttrPrimeBits
-  "CKA_SUBPRIME_BITS" -> Just AttrSubprimeBits
-  "CKA_PARAMETER_SET" -> Just AttrParameterSet
-  "CKA_SEED" -> Just AttrSeed
-  "CKA_TRUSTED" -> Just AttrTrusted
-  "CKA_WRAP_WITH_TRUSTED" -> Just AttrWrapWithTrusted
-  "CKA_VALUE_BITS" -> Just AttrValueBits
-  "CKA_CERTIFICATE_CATEGORY" -> Just AttrCertificateCategory
-  "CKA_START_DATE" -> Just AttrStartDate
-  "CKA_END_DATE" -> Just AttrEndDate
-  "CKA_ALWAYS_SENSITIVE" -> Just AttrAlwaysSensitive
-  "CKA_NEVER_EXTRACTABLE" -> Just AttrNeverExtractable
-  "CKA_LOCAL" -> Just AttrLocal
-  "CKA_KEY_GEN_MECHANISM" -> Just AttrKeyGenMechanism
-  "CKA_UNIQUE_ID" -> Just AttrUniqueId
-  "CKA_OBJECT_ID" -> Just AttrObjectId
-  "CKA_URL" -> Just AttrUrl
-  "CKA_CHECK_VALUE" -> Just AttrCheckValue
-  "CKA_HASH_OF_CERTIFICATE" -> Just AttrHashOfCertificate
-  "CKA_TRUST_SERVER_AUTH" -> Just AttrTrustServerAuth
-  "CKA_TRUST_CLIENT_AUTH" -> Just AttrTrustClientAuth
-  "CKA_TRUST_CODE_SIGNING" -> Just AttrTrustCodeSigning
-  "CKA_TRUST_EMAIL_PROTECTION" -> Just AttrTrustEmailProtection
-  "CKA_TRUST_IPSEC_IKE" -> Just AttrTrustIpsecIke
-  "CKA_TRUST_TIME_STAMPING" -> Just AttrTrustTimeStamping
-  "CKA_TRUST_OCSP_SIGNING" -> Just AttrTrustOcspSigning
-  "CKA_OWNER" -> Just AttrOwner
-  "CKA_AC_ISSUER" -> Just AttrAcIssuer
-  "CKA_ATTR_TYPES" -> Just AttrAttrTypes
-  "CKA_PROFILE_ID" -> Just AttrProfileId
-  "CKA_WRAP_TEMPLATE" -> Just AttrWrapTemplate
-  "CKA_UNWRAP_TEMPLATE" -> Just AttrUnwrapTemplate
-  "CKA_DERIVE_TEMPLATE" -> Just AttrDeriveTemplate
-  "CKA_ENCAPSULATE_TEMPLATE" -> Just AttrEncapsulateTemplate
-  "CKA_DECAPSULATE_TEMPLATE" -> Just AttrDecapsulateTemplate
-  "CKA_MECHANISM_TYPE" -> Just AttrMechanismType
-  "CKA_FLAGS" -> Just AttrFlags
-  "CKA_SUPPORTED_PARAMETER_SETS" -> Just AttrSupportedParameterSets
-  _ -> Nothing
+attributeTypeByName name = Map.lookup name attributesByName
+
+attributesByName :: Map Text AttributeType
+attributesByName = Map.fromList [(attributeName t, t) | t <- [minBound ..]]
 
 -- | 8-byte big-endian decoding; total over 8-byte inputs (only
 -- wrong lengths reject). Values past 'Int' range are first-class

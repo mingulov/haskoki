@@ -150,7 +150,7 @@ import Haskoki.Runtime.Storage
   , jobIdCounterKey
   , scriptedFaults
   )
-import Haskoki.Runtime.Storage.Memory
+import Memory
   ( newMemoryWorld
   , openMemoryStore
   , openMemoryStoreWith

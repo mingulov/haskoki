@@ -26,7 +26,7 @@ import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (poke)
 
 import Haskoki.Outcome (NativeOutput (..))
-import Haskoki.Output (TypedWrite (..), WritePayload (..), typedWriteBytes)
+import Haskoki.Output (TypedWrite (..))
 import Haskoki.Request (OutputRegion (..))
 import Haskoki.Types (ReturnCode (..))
 
@@ -54,17 +54,14 @@ encodeWrites :: [BoundBuffer] -> [TypedWrite] -> IO [EncodeReport]
 encodeWrites bufs = mapM encodeOne
   where
     encodeOne :: TypedWrite -> IO EncodeReport
-    encodeOne w = case typedWriteBytes w of
+    encodeOne w = case lookup (twPath w) [(bbPath b, b) | b <- bufs] of
       Nothing -> pure (EncodeReport (twPath w) 0 CKR_GENERAL_ERROR)
-      Just bs -> case lookup (twPath w) [(bbPath b, b) | b <- bufs] of
-        Nothing -> pure (EncodeReport (twPath w) 0 CKR_GENERAL_ERROR)
-        Just b ->
-          let n = BS.length bs
-          in if fromIntegral n > bbCapacity b
-            then pure (EncodeReport (twPath w) 0 CKR_BUFFER_TOO_SMALL)
-            else do
-              unsafeUseAsCString bs $ \src -> copyBytes (bbPtr b) (castPtr src) n
-              pure (EncodeReport (twPath w) (fromIntegral n) CKR_OK)
+      Just b
+        | fromIntegral n > bbCapacity b -> pure (EncodeReport (twPath w) 0 CKR_BUFFER_TOO_SMALL)
+        | otherwise -> do
+            unsafeUseAsCString (twBytes w) $ \src -> copyBytes (bbPtr b) (castPtr src) n
+            pure (EncodeReport (twPath w) (fromIntegral n) CKR_OK)
+      where n = BS.length (twBytes w)
 
 -- | Answer a length word (size queries, short-buffer retries).
 -- A null pointer rejects with 'CKR_ARGUMENTS_BAD'.
@@ -78,5 +75,5 @@ encodeLength ptr v
 -- mismatch the caller reports loudly.
 nativeToWrite :: NativeOutput -> Maybe TypedWrite
 nativeToWrite (NativeOutput region bs) = case region of
-  RegionBytes name _ -> Just (TypedWrite [name] region (PayloadBytes bs))
+  RegionBytes name _ -> Just (TypedWrite [name] region bs)
   _ -> Nothing

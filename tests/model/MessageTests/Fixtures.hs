@@ -50,7 +50,7 @@ import Haskoki.Operation
   , OpEnv (..)
   , StepOutcome (..)
   )
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
+import Haskoki.Output (OutputPlan (..), TypedWrite (..))
 import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
@@ -173,7 +173,7 @@ innerOf = fmap msInner
 stagedPayload :: StepOutcome -> Maybe ByteString
 stagedPayload out = case soPlan out of
   Just plan -> case opWrites plan of
-    [TypedWrite _ _ (PayloadBytes bs)] -> Just bs
+    [TypedWrite _ _ bs] -> Just bs
     _ -> Nothing
   Nothing -> Nothing
 

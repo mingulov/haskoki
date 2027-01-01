@@ -96,7 +96,6 @@ import Haskoki.Outcome
   , RevisionDep (..)
   , StateDelta (..)
   )
-import qualified Haskoki.Outcome as O
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Request
@@ -166,7 +165,7 @@ import Haskoki.Runtime.Storage
   , docTopKeys
   , emptyDelta
   )
-import Haskoki.Runtime.Storage.Memory
+import Memory
   ( MemoryWorld
   , newMemoryWorld
   , openMemoryStore
@@ -305,7 +304,7 @@ digestInit gen = do
     Execute res (EffectCrypto _) -> do
       m2 <- snapshotModel (lgEnv gen)
       case finishEffect defaultRules m2 res
-          (O.EngineOkResource (EngineResourceId 29)) of
+          (GotResource (EngineResourceId 29)) of
         Left rej -> assertFailure ("digest-init rejected: " ++ show rej)
         Right pc -> do
           pr <- publish (lgEnv gen) (pcDelta pc)
@@ -534,8 +533,7 @@ caseSynthGenKey = withSynth $ \be -> do
   (world, storeA) <- mkWorld
   genA <- openLiveGen
   dcA <- mkDetached storeA
-  mA <- snapshotModel (lgEnv genA)
-  (pw, fx) <- case planGenerateKey mA (lgSession genA) aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey (lgSession genA) aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let reqA = JobRequest
@@ -597,8 +595,7 @@ caseSynthGenKeyPair = withSynth $ \be -> do
   (world, storeA) <- mkWorld
   genA <- openLiveGen
   dcA <- mkDetached storeA
-  mA <- snapshotModel (lgEnv genA)
-  (pw, fx) <- case planGenerateKeyPair mA (lgSession genA)
+  (pw, fx) <- case planGenerateKeyPair (lgSession genA)
     mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)
@@ -766,8 +763,7 @@ caseNoAddresses = withSynth $ \be -> do
   case outSign of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected sign unsaveable, got " ++ show other)
-  m <- snapshotModel (lgEnv gen)
-  (pwK, fxK) <- case planGenerateKey m (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pwK, fxK) <- case planGenerateKey (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let reqK = JobRequest
@@ -779,7 +775,7 @@ caseNoAddresses = withSynth $ \be -> do
         }
   Right jKey <- startJob (lgTable gen) reqK
   _ <- detachOk dc gen jKey JobGenKey
-  (pwP, fxP) <- case planGenerateKeyPair m (lgSession gen)
+  (pwP, fxP) <- case planGenerateKeyPair (lgSession gen)
     mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)

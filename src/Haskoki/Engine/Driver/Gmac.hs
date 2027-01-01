@@ -14,12 +14,8 @@ import Haskoki.Engine.Backend
   ( AeadSpec (..)
   , BackendEnv
   , CryptoBackend (..)
-  , EngineResult (..)
-  , KeyMaterial (..)
   )
 import Haskoki.Engine.Driver.Common (Tagger, tagWithKeyBytes)
-import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Gcm (decodeGcmParams)
 import Haskoki.Recipe.Gmac (gmacParamsValid, gmacRecipeFor)
 import Haskoki.Registry (MechanismId (..))

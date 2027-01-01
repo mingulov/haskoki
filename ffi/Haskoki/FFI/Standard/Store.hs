@@ -50,7 +50,7 @@ import Data.Map.Strict (Map)
 import Data.Maybe (mapMaybe)
 
 import Haskoki.Engine.Backend
-  ( BackendError (..)
+  ( CryptoError (..)
   )
 import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, isDemoCredential, renderDemoPinWarning)
 import Haskoki.Model
@@ -65,7 +65,6 @@ import Haskoki.Runtime.Config
 import Haskoki.Runtime.Lifecycle
   ( Env
   , applyOpenLimitOverrides
-  , envTracer
   , restoreStoreState
   , seatToken
   , snapshotModel
@@ -365,9 +364,9 @@ renderInitRefusal e = case e of
 
 -- | The same for the cryptographic part. The usual cause is a module
 -- that was copied out of its bundle alone.
-renderCryptoFailure :: BackendError -> (String, String)
+renderCryptoFailure :: CryptoError -> (String, String)
 renderCryptoFailure err = ("crypto-failed", "OpenSSL does not start: " ++ case err of
-  BackendNative { beWhy = why } -> why
+  CryptoNative _ _ why -> why
   _ -> show err)
 
 openStdStore :: Env -> Config -> IO (Either StdStoreError (Maybe StdStore))

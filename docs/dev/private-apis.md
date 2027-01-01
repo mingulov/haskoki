@@ -23,12 +23,10 @@ downstream package can depend on them.
 ## Test seams
 
 Engine suites exercise rejection tracing and close-time flushing
-through the real implementation, which needs three
-otherwise-internal names: `publishRejectionE` (Standard),
-`publishRejection` (Exports) and `publishRejection` (Async),
-plus `CryptoCtx` selectors. They stay exported inside the
-private library (component visibility keeps them out of any
-downstream API); re-adding a public library must re-audit them.
+through the real implementation, which needs `publishRejectionE`
+of `Haskoki.FFI.Standard`. It stays exported inside the private
+library (component visibility keeps it out of any downstream API);
+re-adding a public library must re-audit it.
 
 ## Why it holds
 

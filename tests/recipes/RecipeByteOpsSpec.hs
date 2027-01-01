@@ -49,7 +49,6 @@ import Haskoki.Registry.Generated
   , ckm_XOR_BASE_AND_DATA
   )
 import Haskoki.Registry.Types (MechanismId (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

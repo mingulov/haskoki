@@ -13,7 +13,6 @@ module Haskoki.Types
   , ObjectId (..)
   , ExternalHandle (..)
   , JobId (..)
-  , BindingId (..)
   , EngineResourceId (..)
   , Revision (..)
   , Generation (..)
@@ -67,10 +66,6 @@ newtype ExternalHandle = ExternalHandle { unExternalHandle :: Int }
 
 -- | Identifies a logical asynchronous job.
 newtype JobId = JobId { unJobId :: Int }
-  deriving (Eq, Ord, Show)
-
--- | Identifies a native output binding for async completion delivery.
-newtype BindingId = BindingId { unBindingId :: Int }
   deriving (Eq, Ord, Show)
 
 -- | Opaque handle into the runtime-owned effect-resource registry.

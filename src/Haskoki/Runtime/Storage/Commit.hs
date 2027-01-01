@@ -10,8 +10,6 @@ module Haskoki.Runtime.Storage.Commit
   , StoreStats (..)
   , zeroStats
   , firstQuarantined
-  , PublicationAdvice (..)
-  , decidePublication
   , Reconcile (..)
   , reconcileReload
   , reconcileJobsReload
@@ -119,24 +117,6 @@ zeroStats = StoreStats
 firstQuarantined :: [(TokenId, String)] -> [TokenId] -> Maybe (TokenId, String)
 firstQuarantined q tids =
   listToMaybe [(tid, why) | tid <- tids, Just why <- [lookup tid q]]
-
--- | What the runtime must do with its in-memory delta after a
--- commit: publish it, drop it, or reload the authoritative state
--- and reconcile before deciding.
-data PublicationAdvice
-  = PublishDelta
-  | PublishNothing
-  | ReloadFirst
-  deriving (Eq, Show)
-
--- | The runtime publication rule, pure: only 'Committed'
--- publishes; 'CommitUnknown' must reload first and must never
--- blindly reissue the operation.
-decidePublication :: CommitResult -> PublicationAdvice
-decidePublication result = case result of
-  Committed -> PublishDelta
-  NotCommitted _ -> PublishNothing
-  CommitUnknown _ -> ReloadFirst
 
 -- | Reload reconciliation: does the authoritative state contain
 -- exactly the committed delta (every put present with equal

@@ -5,7 +5,7 @@ module NativeContexts (assertDigestLive, assertDigestGone) where
 import qualified Data.ByteString as BS
 import Test.Tasty.HUnit (Assertion, assertEqual)
 
-import Haskoki.Engine.Backend (BackendEnv, BackendError (..), CryptoBackend (..), EngineResult (..))
+import Haskoki.Engine.Backend (BackendEnv, CryptoError (..), CryptoBackend (..), EngineResult (..))
 import Haskoki.Types (EngineResourceId)
 
 assertDigestLive, assertDigestGone
@@ -15,5 +15,5 @@ assertDigestLive label be rid =
 assertDigestGone label be rid = do
   answer <- digestUpdate be rid BS.empty
   assertEqual label True $ case answer of
-    EngineFail (BackendResourceGone _ gone) -> gone == rid
+    EngineFail (CryptoResourceGone _ gone) -> gone == rid
     _ -> False

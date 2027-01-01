@@ -2,10 +2,37 @@
 
 ## [0.10.0.0] - unreleased
 
-Reliability and client release: every open 0.9 report answered, async and
-fixture features for client authors, and experimental PKCS#11 3.3 additions
-at a frozen working pin. Detail in
+Answers every open report about 0.9. Detail in
 [docs/release-notes-0.10.0.0.md](docs/release-notes-0.10.0.0.md).
+
+### Added
+
+- Control file: `async_pending_polls`, `gen_rsa_sizes`, `gen_ec_curves`; the trace names the
+  slot and the rule that was used.
+- `C_Sign` as an async job; saved digest jobs on every token of a SQLite store.
+- `token new --seed-token`, `seed-labels` of the GitHub action, the example `cert-select`.
+- `experimental_mechanisms`: KMAC, two IKEv2 derivations, the external mu producer, the SSH
+  KDF and mechanism objects, as proposed for PKCS#11 3.3.
+
+### Changed
+
+- HKDF takes only generic secret and HKDF keys that are as long as the hash.
+- Templates: `CKA_KEY_TYPE` is needed for every key, `CKA_VALUE` is refused when a key is
+  generated or unwrapped, and attributes for the use of a key only belong to keys.
+- HOTP signatures are a `CK_OTP_SIGNATURE_INFO`.
+- The IV counters of AEAD messages belong to the key and stay over a restart.
+- Several return values, see the notes.
+- Less memory and time for large inputs, full stores and calls with many parts.
+
+### Fixed
+
+- Ctrl-C in programs that load the module.
+- HKDF with a salt over 64 KiB, `C_AsyncGetID` after 256 saved jobs, canceled async jobs,
+  message calls without a parameter, and more.
+
+### Removed
+
+- The private functions `haskoki_crypto_*` and `haskoki_async_*`.
 
 ## [0.9.0.0] - 2026-12-25
 

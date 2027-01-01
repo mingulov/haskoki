@@ -307,7 +307,7 @@ caseRefusalProse = do
       moved = renderIdentityRefusal (RefuseSlotChanged (TokenId 2) (SlotId 1) (SlotId 2) "a")
   mapM_ (\m -> assertBool "no phase wording" (not ("in this phase" `isInfixOf` m))) [label, removed, moved]
   assertBool "relabel: names both labels" (all (`isInfixOf` label) ["\"a\"", "\"b\""])
-  assertBool "move: library operation, no command" ("Haskell library" `isInfixOf` moved && "planSlotMoves" `isInfixOf` moved)
+  assertBool "move: names both slots and the way back" (all (`isInfixOf` moved) ["slot 1", "slot 2", "Restore the slot in [tokens]"])
 
 -- | The redaction check counts a PIN only as a whole number: no
 -- digit directly before or after it.

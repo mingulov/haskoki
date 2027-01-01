@@ -104,7 +104,7 @@ genPremasterKey :: (Model -> CryptoEffect -> IO CryptoResult)
   -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
 genPremasterKey answer m st mech params tmpl =
-  case planGenerateKey m st mech params tmpl of
+  case planGenerateKey st mech params tmpl of
     KeyEffect pw fx -> do
       res <- answer m fx
       c <- finishCommit m st pw res 1
@@ -148,7 +148,7 @@ genericTmpl n =
 genKeyWith :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> MechanismId -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genKeyWith answer m st mech tmpl = case planGenerateKey m st mech BS.empty tmpl of
+genKeyWith answer m st mech tmpl = case planGenerateKey st mech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -216,7 +216,7 @@ caseKeyTemplatesRefuseHistory = do
         , (AttrAlwaysSensitive, ValBool True)
         ]
       before = Map.size (mObjects m0)
-      genPlan = planGenerateKey m0 st aesKeyGenMech BS.empty tmpl
+      genPlan = planGenerateKey st aesKeyGenMech BS.empty tmpl
   mAfterGen <- expectRight (publishDelta m0 (denialDelta m0 genPlan))
   assertEqual "refused history generate allocates nothing" before (Map.size (mObjects mAfterGen))
   case genPlan of

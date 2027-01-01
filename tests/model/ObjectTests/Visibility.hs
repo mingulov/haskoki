@@ -57,10 +57,8 @@ import Haskoki.Object
 import Haskoki.Operation (CryptoEffect (..), SlotKind (..), activeSlots)
 import Haskoki.Operation.Codec (encodeCancelInput, encodeInitInput, encodeVerifyInput)
 import Haskoki.Outcome
-  ( BackendFailure (..)
-  , DeltaOp (..)
+  ( DeltaOp (..)
   , EffectRequest (..)
-  , EngineResult (..)
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -68,6 +66,7 @@ import Haskoki.Outcome
   , Reservation (..)
   , StateDelta (..)
   )
+import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Request (FunctionId (..), OutputIntent (..), OutputRegion (..), Request (..))
 import Haskoki.Rules (defaultRules)
@@ -376,7 +375,7 @@ verifyInitReq sid h = (mkRequest F_VerifyInit (Just sid))
 runSignFinish :: Model -> SessionId -> String -> ByteString -> Int -> IO (PreparedCommit, Model)
 runSignFinish m sid name input cap = do
   (res, _) <- runExecute m (dataReq F_Sign sid name input cap)
-  case finishEffect defaultRules m res (EngineOkBytes (BS.replicate 32 0xEE)) of
+  case finishEffect defaultRules m res (GotBytes (BS.replicate 32 0xEE)) of
     Left rej -> assertFailure ("sign finish rejected: " ++ show (rejCode rej))
     Right pc -> case publishDelta m (pcDelta pc) of
       Left fault -> assertFailure ("sign finish fault: " ++ show fault)
@@ -438,7 +437,7 @@ caseLogoutRetiresPrivateOps = do
   m3 <- case effDI of
     EffectCrypto (FxDigestInit _) ->
       case finishEffect defaultRules mD resDI
-             (EngineOkResource (EngineResourceId 11)) of
+             (GotResource (EngineResourceId 11)) of
         Left rej ->
           assertFailure ("digest init finish rejected: " ++ show (rejCode rej))
         Right pc -> case publishDelta mD (pcDelta pc) of
@@ -457,7 +456,7 @@ caseLogoutRetiresPrivateOps = do
     })
   (resShort, _) <- runExecute mB1 (dataReq F_Sign b0 "signature" "f1-bytes" 8)
   mB2 <- case finishEffect defaultRules mB1 resShort
-               (EngineOkBytes (BS.replicate 32 0xEE)) of
+               (GotBytes (BS.replicate 32 0xEE)) of
     Left rej ->
       assertFailure ("short sign finish rejected: " ++ show (rejCode rej))
     Right pc -> do
@@ -559,7 +558,7 @@ caseLogoutRetiresDestroyedKeyStagedOps = do
         , reqRegions = [RegionBytes "plaintext" IntentNull]
         }
   (resQ, _) <- runExecute m2 query
-  m3 <- case finishEffect defaultRules m2 resQ (EngineOkBytes plain) of
+  m3 <- case finishEffect defaultRules m2 resQ (GotBytes plain) of
     Left rej ->
       assertFailure ("query finish rejected: " ++ show (rejCode rej))
     Right pc -> do
@@ -820,7 +819,7 @@ caseContextGrantBinding = do
     { reqInput = encodeInitInput (MechanismId 0x250) [OpDigest] False BS.empty })
   m7 <- case effDI of
     EffectCrypto (FxDigestInit _) ->
-      case finishEffect defaultRules m6 resDI (EngineOkResource (EngineResourceId 11)) of
+      case finishEffect defaultRules m6 resDI (GotResource (EngineResourceId 11)) of
         Left rej -> assertFailure ("digest init finish rejected: " ++ show (rejCode rej))
         Right pc -> case publishDelta m6 (pcDelta pc) of
           Left fault -> assertFailure ("digest init fault: " ++ show fault)
@@ -866,7 +865,7 @@ caseContextGrantBinding = do
   m22 <- snd <$> runCommit m21 (ctxLoginReq a)
   (resF, _) <- runExecute m22 (dataReq F_Sign a "signature" "g27-bytes" 64)
   m23 <- case finishEffect defaultRules m22 resF
-      (EngineFail (BackendBadParam "sign" "boom")) of
+      (GotCryptoError (CryptoBadParam "sign" "boom")) of
     Left rej -> do
       assertEqual "crypto failure code" CKR_DATA_LEN_RANGE (rejCode rej)
       case publishDelta m22 (rejDelta rej) of
@@ -937,7 +936,7 @@ caseContextGrantSurvivesShortBuffer = do
     { reqInput = "g27-query"
     , reqRegions = [RegionBytes "signature" IntentNull]
     })
-  m9 <- case finishEffect defaultRules m8 resQ (EngineOkBytes (BS.replicate 32 0xEE)) of
+  m9 <- case finishEffect defaultRules m8 resQ (GotBytes (BS.replicate 32 0xEE)) of
     Left rej -> assertFailure ("query finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       assertEqual "query stages" CKR_BUFFER_TOO_SMALL (pcCode pc)

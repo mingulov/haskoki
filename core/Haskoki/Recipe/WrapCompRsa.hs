@@ -30,7 +30,6 @@ module Haskoki.Recipe.WrapCompRsa
   , wrapCompRsaAesBitsSet
   , wrapCompRsaAesBytes
   , wrapCompRsaOaep
-  , wrapCompRsaKeyOk
   , wrapCompRsaKekFits
   , wrapCompRsaSplitBlob
   , wrapCompRsaFrameHead
@@ -40,10 +39,8 @@ module Haskoki.Recipe.WrapCompRsa
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
-import Data.Word (Word64)
 
 import Haskoki.Bytes (exactU64be, u64be)
-import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Recipe.Digest (digestWidth, rsaHashCode, rsaHashOfCode)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -133,11 +130,6 @@ wrapCompRsaOaep params = case decodeWrapCompRsaParams params of
   Just (d, m, label, bits)
     | bits `elem` wrapCompRsaAesBitsSet -> Just (d, m, label)
   _ -> Nothing
-
--- | The row's wrapping-key type gate over a numeric @CKK_*@ id:
--- RSA only.
-wrapCompRsaKeyOk :: WrapCompRsaRecipe -> Word64 -> Bool
-wrapCompRsaKeyOk _ kty = kty == mustKeyTypeId "CKK_RSA"
 
 -- | The KEK-fit bound: the KEK (bytes) fits the modulus (bytes)
 -- under the OAEP input bound over the main hash width

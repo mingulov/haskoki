@@ -20,7 +20,6 @@ import Haskoki.Engine.Backend
   , MacSpec (..)
   )
 import Haskoki.Engine.Driver.Common (digestOfStem)
-import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Hmac
   ( HmacRecipe (..)
@@ -60,14 +59,14 @@ runHmacStart
 runHmacStart env spec key part = do
   r <- hmacInit env spec key
   case r of
-    EngineFail err -> pure (GotCryptoError (toCryptoError err))
+    EngineFail err -> pure (GotCryptoError err)
     EngineOk rid -> do
       u <- hmacUpdate env rid part
       case u of
         EngineOk () -> pure (GotResource rid)
         EngineFail err -> do
           releaseResource env rid
-          pure (GotCryptoError (toCryptoError err))
+          pure (GotCryptoError err)
 
 -- | The digest in the name of an HMAC mechanism.
 hmacDigest :: MechanismName -> Maybe DigestAlg

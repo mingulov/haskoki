@@ -70,7 +70,6 @@ import Haskoki.Registry.Generated
   , ckm_SHA256
   )
 import Haskoki.Registry.Types (ParameterCodec (..))
-import Haskoki.Rules (defaultRules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

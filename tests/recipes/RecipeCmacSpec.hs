@@ -43,7 +43,6 @@ import Haskoki.Recipe.Cmac
   ( CmacRecipe (..)
   , cmacBlockLen
   , cmacCodecFor
-  , cmacKeyLens
   , cmacParamsValid
   , cmacPlainCodec
   , cmacGeneralCodec
@@ -79,7 +78,7 @@ spec = testGroup "CMAC recipe"
   , testCase "lookup: ids resolve, others do not" caseLookup
   , testCase "codec identity" caseCodec
   , testCase "params: valid and refused shapes" caseParams
-  , testCase "key lengths and block widths" caseKeyLens
+  , testCase "block widths" caseWidths
   , testCase "init enforces parameters" caseInitParams
   , testCase "driver maps triples to specs" caseDriverMap
   ]
@@ -171,14 +170,8 @@ caseParams = do
   mapM_ (\n -> assertBool ("general des3 refused " ++ show n)
     (not (cmacParamsValid gen3 (encodeMacGeneral n)))) [0, 9, 16]
 
-caseKeyLens :: IO ()
-caseKeyLens = do
-  assertEqual "aes key lens" [16, 24, 32]
-    (cmacKeyLens (recipeOf "CKM_AES_CMAC"))
-  assertEqual "aes general key lens" [16, 24, 32]
-    (cmacKeyLens (recipeOf "CKM_AES_CMAC_GENERAL"))
-  assertEqual "des3 key lens" [16, 24]
-    (cmacKeyLens (recipeOf "CKM_DES3_CMAC"))
+caseWidths :: IO ()
+caseWidths = do
   assertEqual "aes block" 16 (cmacBlockLen (recipeOf "CKM_AES_CMAC"))
   assertEqual "des3 block" 8 (cmacBlockLen (recipeOf "CKM_DES3_CMAC"))
 
@@ -250,8 +243,8 @@ caseDriverMap = do
   -- Whole-table agreement: every (recipe, key length) pair maps.
   -- GENERAL rows share the plain rows' key geometry ([16, 24, 32]
   -- AES below, [16, 24] DES3): only the parameters differ (tag
-  -- length), never the keys (cmacKeyLens/cmacCipher ignore
-  -- rcGeneral, per PKCS#11).
+  -- length), never the keys (cmacSpecFor picks the cipher
+  -- without rcGeneral, per PKCS#11).
   mapM_ (\(suffix, gen, _) -> do
     let mech = MechanismId (mustGeneratedId (mechName suffix))
         keys = [16, 24, 32]

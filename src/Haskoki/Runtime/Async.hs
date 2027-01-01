@@ -69,10 +69,6 @@ reconciled by the Publication\/Delivery section below):
   commit\/abort pairing untouched; this contract adds no second
   lease - drive\/deliver repair runs INSIDE the job lease the
   detach protocol already coordinates with.
-* Scope flags: aux-output rebind and expiry\/GC
-  are ruled below; until then single-bytes-or-fail and manual
-  'reapJob' stand.
-
 Publication\/Delivery Contract (reconciles Standard
 'publishCommit' with the async paths; stream ordering kept):
 
@@ -114,8 +110,6 @@ funnels: Standard\/Async\/Exports 'publishCommit' \/
 * OUT - storage: 'async_store_open\/close' (file IO; storage contract).
 * OUT - separate contracts: 'instance_open/close' (lifecycle driver),
   'haskoki_wait_for_slot_event' (control-events driver).
-* Legacy (not live): 'commitAndDeliver' keeps its old
-  no-drain-on-fault shape; test-only, out of this contract.
 
 -}
 module Haskoki.Runtime.Async
@@ -142,7 +136,6 @@ module Haskoki.Runtime.Async
   , PollOutcome (..)
   , CompleteOutcome (..)
   , CancelOutcome (..)
-  , ReapOutcome (..)
   , Delivery (..)
   , EffectRunner
     -- * Table
@@ -192,11 +185,8 @@ module Haskoki.Runtime.Async
   , completeJob
   , cancelJob
   , usdtSeededReady
-  , reapJob
     -- * Scope classifiers (pure; see the rebind\/expiry rulings below)
   , callCompletion
-  , ReapEligibility (..)
-  , reapEligibility
   ) where
 
 import Haskoki.Runtime.Attach (AsyncTableId (..))

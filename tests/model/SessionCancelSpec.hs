@@ -46,7 +46,6 @@ import Haskoki.Operation
   , insertOp
   , lookupSingle
   , mkActiveDigest
-  , opsActive
   , setLive
   , signatureOf
   )
@@ -285,7 +284,7 @@ caseCancelAllEncrypt :: IO ()
 caseCancelAllEncrypt = do
   let ops = mustInit emptySessionOps [encryptArgs]
       model = opsModel ops
-  assertBool "encrypt active before cancel" (opsActive ops)
+  assertBool "encrypt active before cancel" (not (null (activeSlots ops)))
   noop <- expectImmediate "no flags" (planCancel model (encodeCancelInput 0))
   assertEqual "no flags code" CKR_OK (pcCode noop)
   assertEqual "no flags changes nothing" (StateDelta []) (pcDelta noop)

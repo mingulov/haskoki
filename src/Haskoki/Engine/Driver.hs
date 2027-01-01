@@ -2,8 +2,7 @@
 
 Production owner of the @effect -> backend@ mapping: every
 'CryptoEffect' the operation planners emit answers through
-'runEffect' against any 'CryptoBackend', and 'encodeResult' adapts
-the crypto answer onto the 'finishEffect' contract. Suites may keep
+'runEffect' against any 'CryptoBackend'. Suites may keep
 toy drivers; production routing uses this one.
 
 Specified mapping (mechanism ids resolve through the generated
@@ -132,11 +131,6 @@ ones stay verdicts.
 module Haskoki.Engine.Driver
   ( KeyResolver
   , runEffect
-  , encodeResult
-  , toCryptoError
-  , toCoreFailure
-  , fromCoreFailure
-  , cryptoToCore
   , drainReleases
   , digestAlgFor
   , hmacSpecFor
@@ -196,6 +190,7 @@ module Haskoki.Engine.Driver
   ) where
 
 import Data.Maybe (isNothing)
+import Haskoki.Recipe.Kdf (maxDerivedTotal)
 import Haskoki.Registry.SymKeygen (skLabel, symKeygenFor)
 import Haskoki.Recipe.Ccm (ccmRecipeFor)
 import Haskoki.Recipe.Gcm (gcmRecipeFor)
@@ -384,13 +379,8 @@ import Haskoki.Engine.Driver.KeyGen
   , toPrefixedPair
   )
 import Haskoki.Engine.Driver.Result
-  ( cryptoToCore
-  , drainReleases
-  , encodeResult
-  , fromCoreFailure
+  ( drainReleases
   , toBytes
-  , toCoreFailure
-  , toCryptoError
   , toKemPair
   , toResource
   , toUnit
@@ -440,7 +430,6 @@ import Haskoki.Operation.KeyManagement
   , pbeMd5CastKeyGenMech
   , pbeMd5Cast3KeyGenMech
   , pbeMd5Cast128KeyGenMech
-  , pbkd2KeygenMaxBytes
   )
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Kdf (decodePbkd2Params)
@@ -570,7 +559,7 @@ runEffect env resolve fx = case fx of
                 Just dat -> GotBytes dat
                 Nothing -> GotValid False
             | otherwise -> GotBytes raw
-          EngineFail err -> GotCryptoError (toCryptoError err)
+          EngineFail err -> GotCryptoError err
   FxVerifyRecover {} -> pure (unsupported fx)
   FxGenerateKey mech params input
     | not (BS.null params)
@@ -609,10 +598,10 @@ runEffect env resolve fx = case fx of
             case decodePbkd2Params params of
               Just (stem, iters, salt, pwd) -> case digestOfStem stem of
                 Just alg
-                  | n >= 1 && n <= pbkd2KeygenMaxBytes -> do
+                  | n >= 1 && n <= maxDerivedTotal -> do
                       r <- pbkdf2 env alg iters salt (KeyBytes pwd) n
                       pure $ case r of
-                        EngineFail err -> GotCryptoError (toCryptoError err)
+                        EngineFail err -> GotCryptoError err
                         EngineOk dk -> toKeyPair
                           (EngineOk (KeyBytes (BS.take n dk), Nothing))
                   | otherwise -> pure (GotCryptoError (CryptoFailed

@@ -66,7 +66,7 @@ import Haskoki.Runtime.Detached
   , setJoinTestHook
   )
 import Haskoki.Runtime.Storage (CommitResult (..), JobRecord (..), JobExecState (..), Store (..), StoreError (..))
-import Haskoki.Runtime.Storage.Memory (openMemoryStore)
+import Memory (openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Types (JobId (..), ReturnCode (..))
 import OwnershipCounters (assertZero, counted)

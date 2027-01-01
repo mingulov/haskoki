@@ -59,7 +59,7 @@ Destruction behavior:
 ## 3. Production-equivalent targets
 
 - The shipped foreign library, exercised by the C drivers
-  (`scripts/test-c-abi.sh`, `test-c-output.sh`, `test-loader.sh`,
+  (`scripts/test-c-abi.sh`, `test-loader.sh`,
   `test-consumers.sh`) with no hooks compiled in.
 - `san-prod`: the same source configuration as the shipped object (no
   `HSK_OSSL4_TEST_HOOKS`), compiled with the sanitizers and driven by the

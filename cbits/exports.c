@@ -46,6 +46,7 @@
 /* NULL_PTR comes from the vendored PD header (always defined). */
 #include "pkcs11.h"
 #include "abi_generated.h"
+#include "haskoki_shared.h"
 #include "rv_served.inc"
 #include "abi_probe.h"
 #include "notify_guard.h"
@@ -192,51 +193,6 @@ extern unsigned long haskoki_wait_for_slot_event(void *instance,
                                                  unsigned long flags,
                                                  unsigned long *p_slot);
 
-/* What the file does to one call, written by haskoki_std_live_enter() as
- * consecutive words. The rule fields carry an output match decided before
- * the call ran, for the trace once the call has given out bytes. */
-typedef struct {
-  uint64_t delay_ms;
-  uint64_t crash;   /* 1: the process ends here */
-  uint64_t reports; /* 1: the call works, then answers `report` */
-  uint64_t report;
-  uint64_t output; /* what happens to the bytes given out, LIVE_... */
-  uint64_t amount;
-  uint64_t refused; /* 1: the mechanism is refused: answer `report`, do no work */
-  char fired[96]; /* the output rule as written, for the trace */
-  int64_t rule_slot;      /* -1 when the call names no slot */
-  int64_t rule_origin;    /* 0 global, 1 slot */
-  char rule_selector[64]; /* the function part */
-  int64_t rule_ordinal;
-  int64_t rule_index;
-  int64_t rule_rev;
-  int64_t entry_hide; /* this call's number for hide_mechanisms */
-  int64_t entry_attr; /* this call's number for attributes */
-  int64_t entry_mech; /* this call's number for mechanisms */
-  int64_t entry_rev; /* the control revision the call entered under */
-  /* C-only: who submitted, for a submit-time report/flip that a
-   * pending job defers to its terminal completion. Haskell never
-   * touches these; they ride past the implementation untouched. */
-  const char *submit_name;
-  uint64_t submit_handle;
-} live_effect;
-enum { LIVE_AS_IS = 0, LIVE_LONGER = 1, LIVE_LENGTH = 2, LIVE_FLIP = 3 };
-
-/* Offsets poked from Haskell (ffi/Haskoki/FFI/Standard.hs). */
-_Static_assert(__builtin_offsetof(live_effect, fired) == 56, "live fired");
-_Static_assert(__builtin_offsetof(live_effect, rule_slot) == 152, "live slot");
-_Static_assert(__builtin_offsetof(live_effect, rule_origin) == 160, "live origin");
-_Static_assert(__builtin_offsetof(live_effect, rule_selector) == 168, "live selector");
-_Static_assert(__builtin_offsetof(live_effect, rule_ordinal) == 232, "live ordinal");
-_Static_assert(__builtin_offsetof(live_effect, rule_index) == 240, "live index");
-_Static_assert(__builtin_offsetof(live_effect, rule_rev) == 248, "live rev");
-_Static_assert(__builtin_offsetof(live_effect, entry_hide) == 256, "live entry hide");
-_Static_assert(__builtin_offsetof(live_effect, entry_attr) == 264, "live entry attr");
-_Static_assert(__builtin_offsetof(live_effect, entry_mech) == 272, "live entry mech");
-_Static_assert(__builtin_offsetof(live_effect, entry_rev) == 280, "live entry rev");
-_Static_assert(__builtin_offsetof(live_effect, submit_name) == 288, "live submit name");
-_Static_assert(__builtin_offsetof(live_effect, submit_handle) == 296, "live submit handle");
-
 /* One trace row: the rule hit a call of this function. */
 extern void haskoki_std_live_fired(void *std, const char *name,
                                    const char *rule, int64_t slot,
@@ -256,9 +212,6 @@ static atomic_int g_live_on;
 static CK_RV g_live_started;
 
 int haskoki_live_active(void) { return atomic_load(&g_live_on); }
-
-/* What a call names: settings can differ per token. */
-enum { LIVE_MODULE = 0, LIVE_SLOT = 1, LIVE_SESSION = 2 };
 
 static void live_sleep(uint64_t ms) {
   struct timespec left = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};

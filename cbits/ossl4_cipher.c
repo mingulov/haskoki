@@ -2,26 +2,92 @@
 
 #include "ossl4_internal.h"
 
-/* Run a whole unpadded input through an initialized cipher. */
-static long hsk_ossl4_cipher_out(EVP_CIPHER_CTX *cctx, const unsigned char *in,
-                                 size_t inlen, unsigned char **out)
-{
-    size_t alloc = inlen > 0 ? inlen : 1;
-    unsigned char *buf = OPENSSL_malloc(alloc);
-    int outl1 = 0, outl2 = 0;
+/* --- whole messages without padding ------------------------------------- */
 
-    if (buf == NULL)
-        return HSK_OSSL4_ERR_NOMEM;
-    if ((inlen > 0 && !EVP_CipherUpdate(cctx, buf, &outl1, in, (int)inlen)) ||
-        !EVP_CipherFinal_ex(cctx, buf + outl1, &outl2)) {
-        OPENSSL_clear_free(buf, alloc);
-        return HSK_OSSL4_ERR_NATIVE;
+/* What one of these ciphers needs besides key, IV and data. */
+typedef struct {
+    int any_keylen; /* the cipher takes keys of other lengths than its own */
+    int keybits;    /* effective key bits of RC2; 0: by the key */
+    int is_wrap;    /* a key wrap: its caller checks the lengths */
+    int bad_init;   /* the error when key and IV are refused */
+    int bad_data;   /* the error when the data is refused */
+} cipher_use;
+
+static int cipher_init(EVP_CIPHER_CTX *cctx, EVP_CIPHER *cipher, int enc,
+                       const unsigned char *key, size_t keylen,
+                       const unsigned char *iv, const cipher_use *use)
+{
+    int usual = keylen == (size_t)EVP_CIPHER_get_key_length(cipher);
+
+    if (!usual && !use->any_keylen)
+        return HSK_OSSL4_ERR_BADPARAM;
+    /* Length and key bits come before the key. */
+    if (!usual || use->keybits > 0) {
+        if (!EVP_CipherInit_ex2(cctx, cipher, NULL, NULL, enc, NULL) ||
+            (!usual && !EVP_CIPHER_CTX_set_key_length(cctx, (int)keylen)))
+            return HSK_OSSL4_ERR_BADPARAM;
+        if (use->keybits > 0 &&
+            !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_SET_RC2_KEY_BITS, use->keybits,
+                                 NULL))
+            return HSK_OSSL4_ERR_NATIVE;
+        cipher = NULL;
     }
-    *out = buf;
-    return (long)(outl1 + outl2);
+    return EVP_CipherInit_ex2(cctx, cipher, key, iv, enc, NULL)
+        ? HSK_OSSL4_OK : use->bad_init;
 }
 
-/* --- AES-CBC without padding ----------------------------------------- */
+static long cipher_run(OSSL_LIB_CTX *ctx, const char *name, const char *propq,
+                       int enc, const unsigned char *key, size_t keylen,
+                       const unsigned char *iv, size_t ivlen,
+                       const unsigned char *in, size_t inlen,
+                       unsigned char **out, const cipher_use *use)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_CIPHER *cipher = NULL;
+    EVP_CIPHER_CTX *cctx = NULL;
+    unsigned char *buf = NULL;
+    size_t cap = inlen + 16; /* a key wrap adds up to 15 bytes */
+    int outl1 = 0, outl2 = 0;
+    long rc = HSK_OSSL4_ERR_NATIVE;
+
+    if (ctx == NULL || name == NULL || propq == NULL || out == NULL ||
+        key == NULL || (iv == NULL && (ivlen > 0 || !use->is_wrap)) ||
+        (in == NULL && inlen > 0) || inlen > INT_MAX)
+        return HSK_OSSL4_ERR_BADPARAM;
+    cipher = EVP_CIPHER_fetch(ctx, name, propq);
+    cctx = EVP_CIPHER_CTX_new();
+    if (cipher == NULL || cctx == NULL)
+        goto end;
+    if (!use->is_wrap &&
+        (ivlen != (size_t)EVP_CIPHER_get_iv_length(cipher) ||
+         inlen % (size_t)EVP_CIPHER_get_block_size(cipher) != 0)) {
+        rc = HSK_OSSL4_ERR_BADPARAM;
+        goto end;
+    }
+    rc = cipher_init(cctx, cipher, enc, key, keylen, ivlen > 0 ? iv : NULL,
+                     use);
+    if (rc != HSK_OSSL4_OK)
+        goto end;
+    EVP_CIPHER_CTX_set_padding(cctx, 0);
+    buf = OPENSSL_malloc(cap);
+    if (buf == NULL) {
+        rc = HSK_OSSL4_ERR_NOMEM;
+        goto end;
+    }
+    if ((inlen > 0 && !EVP_CipherUpdate(cctx, buf, &outl1, in, (int)inlen)) ||
+        !EVP_CipherFinal_ex(cctx, buf + outl1, &outl2)) {
+        OPENSSL_clear_free(buf, cap);
+        rc = use->bad_data;
+        goto end;
+    }
+    *out = buf;
+    rc = (long)outl1 + outl2;
+
+end:
+    EVP_CIPHER_CTX_free(cctx);
+    EVP_CIPHER_free(cipher);
+    return rc;
+}
 
 long hsk_ossl4_cipher_cbc(OSSL_LIB_CTX *ctx, const char *ciphername,
                           const char *propq, int enc, const unsigned char *key,
@@ -29,45 +95,13 @@ long hsk_ossl4_cipher_cbc(OSSL_LIB_CTX *ctx, const char *ciphername,
                           const unsigned char *in, size_t inlen,
                           unsigned char **out)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    cipher_use use = { 0, 0, 0, HSK_OSSL4_ERR_BADPARAM, HSK_OSSL4_ERR_NATIVE };
 
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || (in == NULL && inlen > 0))
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
-        ivlen != (size_t)EVP_CIPHER_get_iv_length(cipher)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    if (inlen % (size_t)EVP_CIPHER_get_block_size(cipher) != 0) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (!EVP_CipherInit_ex2(cctx, cipher, key, iv, enc, NULL)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    EVP_CIPHER_CTX_set_padding(cctx, 0);
-    rc = hsk_ossl4_cipher_out(cctx, in, inlen, out);
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    return rc;
+    return cipher_run(ctx, ciphername, propq, enc, key, keylen, iv, ivlen, in,
+                      inlen, out, &use);
 }
 
-/* --- legacy-provider ciphers (variable key length + RC2 key bits) - */
-
+/* The ciphers of the legacy provider: other key lengths, RC2 key bits. */
 long hsk_ossl4_cipher_legacy(OSSL_LIB_CTX *ctx, const char *ciphername,
                              const char *propq, int enc,
                              const unsigned char *key, size_t keylen, int keybits,
@@ -75,72 +109,18 @@ long hsk_ossl4_cipher_legacy(OSSL_LIB_CTX *ctx, const char *ciphername,
                              const unsigned char *in, size_t inlen,
                              unsigned char **out)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    cipher_use use = { 1, keybits, 0, HSK_OSSL4_ERR_BADPARAM,
+                       HSK_OSSL4_ERR_NATIVE };
 
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || (in == NULL && inlen > 0))
-        return HSK_OSSL4_ERR_BADPARAM;
     if (keybits < 0 || keybits > 1024)
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (ivlen != (size_t)EVP_CIPHER_get_iv_length(cipher)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    if (inlen % (size_t)EVP_CIPHER_get_block_size(cipher) != 0) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (keylen == (size_t)EVP_CIPHER_get_key_length(cipher) && keybits == 0) {
-        /* Default length, no key-bits control: the single-step
-         * init, identical to cipher_cbc (fixed-length rows keep
-         * byte-identical behavior). */
-        if (!EVP_CipherInit_ex2(cctx, cipher, key, iv, enc, NULL)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    } else {
-        /* Off-default length and/or RC2 key bits: cipher-only
-         * init, then the key length, then the effective-bits
-         * control, then the key (EVP ordering: both controls
-         * precede the key schedule). */
-        if (!EVP_CipherInit_ex2(cctx, cipher, NULL, NULL, enc, NULL)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-        if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) &&
-            !EVP_CIPHER_CTX_set_key_length(cctx, (int)keylen)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-        if (keybits > 0 &&
-            !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_SET_RC2_KEY_BITS, keybits, NULL))
-            goto end;
-        if (!EVP_CipherInit_ex2(cctx, NULL, key, iv, enc, NULL)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    }
-    EVP_CIPHER_CTX_set_padding(cctx, 0);
-    rc = hsk_ossl4_cipher_out(cctx, in, inlen, out);
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    return rc;
+    return cipher_run(ctx, ciphername, propq, enc, key, keylen, iv, ivlen, in,
+                      inlen, out, &use);
 }
 
-/* --- AES key wrap (RFC 3394 KW / RFC 5649 KWP) ------------------------ */
-
+/* AES key wrap (RFC 3394 KW, RFC 5649 KWP). Without an IV the cipher uses
+ * the fixed one; KW takes another of 8 bytes, KWP of 4. Unwrapping refuses
+ * data that does not check out with HSK_OSSL4_ERR_AUTHFAIL. */
 long hsk_ossl4_cipher_wrap(OSSL_LIB_CTX *ctx, const char *ciphername,
                            const char *propq, int enc, int kwp,
                            const unsigned char *key, size_t keylen,
@@ -148,108 +128,17 @@ long hsk_ossl4_cipher_wrap(OSSL_LIB_CTX *ctx, const char *ciphername,
                            const unsigned char *in, size_t inlen,
                            unsigned char **out)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    size_t cap = 0;
-    int outl1 = 0, outl2 = 0;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    cipher_use use = { 0, 0, 1, HSK_OSSL4_ERR_BADPARAM,
+                       enc ? HSK_OSSL4_ERR_NATIVE : HSK_OSSL4_ERR_AUTHFAIL };
 
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || (in == NULL && inlen > 0))
+    if ((ivlen != 0 && ivlen != (kwp ? 4 : 8)) ||
+        (kwp ? inlen == 0 : inlen < 16 || inlen % 8 != 0))
         return HSK_OSSL4_ERR_BADPARAM;
-    /* Alternate initial value: empty selects the fixed AIV; KW
-     * takes 8 bytes, KWP 4 (spec geometry; probe record:
-     * AES-128-WRAP + 8-byte IV and AES-128-WRAP-PAD + 4-byte IV
-     * round-trip on the pinned provider). */
-    if (kwp) {
-        if (ivlen != 0 && ivlen != 4)
-            return HSK_OSSL4_ERR_BADPARAM;
-    } else {
-        if (ivlen != 0 && ivlen != 8)
-            return HSK_OSSL4_ERR_BADPARAM;
-    }
-    if (ivlen > 0 && iv == NULL)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    if (kwp) {
-        if (inlen == 0) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    } else {
-        if (inlen < 16 || inlen % 8 != 0) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    /* Direction-specific init (probe record: NULL IV works; wraps
-     * use the fixed AIV unless the caller passes the alternate
-     * value). Padding disabled: KW/KWP frame the input
-     * themselves. */
-    if (enc) {
-        if (!EVP_EncryptInit_ex(cctx, cipher, NULL, key,
-                                ivlen == 0 ? NULL : iv)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    } else {
-        if (!EVP_DecryptInit_ex(cctx, cipher, NULL, key,
-                                ivlen == 0 ? NULL : iv)) {
-            rc = HSK_OSSL4_ERR_BADPARAM;
-            goto end;
-        }
-    }
-    EVP_CIPHER_CTX_set_padding(cctx, 0);
-    /* KW emits inlen + 8; KWP emits ceil8(inlen) + 8 (<= inlen + 15). */
-    cap = inlen + 16;
-    buf = OPENSSL_malloc(cap);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    if (enc) {
-        if (!EVP_EncryptUpdate(cctx, buf, &outl1, in, (int)inlen))
-            goto end;
-        if (!EVP_EncryptFinal_ex(cctx, buf + outl1, &outl2))
-            goto end;
-    } else {
-        /* Integrity failures surface at Update for wraps (probe
-         * record); either way a decrypt-side EVP failure is an
-         * authentication failure, never wrong plaintext. */
-        if (!EVP_DecryptUpdate(cctx, buf, &outl1, in, (int)inlen)) {
-            rc = HSK_OSSL4_ERR_AUTHFAIL;
-            goto end;
-        }
-        if (!EVP_DecryptFinal_ex(cctx, buf + outl1, &outl2)) {
-            rc = HSK_OSSL4_ERR_AUTHFAIL;
-            goto end;
-        }
-    }
-    *out = buf;
-    rc = (long)(outl1 + outl2);
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, cap);
-    return rc;
+    return cipher_run(ctx, ciphername, propq, enc, key, keylen, iv, ivlen, in,
+                      inlen, out, &use);
 }
 
-/* --- AES-XTS (IEEE 1619 disk mode) ------------------------------------ */
-
+/* AES-XTS takes 16 bytes or more. It refuses a key with two equal halves. */
 long hsk_ossl4_cipher_xts(OSSL_LIB_CTX *ctx, const char *ciphername,
                           const char *propq, int enc,
                           const unsigned char *key, size_t keylen,
@@ -257,78 +146,12 @@ long hsk_ossl4_cipher_xts(OSSL_LIB_CTX *ctx, const char *ciphername,
                           const unsigned char *in, size_t inlen,
                           unsigned char **out)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    size_t cap = 0;
-    int outl1 = 0, outl2 = 0;
-    long rc = HSK_OSSL4_ERR_NATIVE;
+    cipher_use use = { 0, 0, 0, HSK_OSSL4_ERR_BADKEY, HSK_OSSL4_ERR_NATIVE };
 
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || tweak == NULL || (in == NULL && inlen > 0))
+    if (inlen < 16)
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    if (tweaklen != (size_t)EVP_CIPHER_get_iv_length(cipher)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    /* XTS floor (provider-proven): >= 16 bytes, any length above. */
-    if (inlen < 16) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    /* Init failure is the provider's weak-key refusal (equal data
-     * and tweak halves): a bad key, never a bad parameter. */
-    if (enc) {
-        if (!EVP_EncryptInit_ex(cctx, cipher, NULL, key, tweak)) {
-            rc = HSK_OSSL4_ERR_BADKEY;
-            goto end;
-        }
-    } else {
-        if (!EVP_DecryptInit_ex(cctx, cipher, NULL, key, tweak)) {
-            rc = HSK_OSSL4_ERR_BADKEY;
-            goto end;
-        }
-    }
-    EVP_CIPHER_CTX_set_padding(cctx, 0);
-    /* XTS is length-preserving (block size 1); margin for safety. */
-    cap = inlen + 16;
-    buf = OPENSSL_malloc(cap);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    if (enc) {
-        if (!EVP_EncryptUpdate(cctx, buf, &outl1, in, (int)inlen))
-            goto end;
-        if (!EVP_EncryptFinal_ex(cctx, buf + outl1, &outl2))
-            goto end;
-    } else {
-        if (!EVP_DecryptUpdate(cctx, buf, &outl1, in, (int)inlen))
-            goto end;
-        if (!EVP_DecryptFinal_ex(cctx, buf + outl1, &outl2))
-            goto end;
-    }
-    *out = buf;
-    rc = (long)(outl1 + outl2);
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, cap);
-    return rc;
+    return cipher_run(ctx, ciphername, propq, enc, key, keylen, tweak,
+                      tweaklen, in, inlen, out, &use);
 }
 
 /* --- AES-CTS (CBC-CS1) ------------------------------------------------ */
@@ -483,64 +306,100 @@ end:
     return rc;
 }
 
-/* The data part of an AEAD operation, after key, nonce and (CCM) lengths
- * are set. buf holds inlen bytes, plus taglen when sealing. */
-static long hsk_ossl4_aead_seal(EVP_CIPHER_CTX *cctx, const unsigned char *aad,
-                                size_t aadlen, const unsigned char *in,
-                                size_t inlen, size_t taglen,
-                                unsigned char *buf)
-{
-    int outl1 = 0, outl2 = 0;
+/* --- AEAD (AES-GCM, ChaCha20-Poly1305, AES-CCM) ----------------------------- */
 
-    /* AAD Update reports aadlen through its outl argument; keep it in a
-       throwaway so an empty message cannot inherit aadlen as ct length. */
-    if (aadlen > 0) {
-        int aadl = 0;
-        if (!EVP_EncryptUpdate(cctx, NULL, &aadl, aad, (int)aadlen))
-            return HSK_OSSL4_ERR_NATIVE;
-    }
-    if (inlen > 0 &&
-        !EVP_EncryptUpdate(cctx, buf, &outl1, in, (int)inlen))
-        return HSK_OSSL4_ERR_NATIVE;
-    if (!EVP_EncryptFinal_ex(cctx, buf + outl1, &outl2))
-        return HSK_OSSL4_ERR_NATIVE;
-    /* Bound the provider's emitted length before the tag append: buf
-     * holds inlen + taglen, so over-emit is a provider fault. The GCM
-     * and CCM tag controls are the same number. */
-    if ((long)outl1 + (long)outl2 > (long)inlen)
-        return HSK_OSSL4_ERR_NATIVE;
-    if (!EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_GET_TAG, (int)taglen,
-                             buf + outl1 + outl2))
-        return HSK_OSSL4_ERR_NATIVE;
-    return (long)(outl1 + outl2 + taglen);
+/* Set key, nonce and tag length, and the tag to check when decrypting. CCM
+ * takes the tag before the key, and the data length before all data. */
+static int aead_init(EVP_CIPHER_CTX *cctx, EVP_CIPHER *cipher, int enc,
+                     int ccm, const unsigned char *key,
+                     const unsigned char *iv, size_t ivlen,
+                     const unsigned char *tag, size_t taglen)
+{
+    void *check = enc ? NULL : (void *)tag;
+
+    return EVP_CipherInit_ex2(cctx, cipher, NULL, NULL, enc, NULL) &&
+        EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_IVLEN, (int)ivlen, NULL) &&
+        (!ccm || EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_TAG, (int)taglen,
+                                     check)) &&
+        EVP_CipherInit_ex2(cctx, NULL, key, iv, enc, NULL) &&
+        (ccm || enc || EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_TAG,
+                                           (int)taglen, check));
 }
 
-static long hsk_ossl4_aead_open(EVP_CIPHER_CTX *cctx, const unsigned char *aad,
-                                size_t aadlen, const unsigned char *in,
-                                size_t inlen, unsigned char *buf)
+/* One whole message. Encrypting puts the tag behind the ciphertext;
+ * decrypting checks tag and answers HSK_OSSL4_ERR_AUTHFAIL for a bad one. */
+static long aead_run(OSSL_LIB_CTX *ctx, const char *name, const char *propq,
+                     int enc, int ccm, const unsigned char *key, size_t keylen,
+                     const unsigned char *iv, size_t ivlen,
+                     const unsigned char *aad, size_t aadlen,
+                     const unsigned char *in, size_t inlen,
+                     const unsigned char *tag, size_t taglen,
+                     unsigned char **out)
 {
-    int outl1 = 0, outl2 = 0;
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    EVP_CIPHER *cipher = NULL;
+    EVP_CIPHER_CTX *cctx = NULL;
+    unsigned char *buf = NULL;
+    size_t cap = inlen + taglen;
+    int skipped = 0, outl1 = 0, outl2 = 0;
+    long rc = HSK_OSSL4_ERR_NATIVE;
 
-    /* AAD Update reports aadlen through its outl argument; keep it in a
-       throwaway so an empty message cannot inherit aadlen as pt length. */
-    if (aadlen > 0) {
-        int aadl = 0;
-        if (!EVP_DecryptUpdate(cctx, NULL, &aadl, aad, (int)aadlen))
-            return HSK_OSSL4_ERR_AUTHFAIL;
+    if (ctx == NULL || name == NULL || propq == NULL || out == NULL ||
+        key == NULL || iv == NULL || (!enc && tag == NULL) ||
+        inlen > INT_MAX || aadlen > INT_MAX ||
+        (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
+        return HSK_OSSL4_ERR_BADPARAM;
+    cipher = EVP_CIPHER_fetch(ctx, name, propq);
+    cctx = EVP_CIPHER_CTX_new();
+    if (cipher == NULL || cctx == NULL)
+        goto end;
+    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
+        (ccm ? EVP_CIPHER_get_mode(cipher) != EVP_CIPH_CCM_MODE
+             : EVP_CIPHER_get_mode(cipher) != EVP_CIPH_GCM_MODE &&
+               EVP_CIPHER_get_nid(cipher) != NID_chacha20_poly1305) ||
+        !aead_init(cctx, cipher, enc, ccm, key, iv, ivlen, tag, taglen)) {
+        rc = HSK_OSSL4_ERR_BADPARAM;
+        goto end;
     }
-    if (inlen > 0 &&
-        !EVP_DecryptUpdate(cctx, buf, &outl1, in, (int)inlen))
-        return HSK_OSSL4_ERR_AUTHFAIL;
-    if (!EVP_DecryptFinal_ex(cctx, buf + outl1, &outl2))
-        return HSK_OSSL4_ERR_AUTHFAIL;
-    /* Bound the provider's emitted length: buf holds inlen bytes, so
-     * over-emit is a provider fault (not an auth verdict). */
-    if ((long)outl1 + (long)outl2 > (long)inlen)
-        return HSK_OSSL4_ERR_NATIVE;
-    return (long)(outl1 + outl2);
+    buf = OPENSSL_malloc(cap);
+    if (buf == NULL) {
+        rc = HSK_OSSL4_ERR_NOMEM;
+        goto end;
+    }
+    /* The length and the associated data report a size that is no output. */
+    if ((ccm && !EVP_CipherUpdate(cctx, NULL, &skipped, NULL, (int)inlen)) ||
+        (aadlen > 0 &&
+         !EVP_CipherUpdate(cctx, NULL, &skipped, aad, (int)aadlen)) ||
+        (inlen > 0 && !EVP_CipherUpdate(cctx, buf, &outl1, in, (int)inlen)) ||
+        !EVP_CipherFinal_ex(cctx, buf + outl1, &outl2)) {
+        if (!enc)
+            rc = HSK_OSSL4_ERR_AUTHFAIL;
+    } else if ((size_t)outl1 + (size_t)outl2 == inlen &&
+               (!enc || EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_GET_TAG,
+                                            (int)taglen, buf + inlen))) {
+        rc = (long)(enc ? cap : inlen);
+        *out = buf;
+        buf = NULL;
+    }
+
+end:
+    OPENSSL_clear_free(buf, cap);
+    EVP_CIPHER_CTX_free(cctx);
+    EVP_CIPHER_free(cipher);
+    return rc;
 }
 
-/* --- AEAD (AES-GCM) --------------------------------------------------- */
+static int gcm_sizes(size_t ivlen, size_t taglen)
+{
+    return ivlen >= 1 && ivlen <= 128 && taglen >= 1 && taglen <= 16;
+}
+
+/* SP 800-38C */
+static int ccm_sizes(size_t ivlen, size_t taglen)
+{
+    return ivlen >= 7 && ivlen <= 13 && taglen >= 4 && taglen <= 16 &&
+        taglen % 2 == 0;
+}
 
 long hsk_ossl4_aead_encrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             const char *propq, const unsigned char *key,
@@ -550,51 +409,10 @@ long hsk_ossl4_aead_encrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             size_t inlen, size_t taglen,
                             unsigned char **out)
 {
-    ERR_clear_error();
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
-
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 1 || ivlen > 128 ||
-        taglen < 1 || taglen > 16 || inlen > INT_MAX || aadlen > INT_MAX ||
-        (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
+    if (!gcm_sizes(ivlen, taglen))
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
-        (EVP_CIPHER_get_mode(cipher) != EVP_CIPH_GCM_MODE &&
-         EVP_CIPHER_get_nid(cipher) != NID_chacha20_poly1305)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (!EVP_EncryptInit_ex(cctx, cipher, NULL, NULL, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_IVLEN, (int)ivlen, NULL) ||
-        !EVP_EncryptInit_ex(cctx, NULL, NULL, key, iv)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    buf = OPENSSL_malloc(inlen + taglen > 0 ? inlen + taglen : 1);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    rc = hsk_ossl4_aead_seal(cctx, aad, aadlen, in, inlen, taglen, buf);
-    if (rc >= 0)
-        *out = buf;
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, inlen + taglen > 0 ? inlen + taglen : 1);
-    return rc;
+    return aead_run(ctx, ciphername, propq, 1, 0, key, keylen, iv, ivlen, aad,
+                    aadlen, in, inlen, NULL, taglen, out);
 }
 
 long hsk_ossl4_aead_decrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
@@ -605,65 +423,11 @@ long hsk_ossl4_aead_decrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             size_t inlen, const unsigned char *tag,
                             size_t taglen, unsigned char **out)
 {
-    ERR_clear_error();
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
-
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 1 || ivlen > 128 ||
-        tag == NULL || taglen < 1 || taglen > 16 ||
-        inlen > INT_MAX || aadlen > INT_MAX ||
-        (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
+    if (!gcm_sizes(ivlen, taglen))
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
-        (EVP_CIPHER_get_mode(cipher) != EVP_CIPH_GCM_MODE &&
-         EVP_CIPHER_get_nid(cipher) != NID_chacha20_poly1305)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (!EVP_DecryptInit_ex(cctx, cipher, NULL, NULL, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_IVLEN, (int)ivlen, NULL) ||
-        !EVP_DecryptInit_ex(cctx, NULL, NULL, key, iv)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    if (!EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_AEAD_SET_TAG, (int)taglen,
-                             (void *)tag)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    buf = OPENSSL_malloc(inlen > 0 ? inlen : 1);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    rc = hsk_ossl4_aead_open(cctx, aad, aadlen, in, inlen, buf);
-    if (rc >= 0)
-        *out = buf;
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, inlen > 0 ? inlen : 1);
-    return rc;
+    return aead_run(ctx, ciphername, propq, 0, 0, key, keylen, iv, ivlen, aad,
+                    aadlen, in, inlen, tag, taglen, out);
 }
-
-/* --- AEAD (AES-CCM) --------------------------------------------------- */
-/* Same contract as the GCM shims, plus the CCM call-order rules: the
- * tag length and nonce length are fixed before key/iv init, and the
- * total plaintext length is preset with a NULL-data Update before
- * any AAD or data. Nonce 7..13 bytes, tag even 4..16 (SP 800-38C);
- * anything else is BADPARAM, never a native failure. */
 
 long hsk_ossl4_aead_ccm_encrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             const char *propq, const unsigned char *key,
@@ -673,58 +437,10 @@ long hsk_ossl4_aead_ccm_encrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             size_t inlen, size_t taglen,
                             unsigned char **out)
 {
-    ERR_clear_error();
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
-
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 7 || ivlen > 13 ||
-        taglen < 4 || taglen > 16 || (taglen % 2 != 0) ||
-        inlen > INT_MAX || aadlen > INT_MAX ||
-        (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
+    if (!ccm_sizes(ivlen, taglen))
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
-        EVP_CIPHER_get_mode(cipher) != EVP_CIPH_CCM_MODE) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (!EVP_EncryptInit_ex(cctx, cipher, NULL, NULL, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_CCM_SET_IVLEN, (int)ivlen, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_CCM_SET_TAG, (int)taglen, NULL) ||
-        !EVP_EncryptInit_ex(cctx, NULL, NULL, key, iv)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    buf = OPENSSL_malloc(inlen + taglen > 0 ? inlen + taglen : 1);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    /* CCM requires the total plaintext length before any AAD or data. */
-    {
-        int tmplen = 0;
-        if (!EVP_EncryptUpdate(cctx, NULL, &tmplen, NULL, (int)inlen))
-            goto end;
-    }
-    rc = hsk_ossl4_aead_seal(cctx, aad, aadlen, in, inlen, taglen, buf);
-    if (rc >= 0)
-        *out = buf;
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, inlen + taglen > 0 ? inlen + taglen : 1);
-    return rc;
+    return aead_run(ctx, ciphername, propq, 1, 1, key, keylen, iv, ivlen, aad,
+                    aadlen, in, inlen, NULL, taglen, out);
 }
 
 long hsk_ossl4_aead_ccm_decrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
@@ -735,59 +451,8 @@ long hsk_ossl4_aead_ccm_decrypt(OSSL_LIB_CTX *ctx, const char *ciphername,
                             size_t inlen, const unsigned char *tag,
                             size_t taglen, unsigned char **out)
 {
-    ERR_clear_error();
-    EVP_CIPHER *cipher = NULL;
-    EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
-    long rc = HSK_OSSL4_ERR_NATIVE;
-
-    if (ctx == NULL || ciphername == NULL || propq == NULL || out == NULL ||
-        key == NULL || iv == NULL || ivlen < 7 || ivlen > 13 ||
-        tag == NULL || taglen < 4 || taglen > 16 || (taglen % 2 != 0) ||
-        inlen > INT_MAX || aadlen > INT_MAX ||
-        (in == NULL && inlen > 0) || (aad == NULL && aadlen > 0))
+    if (!ccm_sizes(ivlen, taglen))
         return HSK_OSSL4_ERR_BADPARAM;
-
-    cipher = EVP_CIPHER_fetch(ctx, ciphername, propq);
-    if (cipher == NULL)
-        goto end;
-    if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
-        EVP_CIPHER_get_mode(cipher) != EVP_CIPH_CCM_MODE) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    cctx = EVP_CIPHER_CTX_new();
-    if (cctx == NULL)
-        goto end;
-    if (!EVP_DecryptInit_ex(cctx, cipher, NULL, NULL, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_CCM_SET_IVLEN, (int)ivlen, NULL) ||
-        !EVP_CIPHER_CTX_ctrl(cctx, EVP_CTRL_CCM_SET_TAG, (int)taglen,
-                             (void *)tag) ||
-        !EVP_DecryptInit_ex(cctx, NULL, NULL, key, iv)) {
-        rc = HSK_OSSL4_ERR_BADPARAM;
-        goto end;
-    }
-    buf = OPENSSL_malloc(inlen > 0 ? inlen : 1);
-    if (buf == NULL) {
-        rc = HSK_OSSL4_ERR_NOMEM;
-        goto end;
-    }
-    /* CCM requires the total ciphertext length before any AAD or data. */
-    {
-        int tmplen = 0;
-        if (!EVP_DecryptUpdate(cctx, NULL, &tmplen, NULL, (int)inlen)) {
-            rc = HSK_OSSL4_ERR_AUTHFAIL;
-            goto end;
-        }
-    }
-    rc = hsk_ossl4_aead_open(cctx, aad, aadlen, in, inlen, buf);
-    if (rc >= 0)
-        *out = buf;
-
-end:
-    EVP_CIPHER_CTX_free(cctx);
-    EVP_CIPHER_free(cipher);
-    if (rc < 0 && buf != NULL)
-        OPENSSL_clear_free(buf, inlen > 0 ? inlen : 1);
-    return rc;
+    return aead_run(ctx, ciphername, propq, 0, 1, key, keylen, iv, ivlen, aad,
+                    aadlen, in, inlen, tag, taglen, out);
 }

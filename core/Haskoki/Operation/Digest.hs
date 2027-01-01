@@ -302,22 +302,29 @@ planDigestFinal ops st _name = case lookupSingle ops SlotDigest of
                     [] Nothing
                 )
 
--- | Finish a digest-init allocation: record the stream on success,
--- terminate the slot on any failure. The allocation answered with
--- no resource, so a failure releases nothing.
-finishDigestInit
-  :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
+-- | The digest operation that a result is for.
+withActiveDigest
+  :: SessionOps -> SlotKind -> (SlotCommon -> (SessionOps, StepOutcome))
   -> (SessionOps, StepOutcome)
-finishDigestInit fid ops kind _name result _intent
+withActiveDigest ops kind k
   | kind /= SlotDigest =
       (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD "not a digest slot"))
   | otherwise = case lookupSingle ops SlotDigest of
       Nothing -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
         "no digest operation is active"))
       Just active -> case activeDigest active of
-        Just sc -> runFinish ops sc result
-        _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
+        Just sc -> k sc
+        Nothing -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
           "digest slot holds a foreign operation"))
+
+-- | Finish a digest-init allocation: record the stream on success,
+-- terminate the slot on any failure. The allocation answered with
+-- no resource, so a failure releases nothing.
+finishDigestInit
+  :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
+  -> (SessionOps, StepOutcome)
+finishDigestInit fid ops kind _name result _intent =
+  withActiveDigest ops kind $ \sc -> runFinish ops sc result
   where
     runFinish o sc res = case res of
       GotResource rid -> case stagedOf sc of
@@ -353,16 +360,8 @@ finishDigestInit fid ops kind _name result _intent
 finishDigestFeed
   :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
   -> (SessionOps, StepOutcome)
-finishDigestFeed fid ops kind _name result _intent
-  | kind /= SlotDigest =
-      (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD "not a digest slot"))
-  | otherwise = case lookupSingle ops SlotDigest of
-      Nothing -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-        "no digest operation is active"))
-      Just active -> case activeDigest active of
-        Just sc -> runFinish ops sc result
-        _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
-          "digest slot holds a foreign operation"))
+finishDigestFeed fid ops kind _name result _intent =
+  withActiveDigest ops kind $ \sc -> runFinish ops sc result
   where
     runFinish o sc res = case res of
       GotBytes _ ->
@@ -420,14 +419,6 @@ finishDigest fid ops kind name result intent
         GotResource _ ->
           ( removeSingle SlotDigest o
           , denyOutcomeR (mkDeny CKR_GENERAL_ERROR "driver answered a digest with a resource")
-              (streamRelease sc)
-          )
-        -- Unreachable via 'toCrypto' (which never produces
-        -- 'GotUnit'); loud failure if the driver protocol is ever
-        -- violated.
-        GotUnit ->
-          ( removeSingle SlotDigest o
-          , denyOutcomeR (mkDeny CKR_GENERAL_ERROR "driver answered a digest with a feed unit")
               (streamRelease sc)
           )
         GotCryptoError err ->

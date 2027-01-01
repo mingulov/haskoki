@@ -23,6 +23,7 @@
 /* NULL_PTR comes from the vendored PD header (always defined). */
 #include "pkcs11.h"
 
+#include "haskoki_shared.h"
 #include "standard_surface.h"
 #include "abi_probe.h"
 #include "notify_guard.h"
@@ -375,28 +376,6 @@ unsigned long haskoki_std_message_verify_final(void *ctx, unsigned long session)
 extern CK_RV haskoki_state_lock(void);
 extern CK_RV haskoki_state_unlock(void);
 
-/* Op-slot codes for haskoki_std_terminate_slot (mirrored by
- * decodeSlotKind in ffi/Haskoki/FFI/Standard.hs). */
-#define HSK_SLOT_DIGEST 0u
-#define HSK_SLOT_SIGN 1u
-#define HSK_SLOT_VERIFY 2u
-#define HSK_SLOT_ENCRYPT 3u
-#define HSK_SLOT_DECRYPT 4u
-
-/* Operation codes for haskoki_std_terminate_operation (mirrored by
- * decodeOperationCode in ffi/Haskoki/FFI/Standard.hs). */
-#define HSK_OP_DIGEST 0u
-#define HSK_OP_SIGN 1u
-#define HSK_OP_VERIFY 2u
-#define HSK_OP_ENCRYPT 3u
-#define HSK_OP_DECRYPT 4u
-#define HSK_OP_SIGN_RECOVER 5u
-#define HSK_OP_VERIFY_RECOVER 6u
-#define HSK_OP_MESSAGE_ENCRYPT 7u
-#define HSK_OP_MESSAGE_DECRYPT 8u
-#define HSK_OP_MESSAGE_SIGN 9u
-#define HSK_OP_MESSAGE_VERIFY 10u
-
 /* Shared routed-body helpers, defined in
  * cbits/stdsurf_route_general.c. */
 CK_RV refuse_null_arg(CK_SESSION_HANDLE hSession, uint64_t slot);
@@ -461,6 +440,21 @@ static inline void *stdsurf_resolve(CK_RV *fail_rv) {
     CK_RV call_rv = CKR_OK;    \
     STD_CALL(call_rv, call);   \
     return call_rv;            \
+  } while (0)
+
+/* STD_RETURN for a call that takes a template: packed to `frame` with
+ * `frameLen` bytes. */
+#define STD_RETURN_TEMPLATE(tmpl, count, call)                            \
+  do {                                                                    \
+    uint8_t *frame = NULL;                                                \
+    uint64_t frameLen = 0;                                                \
+    CK_RV call_rv = haskoki_std_pack_template((tmpl), (unsigned long)(count), \
+                                              &frame, &frameLen);         \
+    if (call_rv == CKR_OK) {                                              \
+      STD_CALL(call_rv, call);                                            \
+      free(frame);                                                        \
+    }                                                                     \
+    return call_rv;                                                       \
   } while (0)
 
 /* A length without the bytes. */

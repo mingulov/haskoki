@@ -1,5 +1,5 @@
 {- | Runtime lifecycle tests: init/finalize validation, the mutation
-gate with explicit invalidation, and the callback-lock adapter.
+gate with explicit invalidation.
 
 The conflict case proves the architecture rule: a call pinned to
 invalidated state gets its source-defined rejection while an
@@ -8,15 +8,12 @@ unrelated session's reservation still holds.
 {-# LANGUAGE OverloadedStrings #-}
 module LifecycleSpec (spec) where
 
-import Control.Exception (SomeException, try)
-import Data.IORef (atomicModifyIORef', newIORef)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.Model (Model (..), addToken, emptyModel)
 import Haskoki.Outcome
   ( DeltaOp (..)
-  , EngineResult (..)
   , ModelFault (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -25,29 +22,20 @@ import Haskoki.Outcome
   , RevisionDep (..)
   , StateDelta (..)
   )
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Lifecycle
   ( CallbackSet (..)
   , InitArgs (..)
-  , MutexCounts (..)
-  , MutexHooks (..)
-  , adapterCounts
-  , adapterLive
   , checkReservation
-  , createCounted
   , defaultInitArgs
-  , destroyCounted
   , finalize
   , initialize
   , invalidateSession
   , newEnv
-  , newMutexAdapter
   , publish
-  , referenceHooks
   , seatToken
-  , withAdapterLock
-  , withInitLocks
   )
 import Haskoki.Transition (finishEffect, planCall, publishDelta)
 import Haskoki.Types
@@ -66,9 +54,6 @@ spec = testGroup "runtime lifecycle"
   , testCase "finalize needs init and zero sessions" caseFinalize
   , testCase "conflict rejects; unrelated session proceeds" caseConflict
   , testCase "publish faults leave the model unchanged" casePublishFault
-  , testCase "adapter counts create/use/destroy" caseAdapterCounts
-  , testCase "init locks clean up on throw" caseInitLockCleanup
-  , testCase "init locks clean up on setup throw" caseInitLockSetupThrow
   ]
 
 slot0 :: SlotId
@@ -166,10 +151,10 @@ caseConflict = do
                 ]) of
     Left fault -> fail ("setup fault: " ++ show fault)
     Right m -> pure m
-  case finishEffect defaultRules model resA (EngineOkBytes "x") of
+  case finishEffect defaultRules model resA (GotBytes "x") of
     Left rej -> assertEqual "stale code" CKR_GENERAL_ERROR (rejCode rej)
     Right _ -> fail "stale reservation must not commit"
-  case finishEffect defaultRules model resB (EngineOkBytes "y") of
+  case finishEffect defaultRules model resB (GotBytes "y") of
     Left rej -> fail ("unrelated session must proceed: " ++ show (rejCode rej))
     Right _ -> pure ()
 
@@ -185,60 +170,3 @@ casePublishFault = do
   -- Model unchanged: a real open still lands on session 1.
   r2 <- publish env (StateDelta [DeltaOpenSession (SessionId 1) slot0 False])
   assertEqual "open after fault" (Right ()) r2
-
-caseAdapterCounts :: IO ()
-caseAdapterCounts = do
-  ma <- newMutexAdapter =<< referenceHooks
-  m1 <- createCounted ma
-  m2 <- createCounted ma
-  withAdapterLock ma m1 (pure ())
-  withAdapterLock ma m1 (pure ())
-  withAdapterLock ma m2 (pure ())
-  destroyCounted ma m1
-  counts <- adapterCounts ma
-  assertEqual "counts" (MutexCounts 2 1 3 3) counts
-  live <- adapterLive ma
-  assertEqual "one live" 1 live
-  destroyCounted ma m2
-  live2 <- adapterLive ma
-  assertEqual "none live" 0 live2
-
-caseInitLockCleanup :: IO ()
-caseInitLockCleanup = do
-  ma <- newMutexAdapter =<< referenceHooks
-  -- Clean path: 3 created, 3 destroyed, none live.
-  withInitLocks ma 3 (pure ())
-  c1 <- adapterCounts ma
-  assertEqual "clean created" 3 (mcCreated c1)
-  assertEqual "clean destroyed" 3 (mcDestroyed c1)
-  l1 <- adapterLive ma
-  assertEqual "clean live" 0 l1
-  -- Throwing path: cleanup still destroys everything created.
-  _ <- try (withInitLocks ma 2 (fail "boom")) :: IO (Either SomeException ())
-  c2 <- adapterCounts ma
-  assertEqual "throw created" 5 (mcCreated c2)
-  assertEqual "throw destroyed" 5 (mcDestroyed c2)
-  l2 <- adapterLive ma
-  assertEqual "throw live" 0 l2
-
-caseInitLockSetupThrow :: IO ()
-caseInitLockSetupThrow = do
-  -- Host hooks that fail the 3rd creation: setup itself throws, the
-  -- exact path `bracket`-around-`mapM` would leak.
-  serial <- newIORef (0 :: Int)
-  base <- referenceHooks
-  let failing = base
-        { hookCreate = do
-            n <- atomicModifyIORef' serial (\c -> (c + 1, c + 1))
-            if n == 3 then fail "boom-create" else hookCreate base
-        }
-  ma <- newMutexAdapter failing
-  r <- try (withInitLocks ma 4 (pure ())) :: IO (Either SomeException ())
-  case r of
-    Left _ -> pure ()
-    Right _ -> fail "setup failure must propagate"
-  counts <- adapterCounts ma
-  assertEqual "created before failure" 2 (mcCreated counts)
-  assertEqual "partial destroys exactly once" 2 (mcDestroyed counts)
-  live <- adapterLive ma
-  assertEqual "none live after setup throw" 0 live

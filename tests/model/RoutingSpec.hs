@@ -19,7 +19,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Engine.Backend (BackendError (..))
+import Haskoki.Engine.Backend (CryptoError (..))
 import Haskoki.FFI.MessageParams (MsgParamError (..), decodeMessageParams)
 import Haskoki.Model
   ( HandleBinding (..)
@@ -64,7 +64,6 @@ import Haskoki.Operation.Message
   )
 import Haskoki.Outcome
   ( EffectRequest (..)
-  , EngineResult (..)
   , NativeOutput (..)
   , PlanResult (..)
   , PreparedCommit (..)
@@ -74,7 +73,7 @@ import Haskoki.Outcome
   , RevisionDep (..)
   , StateDelta (..)
   )
-import qualified Haskoki.Outcome as O
+import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
@@ -232,7 +231,7 @@ runDigestInit :: Model -> Request -> IO (Model, EngineResourceId)
 runDigestInit model req = case planCall defaultRules model req of
   Execute res (EffectCrypto (FxDigestInit _)) -> do
     let rid = EngineResourceId 11
-    case finishEffect defaultRules model res (EngineOkResource rid) of
+    case finishEffect defaultRules model res (GotResource rid) of
       Left rej -> assertFailure ("init finish rejected: " ++ show (rejCode rej))
       Right pc -> case publishDelta model (pcDelta pc) of
         Left fault -> assertFailure ("init fault: " ++ show fault)
@@ -246,7 +245,7 @@ runDigestFeed model sid part = do
   case planCall defaultRules model req of
     Execute res (EffectCrypto (FxDigestFeed _ fed)) -> do
       assertEqual "fed part" part fed
-      case finishEffect defaultRules model res (EngineOkBytes BS.empty) of
+      case finishEffect defaultRules model res (GotBytes BS.empty) of
         Left rej -> assertFailure ("feed rejected: " ++ show (rejCode rej))
         Right pc -> case publishDelta model (pcDelta pc) of
           Left fault -> assertFailure ("feed fault: " ++ show fault)
@@ -337,7 +336,7 @@ caseDigestUpdateExecutes = do
     Execute res (EffectCrypto (FxDigestFeed rid' part)) -> do
       assertEqual "feed names the stream" rid rid'
       assertEqual "feed carries the part" "abc" part
-      case finishEffect defaultRules m1 res (EngineOkBytes BS.empty) of
+      case finishEffect defaultRules m1 res (GotBytes BS.empty) of
         Left rej -> assertFailure ("feed rejected: " ++ show (rejCode rej))
         Right pc -> do
           assertEqual "feed commits clean" CKR_OK (pcCode pc)
@@ -360,7 +359,7 @@ caseDigestFinalReleases = do
       pure r
     other -> assertFailure ("expected Execute final, got: " ++ show other)
   case finishEffect defaultRules m2 res
-      (EngineOkBytes (BS.replicate 32 0xAB)) of
+      (GotBytes (BS.replicate 32 0xAB)) of
     Right pc -> assertEqual "final carries the stream release"
       [ReleaseEngineResource rid] (pcReleases pc)
     Left rej -> assertFailure ("expected commit: " ++ show (rejCode rej))
@@ -409,7 +408,7 @@ caseStaleAllocReleases = do
   -- stale and must release the orphan.
   m1 <- runCommit m0 (mkRequest F_CloseSession (Just sid))
   let rid = EngineResourceId 9
-  case finishEffect defaultRules m1 res (EngineOkResource rid) of
+  case finishEffect defaultRules m1 res (GotResource rid) of
     Left rej -> assertEqual "orphan released"
       [ReleaseEngineResource rid] (rejReleases rej)
     Right _ -> assertFailure "stale alloc committed"
@@ -429,7 +428,7 @@ caseFeedFailureReleases = do
       pure r
     other -> assertFailure ("expected Execute feed, got: " ++ show other)
   case finishEffect defaultRules m1 res
-      (EngineFail (O.BackendNative "digestUpdate" 1 "EVP fail")) of
+      (GotCryptoError (CryptoNative "digestUpdate" 1 "EVP fail")) of
     Left rej -> assertEqual "feed failure releases the stream"
       [ReleaseEngineResource rid] (rejReleases rej)
     Right _ -> assertFailure "failed feed committed"
@@ -450,7 +449,7 @@ caseFinalFailureReleases = do
       pure r
     other -> assertFailure ("expected Execute final, got: " ++ show other)
   case finishEffect defaultRules m2 res
-      (EngineFail (O.BackendNative "digestFinal" 1 "EVP fail")) of
+      (GotCryptoError (CryptoNative "digestFinal" 1 "EVP fail")) of
     Left rej -> assertEqual "final failure releases the stream"
       [ReleaseEngineResource rid] (rejReleases rej)
     Right _ -> assertFailure "failed final committed"
@@ -498,7 +497,7 @@ caseFinishCompletes = do
     Execute r _ -> pure (r, m1)
     other -> assertFailure ("expected Execute, got: " ++ show other)
   let bytes = BS.replicate 32 0xAB
-  case finishEffect defaultRules m2 res (EngineOkBytes bytes) of
+  case finishEffect defaultRules m2 res (GotBytes bytes) of
     Right pc -> do
       assertEqual "code" CKR_OK (pcCode pc)
       assertEqual "outputs"
@@ -524,7 +523,7 @@ caseFinishStale = do
   -- A concurrent update bumps the session revision: the one-shot
   -- reservation is now stale and must reject, never retry.
   m2 <- runDigestFeed m1 sid "x"
-  case finishEffect defaultRules m2 res (EngineOkBytes "d") of
+  case finishEffect defaultRules m2 res (GotBytes "d") of
     Left rej -> assertBool "stale reason" (not (null (rejReasons rej)))
     Right _ -> assertFailure "stale reservation committed"
 
@@ -539,7 +538,7 @@ caseDigestRetry = do
     Execute r _ -> pure r
     other -> assertFailure ("expected Execute, got: " ++ show other)
   let bytes = BS.replicate 32 0xCD
-  m2 <- case finishEffect defaultRules m1 res (EngineOkBytes bytes) of
+  m2 <- case finishEffect defaultRules m1 res (GotBytes bytes) of
     Right pc -> do
       assertEqual "short code" CKR_BUFFER_TOO_SMALL (pcCode pc)
       assertEqual "no outputs yet" [] (pcOutputs pc)
@@ -573,7 +572,7 @@ caseOtherInput = do
       run m req answer = case planCall defaultRules m req of
         Execute res (EffectCrypto (FxDigest _ input)) -> do
           assertEqual "computed input" (reqInput req) input
-          case finishEffect defaultRules m res (EngineOkBytes answer) of
+          case finishEffect defaultRules m res (GotBytes answer) of
             Right pc -> do
               m' <- either (assertFailure . show) pure
                 (publishDelta m (pcDelta pc))
@@ -615,7 +614,7 @@ caseMessageRetry = do
     Execute r _ -> pure r
     other -> assertFailure ("expected Execute, got: " ++ show other)
   let ct = BS.replicate 16 0xEE
-  m2 <- case finishEffect defaultRules m1 res (EngineOkBytes ct) of
+  m2 <- case finishEffect defaultRules m1 res (GotBytes ct) of
     Right pc -> do
       assertEqual "short code" CKR_BUFFER_TOO_SMALL (pcCode pc)
       case publishDelta m1 (pcDelta pc) of
@@ -747,7 +746,7 @@ caseUnifiedResourceId = do
     (maxBound :: Word32)
     (unEngineResourceId (EngineResourceId maxBound))
   -- The Types constructor feeds the Backend failure directly: one type.
-  let _f = BackendResourceGone "t" (EngineResourceId 9)
+  let _f = CryptoResourceGone "t" (EngineResourceId 9)
   assertEqual "shared ctor" (EngineResourceId 9) (EngineResourceId 9)
 
 caseAadRule :: IO ()
@@ -782,7 +781,7 @@ caseEnvPersists = do
   case planCall defaultRules m2 iReq of
     Execute res (EffectCrypto (FxDigestInit _)) ->
       case finishEffect defaultRules m2 res
-          (EngineOkResource (EngineResourceId 17)) of
+          (GotResource (EngineResourceId 17)) of
         Left rej -> assertFailure ("init rejected: " ++ show (rejCode rej))
         Right pc -> do
           r <- publish env (pcDelta pc)

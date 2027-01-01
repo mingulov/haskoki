@@ -40,7 +40,6 @@ module Haskoki.Operation.State
   , emptySessionOps
   , activeSlots
   , mergeFinishedOps
-  , opsActive
   , hasAuthPendingOp
   , hasSingleAuthPendingOp
   , cancelDropsPendingAuth
@@ -446,12 +445,6 @@ mergeFinishedOps base finished fresh = SessionOps singles
               | otherwise = Map.lookup s (soSingles fresh)
       , Just v <- [picked]
       ]
-
--- | Whether any operation is active.
--- Context-specific login requires one: there must be an operation
--- to re-authenticate.
-opsActive :: SessionOps -> Bool
-opsActive = not . null . activeSlots
 
 -- | The number of slots still awaiting their context-specific
 -- authentication.

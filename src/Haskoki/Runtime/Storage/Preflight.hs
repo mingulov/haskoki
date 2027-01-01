@@ -37,13 +37,11 @@ module Haskoki.Runtime.Storage.Preflight
 import Control.Exception (IOException, bracket, finally, fromException, mask, throwIO, try)
 import Control.Monad (forM_)
 import Data.Bifunctor (first)
-import Data.Bits (shiftR, (.&.))
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import Data.Either (fromRight)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
-import Data.Word (Word8)
 import Foreign.C.Error (Errno (..), eNOTSUP, eOPNOTSUPP, ePERM, eXDEV)
 import Foreign.C.String (CString, withCString)
 import Foreign.C.Types (CInt (..), CSize (..), CUChar (..))

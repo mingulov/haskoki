@@ -23,7 +23,6 @@ module RecipeChacha20Spec (spec) where
 import qualified Data.ByteString as BS
 import Data.Maybe (isJust, isNothing)
 import Data.Text (Text)
-import Data.Word (Word64)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -53,7 +52,6 @@ import Haskoki.Recipe.Chacha20
   , chachaRecipeFor
   , chachaRecipes
   , chachaStreamCodec
-  , decodeChachaPolyParams
   , decodeChachaStreamParams
   , encodeChachaPolyParams
   , encodeChachaStreamParams

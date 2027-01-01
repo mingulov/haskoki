@@ -41,9 +41,6 @@ import Haskoki.Recipe.Ecdh
   ( xdhSecretWidth
   )
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
-import Haskoki.Recipe.Kdf
-  ( kdfCodeDigest
-  )
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
   , ikeBaseKeyOk

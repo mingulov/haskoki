@@ -79,7 +79,6 @@ import Haskoki.Recipe.Ecdh (ecdhParamsValid, ecdhRecipeFor, encodeEcdhParams)
 import Haskoki.Recipe.WrapComp
   ( encodeWrapCompEcdhParams
   , wrapCompEcdhKdfServed
-  , wrapCompEcdhParamsValid
   , wrapCompEcdhParamsWellFormed
   , wrapCompEcdhRecipeFor
   )
@@ -128,6 +127,10 @@ import Haskoki.Operation.Derive (encodeHkdfInfo)
 import Haskoki.Registry.Generated
 import Haskoki.Types (ReturnCode (..))
 import Haskoki.Registry.Types (MechanismId (..))
+
+-- | What the wrap planner asks of the parameters, in one check.
+paramsValid :: BS.ByteString -> Bool
+paramsValid p = wrapCompEcdhParamsWellFormed p && wrapCompEcdhKdfServed p
 
 spec :: TestTree
 spec = testGroup "native mechanism params"
@@ -471,8 +474,8 @@ spec = testGroup "native mechanism params"
       let want = encodeWrapCompEcdhParams 0 shared 192
       assertEqual "canonical comp image" (Just want) out
       case (out, wrapCompEcdhRecipeFor mid) of
-        (Just canon, Just r) ->
-          assertEqual "recipe accepts" True (wrapCompEcdhParamsValid r canon)
+        (Just canon, Just _) ->
+          assertEqual "recipe accepts" True (paramsValid canon)
         _ -> fail "comp recipe or image missing"
   , testCase "wrapcomp non-null kdf translates, recipe refuses" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ECDH_AES_KEY_WRAP")
@@ -487,8 +490,8 @@ spec = testGroup "native mechanism params"
       assertEqual "verbatim selector"
         (Just (encodeWrapCompEcdhParams 3 BS.empty 128)) out
       case (out, wrapCompEcdhRecipeFor mid) of
-        (Just canon, Just r) -> do
-          assertEqual "recipe refuses" False (wrapCompEcdhParamsValid r canon)
+        (Just canon, Just _) -> do
+          assertEqual "recipe refuses" False (paramsValid canon)
           assertEqual "well-formed" True (wrapCompEcdhParamsWellFormed canon)
           assertEqual "kdf unserved" False (wrapCompEcdhKdfServed canon)
         _ -> fail "comp recipe or image missing"
@@ -528,8 +531,8 @@ spec = testGroup "native mechanism params"
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
         readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       case (out, wrapCompEcdhRecipeFor mid) of
-        (Just canon, Just r) ->
-          assertEqual "recipe refuses" False (wrapCompEcdhParamsValid r canon)
+        (Just canon, Just _) ->
+          assertEqual "recipe refuses" False (paramsValid canon)
         _ -> fail "comp recipe or image missing"
   , testCase "wrapcomp-rsa native struct chases nested oaep, keeps strength" $ do
       let mid = MechanismId (mustGeneratedId "CKM_RSA_AES_KEY_WRAP")

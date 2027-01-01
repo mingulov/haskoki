@@ -19,6 +19,7 @@ import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
   , ObjectState (..)
+  , lookupHandle
   )
 import Haskoki.Object.Mechanisms (mechanismOfHandle)
 import Haskoki.Object.Profiles (profileOfHandle)
@@ -46,7 +47,7 @@ decodeHandle bs = case decodeValue AttrClass bs of
 -- without a binding. Anything else is 'Nothing' (the caller maps
 -- it to @CKR_OBJECT_HANDLE_INVALID@).
 resolveHandle :: Model -> ExternalHandle -> Maybe ObjectState
-resolveHandle m h = case Map.lookup h (mHandles m) of
+resolveHandle m h = case lookupHandle m h of
   Nothing -> case profileOfHandle m h of
     Just ost -> Just ost
     Nothing -> mechanismOfHandle m h
