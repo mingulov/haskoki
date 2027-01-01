@@ -20,6 +20,7 @@ module Haskoki.FFI.NativeParams
   , masterVersionSlot
     -- * Parameters that also carry output locations
   , KeyMatSlots (..)
+  , hkdfStruct
   , keyMatStructFor
   , DerivedKeySlot (..)
   , sp800Struct
@@ -95,6 +96,7 @@ module Haskoki.FFI.NativeParams
   ) where
 
 import Control.Monad (guard, replicateM)
+import Data.Bits ((.|.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (find)
@@ -108,6 +110,7 @@ import Foreign.Ptr (Ptr, nullPtr)
 
 import Haskoki.FFI.NativeTemplates (chaseAttrRecords)
 import Haskoki.FFI.Struct
+import Haskoki.Operation.Derive (encodeHkdfInfo, hkdfDataMech)
 import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsRecipeFor, encodeByteOpsParams)
 import Haskoki.Recipe.Ccm (ccmRecipeFor, encodeCcmParams)
 import Haskoki.Recipe.Chacha20
@@ -120,7 +123,7 @@ import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Ike (IkeKind (..), IkeRecipe (..), encodeIkeParams, ikePrfCodeFor, ikeRecipeFor)
 import Haskoki.Recipe.Ike2 (Ike2Kind (..), Ike2Recipe (..), encodeIke2MultiParams, encodeIke2ResumeParams, ike2RecipeFor, maxIke2Sk)
-import Haskoki.Recipe.Kdf (KdfRecipe (..), encodePbkd2Params, kdfRecipeFor, maxPbkd2Iters)
+import Haskoki.Recipe.Kdf (KdfRecipe (..), encodePbkd2Params, hkdfPrfCodeFor, kdfRecipeFor, maxPbkd2Iters)
 import Haskoki.Recipe.Kmac (encodeKmacParams, kmacRecipeFor)
 import Haskoki.Recipe.MuGen (encodeMuParams, muRecipeFor, muTrLen)
 import Haskoki.Recipe.Otp (encodeHotpParams, hotpRecipeFor)
@@ -138,6 +141,7 @@ import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams, wrapCompEcdhRecipeFor)
 import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams, wrapCompRsaRecipeFor)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..))
+import Haskoki.Types (ReturnCode (..))
 
 -- ---------------------------------------------------------------------------
 -- Which struct a mechanism takes
@@ -557,6 +561,35 @@ keyMatSizes :: Word64 -> Word64 -> Word64 -> Bool -> Maybe (Int, Int, Int)
 keyMatSizes mac key iv export = do
   guard (not export)
   (,,) <$> bitsToBytes mac <*> bitsToBytes key <*> bitsToBytes iv
+
+-- ---------------------------------------------------------------------------
+-- HKDF
+
+-- | A salt or an info string belongs to its stage; without the stage it is
+-- ignored. A call that contradicts itself is a bad argument. A salt that
+-- is a key, and a hash outside SHA-1 and SHA-2, are well formed but not
+-- served.
+hkdfStruct :: MechanismId -> Struct (Either ReturnCode ByteString)
+hkdfStruct mid = chased params $
+  (,,,,) <$> flags2 <*> word <*> word <*> ((,,) <$> pointer <*> word <*> word) <*> ((,) <$> pointer <*> word)
+  where
+    params ((extract, expand), prf, saltType, (pSalt, saltLen, saltKey), (pInfo, infoLen)) = do
+      mSalt <- stage extract (if saltType == saltIsData then pSalt else nullPtr)
+        (if saltType == saltIsKey then 0 else saltLen)
+      mInfo <- stage expand pInfo infoLen
+      pure $ do
+        guard (extract || expand)
+        guard (not extract || (saltType `elem` [saltIsNull, saltIsData, saltIsKey]
+          && (saltType == saltIsKey) == (saltKey /= 0)))
+        salt <- mSalt
+        info <- mInfo
+        Just $ case hkdfPrfCodeFor (MechanismId prf) (mid == hkdfDataMech) of
+          Just code | not (extract && saltType == saltIsKey) ->
+            Right (encodeHkdfInfo code (bit extract 1 .|. bit expand 2) salt info)
+          _ -> Left CKR_MECHANISM_PARAM_INVALID
+    stage on p len = if on then chaseBytes p len else pure (Just BS.empty)
+    bit on b = if on then b else 0
+    (saltIsNull, saltIsData, saltIsKey) = (1, 2, 4)
 
 -- ---------------------------------------------------------------------------
 -- IKE and SSH

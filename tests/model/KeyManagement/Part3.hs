@@ -825,6 +825,10 @@ caseHkdfInfoCodec = do
   assertEqual "sha512 prf round-trips"
     (Just (6, 0x03, "salt", "context"))
     (decodeHkdfInfo (encodeHkdfInfo 6 0x03 "salt" "context"))
+  -- 70000 does not fit in two bytes.
+  let long = BS.replicate 70000 7
+  assertEqual "a long salt keeps its length" (Just (4, 0x03, long, "ctx"))
+    (decodeHkdfInfo (encodeHkdfInfo 4 0x03 long "ctx"))
   assertEqual "unknown prf refused" Nothing
     (decodeHkdfInfo (encodeHkdfInfo 99 0x03 "salt" "context"))
   assertEqual "zero prf refused" Nothing

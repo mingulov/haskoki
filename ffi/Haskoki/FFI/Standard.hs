@@ -240,8 +240,7 @@ module Haskoki.FFI.Standard
   , runWrapPlan
   , haskokiStdWrapKey
   , haskokiStdUnwrapKey
-  , haskokiStdDeriveHkdf
-  , haskokiStdDeriveOpaque
+  , haskokiStdDeriveKey
   ) where
 
 import Haskoki.FFI.Standard.Wrap

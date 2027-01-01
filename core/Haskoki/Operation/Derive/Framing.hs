@@ -106,7 +106,7 @@ decodeDeriveParams bs = do
       (rest, r2) <- takeTmpls (k - 1) r1
       pure (tmpl : rest, r2)
 
--- | HKDF info segment: @prf:u8 mode:u8 saltLen:u16be salt
+-- | HKDF info segment: @prf:u8 mode:u8 saltLen:u32be salt
 -- context@. The PRF is an engine-local digest code
 -- ('kdfCodeDigest'); mode bit 0 selects extract, bit 1 selects
 -- expand; decoding fails closed on an unknown PRF, an empty
@@ -114,7 +114,7 @@ decodeDeriveParams bs = do
 encodeHkdfInfo :: Word8 -> Word8 -> ByteString -> ByteString -> ByteString
 encodeHkdfInfo prf mode salt info =
   BS.singleton prf <> BS.singleton mode
-    <> u16be (BS.length salt) <> salt <> info
+    <> u32be (BS.length salt) <> salt <> info
 
 -- | Parse an HKDF info segment. An unknown PRF, truncation, an
 -- overrun salt length, a missing stage and reserved mode bits
@@ -123,7 +123,7 @@ decodeHkdfInfo :: ByteString -> Maybe (Word8, Word8, ByteString, ByteString)
 decodeHkdfInfo bs = do
   (prfBs, r0) <- takeN 1 bs
   (modeBs, r1) <- takeN 1 r0
-  (saltN, r2) <- takeU16be r1
+  (saltN, r2) <- takeU32be r1
   let prf = BS.head prfBs
       mode = BS.head modeBs
   case kdfCodeDigest (fromIntegral prf) of

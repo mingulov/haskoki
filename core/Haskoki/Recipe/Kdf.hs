@@ -54,6 +54,7 @@ module Haskoki.Recipe.Kdf
   , kdfParamsValid
   , kdfShaWidth
   , kdfXofStem
+  , hkdfPrfCodeFor
   , kdfCodeDigest
   , maxPbkd2Iters
   ) where
@@ -61,6 +62,7 @@ module Haskoki.Recipe.Kdf
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Text (Text)
+import Data.Word (Word8)
 
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Recipe.Digest (digestWidth)
@@ -97,6 +99,16 @@ kdfCodecFor r
 -- small input refuse typed instead of hanging the engine).
 maxPbkd2Iters :: Int
 maxPbkd2Iters = 10000000
+
+-- | The 'kdfCodeDigest' code of an HKDF hash: SHA-1 or a SHA-2 hash, named
+-- by the hash or by its HMAC. Java 25 and GnuTLS pass the HMAC; the
+-- standard has the hash, and @CKM_HKDF_DATA@ takes only that.
+hkdfPrfCodeFor :: MechanismId -> Bool -> Maybe Word8
+hkdfPrfCodeFor (MechanismId prf) hashOnly = lookup prf
+  [ (mustGeneratedId ("CKM_" <> stem <> suffix), fromIntegral code)
+  | code <- [2 .. 8], Just stem <- [kdfCodeDigest code]
+  , suffix <- "" : ["_HMAC" | not hashOnly]
+  ]
 
 -- | Engine-local PRF codes over the fixed-width digests (the
 -- driver's HMAC selector; the driver additionally requires the

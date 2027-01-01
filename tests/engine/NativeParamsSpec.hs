@@ -37,6 +37,7 @@ import Haskoki.FFI.NativeParams
   , encryptDataEcbStruct
   , extractStruct
   , gcmStruct
+  , hkdfStruct
   , ike1ExtStruct
   , ike1PrfStruct
   , ikePrfPlusStruct
@@ -123,7 +124,9 @@ import Haskoki.Recipe.RsaPss
   , rsaPssRecipeFor
   )
 import Haskoki.Registry.Experimental.Generated (xckm_KMAC128)
-import Haskoki.Registry.Generated (mustGeneratedId)
+import Haskoki.Operation.Derive (encodeHkdfInfo)
+import Haskoki.Registry.Generated
+import Haskoki.Types (ReturnCode (..))
 import Haskoki.Registry.Types (MechanismId (..))
 
 spec :: TestTree
@@ -1734,4 +1737,46 @@ spec = testGroup "native mechanism params"
       case clean of
         Just (_, []) -> pure ()
         other -> fail ("clean chase off-shape: " ++ show (fmap (const ()) other))
+  , testCase "hkdf struct: stages, salt kinds and hashes" $ do
+      let salt = BS.pack [1, 2, 3]
+          info = BS.pack [4, 5]
+          derive = MechanismId ckm_HKDF_DERIVE
+          call mid (extract, expand) prf saltType (saltP, saltLen, saltKey) (infoP, infoLen) =
+            BS.useAsCStringLen salt $ \(sp, _) -> BS.useAsCStringLen info $ \(ip, _) ->
+              allocaBytes 64 $ \p -> do
+                pokeByteOff p 0 (extract :: Word8)
+                pokeByteOff p 1 (expand :: Word8)
+                pokeByteOff p 8 (CULong prf)
+                pokeByteOff p 16 (CULong saltType)
+                pokeByteOff p 24 (if saltP then castPtr sp else nullPtr :: Ptr Word8)
+                pokeByteOff p 32 (CULong saltLen)
+                pokeByteOff p 40 (CULong saltKey)
+                pokeByteOff p 48 (if infoP then castPtr ip else nullPtr :: Ptr Word8)
+                pokeByteOff p 56 (CULong infoLen)
+                readStruct (hkdfStruct mid) p 64
+          noSalt = (False, 0, 0)
+          noInfo = (False, 0)
+          good prf mode s i = Just (Right (encodeHkdfInfo prf mode s i))
+          unserved = Just (Left CKR_MECHANISM_PARAM_INVALID)
+          expect name want got = got >>= assertEqual name want
+      assertEqual "size" 64 (structSize (hkdfStruct derive))
+      expect "both stages" (good 4 3 salt info)
+        (call derive (1, 1) ckm_SHA256 2 (True, 3, 0) (True, 2))
+      expect "the HMAC names the hash" (good 2 3 salt info)
+        (call derive (1, 1) ckm_SHA_1_HMAC 2 (True, 3, 0) (True, 2))
+      expect "extract alone ignores the info" (good 8 1 BS.empty BS.empty)
+        (call derive (1, 0) ckm_SHA512_256 1 noSalt (False, 9))
+      expect "expand alone ignores the salt" (good 6 2 BS.empty info)
+        (call derive (0, 1) ckm_SHA512 77 (False, 9, 5) (True, 2))
+      expect "no stage" Nothing (call derive (0, 0) ckm_SHA256 1 noSalt noInfo)
+      expect "null salt with a length" Nothing (call derive (1, 0) ckm_SHA256 1 (True, 3, 0) noInfo)
+      expect "data salt without bytes" Nothing (call derive (1, 0) ckm_SHA256 2 (False, 3, 0) noInfo)
+      expect "data salt and a salt key" Nothing (call derive (1, 0) ckm_SHA256 2 (True, 3, 5) noInfo)
+      expect "key salt without a key" Nothing (call derive (1, 0) ckm_SHA256 4 noSalt noInfo)
+      expect "unknown salt kind" Nothing (call derive (1, 0) ckm_SHA256 3 noSalt noInfo)
+      expect "info without bytes" Nothing (call derive (0, 1) ckm_SHA256 1 noSalt (False, 2))
+      expect "key salt is not served" unserved (call derive (1, 0) ckm_SHA256 4 (False, 0, 5) noInfo)
+      expect "SHA-3 is not served" unserved (call derive (1, 1) ckm_SHA3_256 1 noSalt noInfo)
+      expect "HKDF-DATA takes the hash only" unserved
+        (call (MechanismId ckm_HKDF_DATA) (1, 1) ckm_SHA256_HMAC 1 noSalt noInfo)
   ]

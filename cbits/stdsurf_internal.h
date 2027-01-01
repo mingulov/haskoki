@@ -283,14 +283,7 @@ extern uint64_t haskoki_std_unwrap_key_authenticated(
     uint64_t iv_len, uint64_t h_wrap, uint8_t *p_blob, uint64_t blob_len,
     uint8_t *p_frame, uint64_t frame_len, uint8_t *p_aad, uint64_t aad_len,
     uint64_t *ph_key);
-extern uint64_t haskoki_std_derive_hkdf(void *instance, uint64_t h_session,
-                                        uint64_t mechanism,
-                                        uint8_t *p_info, uint64_t info_len,
-                                        uint8_t *p_salt, uint64_t salt_len,
-                                        uint64_t hkdf_mode, uint64_t hkdf_prf,
-                                        uint64_t h_base, uint8_t *p_frame,
-                                        uint64_t frame_len, uint64_t *ph_key);
-extern uint64_t haskoki_std_derive_opaque(void *instance, uint64_t h_session,
+extern uint64_t haskoki_std_derive_key(void *instance, uint64_t h_session,
                                           uint64_t mechanism, uint8_t *p_params,
                                           uint64_t params_len, uint64_t h_base,
                                           uint8_t *p_frame, uint64_t frame_len,

@@ -6,8 +6,7 @@ Split from 'Haskoki.FFI.Standard'; behaviour unchanged.
 {-# LANGUAGE OverloadedStrings #-}
 
 module Haskoki.FFI.Standard.Wrap
-  ( haskokiStdDeriveHkdf
-  , haskokiStdDeriveOpaque
+  ( haskokiStdDeriveKey
   , haskokiStdUnwrapKey
   , haskokiStdWrapKey
   , runWrapPlan
@@ -18,7 +17,7 @@ import Data.Foldable (for_)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Unsafe as BSU
-import Data.Maybe ( fromMaybe, isJust)
+import Data.Maybe ( isJust)
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
 import Foreign.Ptr ( Ptr, castPtr, nullPtr, plusPtr)
@@ -38,7 +37,7 @@ import Haskoki.FFI.MessageParams
   ( AeadCall (..)
   , AeadUse (..)
   )
-import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), keyMatStructFor, masterVersionSlot, normalizeDeriveParams, normalizeMechParams, sp800Struct)
+import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), hkdfStruct, keyMatStructFor, masterVersionSlot, normalizeDeriveParams, normalizeMechParams, sp800Struct)
 import Haskoki.FFI.Struct (readStruct)
 import Haskoki.Model
   ( Model (..)
@@ -47,22 +46,21 @@ import Haskoki.Model
 import Haskoki.Object ( resolveHandle)
 import Haskoki.Operation.Derive
   ( encodeDeriveParams
-  , encodeHkdfInfo
   , hkdfDataMech
   , hkdfDeriveMech
   , planDerive
   )
-import Haskoki.Recipe.Dh (DhRecipe (..), dhRecipeFor)
+import Haskoki.Recipe.Dh (dhRecipeFor)
 import Haskoki.Recipe.Ecdh (ecdhRecipeFor)
-import Haskoki.Recipe.EncryptData (EncryptDataRecipe (..), encryptDataRecipeFor)
-import Haskoki.Recipe.Kdf (KdfRecipe (..), kdfRecipeFor)
+import Haskoki.Recipe.EncryptData (encryptDataRecipeFor)
+import Haskoki.Recipe.Kdf (kdfRecipeFor)
 import Haskoki.Recipe.MessageAead (AeadMessage (..), IvSource (..), decodeAeadMessage, encodeAeadMessage, isMessageAead, oneShotIv)
 import Haskoki.Recipe.Sp800108 (Sp800Recipe (..), sp800RecipeFor)
-import Haskoki.Recipe.TlsKdf (TlsKdfKind (..), TlsKdfRecipe (..), tlsKdfRecipeFor)
-import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsRecipeFor)
+import Haskoki.Recipe.TlsKdf (tlsKdfRecipeFor)
+import Haskoki.Recipe.ByteOps (byteOpsRecipeFor)
 import Haskoki.Recipe.Ssl3 (Ssl3Kind (..), Ssl3Recipe (ssl3Kind), ssl3RecipeFor)
-import Haskoki.Recipe.TlsKeyMat (TlsKeyMatKind (..), TlsKeyMatRecipe (tkmKind), tlsKeyMatRecipeFor)
-import Haskoki.Recipe.Ike (IkeKind (..), IkeRecipe (..), ikeRecipeFor)
+import Haskoki.Recipe.TlsKeyMat (tlsKeyMatRecipeFor)
+import Haskoki.Recipe.Ike (ikeRecipeFor)
 import Haskoki.Recipe.Ike2 (Ike2Kind (..), Ike2Recipe (..), ike2RecipeFor)
 import Haskoki.Recipe.SshKdf (sshRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
@@ -268,11 +266,7 @@ foreign export ccall "haskoki_std_wrap_key_authenticated" haskokiStdWrapKeyAuthe
 foreign export ccall "haskoki_std_unwrap_key_authenticated" haskokiStdUnwrapKeyAuthenticated
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-foreign export ccall "haskoki_std_derive_hkdf" haskokiStdDeriveHkdf
-  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> CULong -> CULong -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-foreign export ccall "haskoki_std_derive_opaque" haskokiStdDeriveOpaque
+foreign export ccall "haskoki_std_derive_key" haskokiStdDeriveKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
 
@@ -549,10 +543,10 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
 -- and the key-material rows return their keys and IVs through the
 -- parameters: these places are written only on success, and the
 -- key-material rows accept a null @phKey@.
-haskokiStdDeriveOpaque
+haskokiStdDeriveKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
+haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
     (CULong baseH) pFrame (CULong frameLen) phKey =
   withStdCtx ctx $ \inst ->
     let mid = MechanismId (fromIntegral mech)
@@ -567,7 +561,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
             case eTmpl of
               Left ferr -> pure (frameErrorRV ferr)
               Right entries ->
-                if not (isOpaqueDeriveMech mid)
+                if not (isDeriveMech mid)
                   then pure (rvOf CKR_MECHANISM_INVALID)
                   -- The derive path bypasses the registry, so the
                   -- intake gates experimental rows on the opt-in
@@ -584,10 +578,14 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                    Left rv -> pure rv
                    Right (blob, extraTmpls, wb) -> do
                     m <- snapshotModel (siEnv inst)
-                    let plan = withKeyTemplate AttrDeriveTemplate m st
-                          (ExternalHandle (fromIntegral baseH)) (entries : extraTmpls) $
-                          planDerive m st mid
-                            (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams blob
+                    let base = ExternalHandle (fromIntegral baseH)
+                        planned = planDerive m st mid base . encodeDeriveParams blob
+                        -- The template of the base key is for keys, and
+                        -- HKDF-DATA makes a data object.
+                        plan
+                          | mid == hkdfDataMech = planned [entries]
+                          | otherwise = withKeyTemplate AttrDeriveTemplate m st base
+                              (entries : extraTmpls) planned
                     case wb of
                       WbKeyMat slots -> do
                         eOut <- runKeyPlanFull inst m st plan
@@ -635,6 +633,9 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
       -- exactly @1 + length slots@ handles here.
       _ -> pure ckrGeneralError
     deriveBlobEx mid raw
+      | isHkdf mid =
+          maybe (Left ckrArgsBad) (either (Left . rvOf) (\blob -> Right (blob, [], WbNone)))
+            <$> readStruct (hkdfStruct mid) pParams paramsLen
       | Just r <- sp800RecipeFor mid =
           readStruct (sp800Struct (rsMode r)) pParams paramsLen >>= \case
             Just (blob, slots) -> pure $
@@ -649,16 +650,10 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
           (\blob -> Right (blob, [], WbNone)) <$> normalizeDeriveParams mid pParams paramsLen raw
       where untranslated = Right (raw, [], WbNone)
 
--- | Mechanisms served by 'haskokiStdDeriveOpaque': the ECDH rows,
--- the DH rows, the SHA-KDF rows with PBKD2, TLS-PRF,
--- the SP 800-108 rows, the TLS-KDF rows, the IKE rows, the
--- byte-op rows, the key-material rows, the SSL3 derive rows,
--- the encrypt-data rows, and the pub-from-priv row (no native
--- decoder: the empty frame passes through and the planner
--- validates emptiness).
-isOpaqueDeriveMech :: MechanismId -> Bool
-isOpaqueDeriveMech mid =
-  isJust (ecdhRecipeFor mid) || isJust (dhRecipeFor mid) || isJust (tlsPrfRecipeFor mid) || isJust (sp800RecipeFor mid) || isJust (tlsKdfRecipeFor mid) || isJust (ikeRecipeFor mid) || isIke2OpaqueDeriveMech mid || isSshOpaqueDeriveMech mid || isJust (byteOpsRecipeFor mid) || isJust (tlsKeyMatRecipeFor mid) || isJust (encryptDataRecipeFor mid) || isJust (pubPrivRecipeFor mid) || isSsl3DeriveMech mid || isJust (kdfRecipeFor mid)
+-- | The mechanisms of 'haskokiStdDeriveKey'.
+isDeriveMech :: MechanismId -> Bool
+isDeriveMech mid =
+  isHkdf mid || isJust (ecdhRecipeFor mid) || isJust (dhRecipeFor mid) || isJust (tlsPrfRecipeFor mid) || isJust (sp800RecipeFor mid) || isJust (tlsKdfRecipeFor mid) || isJust (ikeRecipeFor mid) || isIke2OpaqueDeriveMech mid || isSshOpaqueDeriveMech mid || isJust (byteOpsRecipeFor mid) || isJust (tlsKeyMatRecipeFor mid) || isJust (encryptDataRecipeFor mid) || isJust (pubPrivRecipeFor mid) || isSsl3DeriveMech mid || isJust (kdfRecipeFor mid)
   where
     isSsl3DeriveMech m = case ssl3RecipeFor m of
       Just r -> case ssl3Kind r of
@@ -667,6 +662,9 @@ isOpaqueDeriveMech mid =
         Ssl3KeyMat -> True
         _ -> False
       Nothing -> False
+
+isHkdf :: MechanismId -> Bool
+isHkdf mid = mid `elem` [hkdfDeriveMech, hkdfDataMech]
 
 -- | The experimental opaque-derive rows with a served native
 -- intake (the multi-key, resumption, and SSH-KDF rows). The
@@ -704,51 +702,3 @@ data DeriveWriteBack
   | WbKeyMat !KeyMatSlots
   deriving (Eq, Show)
 
--- | HKDF derive: the C side classifies the parameters (served
--- profiles only reach here) and passes the mechanism id, the
--- info bytes, the salt bytes and the stage mode; the template
--- frame carries the derived shape (exactly one key for
--- HKDF-DERIVE, exactly one data object for HKDF-DATA).
-haskokiStdDeriveHkdf
-  :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong
-  -> Ptr Word8 -> CULong -> CULong -> CULong -> CULong
-  -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-haskokiStdDeriveHkdf ctx h (CULong mech) pInfo (CULong infoLen)
-    pSalt (CULong saltLen) (CULong mode) (CULong prf) (CULong baseH)
-    pFrame (CULong frameLen) phKey =
-  withStdCtx ctx $ \inst ->
-    if phKey == nullPtr
-      then pure ckrArgsBad
-      else withSessionState inst h $ \st -> do
-        eInfo <- decodeInputBytes pInfo infoLen
-        eSalt <- decodeInputBytes pSalt saltLen
-        case (eInfo, eSalt) of
-          (Right info, Right salt) -> do
-            eTmpl <- readCreationFrame pFrame (CULong frameLen)
-            case eTmpl of
-              Left ferr -> pure (frameErrorRV ferr)
-              Right entries -> do
-                m <- snapshotModel (siEnv inst)
-                let mid = MechanismId (fromIntegral mech)
-                -- Defense in depth: the C arm only forwards the
-                -- two HKDF mechanisms; anything else refuses here.
-                if mid /= hkdfDeriveMech && mid /= hkdfDataMech
-                  then pure (rvOf CKR_MECHANISM_INVALID)
-                  else do
-                    let planned = planDerive m st mid
-                          (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams
-                            (encodeHkdfInfo (fromIntegral prf) (fromIntegral mode) salt info)
-                    -- The template is for keys; HKDF-DATA makes a data object.
-                    eHs <- runKeyPlan inst m st $ if mid == hkdfDataMech
-                      then planned [entries]
-                      else withKeyTemplate AttrDeriveTemplate m st
-                        (ExternalHandle (fromIntegral baseH)) [entries] planned
-                    let bh = ExternalHandle (fromIntegral baseH)
-                    case eHs of
-                      Left rv -> usdtTerminalKey inst F_DeriveKey mid BS.empty (Just bh) rv
-                      Right [oh] -> do
-                        poke phKey (CULong oh)
-                        usdtTerminalKey inst F_DeriveKey mid BS.empty (Just bh) ckrOk
-                      Right _ -> usdtTerminalKey inst F_DeriveKey mid BS.empty (Just bh)
-                        ckrGeneralError
-          _ -> pure ckrArgsBad

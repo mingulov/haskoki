@@ -593,255 +593,27 @@ CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
   return rv;
 }
 
-/* HKDF parameter classes: the engine serves extract, expand and
- * both with a SHA-2 hash and NULL/DATA
- * salt. Malformed calls (bad pointers, unknown salt type, no
- * stage selected) are ARGUMENTS_BAD; well-formed but unserved
- * profiles (other PRFs, salt-as-key) are
- * MECHANISM_PARAM_INVALID. Nothing is silently reinterpreted. */
-typedef enum hkdf_class { HKDF_SERVE = 0, HKDF_MALFORMED = 1, HKDF_UNSERVED = 2 } hkdf_class_t;
-
-/* Native PRF hash mechanism onto the engine-local digest code
- * (core/Haskoki/Recipe/Kdf.hs kdfCodeDigest): the served class is
- * SHA-1 and the six SHA-2 hashes, each named by the hash or by its
- * HMAC mechanism (Java 25 and GnuTLS pass the latter; the standard has
- * the hash, and CKM_HKDF_DATA takes only that). Anything else
- * (SHA-3, MD5, unknown ids) maps to 0 and refuses UNSERVED. */
-static uint64_t hkdf_prf_code(CK_MECHANISM_TYPE prf) {
-  switch (prf) {
-    case CKM_SHA_1:
-    case CKM_SHA_1_HMAC:
-      return 2ULL;
-    case CKM_SHA224:
-    case CKM_SHA224_HMAC:
-      return 3ULL;
-    case CKM_SHA256:
-    case CKM_SHA256_HMAC:
-      return 4ULL;
-    case CKM_SHA384:
-    case CKM_SHA384_HMAC:
-      return 5ULL;
-    case CKM_SHA512:
-    case CKM_SHA512_HMAC:
-      return 6ULL;
-    case CKM_SHA512_224:
-    case CKM_SHA512_224_HMAC:
-      return 7ULL;
-    case CKM_SHA512_256:
-    case CKM_SHA512_256_HMAC:
-      return 8ULL;
-    default:
-      return 0ULL;
-  }
-}
-
-static int hkdf_prf_is_hmac(CK_MECHANISM_TYPE prf) {
-  return prf == CKM_SHA_1_HMAC || prf == CKM_SHA224_HMAC || prf == CKM_SHA256_HMAC ||
-         prf == CKM_SHA384_HMAC || prf == CKM_SHA512_HMAC || prf == CKM_SHA512_224_HMAC ||
-         prf == CKM_SHA512_256_HMAC;
-}
-
-static hkdf_class_t hkdf_params_class(CK_MECHANISM_TYPE mech, const CK_HKDF_PARAMS *hp) {
-  if (hp->bExtract == CK_FALSE && hp->bExpand == CK_FALSE) {
-    return HKDF_MALFORMED;
-  }
-  /* The salt belongs to the extract stage, the info string to the
-   * expand stage; without its stage a field is ignored. */
-  if (hp->bExtract != CK_FALSE) {
-    switch (hp->ulSaltType) {
-      case CKF_HKDF_SALT_NULL:
-        if (hp->ulSaltLen != 0) return HKDF_MALFORMED;
-        break;
-      case CKF_HKDF_SALT_DATA:
-        if (hp->ulSaltLen > 0 && hp->pSalt == NULL_PTR) return HKDF_MALFORMED;
-        break;
-      case CKF_HKDF_SALT_KEY:
-        if (hp->hSaltKey == 0) return HKDF_MALFORMED;
-        break;
-      default:
-        return HKDF_MALFORMED;
-    }
-    if (hp->ulSaltType != CKF_HKDF_SALT_KEY && hp->hSaltKey != 0) {
-      return HKDF_MALFORMED;
-    }
-  }
-  if (hp->bExpand != CK_FALSE && hp->ulInfoLen > 0 && hp->pInfo == NULL_PTR) {
-    return HKDF_MALFORMED;
-  }
-  if (hkdf_prf_code(hp->prfHashMechanism) == 0ULL ||
-      (mech == CKM_HKDF_DATA && hkdf_prf_is_hmac(hp->prfHashMechanism))) {
-    return HKDF_UNSERVED;
-  }
-  if (hp->bExtract != CK_FALSE && hp->ulSaltType == CKF_HKDF_SALT_KEY) {
-    return HKDF_UNSERVED;
-  }
-  return HKDF_SERVE;
-}
-
-/* Derive mechanisms served through the opaque Haskell intake
- * (ECDH + DH + SHA-KDF rows + PBKD2 + the DES/SEED encrypt-data
- * rows + TLS-PRF + SP 800-108 rows + TLS-KDF
- * rows + the pub-from-priv row; mirrors the
- * Haskoki.Recipe.Ecdh/Dh/Kdf/TlsPrf/Sp800108/TlsKdf/Ssl3/PubPriv
- * tables - Haskell re-checks membership before planning). */
-static int derive_opaque_ok(CK_MECHANISM_TYPE mech) {
-  switch (mech) {
-    case CKM_TLS_PRF:
-    case CKM_SP800_108_COUNTER_KDF:
-    case CKM_SP800_108_FEEDBACK_KDF:
-    case CKM_SP800_108_DOUBLE_PIPELINE_KDF:
-    case CKM_TLS_MASTER_KEY_DERIVE:
-    case CKM_TLS_MASTER_KEY_DERIVE_DH:
-    case CKM_TLS12_MASTER_KEY_DERIVE:
-    case CKM_TLS12_MASTER_KEY_DERIVE_DH:
-    case CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE:
-    case CKM_TLS12_EXTENDED_MASTER_KEY_DERIVE_DH:
-    case CKM_TLS12_KDF:
-    case CKM_TLS_KDF:
-    case CKM_BLAKE2B_160_KEY_DERIVE:
-    case CKM_BLAKE2B_256_KEY_DERIVE:
-    case CKM_BLAKE2B_384_KEY_DERIVE:
-    case CKM_BLAKE2B_512_KEY_DERIVE:
-    case CKM_AES_CBC_ENCRYPT_DATA:
-    case CKM_AES_ECB_ENCRYPT_DATA:
-    case CKM_ARIA_CBC_ENCRYPT_DATA:
-    case CKM_ARIA_ECB_ENCRYPT_DATA:
-    case CKM_CAMELLIA_CBC_ENCRYPT_DATA:
-    case CKM_CAMELLIA_ECB_ENCRYPT_DATA:
-    case CKM_DES3_CBC_ENCRYPT_DATA:
-    case CKM_DES3_ECB_ENCRYPT_DATA:
-    case CKM_DES_CBC_ENCRYPT_DATA:
-    case CKM_DES_ECB_ENCRYPT_DATA:
-    case CKM_SEED_CBC_ENCRYPT_DATA:
-    case CKM_SEED_ECB_ENCRYPT_DATA:
-    case CKM_ECDH1_DERIVE:
-    case CKM_ECDH1_COFACTOR_DERIVE:
-    case CKM_DH_PKCS_DERIVE:
-    case CKM_X9_42_DH_DERIVE:
-    case CKM_PKCS5_PBKD2:
-    case CKM_MD5_KEY_DERIVATION:
-    case CKM_SHAKE_128_KEY_DERIVATION:
-    case CKM_SHAKE_256_KEY_DERIVATION:
-    case CKM_SHA1_KEY_DERIVATION:
-    case CKM_SHA224_KEY_DERIVATION:
-    case CKM_SHA256_KEY_DERIVATION:
-    case CKM_SHA384_KEY_DERIVATION:
-    case CKM_SHA512_KEY_DERIVATION:
-    case CKM_SHA512_224_KEY_DERIVATION:
-    case CKM_SHA512_256_KEY_DERIVATION:
-    case CKM_SHA3_224_KEY_DERIVATION:
-    case CKM_SHA3_256_KEY_DERIVATION:
-    case CKM_SHA3_384_KEY_DERIVATION:
-    case CKM_SHA3_512_KEY_DERIVATION:
-    case CKM_IKE2_PRF_PLUS_DERIVE:
-    case CKM_IKE_PRF_DERIVE:
-    case CKM_IKE1_PRF_DERIVE:
-    case CKM_IKE1_EXTENDED_DERIVE:
-    case 0x54:       /* CKM_IKE2_PRF_MULTI_KEY_DERIVE (experimental, opt-in gated in Haskell) */
-    case 0x55:       /* CKM_IKE2_PRF_RESUME_DERIVE (experimental, opt-in gated in Haskell) */
-    case 0x80535348: /* CKM_HASKOKI_SSH_KDF (experimental, opt-in gated in Haskell) */
-    case CKM_CONCATENATE_BASE_AND_KEY:
-    case CKM_CONCATENATE_BASE_AND_DATA:
-    case CKM_CONCATENATE_DATA_AND_BASE:
-    case CKM_XOR_BASE_AND_DATA:
-    case CKM_EXTRACT_KEY_FROM_KEY:
-    case CKM_TLS_KEY_AND_MAC_DERIVE:
-    case CKM_TLS12_KEY_AND_MAC_DERIVE:
-    case CKM_TLS12_KEY_SAFE_DERIVE:
-    case CKM_SSL3_MASTER_KEY_DERIVE:
-    case CKM_SSL3_MASTER_KEY_DERIVE_DH:
-    case CKM_SSL3_KEY_AND_MAC_DERIVE:
-    case CKM_PUB_KEY_FROM_PRIV_KEY:
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-/* The key-material quartet accepts a NULL phKey: its outputs live in
- * the mechanism params (v3.2 section 6.39.6/section 6.40.6: phKey "should be a
- * NULL_PTR"). Every other row still demands the slot. */
-static int derive_null_phkey_ok(CK_MECHANISM_TYPE mech) {
-  return mech == CKM_TLS_KEY_AND_MAC_DERIVE || mech == CKM_TLS12_KEY_AND_MAC_DERIVE ||
-         mech == CKM_TLS12_KEY_SAFE_DERIVE || mech == CKM_SSL3_KEY_AND_MAC_DERIVE;
-}
-
-/* Opaque derive arm: pack the template frame and forward the
- * mechanism id plus the raw parameter image; struct decoding and
- * all checks after the frame pack run in Haskell (ECDH base
- * resolution and the EC key-type check run before parameter shape
- * is examined). */
-static CK_RV std_derive_opaque(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
-                               CK_OBJECT_HANDLE hBaseKey, CK_ATTRIBUTE_PTR pTemplate,
-                               CK_ULONG ulAttributeCount, CK_OBJECT_HANDLE_PTR phKey) {
-  uint8_t *frame = NULL;
-  uint64_t frameLen = 0;
-  CK_RV rv = 0;
-  if (null_input(pTemplate, ulAttributeCount)) {
-    return CKR_ARGUMENTS_BAD;
-  }
-  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
-  if (rv != CKR_OK) {
-    return rv;
-  }
-  STD_CALL(rv, haskoki_std_derive_opaque(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
-                                         (uint8_t *)pMechanism->pParameter,
-                                         (uint64_t)pMechanism->ulParameterLen, (uint64_t)hBaseKey,
-                                         frame, frameLen, (uint64_t *)phKey));
-  free(frame);
-  return rv;
-}
-
+/* All checks of the mechanism and its parameters are in Haskell, because
+ * there they come after the session and the base key. */
 CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
                     CK_OBJECT_HANDLE hBaseKey, CK_ATTRIBUTE_PTR pTemplate,
                     CK_ULONG ulAttributeCount, CK_OBJECT_HANDLE_PTR phKey) {
   STD_ENTER();
-  const CK_HKDF_PARAMS *hp = NULL;
   uint8_t *frame = NULL;
   uint64_t frameLen = 0;
   CK_RV rv = 0;
-  if (pMechanism == NULL_PTR) {
-    return CKR_ARGUMENTS_BAD;
-  }
-  if (phKey == NULL_PTR && !derive_null_phkey_ok(pMechanism->mechanism)) {
-    return CKR_ARGUMENTS_BAD;
-  }
-  if (pMechanism->mechanism != CKM_HKDF_DERIVE && pMechanism->mechanism != CKM_HKDF_DATA) {
-    if (!derive_opaque_ok(pMechanism->mechanism)) {
-      return CKR_MECHANISM_INVALID;
-    }
-    return std_derive_opaque(hSession, pMechanism, hBaseKey, pTemplate, ulAttributeCount, phKey);
-  }
-  if (pMechanism->pParameter == NULL_PTR ||
-      pMechanism->ulParameterLen != (CK_ULONG)sizeof(CK_HKDF_PARAMS)) {
-    return CKR_ARGUMENTS_BAD;
-  }
-  hp = (const CK_HKDF_PARAMS *)pMechanism->pParameter;
-  {
-    hkdf_class_t cls = hkdf_params_class(pMechanism->mechanism, hp);
-    if (cls == HKDF_MALFORMED) {
-      return CKR_ARGUMENTS_BAD;
-    }
-    if (cls == HKDF_UNSERVED) {
-      return CKR_MECHANISM_PARAM_INVALID;
-    }
-  }
-  if (null_input(pTemplate, ulAttributeCount)) {
+  if (pMechanism == NULL_PTR || null_input(pMechanism->pParameter, pMechanism->ulParameterLen) ||
+      null_input(pTemplate, ulAttributeCount)) {
     return CKR_ARGUMENTS_BAD;
   }
   rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount, &frame, &frameLen);
   if (rv != CKR_OK) {
     return rv;
   }
-  const int salted = hp->bExtract != CK_FALSE;
-  const int informed = hp->bExpand != CK_FALSE;
-  STD_CALL(rv, haskoki_std_derive_hkdf(
-                   inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
-                   informed ? (uint8_t *)hp->pInfo : NULL, informed ? (uint64_t)hp->ulInfoLen : 0,
-                   salted ? (uint8_t *)hp->pSalt : NULL, salted ? (uint64_t)hp->ulSaltLen : 0,
-                   (salted ? 1ULL : 0ULL) | (informed ? 2ULL : 0ULL),
-                   hkdf_prf_code(hp->prfHashMechanism), (uint64_t)hBaseKey, frame, frameLen,
-                   (uint64_t *)phKey));
+  STD_CALL(rv, haskoki_std_derive_key(inst, (uint64_t)hSession, (uint64_t)pMechanism->mechanism,
+                                      (uint8_t *)pMechanism->pParameter,
+                                      (uint64_t)pMechanism->ulParameterLen, (uint64_t)hBaseKey,
+                                      frame, frameLen, (uint64_t *)phKey));
   free(frame);
   return rv;
 }
