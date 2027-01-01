@@ -47,9 +47,8 @@ For the CBC suites NSS gives `CKM_SHA_1_HMAC` the MAC length as a parameter. The
 standard has no parameter here. The plain `CKM_*_HMAC` mechanisms accept exactly
 their full MAC length and then work as without a parameter.
 
-`C_MessageEncryptInit` and `C_MessageDecryptInit` for AES-GCM, AES-CCM and
-ChaCha20-Poly1305 without parameters answer `CKR_MECHANISM_INVALID`, because NSS then
-uses `C_EncryptInit` and `C_DecryptInit`.
+For AES-GCM and ChaCha20-Poly1305 NSS uses the message functions: one
+`C_MessageEncryptInit` without a parameter, then `C_EncryptMessage` for each TLS record.
 
 A derived key of the type `CKK_GENERIC_SECRET` or `CKK_HKDF` without `CKA_VALUE_LEN`
 takes all that the mechanism gives. The standard wants

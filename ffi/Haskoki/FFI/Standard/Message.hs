@@ -71,7 +71,6 @@ import Haskoki.FFI.MessageParams
   , AeadCall (..)
   , AeadUse (..)
   , CounterUse (..)
-  , MsgParamError (MsgInitBare)
   , readAeadParams
   , NoIv (..)
   )
@@ -600,7 +599,6 @@ haskokiStdMessageEncryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgEncrypt mech p (fromIntegral pn)
     case frame of
-      Left MsgInitBare -> pure (rvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageEncryptInit (Just sid)
@@ -642,7 +640,6 @@ haskokiStdMessageDecryptInit ctx h mech p pn key =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     frame <- decodeMessageInitFrame MsgDecrypt mech p (fromIntegral pn)
     case frame of
-      Left MsgInitBare -> pure (rvOf CKR_MECHANISM_INVALID)
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
         (Request Pkcs11_3_2 F_MessageDecryptInit (Just sid)

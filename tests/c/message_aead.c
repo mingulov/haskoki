@@ -106,13 +106,23 @@ static void aead_kat_legs(MessageApi *a, const AeadKat *k) {
   rv(k->name,"usage-encrypt",a->C_MessageEncryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
   rv(k->name,"usage-decrypt",a->C_MessageDecryptInit(s,&m,unusable),CKR_KEY_FUNCTION_NOT_PERMITTED);
 
-  /* The init takes the structure of the message functions. On the code for an
-   * init without parameters NSS uses C_EncryptInit for each message. */
+  /* The parameter belongs to the calls for a message. The init may have it
+   * too, with the right size; a message without it is refused. */
   m.ulParameterLen=size-1;
   rv(k->name,"init-size",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_PARAM_INVALID);
   m.pParameter=NULL; m.ulParameterLen=0;
-  rv(k->name,"init-none",a->C_MessageEncryptInit(s,&m,h),CKR_MECHANISM_INVALID);
-  rv(k->name,"init-none-decrypt",a->C_MessageDecryptInit(s,&m,h),CKR_MECHANISM_INVALID);
+  rv(k->name,"init-none",a->C_MessageEncryptInit(s,&m,h),CKR_OK);
+  fresh(&out,AEAD_CAP);
+  rv(k->name,"init-none-no-parameter",a->C_EncryptMessage(s,NULL,0,aad.b,aad.n,text.b,text.n,out.b,&out.n),CKR_MECHANISM_PARAM_INVALID);
+  fresh(&out,AEAD_CAP); fresh(&tag,0);
+  rv(k->name,"init-none-encrypt",a->C_EncryptMessage(s,&p,size,aad.b,aad.n,text.b,text.n,out.b,&out.n),CKR_OK);
+  check(k->name,"init-none-bytes",out.n==sealed.n && memcmp(out.b,sealed.b,sealed.n)==0 && memcmp(tag.b,wantTag.b,16)==0);
+  rv(k->name,"init-none-final",a->C_MessageEncryptFinal(s),CKR_OK);
+  rv(k->name,"init-none-decrypt",a->C_MessageDecryptInit(s,&m,h),CKR_OK);
+  fresh(&out,AEAD_CAP);
+  rv(k->name,"init-none-opens",a->C_DecryptMessage(s,&p,size,aad.b,aad.n,sealed.b,sealed.n,out.b,&out.n),CKR_OK);
+  check(k->name,"init-none-text",out.n==text.n && memcmp(out.b,text.b,text.n)==0);
+  rv(k->name,"init-none-decrypt-final",a->C_MessageDecryptFinal(s),CKR_OK);
   m.pParameter=&p; m.ulParameterLen=size;
 
   /* One call. A query and a small buffer use up nothing. */

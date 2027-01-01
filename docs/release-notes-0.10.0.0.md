@@ -115,6 +115,9 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
   type. 0.9 refused this. The new key is sensitive or unextractable too, as the standard says.
   A cut key has at least 8 bytes, or `CKR_KEY_SIZE_RANGE`: a shorter one is found by trying
   all values, and with it a part of the base key.
+- **`C_MessageEncryptInit` and `C_MessageDecryptInit`** with AES-GCM, AES-CCM and
+  ChaCha20-Poly1305 need no parameter, as in the standard; it comes with each message. They
+  answered `CKR_MECHANISM_INVALID`. NSS now uses the message functions.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
 - **More than 16 MiB** in one call, or in the parts of an operation that has to keep them

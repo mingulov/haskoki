@@ -63,7 +63,6 @@ data MsgParamError
   = MsgParamBadPointer !Word64
   | MsgParamTooLarge !Word64
   | MsgParamAadRejected
-  | MsgInitBare  -- ^ An AEAD message init without parameters.
   deriving (Eq, Show)
 
 fromDecode :: DecodeError -> MsgParamError
@@ -97,15 +96,12 @@ bindMessage action next = action >>= either (pure . Left) next
 decodeMessageInitFrame :: MsgFamily -> CULong -> Ptr Word8 -> Word64 -> IO (Either MsgParamError ByteString)
 decodeMessageInitFrame fam mech p n = bindMessage (copyMessageBytes p n) $ \raw -> do
   let mid = MechanismId (fromIntegral mech)
-  -- An AEAD init needs the structure but keeps nothing of it: every
-  -- message brings its own parameters. NSS sends an init without
-  -- parameters and falls back to 'C_EncryptInit' only for
-  -- CKR_MECHANISM_INVALID or CKR_FUNCTION_NOT_SUPPORTED.
+  -- An AEAD init takes the structure or nothing and keeps nothing of it:
+  -- every message brings its own parameters.
   params <- if isMessageAead mid
-    then pure (if n == fromIntegral (structSize (aeadStruct mid)) then BS.empty else badAead)
+    then pure (if n `elem` [0, fromIntegral (structSize (aeadStruct mid))] then BS.empty else badAead)
     else normalizeMechParams mid p n raw
-  pure (if isMessageAead mid && n == 0 then Left MsgInitBare
-    else Right (encodeInitInput mid [msgFamilyOp fam] False params))
+  pure (Right (encodeInitInput mid [msgFamilyOp fam] False params))
 
 decodeMessageBeginFrame :: MsgFamily -> Ptr Word8 -> Word64 -> Ptr Word8 -> Word64 -> IO (Either MsgParamError ByteString)
 decodeMessageBeginFrame fam p pn a an =
