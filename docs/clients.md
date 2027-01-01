@@ -235,7 +235,7 @@ mechanism work as before. Details are on the
   `pin_tries = 0` in the configuration never locks it.
 - `C_CreateObject` makes a secret or private key that is not extractable, unless
   the template says so. A key made from its bytes (`CKM_EXTRACT_KEY_FROM_KEY`,
-  concatenation, XOR) is not extractable either.
+  concatenation, XOR) is not extractable either, and a cut one has at least 8 bytes.
 - A key made without `CKA_SIGN`, `CKA_ENCRYPT` and so on can do what its type
   allows. An AES key can sign, because AES-CMAC exists.
 - A private key answers `CKA_PUBLIC_KEY_INFO`, computed from the key itself. So

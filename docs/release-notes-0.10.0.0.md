@@ -113,6 +113,8 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
 - **A sensitive or unextractable base key** derives with `CKM_EXTRACT_KEY_FROM_KEY`, XOR,
   concatenation and `CKM_IKE1_EXTENDED_DERIVE` as any other key, also a shorter key and of any
   type. 0.9 refused this. The new key is sensitive or unextractable too, as the standard says.
+  A cut key has at least 8 bytes, or `CKR_KEY_SIZE_RANGE`: a shorter one is found by trying
+  all values, and with it a part of the base key.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
 - **More than 16 MiB** in one call, or in the parts of an operation that has to keep them

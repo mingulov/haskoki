@@ -170,7 +170,8 @@ caseByteOpsPlans = do
 
 -- | The protection of a source key changes the flags of the new key and
 -- nothing else (PKCS#11 v3.2 section 6.43.3-6.43.7): each request on a
--- protected key gets the answer that an open key gets.
+-- protected key gets the answer that an open key gets. Only a cut of less
+-- than 8 bytes is refused, because such a key can be guessed.
 caseProtectedByteOps :: IO ()
 caseProtectedByteOps = do
   m0 <- seedModel
@@ -185,7 +186,7 @@ caseProtectedByteOps = do
       offset n = encodeByteOpsParams 0 n BS.empty
       tmpls = [derivedKid kty len | kty <- kinds, len <- lengths]
       kinds = [ckkGenericSecret, ckkAes, ckkSha256Hmac, ckkChacha20, ckkPoly1305, ckkDes, ckkDes3, ckkRc2, ckkRc4]
-      lengths = Nothing : map Just [1, 8, 16, 24, 32, 33, 48, 64, 65]
+      lengths = Nothing : map Just [8, 16, 24, 32, 33, 48, 64, 65]
       answerOf mech base frame tmpl =
         case planDerive m2 st mech base (encodeDeriveParams frame [tmpl]) of
           KeyEffect _ (FxDerive _ _ _ _ _ total) -> Right total
@@ -216,7 +217,17 @@ caseProtectedByteOps = do
     , (base, auxs) <- [(prots !! b, prots), (prots !! b, opens), (opens !! b, prots)]
     ]
   -- The answers themselves, so that two equal refusals do not pass.
-  gives "extract 1 byte" (Right 1) extractMech (offset 0) (generic (Just 1))
+  sequence_
+    [ gives (show (mech, n)) (Left (Just CKR_KEY_SIZE_RANGE)) mech frame (generic (Just n))
+    | (mech, frame) <-
+        [ (extractMech, offset 0), (xorMech, zeros 32), (concatDataMech, zeros 16)
+        , (dataConcatMech, zeros 16), (concatKeyMech, auxFrame prots) ]
+    , n <- [1, 7]
+    ]
+  gives "xor with 1 byte of data" (Left (Just CKR_KEY_SIZE_RANGE)) xorMech (zeros 1) (generic Nothing)
+  assertEqual "an open key has no such limit" (Right 1)
+    (answerOf extractMech (opens !! 0) (offset 0) (generic (Just 1)))
+  gives "extract 8 bytes" (Right 8) extractMech (offset 0) (generic (Just 8))
   gives "extract at an offset" (Right 16) extractMech (offset 64) (generic (Just 16))
   gives "extract all" (Right 32) extractMech (offset 0) (generic (Just 32))
   gives "extract past the end" (Left (Just CKR_KEY_SIZE_RANGE)) extractMech (offset 0) (generic (Just 33))

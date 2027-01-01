@@ -520,7 +520,7 @@ planDerive model st mech baseH blob
                             -- A cut key is bytes of the base, so it
                             -- inherits as EXTRACT does; PRF output is
                             -- a new secret.
-                            (if truncates then inheriting (osAttrs ost) Nothing
+                            (if truncates then inheriting (osAttrs ost) Nothing (BS.length mat)
                               else Right . stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs))) tmpls
                             (if truncates then BS.length mat else ceilingN)
                             "derived total exceeds the IKE ceiling"
@@ -891,8 +891,7 @@ planDerive model st mech baseH blob
     -- ceiling code), including an XOR length past
     -- min(base, data) (spec 6.43.6) and an EXTRACT past the end
     -- of the base. Protection of the sources only decides
-    -- the flags of the new key ('inheriting'), never whether a
-    -- derivation runs.
+    -- the flags of the new key and its shortest length ('inheriting').
     byteOpsFinish r mat mAux offN payBlob dMech ost boBlob tmpls =
       case boKind r of
         ConcatBaseAndKey -> case mAux of
@@ -910,7 +909,7 @@ planDerive model st mech baseH blob
               -- resolution.
               Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                 "concat-key aux lost its material")
-              Just auxMat -> natural (Just (osAttrs auxOst))
+              Just auxMat -> natural (Just (osAttrs auxOst, BS.length auxMat))
                 (BS.length mat + BS.length auxMat)
         ConcatBaseAndData -> natural Nothing
           (BS.length mat + BS.length payBlob)
@@ -927,26 +926,28 @@ planDerive model st mech baseH blob
               -- byte-ops ceiling; a past-the-end offset leaves no
               -- window, so every positive request overruns.
               window = max 0 (min (toInteger maxByteOpsOutput) remaining)
-          in finishMerged (inheriting (osAttrs ost) Nothing) tmpls (fromInteger window)
+          in finishMerged (inheriting (osAttrs ost) Nothing (BS.length mat)) tmpls (fromInteger window)
             "EXTRACT window exceeds the base key" fx NoLenDefault CKR_KEY_SIZE_RANGE
       where
         fx = FxDerive dMech (Just (osId ost)) mAux boBlob BS.empty
-        natural mAuxAttrs n
+        natural mSecond n
           | n < 1 = KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
               "byte-op natural output is empty")
           | n > maxByteOpsOutput = KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
               "byte-op natural output exceeds the ceiling")
           -- Length rules (PKCS#11 v3.2 section 6.43): see 'checkOne'.
-          | otherwise = finishMerged (inheriting (osAttrs ost) mAuxAttrs) tmpls n
+          | otherwise = finishMerged (inheriting (osAttrs ost) (fst <$> mSecond)
+              (BS.length mat + maybe 0 snd mSecond)) tmpls n
               "derived total exceeds the byte-op natural width"
               fx (NaturalLenDefault n)
               CKR_KEY_SIZE_RANGE
     -- | The merge of a key made from the bytes of its sources (section
     -- 6.43, and the cut key of IKEv1 extended derive): the protection of
     -- the base and of a second key where there is one, then the history.
-    inheriting base mSecond =
+    -- @whole@ is how many bytes the sources have.
+    inheriting base mSecond whole =
       fmap (stampKey (DerivedFrom (base : maybeToList mSecond)))
-        . resolveByteOpsProtection (byteOpsProtectionOf base mSecond)
+        . resolveByteOpsProtection (byteOpsProtectionOf base mSecond whole)
     -- | Key-material admission after the frame validates: the
     -- single template applies to every output (v3.2 section 6.39.6\/
     -- section 6.40.6). Per-output lengths come from params; a

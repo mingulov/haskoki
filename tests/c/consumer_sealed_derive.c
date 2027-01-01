@@ -136,6 +136,15 @@ static void sealed_leg(CK_SESSION_HANDLE s, CK_MECHANISM *m, CK_OBJECT_HANDLE ba
   CHECK(count_label(s, CHILD) == 0, "%s leaves no object", what);
 }
 
+/* A protected key gives no key that is short enough to guess. */
+static void cut_refused(CK_SESSION_HANDLE s, CK_MECHANISM *m, CK_OBJECT_HANDLE base,
+                        CK_ULONG len, const char *what) {
+  CK_OBJECT_HANDLE h = 0;
+  CK_RV rv = derive(s, m, base, CKK_GENERIC_SECRET, len, 0, &h);
+  CHECK(rv == CKR_KEY_SIZE_RANGE && h == 0, "%s is refused (rv=0x%lx)", what,
+        (unsigned long)rv);
+}
+
 int main(int argc, char **argv) {
   CK_RV rv;
   void *dl = NULL;
@@ -168,7 +177,14 @@ int main(int argc, char **argv) {
   aux = mksecret(sess, "sealed-aux", auxval, 16, CK_TRUE, CK_FALSE);
   open = mksecret(sess, "open-base", val, 16, CK_FALSE, CK_TRUE);
 
-  sealed_leg(sess, &ext, sealed, CKK_GENERIC_SECRET, 1, val, 1, "extract 1 byte");
+  /* A key of a few bytes is found by trying them all, and with it that part
+   * of the base. Cut keys have at least 8 bytes; an open base has no limit. */
+  cut_refused(sess, &ext, sealed, 1, "extract 1 byte");
+  cut_refused(sess, &ext, sealed, 7, "extract 7 bytes");
+  sealed_leg(sess, &ext, sealed, CKK_GENERIC_SECRET, 8, val, 8, "extract 8 bytes");
+  rv = derive(sess, &ext, open, CKK_GENERIC_SECRET, 1, 0, &h);
+  CHECK(rv == CKR_OK, "extract 1 byte of an open key (rv=0x%lx)", (unsigned long)rv);
+  CHECK(f->C_DestroyObject(sess, h) == CKR_OK, "open child destroyed");
   sealed_leg(sess, &ext, sealed, CKK_GENERIC_SECRET, 16, val, 16, "extract all");
   bit = 64;
   sealed_leg(sess, &ext, sealed, CKK_GENERIC_SECRET, 8, val + 8, 8, "extract at bit 64");
@@ -185,6 +201,9 @@ int main(int argc, char **argv) {
 
   sealed_leg(sess, &xr, sealed, CKK_GENERIC_SECRET, 0, val, 16, "xor");
   sealed_leg(sess, &xr, sealed, CKK_GENERIC_SECRET, 8, val, 8, "xor, cut");
+  cut_refused(sess, &xr, sealed, 1, "xor, cut to 1 byte");
+  sd.ulLen = 1;
+  cut_refused(sess, &xr, sealed, 0, "xor with 1 byte of data");
   sd.ulLen = 8;
   sealed_leg(sess, &xr, sealed, CKK_GENERIC_SECRET, 0, val, 8, "xor with short data");
 
@@ -193,6 +212,7 @@ int main(int argc, char **argv) {
   memset(buf + 16, 0, 16);
   sealed_leg(sess, &cat, sealed, CKK_GENERIC_SECRET, 0, buf, 32, "base and data");
   sealed_leg(sess, &cat, sealed, CKK_GENERIC_SECRET, 8, buf, 8, "base and data, cut");
+  cut_refused(sess, &cat, sealed, 1, "base and data, cut to 1 byte");
   memset(buf, 0, 16);
   memcpy(buf + 16, val, 16);
   sealed_leg(sess, &pre, sealed, CKK_GENERIC_SECRET, 0, buf, 32, "data and base");
@@ -267,6 +287,11 @@ int main(int argc, char **argv) {
   }
 
   CHECK(f->C_DestroyObject(sess, sealed) == CKR_OK, "sealed base destroyed");
+  bit = 0;
+  sealed = mksecret(sess, "sealed-short", val, 5, CK_TRUE, CK_FALSE);
+  sealed_leg(sess, &ext, sealed, CKK_GENERIC_SECRET, 5, val, 5, "all of a short key");
+  cut_refused(sess, &ext, sealed, 4, "a part of a short key");
+  CHECK(f->C_DestroyObject(sess, sealed) == CKR_OK, "short base destroyed");
   CHECK(f->C_DestroyObject(sess, aux) == CKR_OK, "sealed aux destroyed");
   CHECK(f->C_DestroyObject(sess, open) == CKR_OK, "open base destroyed");
   CHECK(f->C_Logout(sess) == CKR_OK, "Logout ok");

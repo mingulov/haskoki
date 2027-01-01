@@ -330,6 +330,10 @@ pendingFromAttrs st attrs = PendingObject
 data ByteOpsProtection = ByteOpsProtection
   { bopSensitive :: !Bool
   , bopUnextractable :: !Bool
+  , bopShortest :: !Int
+    -- ^ The shortest key that may be cut out of a protected source: 8
+    -- bytes, or all of a shorter source. Fewer bytes are found by trying
+    -- them all, and with them that part of the source.
   } deriving (Eq, Show)
 
 -- | Combine validated byte-operation source protection: the base
@@ -340,11 +344,13 @@ data ByteOpsProtection = ByteOpsProtection
 byteOpsProtectionOf
   :: Map AttributeType AttributeValue
   -> Maybe (Map AttributeType AttributeValue)
+  -> Int -- ^ How many bytes the sources have.
   -> ByteOpsProtection
-byteOpsProtectionOf base mAux = ByteOpsProtection
+byteOpsProtectionOf base mAux whole = ByteOpsProtection
   { bopSensitive = effectiveSensitive base || maybe False effectiveSensitive mAux
   , bopUnextractable = not (effectiveExtractable base)
       || maybe False (not . effectiveExtractable) mAux
+  , bopShortest = min 8 whole
   }
 
 -- | Resolve one validated byte-operation caller template against
@@ -375,6 +381,11 @@ resolveByteOpsProtection req attrs
   , Map.lookup AttrExtractable attrs == Just (ValBool True) =
       Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
         "byte-op derive cannot set extractable on an inherited unextractable key")
+  | bopSensitive req || bopUnextractable req
+  , Just (ValULong n) <- Map.lookup AttrValueLen attrs
+  , toInteger n < toInteger (bopShortest req) =
+      Left (KeyDeny CKR_KEY_SIZE_RANGE
+        "a key cut out of a protected key needs 8 bytes")
   | otherwise = Right (stamp AttrExtractable (ValBool False) (bopUnextractable req)
       (stamp AttrSensitive (ValBool True) (bopSensitive req) attrs))
   where
