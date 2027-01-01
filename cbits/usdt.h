@@ -103,7 +103,7 @@ typedef struct hsk_usdt_data_st {
 #define HSK_PAD_OAEP 2
 #define HSK_PAD_PKCS1_V1_5 3
 
-/* Orphan parent for parentless contexts (crau.h CRAU_ORPHANED_CONTEXT). */
+/* Orphan parent for parentless contexts. */
 #define HSK_USDT_ORPHAN ((long)-1)
 
 /* Emit one Latchset record with a static field list (macro form, for

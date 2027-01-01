@@ -65,8 +65,8 @@ encodeDeriveParams info tmpls =
     [ u32be (BS.length t) <> t | t <- map encodeTemplate tmpls ]
 
 -- | Parse framed derive arguments. Truncation, overrun lengths,
--- more than 'maxDeriveKeys'
--- templates, oversized templates and trailing bytes all fail.
+-- more than 'maxDeriveKeys' templates, oversized templates and
+-- trailing bytes all fail.
 decodeDeriveParams :: ByteString -> Maybe (ByteString, [[(AttributeType, AttributeValue)]])
 decodeDeriveParams bs = do
   (infoLen, r0) <- takeU32be bs

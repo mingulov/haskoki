@@ -59,7 +59,7 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   empty one, and another process reads only what changed.
 - HMAC in parts has no limit of 16 MiB any more.
 - The demo image has pkcs11-proxy-ng 0.4.0 and pkcs11-check 0.5.1.
-- Every rule of the module now lives in one place. It has about 11,000 lines less than 0.9.
+- Every rule of the module now lives in one place. It has about 12,800 lines less than 0.9.
 
 ## What to change when you come from 0.9
 
