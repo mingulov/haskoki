@@ -81,6 +81,7 @@
           "CKF_MESSAGE_VERIFY",
           "CKF_MESSAGE_ENCRYPT",
           "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE",
           "CKF_SIGN_RECOVER",
           "CKF_VERIFY_RECOVER"
         ],
@@ -328,6 +329,7 @@
           "CKF_MESSAGE_DECRYPT",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_SIGN_RECOVER",
           "CKF_VERIFY_RECOVER"
         ],
@@ -582,7 +584,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -690,7 +693,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -826,7 +830,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -936,7 +941,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -1123,7 +1129,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 512,
@@ -1231,7 +1238,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 512,
@@ -1339,7 +1347,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -1447,7 +1456,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -1683,7 +1693,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -1791,7 +1802,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -1899,7 +1911,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2007,7 +2020,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2115,7 +2129,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2223,7 +2238,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2413,7 +2429,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2521,7 +2538,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2629,7 +2647,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2737,7 +2756,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "min_key_size": 1024,
@@ -2909,7 +2929,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3264,7 +3285,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3372,7 +3394,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3480,7 +3503,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3588,7 +3612,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3696,7 +3721,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3804,7 +3830,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -3912,7 +3939,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -4020,7 +4048,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -4128,7 +4157,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -4236,7 +4266,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 2592,
@@ -4408,7 +4439,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -4819,7 +4851,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -4927,7 +4960,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5035,7 +5069,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5143,7 +5178,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5251,7 +5287,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5359,7 +5396,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5467,7 +5505,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5575,7 +5614,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5683,7 +5723,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5791,7 +5832,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 64,
@@ -5899,7 +5941,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6007,7 +6050,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6115,7 +6159,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6223,7 +6268,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6331,7 +6377,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6439,7 +6486,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6547,7 +6595,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6655,7 +6704,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -6831,7 +6881,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -6934,7 +6985,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -7175,7 +7227,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -7278,7 +7331,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -7724,7 +7778,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -7832,7 +7887,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -7940,7 +7996,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8048,7 +8105,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8156,7 +8214,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8264,7 +8323,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8372,7 +8432,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8480,7 +8541,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bits",
         "max_key_size": 4096,
@@ -8656,7 +8718,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -8773,7 +8836,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -8946,7 +9010,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -9131,7 +9196,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -9316,7 +9382,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -9433,7 +9500,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -9606,7 +9674,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -9859,7 +9928,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 24,
@@ -9976,7 +10046,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 24,
@@ -10093,7 +10164,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "mechanism-specific",
         "max_key_size": 0,
@@ -10201,7 +10273,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "mechanism-specific",
         "max_key_size": 0,
@@ -10311,7 +10384,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 24,
@@ -10459,7 +10533,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "mechanism-specific",
         "max_key_size": 0,
@@ -10567,7 +10642,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "mechanism-specific",
         "max_key_size": 0,
@@ -10882,7 +10958,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -11038,7 +11115,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -11155,7 +11233,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 8,
@@ -11424,7 +11503,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -11527,7 +11607,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -11698,7 +11779,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -11801,7 +11883,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12056,7 +12139,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12159,7 +12243,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12330,7 +12415,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -12438,7 +12524,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12609,7 +12696,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12712,7 +12800,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12883,7 +12972,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -12986,7 +13076,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -13157,7 +13248,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -13260,7 +13352,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -13717,7 +13810,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -13820,7 +13914,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14059,7 +14154,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14162,7 +14258,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14401,7 +14498,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14504,7 +14602,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14743,7 +14842,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -14846,7 +14946,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15085,7 +15186,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15202,7 +15304,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15375,7 +15478,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15560,7 +15664,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15677,7 +15782,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -15850,7 +15956,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -16039,7 +16146,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -16158,7 +16266,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -16337,7 +16446,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 1,
@@ -16729,7 +16839,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -16846,7 +16957,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -17019,7 +17131,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -21440,7 +21553,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -21557,7 +21671,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -21674,7 +21789,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -21782,7 +21898,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -21892,7 +22009,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22180,7 +22298,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22370,7 +22489,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22487,7 +22607,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22604,7 +22725,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22712,7 +22834,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -22822,7 +22945,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -23178,7 +23302,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -23295,7 +23420,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -23470,7 +23596,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -24573,6 +24700,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -24685,6 +24813,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -24797,6 +24926,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -24909,6 +25039,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25021,6 +25152,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25133,6 +25265,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25245,6 +25378,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25357,6 +25491,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25469,6 +25604,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -25581,6 +25717,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_F_2M",
           "CKF_EC_OID",
@@ -26197,6 +26334,7 @@
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
           "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE",
           "CKF_EC_F_P",
           "CKF_EC_OID",
           "CKF_EC_CURVENAME"
@@ -26537,7 +26675,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 32,
@@ -26785,7 +26924,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -26904,7 +27044,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27057,7 +27198,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27165,7 +27307,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27275,7 +27418,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27423,7 +27567,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27540,7 +27685,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27671,7 +27817,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27812,7 +27959,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -27929,7 +28077,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -28037,7 +28186,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -28145,7 +28295,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 16,
@@ -28253,7 +28404,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 16,
@@ -28535,7 +28687,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 4,
@@ -28727,7 +28880,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 4,
@@ -29756,7 +29910,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -29936,7 +30091,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "mechanism-specific",
         "min_key_size": 0,
@@ -30372,7 +30528,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -30517,7 +30674,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -30634,7 +30792,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -30751,7 +30910,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,
@@ -30870,7 +31030,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -31020,7 +31181,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -31170,7 +31332,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -31320,7 +31483,8 @@
           "CKF_UNWRAP",
           "CKF_WRAP",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "min_key_size": 16,
@@ -32130,7 +32294,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -32233,7 +32398,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -32542,7 +32708,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -32645,7 +32812,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -32954,7 +33122,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -33057,7 +33226,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -33366,7 +33536,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -33469,7 +33640,8 @@
           "CKF_SIGN",
           "CKF_VERIFY",
           "CKF_MESSAGE_SIGN",
-          "CKF_MESSAGE_VERIFY"
+          "CKF_MESSAGE_VERIFY",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 1024,
@@ -33744,7 +33916,8 @@
           "CKF_DECRYPT",
           "CKF_ENCRYPT",
           "CKF_MESSAGE_ENCRYPT",
-          "CKF_MESSAGE_DECRYPT"
+          "CKF_MESSAGE_DECRYPT",
+          "CKF_MULTI_MESSAGE"
         ],
         "key_size_unit": "bytes",
         "max_key_size": 32,

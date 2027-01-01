@@ -79,11 +79,11 @@ mechanismFlags mid = lookup mid [(m, f) | (m, f, _) <- mechanismTable]
 
 caseFlags :: IO ()
 caseFlags = do
-  -- SIGN|VERIFY|MESSAGE_SIGN|MESSAGE_VERIFY.
-  assertEqual "ml-dsa flags" (Just 0x2818) (mechanismFlags mldsaMech)
+  -- SIGN|VERIFY|MESSAGE_SIGN|MESSAGE_VERIFY|MULTI_MESSAGE.
+  assertEqual "ml-dsa flags" (Just 0x2838) (mechanismFlags mldsaMech)
   -- ENCAPSULATE|DECAPSULATE.
   assertEqual "ml-kem flags" (Just 0x30000000) (mechanismFlags mlkemMech)
-  assertEqual "slh-dsa flags" (Just 0x2818) (mechanismFlags slhdsaMech)
+  assertEqual "slh-dsa flags" (Just 0x2838) (mechanismFlags slhdsaMech)
   assertEqual "ssh flags" (Just 0x80000)
     (mechanismFlags (MechanismId 0x80535348))
   assertBool "aes has flags"
@@ -159,7 +159,7 @@ caseReads = do
   let view = readView (osAttrs ost)
   assertEqual "class" (Just (ValULong ckoMechanism)) (Map.lookup AttrClass view)
   assertEqual "type" (Just (ValULong ckm_ML_DSA)) (Map.lookup AttrMechanismType view)
-  assertEqual "flags" (Just (ValULong 0x2818)) (Map.lookup AttrFlags view)
+  assertEqual "flags" (Just (ValULong 0x2838)) (Map.lookup AttrFlags view)
   assertEqual "sets" (Just (ValBytes (packLE [1, 2, 3]))) (Map.lookup AttrSupportedParameterSets view)
   assertEqual "token" (Just (ValBool True)) (Map.lookup AttrToken view)
   assertEqual "private" (Just (ValBool False)) (Map.lookup AttrPrivate view)

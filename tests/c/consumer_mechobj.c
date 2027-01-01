@@ -131,10 +131,10 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
       CK_ULONG sets[12];
       CK_ULONG nsets;
     } spots[] = {
-      { 0x1dUL, 0x2818UL, { 1, 2, 3 }, 3 }, /* ML-DSA */
+      { 0x1dUL, 0x2838UL, { 1, 2, 3 }, 3 }, /* ML-DSA */
       { 0x403bUL, 0, { 1, 2, 3 }, 3 }, /* mu producer: flags from info, all 3 sets */
       { 0x17UL, 0x30000000UL, { 1, 2, 3 }, 3 }, /* ML-KEM */
-      { 0x2eUL, 0x2818UL, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, 12 },
+      { 0x2eUL, 0x2838UL, { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 }, 12 },
       { 0x1082UL, 0, { 0 }, 0 }, /* AES-CBC: flags from info, no sets */
       { 0x80535348UL, 0x80000UL, { 0 }, 0 } /* SSH-KDF: flags, no OASIS sets */
     };

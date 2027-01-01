@@ -463,7 +463,7 @@ int main(int argc, char **argv) {
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_AES_CBC_PAD, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 16 && mi.ulMaxKeySize == 32 &&
             mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_WRAP | CKF_UNWRAP |
-                         CKF_MESSAGE_ENCRYPT | CKF_MESSAGE_DECRYPT),
+                         CKF_MESSAGE_ENCRYPT | CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE),
         "AES_CBC_PAD info: 16..32, cipher, message and wrap");
   {
     /* EC mechanisms: the field sizes of the curves they serve. */
@@ -566,7 +566,7 @@ int main(int argc, char **argv) {
             mi.flags == (CKF_SIGN | CKF_VERIFY | CKF_ENCRYPT | CKF_DECRYPT |
                          CKF_WRAP | CKF_UNWRAP | CKF_MESSAGE_SIGN |
                          CKF_MESSAGE_VERIFY | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT | CKF_SIGN_RECOVER |
+                         CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE | CKF_SIGN_RECOVER |
                          CKF_VERIFY_RECOVER),
         "RSA_PKCS info: 512..4096, sign/verify/encrypt/decrypt/wrap/message/recover");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_ML_KEM_KEY_PAIR_GEN, &mi);
@@ -580,17 +580,17 @@ int main(int argc, char **argv) {
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_AES_GCM, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 16 && mi.ulMaxKeySize == 32 &&
             mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT),
+                         CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE),
         "AES_GCM info: 16..32, encrypt/decrypt, message encrypt/decrypt");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_DES_CBC, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 8 && mi.ulMaxKeySize == 8 &&
             mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT),
+                         CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE),
         "DES_CBC info: 8/8, encrypt/decrypt, message encrypt/decrypt");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RC2_CBC, &mi);
   CHECK(rv == CKR_OK && mi.ulMinKeySize == 1 && mi.ulMaxKeySize == 128 &&
             mi.flags == (CKF_ENCRYPT | CKF_DECRYPT | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT),
+                         CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE),
         "RC2_CBC info: 1..128, encrypt/decrypt, message encrypt/decrypt");
   rv = tbl32->C_GetMechanismInfo(slotsL[0], CKM_RSA_X9_31_KEY_PAIR_GEN, &mi);
   CHECK(rv == CKR_MECHANISM_INVALID, "unlisted mechanism info rejected");

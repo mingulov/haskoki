@@ -5,8 +5,8 @@ counterpart route is tested, (b) the driver @FxMessage*@ arm serves
 the mechanism (@src/Haskoki/Engine/Driver.hs:625-755@, never the
 @unsupported fx@ fallthrough), and (c) 'initMessageOperation'
 returns @CKR_OK@ under full caps with valid parameters. The
-@CKF_MESSAGE_*@ flags match the routes; @CKF_MULTI_MESSAGE@ stays
-unadvertised. GMAC withdrawal
+@CKF_MESSAGE_*@ flags match the routes, and @CKF_MULTI_MESSAGE@ says
+that a @C_*MessageBegin@ takes the mechanism. GMAC withdrawal
 (v0.5): @CKM_AES_GMAC@ keeps its @message-sign@ and
 @message-verify@ routes (classic-shaped @CK_GCM_PARAMS@) but
 advertises neither message flag, because PKCS#11 v3.2 defines no
@@ -25,7 +25,8 @@ Legs (each a named tasty case):
   @C_GetMechanismInfo@ source) has its route and vice versa,
   except the withdrawn GCM and GMAC rows (flags absent, routes
   present, pinned exactly);
-* no multi: @CKF_MULTI_MESSAGE@ is advertised nowhere;
+* multi: a row with a @CKF_MESSAGE_*@ flag has @CKF_MULTI_MESSAGE@
+  iff one of its families can begin a message in parts;
 * scratch mutation: an in-memory catalog copy with one flipped
   route, one flipped flag, and each re-advertised withdrawn flag
   must fail the rule/flag checks (the battery proves per run it
@@ -96,6 +97,7 @@ import Test.Tasty.HUnit (assertFailure, testCase)
 import Haskoki.Operation
   ( InitOutcome (..)
   , MsgFamily (..)
+  , StepOutcome (..)
   , emptySessionOps
   , initMessageOperation
   , initOperation
@@ -103,6 +105,7 @@ import Haskoki.Operation
   , msgFamilyOp
   , msgOperation
   )
+import Haskoki.Operation.Message (MsgBegin (..), planMessageBegin)
 import Haskoki.Recipe.CbcMac (cbcmacRecipeFor)
 import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaRecipeFor)
 import Haskoki.Recipe.Cipher (cipherRecipeFor)
@@ -148,7 +151,7 @@ spec = testGroup "message flag battery (T-M01)"
   , testCase "route init: every message route initializes CKR_OK" caseRouteInit
   , testCase "routeless init: classic-only rows refuse message init" caseRoutelessInit
   , testCase "flag correspondence: CKF_MESSAGE_* has its route and vice versa" caseFlags
-  , testCase "no CKF_MULTI_MESSAGE advertised" caseNoMulti
+  , testCase "CKF_MULTI_MESSAGE iff a message can begin in parts" caseMulti
   , testCase "scratch mutation: flipped route/flag fails per run" caseMutation
   , testCase "recover route rule: recover routes iff DG3 pair holds" caseRecoverRule
   , testCase "recover route init: every recover route initializes CKR_OK" caseRecoverInit
@@ -471,16 +474,35 @@ caseFlags = guarded "flags" $ do
   assertNoMismatches "flag correspondence"
     (parseBad ++ flagBad ++ checkFlags mechs flagMap)
 
-caseNoMulti :: IO ()
-caseNoMulti = guarded "no-multi" $ do
-  (flagBad, flagMap, content) <- loadFlags
-  let mm = flagBad
-        ++ ["CKF_MULTI_MESSAGE on " ++ show mid
-           | (mid, flags) <- Map.toList flagMap
-           , "CKF_MULTI_MESSAGE" `elem` flags]
-        ++ ["CKF_MULTI_MESSAGE in catalog include text"
-           | "CKF_MULTI_MESSAGE" `T.isInfixOf` content]
-  assertNoMismatches "no multi-message" mm
+caseMulti :: IO ()
+caseMulti = guarded "multi" $ do
+  (parseBad, mechs) <- loadCatalog
+  (flagBad, flagMap, _) <- loadFlags
+  assertNoMismatches "multi-message"
+    (parseBad ++ flagBad ++ concatMap (checkMulti flagMap) mechs)
+
+checkMulti :: Map Word64 [Text] -> MechRow -> [String]
+checkMulti flagMap row =
+  [ "CKF_MULTI_MESSAGE got " ++ show got ++ " want " ++ show want
+      ++ " at " ++ T.unpack (mrName row)
+  | got /= want ]
+  where
+    mid = MechanismId (mrId row)
+    flags = Map.findWithDefault [] (mrId row) flagMap
+    got = "CKF_MULTI_MESSAGE" `elem` flags
+    want = or
+      [ canBegin fam mid params
+      | fam <- [minBound .. maxBound], flagFor fam `elem` flags
+      , Right params <- [paramsFor (mrCodec row) mid] ]
+
+-- | A begin that refuses the mechanism itself names it in its code; an
+-- AEAD message only misses its IV here.
+canBegin :: MsgFamily -> MechanismId -> ByteString -> Bool
+canBegin fam mid params =
+  let (ops, out) = initMessageOperation fam fullEnv emptySessionOps
+        fixtureSession (argsFor allOps (msgFamilyOp fam) mid params)
+      (_, _, begun) = planMessageBegin ops fixtureSession fam (MsgBegin mempty mempty)
+  in ioCode out == CKR_OK && soCode begun /= CKR_MECHANISM_INVALID
 
 -- | Scratch mutation: flip one route and one flag on an in-memory
 -- catalog copy; the rule/flag checks must fail on the mutated copy

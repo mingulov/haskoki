@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
             mi.flags == (CKF_SIGN | CKF_VERIFY | CKF_ENCRYPT | CKF_DECRYPT |
                          CKF_WRAP | CKF_UNWRAP | CKF_MESSAGE_SIGN |
                          CKF_MESSAGE_VERIFY | CKF_MESSAGE_ENCRYPT |
-                         CKF_MESSAGE_DECRYPT | CKF_SIGN_RECOVER |
+                         CKF_MESSAGE_DECRYPT | CKF_MULTI_MESSAGE | CKF_SIGN_RECOVER |
                          CKF_VERIFY_RECOVER),
         "RSA_PKCS info: 512..4096, sign/verify/encrypt/decrypt/wrap/message/recover (rv=0x%lx flags=0x%lx)",
         (unsigned long)rv, (unsigned long)mi.flags);
