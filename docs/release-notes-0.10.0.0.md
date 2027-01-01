@@ -50,9 +50,12 @@ See [live control](live-control.md) and [a test token in CI](use-in-ci.md).
   the hash.
 - **IKE:** `CKM_IKE_PRF_DERIVE` with `bRekey`, `CKM_IKE2_PRF_PLUS_DERIVE` with a seed key.
 - **ChaCha20** in its original form, with a nonce and a counter of 64 bits.
-- **AES-GCM and GMAC** with an IV of any length. The limit was 128 bytes.
+- **AES-GCM and GMAC** with an IV of any length. The limit was 128 bytes. An IV that the
+  message functions generate has up to 256 bytes.
 - **OAEP** with SHA-512/224 and SHA-512/256, **SP 800-108** with triple DES CMAC, **PBKDF2**
-  with up to 16,777,216 iterations.
+  with up to 16,777,216 iterations, about 20 times faster.
+- **Several keys in one call** (SP 800-108): when one template is wrong, the handle of that
+  key becomes `CK_INVALID_HANDLE`.
 - `C_WrapKey` takes public keys, `CKM_PUB_KEY_FROM_PRIV_KEY` every EC key, and
   `CKA_VALUE` of a data object can be changed.
 
@@ -85,10 +88,8 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 
 ## What to change when you come from 0.9
 
-- **HKDF** takes a base key of type generic secret or HKDF that is exactly as long as the
-  hash, as the standard says. Other lengths answer `CKR_KEY_SIZE_RANGE`, HMAC keys
-  `CKR_KEY_TYPE_INCONSISTENT`. Hash a secret of another length first; the
-  [hybrid example](../examples/hybrid-kex/hybrid-kex.c) shows how.
+- **HKDF** takes a base key of type generic secret or HKDF only. HMAC keys answer
+  `CKR_KEY_TYPE_INCONSISTENT`. The key can have any length, as in RFC 5869 and in 0.9.
 - **HKDF** takes a salt and an info string over 64 KiB. They were refused.
 - **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
 - **The value of a new key in its template**, such as `CKA_VALUE`, `CKA_MODULUS`,

@@ -1,12 +1,10 @@
 /* A hybrid key exchange through PKCS#11 3.2: X25519 and ML-KEM-768, both
- * shared secrets joined, hashed, and expanded through HKDF-SHA256, one
- * AES-256 key on each side.
+ * shared secrets into HKDF-SHA256, one AES-256 key on each side.
  *
  * "Alice" sends two public keys, "Bob" answers with a public key and an
  * ML-KEM ciphertext; here both live in one session. The secrets never leave
- * the token. The two 32-byte secrets are joined (ML-KEM first), hashed to
- * 32 bytes (HKDF takes hash-long input keys only, spec 6.62.3), and
- * expanded with the example's own info word, not a protocol's.
+ * the token. The two are joined as in TLS X25519MLKEM768 (ML-KEM first);
+ * the salt and info words are this example's own, not those of a protocol.
  *
  * Build and run, from the repository (the headers are the OASIS 3.2 ones):
  *   cc -Ispec/vendor -o hybrid-kex examples/hybrid-kex/hybrid-kex.c -ldl
@@ -78,14 +76,11 @@ static CK_OBJECT_HANDLE x25519_secret(CK_OBJECT_HANDLE priv,
   return key;
 }
 
-/* ML-KEM secret, then X25519 secret, joined, hashed to the hash
- * length, and expanded through HKDF to an AES-256 key. */
+/* ML-KEM secret, then X25519 secret, through HKDF to an AES-256 key. */
 static CK_OBJECT_HANDLE combine(CK_OBJECT_HANDLE kem, CK_OBJECT_HANDLE ecdh) {
   CK_MECHANISM cat = {CKM_CONCATENATE_BASE_AND_KEY, &ecdh, sizeof(ecdh)};
-  CK_MECHANISM sha = {CKM_SHA256_KEY_DERIVATION, NULL, 0};
   CK_ATTRIBUTE bothT[] = SECRET_TEMPLATE(len64);
-  CK_ATTRIBUTE digT[] = SECRET_TEMPLATE(len32);
-  CK_BYTE info[] = "channel key";
+  CK_BYTE salt[] = "hybrid-kex example", info[] = "channel key";
   CK_HKDF_PARAMS p;
   CK_MECHANISM hkdf = {CKM_HKDF_DERIVE, &p, sizeof(p)};
   CK_ATTRIBUTE keyT[] = {{CKA_CLASS, &secret_class, sizeof(secret_class)},
@@ -96,21 +91,19 @@ static CK_OBJECT_HANDLE combine(CK_OBJECT_HANDLE kem, CK_OBJECT_HANDLE ecdh) {
                          {CKA_EXTRACTABLE, &no, sizeof(no)},
                          {CKA_ENCRYPT, &yes, sizeof(yes)},
                          {CKA_DECRYPT, &yes, sizeof(yes)}};
-  CK_OBJECT_HANDLE both = 0, dig = 0, key = 0;
+  CK_OBJECT_HANDLE both = 0, key = 0;
   check(p11->C_DeriveKey(session, &cat, kem, bothT, 7, &both),
         "join the secrets");
-  check(p11->C_DeriveKey(session, &sha, both, digT, 7, &dig),
-        "hash the joined secrets");
   memset(&p, 0, sizeof(p));
-  p.bExtract = CK_FALSE;
+  p.bExtract = CK_TRUE;
   p.bExpand = CK_TRUE;
   p.prfHashMechanism = CKM_SHA256;
-  p.ulSaltType = CKF_HKDF_SALT_NULL;
-  p.pSalt = NULL;
-  p.ulSaltLen = 0;
+  p.ulSaltType = CKF_HKDF_SALT_DATA;
+  p.pSalt = salt;
+  p.ulSaltLen = sizeof(salt) - 1;
   p.pInfo = info;
   p.ulInfoLen = sizeof(info) - 1;
-  check(p11->C_DeriveKey(session, &hkdf, dig, keyT, 8, &key), "HKDF");
+  check(p11->C_DeriveKey(session, &hkdf, both, keyT, 8, &key), "HKDF");
   return key;
 }
 

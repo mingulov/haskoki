@@ -247,7 +247,8 @@ planDerive model st mech baseH blob
                 then finishData sized ceiling' why fx CKR_KEY_SIZE_RANGE
                 -- A key without a length gets one hash: the standard
                 -- says only that CKA_VALUE_LEN "should be set".
-                else finish (osAttrs ost) Nothing sized ceiling' why fx (Just hashLen)
+                else finish (osAttrs ost) (osAttrs <$> (mSalt >>= (`Map.lookup` mObjects model)))
+                  sized ceiling' why fx (Just hashLen)
                   CKR_KEY_SIZE_RANGE
             where
               mode = mode' .&. 3

@@ -14,7 +14,7 @@ module KeyManagement.Kdf
   , caseDeriveKdfWrongKeyType
   , casePublishAtomic
   , caseRealHkdfVector
-  , caseHkdfShortBaseDenied
+  , caseHkdfShortBase
   , caseRealHkdfMultiPrf
   , caseHkdfExtractOnly
   , caseEngineHkdfRfc5869
@@ -629,7 +629,7 @@ casePublishAtomic = do
       good = pendingFromAttrs st goodAttrs
       bad = PendingObject badAttrs (Just sid1) slot0
   case publishPending m0 st [good, bad] of
-    Left (KeyDeny code _) -> assertEqual "bad batch code" CKR_TEMPLATE_INCOMPLETE code
+    Left deny -> assertEqual "bad batch code" CKR_TEMPLATE_INCOMPLETE (kdCode deny)
     Right _ -> assertFailure "mixed batch must not publish"
   case publishPending m0 st [good, good] of
     Left deny -> assertFailure ("good batch must publish: " ++ show deny)
@@ -684,12 +684,11 @@ caseRealHkdfVector = withRealEnv $ \env -> do
     Just os2 <- pure (resolveHandle ms2 hs2)
     assertEqual "synthetic derive replays" (keyBytesOf os1) (keyBytesOf os2)
 
--- | A short secret base refuses in both salted and
--- zero-salt extract profiles (the A.1/A.3 vectors run at the
--- engine level now); the synthetic backend still replays
--- itself on the same extract profile over a hash-long base.
-caseHkdfShortBaseDenied :: IO ()
-caseHkdfShortBaseDenied = do
+-- | A short secret base plans in both salted and zero-salt extract
+-- profiles (the vectors A.1 and A.3 run at the engine level and in C);
+-- the synthetic backend replays itself on the same extract profile.
+caseHkdfShortBase :: IO ()
+caseHkdfShortBase = do
   m0 <- seedModel
   st <- getSession m0
   let baseT =
@@ -709,9 +708,8 @@ caseHkdfShortBaseDenied = do
   forM_ [(rfcSalt, rfcInfo), (BS.empty, BS.empty)] $ \(salt, info) ->
     case planDerive m2 st hkdfDeriveMech shortH
         (encodeDeriveParams (encodeHkdfInfo 4 0x03 salt info) [kid]) of
-      KeyDenied (KeyDeny code _) ->
-        assertEqual "short base" CKR_KEY_SIZE_RANGE code
-      other -> assertFailure ("short base must deny: " ++ show other)
+      KeyEffect _ _ -> pure ()
+      other -> assertFailure ("a base of 22 bytes must plan: " ++ show other)
   -- Synthetic replays itself on the same extract profile.
   withSynth $ \sanswer -> do
     let once mm = case planDerive mm st hkdfDeriveMech baseH
@@ -769,13 +767,12 @@ caseRealHkdfMultiPrf = withRealEnv $ \env -> do
             m' <- expectRight (publishDelta mm (pcDelta c))
             pure (m', hh)
           other -> assertFailure ("derive must plan: " ++ show other) >> undefined
-  -- A short base refuses under every PRF, whatever its hash.
+  -- A short base serves under every PRF, whatever its hash.
   forM_ [2, 6] $ \prf ->
     case planDerive m3 st hkdfDeriveMech shortH
         (encodeDeriveParams (encodeHkdfInfo prf 0x03 rfcSalt rfcInfo) [kid]) of
-      KeyDenied (KeyDeny code _) ->
-        assertEqual "short base" CKR_KEY_SIZE_RANGE code
-      other -> assertFailure ("short base must deny: " ++ show other)
+      KeyEffect _ _ -> pure ()
+      other -> assertFailure ("a base of 22 bytes must plan: " ++ show other)
   (m4, h1) <- deriveWith m3 2 base20
   Just ost1 <- pure (resolveHandle m4 h1)
   assertEqual "HKDF-SHA-1 OKM" (Just sha1Okm) (keyBytesOf ost1)
@@ -810,12 +807,11 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
       frame t = encodeDeriveParams
         (encodeHkdfInfo 4 0x01 rfcSalt rfcInfo) [t]
       len n = [(AttrValueLen, ValULong n)]
-  -- A short secret base is not a hash-long input key.
+  -- The secret can have any length (RFC 5869).
   case planDerive m2 st hkdfDeriveMech shortH
       (frame (kid ckkGenericSecret)) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "short secret base" CKR_KEY_SIZE_RANGE code
-    other -> assertFailure ("short base must deny: " ++ show other)
+    KeyEffect _ _ -> pure ()
+    other -> assertFailure ("a base of 22 bytes must plan: " ++ show other)
   forM_ [ (hkdfDeriveMech, kid ckkGenericSecret)
         , (hkdfDeriveMech, kid ckkHkdf)
         , (hkdfDeriveMech, kid ckkGenericSecret ++ len 32)

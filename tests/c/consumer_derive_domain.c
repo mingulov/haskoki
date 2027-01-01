@@ -441,8 +441,8 @@ int main(int argc, char **argv) {
           "HKDF refuses an AES base (rv=0x%lx)", (unsigned long)rv);
     h = CANARY;
     rv = f->C_DeriveKey(sess, &mhkdf, sbase, dt, 6, &h);
-    CHECK(rv == CKR_KEY_SIZE_RANGE && h == CANARY,
-          "HKDF refuses a short base (rv=0x%lx)", (unsigned long)rv);
+    CHECK(rv == CKR_OK && h != CANARY,
+          "HKDF takes a short base (rv=0x%lx)", (unsigned long)rv);
     h = CANARY;
     rv = f->C_DeriveKey(sess, &mhkdf, hbase, dt, 6, &h);
     CHECK(rv == CKR_KEY_TYPE_INCONSISTENT && h == CANARY,

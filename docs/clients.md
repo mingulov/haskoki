@@ -54,7 +54,9 @@ uses `C_EncryptInit` and `C_DecryptInit`.
 A derived key of the type `CKK_GENERIC_SECRET` or `CKK_HKDF` without `CKA_VALUE_LEN`
 takes all that the mechanism gives. The standard wants
 an error for `CKM_CONCATENATE_BASE_AND_KEY` and its like, but NSS joins the two secrets of
-a hybrid TLS handshake this way.
+a hybrid TLS handshake this way. HKDF takes a base key of any length for the same reason:
+the standard asks for the length of the hash, but TLS 1.3 starts from 32 bytes with
+SHA-384 and from 64 with a hybrid group.
 
 `C_WrapKeyAuthenticated` and `C_UnwrapKeyAuthenticated` work with AES-GCM and AES-CCM
 and `CK_GCM_MESSAGE_PARAMS` or `CK_CCM_MESSAGE_PARAMS`: the wrapped key is the

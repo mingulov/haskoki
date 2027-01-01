@@ -137,7 +137,10 @@ hkdfBaseOk ost =
     _ -> False
 
 -- | Resolve an HKDF base key: secret keys go through
--- 'resolveBase' plus 'hkdfBaseOk'; a data object takes the
+-- 'resolveBase' plus 'hkdfBaseOk', and have any length as in RFC 5869
+-- (section 6.62.3 asks for the length of the hash, but TLS 1.3 extracts
+-- from 32 bytes with SHA-384 and from 64 of a hybrid group); a data
+-- object takes the
 -- spec's extract-input exception instead (PKCS#11 v3.2 6.62.3):
 -- it may supply the input key when it is as long as the hash,
 -- the extract stage runs, and a non-null salt is supplied.
@@ -160,8 +163,6 @@ resolveHkdfBase model st dMech baseH hashLen mode salt =
           Right (ost', mat)
             | not (hkdfBaseOk ost') -> Left (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "HKDF base key is not a generic-secret or HKDF key")
-            | BS.length mat /= hashLen -> Left (KeyDeny CKR_KEY_SIZE_RANGE
-                "HKDF base key must be as long as the hash")
             | otherwise -> Right (ost', mat)
   where
     dataBase ost

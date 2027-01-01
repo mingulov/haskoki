@@ -35,17 +35,10 @@ shared set until the checker pin changes. #651 and #662 are open and listed in
 cases pass on re-run 2026-11-19, CI run 44530783308).
 
 **Cross-test "same request" comparison ignores the HKDF PRF.**
-`test_wycheproof_hkdf.py::test_hkdf[hkdf_sha1_test.json:tc66..tc84-valid]`
-(8 cases) fail only through the 0.5.1 call comparison: the tests themselves
-correctly skip (our HKDF bases must be hash-long, SHA-1 wants 20 bytes, the
-vectors carry 32), but the framework upgrades each skip to a failure because
-`test_kdf_known_answers.py::test_one_step_of_hkdf[expand]` accepted "the same
-request" earlier. Our gate verdict is a pure function of base length and PRF
-hash length (`core/Haskoki/Operation/Derive/Resolution.hs`), so the earlier
-accept necessarily differed (length == hash length there); both verdicts are
-correct and equating them is not. Suggested correction: include the PRF and
-stage in the sameness key. Filed upstream as [cross-test comparison ignores
-the HKDF PRF, #651](https://github.com/mingulov/pkcs11-check/issues/651).
+`test_wycheproof_hkdf.py::test_hkdf` compares the answers of two calls that have another
+PRF or stage. It failed 8 times while HKDF refused base keys that are not as long as the
+hash. HKDF takes them again, so nothing fails here now; the report stays open for other
+modules: [#651](https://github.com/mingulov/pkcs11-check/issues/651).
 
 **The class of a generated HOTP key.**
 `test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]`

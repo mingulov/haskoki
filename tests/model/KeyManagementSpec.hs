@@ -190,7 +190,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Real wrap matches SP 800-38A and round-trips" caseRealWrapVector
   , testCase "Real derive matches RFC 5869" caseRealHkdfVector
   , testCase "Engine HKDF matches RFC 5869 below the gate" caseEngineHkdfRfc5869
-  , testCase "HKDF refuses a short secret base, salted or not" caseHkdfShortBaseDenied
+  , testCase "HKDF takes a short secret base, salted or not" caseHkdfShortBase
   , testCase "Real derive serves SHA-1/SHA-512 PRFs" caseRealHkdfMultiPrf
   , testCase "HKDF extract-only gives the PRK" caseHkdfExtractOnly
   , testCase "HKDF extract takes a hash-long data base with salt" caseHkdfDataBase

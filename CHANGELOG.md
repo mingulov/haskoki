@@ -21,7 +21,7 @@ Answers every open report about 0.9. Detail in
 
 ### Changed
 
-- HKDF takes only generic secret and HKDF keys that are as long as the hash.
+- HKDF takes only generic secret and HKDF keys, of any length.
 - Templates: `CKA_KEY_TYPE` is needed for every key, `CKA_VALUE`, `CKA_MODULUS` and other
   parts of its value are refused when a key is generated or unwrapped, and attributes for the use of a key only belong to keys.
 - ML-DSA, SLH-DSA and ML-KEM pairs need `CKA_PARAMETER_SET`; broken ML-DSA and ML-KEM private
