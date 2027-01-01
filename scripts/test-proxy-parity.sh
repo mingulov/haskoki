@@ -6,11 +6,11 @@
 # and demands byte-identical transcripts over the topology-independent
 # (forwarded-call) lines: parity = same CKR + same outputs direct vs
 # proxied. Topology-specific lines ("topology:", "invent:", "crypto:",
-# "routed:", "demo-pins:" prefixes) are asserted strictly per mode by
+# "demo-pins:" prefixes) are asserted strictly per mode by
 # the scenarios themselves but excluded from the diff - see
 # the 2026-09-21 proxy-parity session notes for each exclusion's cited
 # mechanism (merged shim catalog, derive shape gate, shim-side
-# session validation, absent vendor trampolines). The "demo-pins:"
+# session validation). The "demo-pins:"
 # prefix joins them because the seed warning is emitted by whichever
 # process performs the seed (the consumer direct, the daemon proxied),
 # so only the direct transcript carries it - the storage suite pins
@@ -844,7 +844,7 @@ selfcheck_squatter() {
 normalize() {
   # $1 = raw log, $2 = normalized output: drop topology-specific
   # lines, reduce the PASS path to the bare scenario name.
-  grep -v -e '^topology:' -e '^invent:' -e '^crypto:' -e '^routed:' -e '^demo-pins:' "$1" \
+  grep -v -e '^topology:' -e '^invent:' -e '^crypto:' -e '^demo-pins:' "$1" \
     | sed -e 's|^PASS: \([A-Za-z0-9_]*\) (.*)$|PASS: \1|' > "$2"
 }
 
@@ -857,7 +857,7 @@ seed_mutate() {
   # which would erase the marker). Fails loud when no retained
   # line exists - a scenario with nothing compared is vacuous.
   [ "${HASKOKI_PARITY_SEED_MISMATCH:-0}" = "1" ] || return 0
-  if awk '!done && !/^(topology:|invent:|crypto:|routed:|demo-pins:|PASS:)/ \
+  if awk '!done && !/^(topology:|invent:|crypto:|demo-pins:|PASS:)/ \
       { $0 = $0 " [SEED-MUTATED]"; done = 1 } { print }' \
       "$1" > "$1.seeded" && grep -q 'SEED-MUTATED' "$1.seeded"; then
     mv "$1.seeded" "$1"

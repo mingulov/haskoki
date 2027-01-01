@@ -41,7 +41,7 @@ import Haskoki.Engine.Backend
   )
 import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Cipher (cipherCtor)
-import Haskoki.Engine.Driver.Common (rsaDigest, xorB)
+import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Derive (maxDerivedTotal, maxXofTotal)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
@@ -79,7 +79,7 @@ kdfShaFor mech = do
   r <- kdfRecipeFor mech
   guard (not (rkPbkd2 r))
   stem <- rkDigestStem r
-  rsaDigest stem
+  digestOfStem stem
 
 -- | SHAKE-KD dispatch: covered XOF mechanisms to the backend
 -- digest algorithm (pinned against 'kdfXofStem' by
@@ -102,7 +102,7 @@ pbkd2ParamsFor mech params = do
   r <- kdfRecipeFor mech
   guard (rkPbkd2 r && kdfParamsValid r params)
   (stem, iters, salt, _) <- decodePbkd2Params params
-  alg <- rsaDigest stem
+  alg <- digestOfStem stem
   pure (Pbkd2Params alg iters salt)
 
 -- | Encrypt-data dispatch: the covered (mechanism, base-key
@@ -252,7 +252,7 @@ pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
 -- | HKDF effect params (@prf:u8 mode:u8 salt@) onto the
 -- backend digest, its hash length, the stage mode, and the salt.
 -- The PRF code resolves through 'kdfCodeDigest' and the stem
--- through 'rsaDigest' (unservable HMACs refuse); the mode names
+-- through 'digestOfStem' (unservable HMACs refuse); the mode names
 -- the stages (1 extract, 2 expand, 3 both).
 hkdfParamsFor :: ByteString -> Maybe (DigestAlg, Int, Word8, ByteString)
 hkdfParamsFor params = do
@@ -260,7 +260,7 @@ hkdfParamsFor params = do
   (mode, salt) <- BS.uncons r0
   guard (mode >= 0x01 && mode <= 0x03)
   stem <- kdfCodeDigest (fromIntegral prf)
-  alg <- rsaDigest stem
+  alg <- digestOfStem stem
   hashLen <- digestOutLen alg
   pure (alg, hashLen, mode, salt)
 

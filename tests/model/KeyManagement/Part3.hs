@@ -128,7 +128,7 @@ childTmpl n =
 deriveBase :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> IO (Model, ExternalHandle)
 deriveBase answer m st =
-  case planGenerateKey defaultRules m st genericSecretKeyGenMech BS.empty tmpl of
+  case planGenerateKey m st genericSecretKeyGenMech BS.empty tmpl of
     KeyEffect pw fx -> do
       res <- answer m fx
       c <- finishCommit m st pw res 1
@@ -148,7 +148,7 @@ deriveBase answer m st =
 runDerive :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> ExternalHandle -> ByteString -> Int
   -> IO (Model, [ExternalHandle])
-runDerive answer m st baseH blob n = case planDerive defaultRules m st hkdfDeriveMech baseH blob of
+runDerive answer m st baseH blob n = case planDerive m st hkdfDeriveMech baseH blob of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res n
@@ -194,19 +194,19 @@ caseDeriveInvalidExtra = withSynth $ \answer -> do
         , (AttrValueLen, ValULong 0)
         ]
   -- An invalid SECOND template denies the whole derive.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+  case planDerive m1 st hkdfDeriveMech baseH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "probe") [childTmpl 32, badClass]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong class code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("bad additional template must deny, got: " ++ show other)
   -- An invalid THIRD template denies the whole derive.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+  case planDerive m1 st hkdfDeriveMech baseH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "probe") [childTmpl 16, childTmpl 16, badLen]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "zero length code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("bad additional template must deny, got: " ++ show other)
   -- A malformed frame denies too.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH "truncated" of
+  case planDerive m1 st hkdfDeriveMech baseH "truncated" of
     KeyDenied (KeyDeny code _) ->
       assertEqual "malformed frame code" CKR_ARGUMENTS_BAD code
     other -> assertFailure ("malformed frame must deny, got: " ++ show other)
@@ -256,7 +256,7 @@ caseDeriveRejectsInvalidTargetDomain = do
       typedNoLen kt = [a | a@(t, _) <- typed kt 1, t /= AttrValueLen]
       untyped n = [a | a@(t, _) <- typed 0 n, t /= AttrKeyType]
       untypedNoLen = [a | a@(t, _) <- untyped 1, t /= AttrValueLen]
-      plan mech frame tmpls = planDerive defaultRules m1b st mech
+      plan mech frame tmpls = planDerive m1b st mech
         (if mech == hkdfDeriveMech then hkdfH else baseH)
         (encodeDeriveParams frame tmpls)
       refuses label code p = case p of
@@ -430,7 +430,7 @@ caseDeriveFinishRejectsOffDomainMaterial = withSynth $ \answer -> do
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
     ] "abc"
-  case planDerive defaultRules m1 st (MechanismId ckm_SHA256_KEY_DERIVATION) baseH
+  case planDerive m1 st (MechanismId ckm_SHA256_KEY_DERIVATION) baseH
       (encodeDeriveParams BS.empty
         [ [ (AttrClass, ValULong ckoSecretKey)
           , (AttrKeyType, ValULong ckkAes)
@@ -519,7 +519,7 @@ casePubPrivRsa = withSynth $ \answer -> do
         , (AttrLabel, ValBytes "custom")
         ]
       blob = encodeDeriveParams BS.empty [tmpl]
-  case planDerive defaultRules m1 st pubPrivMech privH blob of
+  case planDerive m1 st pubPrivMech privH blob of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -561,7 +561,7 @@ casePubPrivEc = withSynth $ \answer -> do
   -- half plans too. Scalar-only halves in either framing
   -- refuse: y-recovery is Fp math.
   (m1, privH) <- plantKey m0 st privT pubPrivSec1P256
-  case planDerive defaultRules m1 st pubPrivMech privH blob of
+  case planDerive m1 st pubPrivMech privH blob of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -578,15 +578,15 @@ casePubPrivEc = withSynth $ \answer -> do
         (Map.lookup AttrEcPoint (osAttrs ost))
     other -> assertFailure ("pubpriv plan is not an effect: " ++ show other)
   (m3, privHP8) <- plantKey m1 st privT pubPrivP256
-  case planDerive defaultRules m3 st pubPrivMech privHP8 blob of
+  case planDerive m3 st pubPrivMech privHP8 blob of
     KeyEffect {} -> pure ()
     other -> assertFailure ("pkcs8 embedded refused, got: " ++ show other)
   (m4, privH2) <- plantKey m3 st privT (ecPrivateDer oid (BS.replicate 32 0x51))
-  case planDerive defaultRules m4 st pubPrivMech privH2 blob of
+  case planDerive m4 st pubPrivMech privH2 blob of
     KeyDenied d -> assertEqual "scalar code" CKR_TEMPLATE_INCOMPLETE (kdCode d)
     other -> assertFailure ("scalar-only accepted, got: " ++ show other)
   (m5, privH3) <- plantKey m4 st privT pubPrivSec1ScalarP256
-  case planDerive defaultRules m5 st pubPrivMech privH3 blob of
+  case planDerive m5 st pubPrivMech privH3 blob of
     KeyDenied d -> assertEqual "sec1 scalar code" CKR_TEMPLATE_INCOMPLETE (kdCode d)
     other -> assertFailure ("sec1 scalar-only accepted, got: " ++ show other)
 
@@ -611,7 +611,7 @@ casePubPrivEcSpkiStamp = do
         ]
       blob = encodeDeriveParams BS.empty [tmpl]
   (m1, privH) <- plantKey m0 st privT pubPrivSec1P256
-  case planDerive defaultRules m1 st pubPrivMech privH blob of
+  case planDerive m1 st pubPrivMech privH blob of
     KeyEffect pw _fx -> do
       c <- finishCommit m1 st pw (GotBytes spki) 1
       h <- handleOf (pcOutputs c !! 0)
@@ -645,7 +645,7 @@ casePubPrivEcFindByReadback = do
         ]
       blob = encodeDeriveParams BS.empty [tmpl]
   (m1, privH) <- plantKey m0 st privT pubPrivSec1P256
-  case planDerive defaultRules m1 st pubPrivMech privH blob of
+  case planDerive m1 st pubPrivMech privH blob of
     KeyEffect pw _fx -> do
       c <- finishCommit m1 st pw (GotBytes spki) 1
       h <- handleOf (pcOutputs c !! 0)
@@ -693,7 +693,7 @@ casePubPrivEcParamsCopy = withSynth $ \answer -> do
         , (AttrEcParams, ValBytes "P-256")
         , (AttrToken, ValBool False)
         ]
-      derive m h tmpl = case planDerive defaultRules m st pubPrivMech h (encodeDeriveParams BS.empty [tmpl]) of
+      derive m h tmpl = case planDerive m st pubPrivMech h (encodeDeriveParams BS.empty [tmpl]) of
         KeyEffect pw fx -> do
           res <- answer m fx
           c <- finishCommit m st pw res 1
@@ -737,7 +737,7 @@ casePubPrivRefusals = withSynth $ \_answer -> do
         , (AttrKeyType, ValULong ckkRsa)
         , (AttrToken, ValBool False)
         ]
-      denyCode m baseH b = case planDerive defaultRules m st pubPrivMech baseH b of
+      denyCode m baseH b = case planDerive m st pubPrivMech baseH b of
         KeyDenied d -> pure (kdCode d)
         other -> assertFailure ("refusal expected, got: " ++ show other) >> undefined
   (m1, rsaH) <- plantKey m0 st rsaBase "opaque-rsa-half"

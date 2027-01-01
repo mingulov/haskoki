@@ -55,6 +55,7 @@ import Data.Word (Word64)
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (dhPkcs8Fields, dhSpkiFields)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -133,8 +134,4 @@ dhRecipes =
 
 -- | Resolve a mechanism id to its DH recipe, if covered.
 dhRecipeFor :: MechanismId -> Maybe DhRecipe
-dhRecipeFor mid =
-  case [ r | r <- dhRecipes
-           , MechanismId (mustGeneratedId (dhName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+dhRecipeFor = recipeLookup mustGeneratedId dhName dhRecipes

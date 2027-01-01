@@ -53,6 +53,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -128,8 +129,4 @@ rsaX931Recipes =
 
 -- | Resolve a mechanism id to its X9.31 recipe, if covered.
 rsaX931RecipeFor :: MechanismId -> Maybe RsaX931Recipe
-rsaX931RecipeFor mid =
-  case [ r | r <- rsaX931Recipes
-           , MechanismId (mustGeneratedId (rx931Name r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+rsaX931RecipeFor = recipeLookup mustGeneratedId rx931Name rsaX931Recipes

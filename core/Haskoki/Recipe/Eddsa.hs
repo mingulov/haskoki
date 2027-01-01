@@ -60,6 +60,7 @@ import qualified Data.Text.Encoding as TE
 
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Der (curveNameOf, edwardsTable)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -134,11 +135,7 @@ eddsaRecipes =
 
 -- | Resolve a mechanism id to its EdDSA recipe, if covered.
 eddsaRecipeFor :: MechanismId -> Maybe EddsaRecipe
-eddsaRecipeFor mid =
-  case [ r | r <- eddsaRecipes
-           , MechanismId (mustGeneratedId (redName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+eddsaRecipeFor = recipeLookup mustGeneratedId redName eddsaRecipes
 
 -- | The Edwards curve for DER key bytes: the first
 -- 'Haskoki.Der.edwardsTable' OID found as a substring, table order

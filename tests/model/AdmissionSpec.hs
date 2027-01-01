@@ -18,7 +18,7 @@ import Test.Tasty.HUnit (assertEqual, assertFailure, testCase)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model
   ( Model (..)
-  , SessionState
+  , SessionState (..)
   , Switches (..)
   , addToken
   , emptyModel
@@ -95,6 +95,7 @@ spec = testGroup "admission bounds"
   , testCase "a full store still names the template error" caseTemplateFirst
   , testCase "keygen: refused at a full store" caseKeygenBound
   , testCase "keypair: pair needs room for two" caseKeypairCount
+  , testCase "a full store answers after the session" caseFullStoreLast
   , testCase "unwrap: refused at a full store" caseUnwrapBound
   , testCase "derive: refused at a full store" caseDeriveBound
   , testCase "derive: huge length refused loudly" caseDeriveHugeLength
@@ -232,26 +233,52 @@ caseCopyBound = do
       ("copy committed at a full store: " ++ show (pcCode pc))
     Execute _ _ -> assertFailure "copy executed (impossible)"
 
-caseKeygenBound :: IO ()
-caseKeygenBound = do
+-- | A plan after the admission that its runner asks for.
+admitted :: Model -> SessionState -> KeyPlan -> KeyPlan
+admitted m st plan = case plan of
+  KeyEffect pw _ | Left deny <- admitPending rulesB m st pw -> KeyDenied deny
+  _ -> plan
+
+-- | The session's own refusal goes before a full store; encapsulation
+-- and decapsulation ask for room like every other call.
+caseFullStoreLast :: IO ()
+caseFullStoreLast = do
   (sid, m1) <- openSession rulesB seeded
   mFull <- fillObjects rulesB sid 8 m1
   st <- sessionOf mFull sid
-  case planGenerateKey rulesB mFull st aesKeyGenMech BS.empty (aesTmpl 32) of
+  let object token = PendingObject
+        (Map.fromList [(AttrClass, ValULong ckoSecretKey), (AttrPrivate, ValBool False)])
+        (if token then Nothing else Just sid) (ssSlot st)
+      code = either kdCode (const CKR_OK)
+  assertEqual "encapsulation" CKR_DEVICE_MEMORY
+    (code (admitPending rulesB mFull st (PwEncaps (object False) 768 32)))
+  assertEqual "decapsulation" CKR_DEVICE_MEMORY
+    (code (admitPending rulesB mFull st (PwDecaps (object False))))
+  assertEqual "read-only session first" CKR_SESSION_READ_ONLY
+    (code (admitPending rulesB mFull st { ssReadOnly = True } (PwGenerateKey (object True))))
+
+caseKeygenBound :: IO ()
+caseKeygenBound = do
+  (sid, m1) <- openSession rulesB seeded
+  m1' <- loginAsUser rulesB m1 sid
+  mFull <- fillObjects rulesB sid 8 m1'
+  st <- sessionOf mFull sid
+  case admitted mFull st (planGenerateKey mFull st aesKeyGenMech BS.empty (aesTmpl 32)) of
     KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("keygen planned at a full store: " ++ show other)
 
 caseKeypairCount :: IO ()
 caseKeypairCount = do
   (sid, m1) <- openSession rulesB seeded
-  m7 <- fillObjects rulesB sid 7 m1
+  m1' <- loginAsUser rulesB m1 sid
+  m7 <- fillObjects rulesB sid 7 m1'
   st7 <- sessionOf m7 sid
-  case planGenerateKeyPair rulesB m7 st7 ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  case admitted m7 st7 (planGenerateKeyPair m7 st7 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
     KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("pair planned without room for two: " ++ show other)
-  m6 <- fillObjects rulesB sid 6 m1
+  m6 <- fillObjects rulesB sid 6 m1'
   st6 <- sessionOf m6 sid
-  case planGenerateKeyPair rulesB m6 st6 ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  case admitted m6 st6 (planGenerateKeyPair m6 st6 ecKeyPairGenMech ecPubTmpl ecPrivTmpl) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("pair refused with room for two: " ++ show other)
 
@@ -265,7 +292,7 @@ caseUnwrapBound = do
   -- (here the mechanism check fires first); the bound code is
   -- reserved for valid requests that do not fit. Fail-safe either
   -- way. (This pin asserted CKR_HOST_MEMORY before the flip.)
-  case planUnwrapKey rulesB mFull st aesKeyGenMech "" (ExternalHandle 0) "" [] of
+  case planUnwrapKey mFull st aesKeyGenMech "" (ExternalHandle 0) "" [] of
     KeyDenied deny -> assertEqual "refusal code" CKR_MECHANISM_INVALID (kdCode deny)
     other -> assertFailure ("unwrap planned at a full store: " ++ show other)
 
@@ -278,7 +305,7 @@ caseDeriveBound = do
   assertEqual "filled to the bound" 8 (Map.size (mObjects mFull))
   st <- sessionOf mFull sid
   let blob = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "derive-info") [soloTmpl]
-  case planDerive rulesB mFull st hkdfDeriveMech baseH blob of
+  case admitted mFull st (planDerive mFull st hkdfDeriveMech baseH blob) of
     KeyDenied deny -> assertEqual "refusal code" CKR_DEVICE_MEMORY (kdCode deny)
     other -> assertFailure ("derive planned at a full store: " ++ show other)
   where
@@ -322,7 +349,7 @@ caseDeriveHugeLength = do
   (baseH, m3) <- createBase m2 sid
   st <- sessionOf m3 sid
   let blob = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "derive-info") [hugeTmpl]
-  case planDerive rulesB m3 st hkdfDeriveMech baseH blob of
+  case planDerive m3 st hkdfDeriveMech baseH blob of
     KeyDenied deny -> do
       assertEqual "refusal code" CKR_TEMPLATE_INCONSISTENT (kdCode deny)
       assertEqual "refusal reason" "derived length exceeds the platform range"
@@ -604,13 +631,13 @@ caseProtectedKeyWork = do
       code = either kdCode (const CKR_OK)
   mapM_ (\(label, pw) -> do
     assertEqual (label ++ " on read/write") CKR_TOKEN_WRITE_PROTECTED
-      (code (admitPending (protect m) stRw pw))
+      (code (admitPending rulesB (protect m) stRw pw))
     assertEqual (label ++ " on read-only") CKR_TOKEN_WRITE_PROTECTED
-      (code (admitPending (protect m) stRo pw))
-    assertEqual (label ++ " unprotected") CKR_OK (code (admitPending m stRw pw)))
+      (code (admitPending rulesB (protect m) stRo pw))
+    assertEqual (label ++ " unprotected") CKR_OK (code (admitPending rulesB m stRw pw)))
     (work token session)
   mapM_ (\(label, pw) -> assertEqual (label ++ " into the session") CKR_OK
-    (code (admitPending (protect m) stRw pw))) (work session session)
+    (code (admitPending rulesB (protect m) stRw pw))) (work session session)
   let made = GotBytes (encodeKeyPair (BS.replicate 16 0x5a) Nothing)
   case finishWork defaultRules (protect m) stRw (PwGenerateKey token) made of
     Reject rej -> assertEqual "protected before completion"

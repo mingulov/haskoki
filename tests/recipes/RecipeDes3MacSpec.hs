@@ -17,7 +17,7 @@ consumers:
   'CKR_MECHANISM_PARAM_INVALID');
 * the driver maps every covered (mechanism, params, key length)
   triple to its cipher spec plus truncation ('des3macSpecFor')
-  and executes CBC-MAC chaining over the backend ECB route;
+  and executes CBC-MAC chaining over the backend CBC route;
 * engines execute the pinned KATs (RoutingE2ESpec 3DES-MAC
   vectors on the real backend, SyntheticSpec constructions).
 -}
@@ -214,14 +214,14 @@ caseDriverMap :: IO ()
 caseDriverMap = do
   let plain = MechanismId ckm_DES3_MAC
       gen = MechanismId ckm_DES3_MAC_GENERAL
-  assertEqual "two-key half block" (Just (C_DES3_ECB, Just 4)) (des3macSpecFor plain BS.empty 16)
-  assertEqual "three-key half block" (Just (C_DES3_ECB, Just 4)) (des3macSpecFor plain BS.empty 24)
+  assertEqual "two-key half block" (Just (C_DES3_CBC, Just 4)) (des3macSpecFor plain BS.empty 16)
+  assertEqual "three-key half block" (Just (C_DES3_CBC, Just 4)) (des3macSpecFor plain BS.empty 24)
   assertEqual "bad length" Nothing (des3macSpecFor plain BS.empty 32)
   assertEqual "bad params" Nothing (des3macSpecFor plain "x" 16)
   assertEqual "general trunc"
-    (Just (C_DES3_ECB, Just 4)) (des3macSpecFor gen (encodeMacGeneral 4) 24)
+    (Just (C_DES3_CBC, Just 4)) (des3macSpecFor gen (encodeMacGeneral 4) 24)
   assertEqual "general full"
-    (Just (C_DES3_ECB, Just 8)) (des3macSpecFor gen (encodeMacGeneral 8) 16)
+    (Just (C_DES3_CBC, Just 8)) (des3macSpecFor gen (encodeMacGeneral 8) 16)
   assertEqual "general over block" Nothing (des3macSpecFor gen (encodeMacGeneral 9) 24)
   assertEqual "general zero" Nothing (des3macSpecFor gen (encodeMacGeneral 0) 16)
   assertEqual "non-MAC uncovered" Nothing

@@ -50,6 +50,7 @@ module Haskoki.Recipe.Dsa
 import Data.ByteString (ByteString)
 import Data.Text (Text)
 
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -102,11 +103,7 @@ dsaRecipes =
 
 -- | Resolve a mechanism id to its DSA recipe, if covered.
 dsaRecipeFor :: MechanismId -> Maybe DsaRecipe
-dsaRecipeFor mid =
-  case [ r | r <- dsaRecipes
-           , MechanismId (mustGeneratedId (rdName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+dsaRecipeFor = recipeLookup mustGeneratedId rdName dsaRecipes
 
 -- | Raw-@CKM_DSA@ digest floor: the caller-supplied digest must
 -- carry at least 20 bytes (the smallest valid subprime width -

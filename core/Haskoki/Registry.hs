@@ -62,6 +62,7 @@ import qualified Data.Text as T
 import Data.Word (Word64)
 import Numeric (showHex)
 
+import Haskoki.Registry.SymKeygen (symKeygenDescs)
 import Haskoki.Registry.ExplicitTables
 import Haskoki.Registry.Generated (generatedInventory)
 import Haskoki.Registry.Tables
@@ -272,13 +273,13 @@ curatedRegistry =
   where
     behaviorDescs :: [Descriptor]
     behaviorDescs =
-      ( [ dSHA256, dAESKeyGen, dDES3KeyGen, dHotpKeyGen, dGenericSecretKeyGen, dBlake2b512KeyGen, dChacha20KeyGen
+      ( [ dSHA256
         , dECKeyPairGen, dECExtraBitsKeyPairGen, dRsaPkcsKeyPairGen, dMlKemKeyPairGen, dDsaKeyPairGen, dDsaParameterGen, dDhKeyPairGen, dDhPkcsParameterGen, dX9_42DhKeyPairGen, dX9_42DhParameterGen, dEdwardsKeyPairGen, dMontgomeryKeyPairGen, dMlDsaKeyPairGen, dSlhDsaKeyPairGen, dHkdfDerive, dHkdfData, dMlKem
         , dSHA224, dSHA384, dSHA512, dSHA512_224, dSHA512_256
         , dSHA3_224, dSHA3_256, dSHA3_384, dSHA3_512
         , dSHA1, dMD5, dRIPEMD160, dBLAKE2B_512
         , dBLAKE2B_160, dBLAKE2B_256, dBLAKE2B_384
-        ] ++ hmacDescs ++ cipherDescs ++ aeadDescs ++ chachaStreamDescs ++ keygenSweepDescs ++ premasterDescs ++ rsaPkcs1Descs
+        ] ++ hmacDescs ++ cipherDescs ++ aeadDescs ++ chachaStreamDescs ++ symKeygenDescs ++ premasterDescs ++ rsaPkcs1Descs
           ++ rsaPssDescs ++ rsaOaepDescs ++ rsaX509Descs ++ ecdsaDescs ++ dsaDescs ++ eddsaDescs ++ mldsaDescs ++ slhdsaDescs ++ ecdhDescs ++ dhDescs ++ wrapCompDescs
           ++ cmacDescs ++ des3macDescs ++ cbcmacDescs ++ xcbcDescs ++ gmacDescs ++ kdfDescs ++ tlsPrfDescs ++ sp800Descs ++ tlsKdfDescs ++ ikeDescs ++ byteOpsDescs ++ tlsKeyMatDescs ++ pbeDescs ++ ssl3Descs ++ otpDescs ++ encryptDataDescs ++ rsaX931Descs ++ poly1305Descs ++ pubPrivDescs
       )

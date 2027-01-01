@@ -12,6 +12,9 @@ tiny documented codecs ('encodeTemplate'/'parseTemplate',
 module Haskoki.Object
   ( TemplateError (..)
   , validateTemplate
+  , readTemplate
+  , Origin (..)
+  , stampKey
   , ownsCheckValue
   , TemplateRule (..)
   , RuleDeny (..)
@@ -62,6 +65,7 @@ import Haskoki.Object.TemplateValidation
 import Haskoki.Object.TemplateRules
 import Haskoki.Object.Codecs
 import Haskoki.Object.Handles
+import Haskoki.Object.NewKey
 import Haskoki.Object.StorageAttrs
 import Haskoki.Object.PlanCerts
 import Haskoki.Object.PlanCreate

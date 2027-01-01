@@ -7,8 +7,7 @@ via the shell.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.KeyManagement.Template
-  ( ensureTemplateClass
-  , checkKeyTemplate
+  ( checkKeyTemplate
   , checkKeyTemplateAny
   , checkUnwrapTemplate
   , applyRules
@@ -19,8 +18,6 @@ module Haskoki.Operation.KeyManagement.Template
   , checkDerivedTarget
   , sealedByteOpChildOk
   , checkDataTemplate
-  , stampGenerated
-  , stampUnwrapped
   , pendingFromAttrs
   , ByteOpsProtection (..)
   , byteOpsProtectionOf
@@ -31,17 +28,15 @@ module Haskoki.Operation.KeyManagement.Template
   , rsaPkcsKeyRoleOk
   , mechAllowed
   , rejectOf
+  , withOutputOf
   , internal
   , keyBytesOf
-  , keygenSweepSpecs
-  , planSweepKeygen
-  , lenOk
-  , lenDesc
   ) where
 
+import Control.Monad (when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (find)
+import Data.Bifunctor (first)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -50,9 +45,7 @@ import Haskoki.Bytes (takeW64le)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  , historyAttrs
-  , keyUsageAttrs
-  , stampKeyDefaults
+  , encodeValue
   )
 import Haskoki.Attribute.Generated
   ( classNameById
@@ -61,19 +54,15 @@ import Haskoki.Attribute.Generated
 import Haskoki.Model (ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( RuleDeny (..)
-  , TemplateError (..)
   , checkRules
   , effectiveExtractable
   , effectiveSensitive
   , findRule
   , isAsymmetricKeyType
-  , isKeyClass
   , mergedIsToken
-  , stampUsageDefaults
-  , validateTemplate
-  )
-import Haskoki.Object.PlanCerts
-  ( checkCertificateDates
+  , Origin (..)
+  , readTemplate
+  , stampKey
   )
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
@@ -81,129 +70,90 @@ import Haskoki.Operation.Effect
 import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
+import Haskoki.Registry.SymKeygen
 import Haskoki.Operation.KeyManagement.Types
 import Haskoki.Outcome
-  ( PlanResult (..)
+  ( NativeOutput (..)
+  , PlanResult (..)
+  , PreparedCommit (..)
   , Rejection (..)
   , StateDelta (..)
   )
+import Haskoki.Output (Fit (..), fitOf)
+import Haskoki.Request (OutputIntent, OutputRegion (..))
 import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Registry.KeyMatrix (matrixKeyTypes)
 import Haskoki.Types (ReturnCode (..))
 
 
--- | Default a missing template class to the mechanism-implied class.
--- Keygen, keypair, derive, and unwrap templates need not repeat the
--- class the mechanism determines (standard practice: oracle fixtures
--- omit it); a present class must still match, and wrong shapes
--- still refuse before this default applies. The stored object
--- always carries the class either way.
-ensureTemplateClass
-  :: Word64 -> [(AttributeType, AttributeValue)]
-  -> [(AttributeType, AttributeValue)]
-ensureTemplateClass wantClass tmpl
-  | any ((== AttrClass) . fst) tmpl = tmpl
-  | otherwise = (AttrClass, ValULong wantClass) : tmpl
-
--- | Check one key template against its expected class and key type:
--- a history attribute refuses before any other check,
--- contradictions reject, a missing class defaults to the
--- mechanism-implied class, then a malformed key date refuses
--- value-invalid (like creation: empty or 8 ASCII digits), a class
--- that is present but wrong is inconsistent, a key-usage flag
--- on a non-key class (domain parameters) is inconsistent, then
--- the template rule for the @(class, key-type)@ context enforces
--- required/forbidden presence, and a missing key type defaults
--- to the mechanism's key.
+-- | Check the template of a key whose mechanism fixes both its class and
+-- its key type: what 'readTemplate' checks, no value, the class, the
+-- attributes that the rule for this kind of key requires or forbids, and
+-- the key type, which the template may leave out.
 checkKeyTemplate
   :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
 checkKeyTemplate wantClass wantKey tmpl
   | wantClass == ckoSecretKey && isAsymmetricKeyType wantKey =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        "asymmetric key type on a secret template")
-  | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-        ("history attribute not allowed in key template: " ++ show t))
-  | any ((== AttrValue) . fst) tmpl =
-      Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        "a generated key takes no CKA_VALUE")
-  | otherwise =
-  case validateTemplate (ensureTemplateClass wantClass tmpl) of
-  Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("wrong shape for attribute: " ++ show t))
-  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("undefined value for attribute: " ++ show t))
-  Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-    "template is missing the class")
-  Right attrs -> case checkCertificateDates attrs of
-    Left e -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-      ("key date: " ++ show e))
-    Right () -> case Map.lookup AttrClass attrs of
-      Just (ValULong c)
-        | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            ("template class " ++ show c ++ " is not " ++ show wantClass))
-        | not (isKeyClass attrs)
-        , Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
-            Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              ("key usage attribute does not apply to this object: " ++ show t))
-        | otherwise -> case applyRules wantClass wantKey attrs of
-            Left deny -> Left deny
-            Right () -> case Map.lookup AttrKeyType attrs of
-              Nothing -> Right (Map.insert AttrKeyType (ValULong wantKey) attrs)
-              Just (ValULong k)
-                | k == wantKey -> Right attrs
-                | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                    ("template key type " ++ show k ++ " is not " ++ show wantKey))
-              Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                "template key type is malformed")
-      _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
+      inconsistent "asymmetric key type on a secret template"
+  | otherwise = do
+      attrs <- readNew wantClass tmpl
+      when (Map.member AttrValue attrs) $
+        inconsistent "a generated key takes no CKA_VALUE"
+      ofClass CKR_TEMPLATE_INCONSISTENT wantClass attrs
+      applyRules wantClass wantKey attrs
+      (k, typed) <- keyTypeOr wantKey attrs
+      when (k /= wantKey) $ inconsistent
+        ("template key type " ++ show k ++ " is not " ++ show wantKey)
+      Right typed
 
--- | Check one key template against its expected class with any key
--- type: a history attribute refuses before any other check,
--- contradictions reject, a missing class defaults to the
--- mechanism-implied class, a class that is present but wrong is
--- inconsistent, an asymmetric key type on a secret class is
--- inconsistent, and a missing key type defaults to the caller's
--- default. Derivation templates use this (derived keys span key
--- types); generation and KEM use the strict 'checkKeyTemplate'.
+-- | Check the template of a key whose type the template may choose, as
+-- for derived and unwrapped keys; the given type is the default.
 checkKeyTemplateAny
   :: Word64 -> Word64 -> [(AttributeType, AttributeValue)]
   -> Either KeyDeny (Map AttributeType AttributeValue)
-checkKeyTemplateAny wantClass defaultKey tmpl
-  | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-        ("history attribute not allowed in key template: " ++ show t))
-  | otherwise =
-  case validateTemplate (ensureTemplateClass wantClass tmpl) of
-  Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("wrong shape for attribute: " ++ show t))
-  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("undefined value for attribute: " ++ show t))
-  Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-    "template is missing the class")
-  Right attrs -> case checkCertificateDates attrs of
-    Left e -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-      ("key date: " ++ show e))
-    Right () -> case Map.lookup AttrClass attrs of
-      Just (ValULong c)
-        | c /= wantClass -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            ("template class " ++ show c ++ " is not " ++ show wantClass))
-        | otherwise -> case Map.lookup AttrKeyType attrs of
-          Nothing -> Right (Map.insert AttrKeyType (ValULong defaultKey) attrs)
-          Just (ValULong k)
-            | c == ckoSecretKey && isAsymmetricKeyType k ->
-                Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                  "asymmetric key type on a secret template")
-            | otherwise -> Right attrs
-          Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            "template key type is malformed")
-      _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
+checkKeyTemplateAny wantClass defaultKey tmpl = do
+  attrs <- readNew wantClass tmpl
+  ofClass CKR_TEMPLATE_INCONSISTENT wantClass attrs
+  (k, typed) <- keyTypeOr defaultKey attrs
+  when (wantClass == ckoSecretKey && Map.member AttrKeyType attrs && isAsymmetricKeyType k) $
+    inconsistent "asymmetric key type on a secret template"
+  Right typed
+
+-- | Check the template of a data object that a derivation makes
+-- (@CKM_HKDF_DATA@): it has no key type.
+checkDataTemplate
+  :: Word64 -> [(AttributeType, AttributeValue)]
+  -> Either KeyDeny (Map AttributeType AttributeValue)
+checkDataTemplate wantData tmpl = do
+  attrs <- readNew wantData tmpl
+  ofClass CKR_KEY_TYPE_INCONSISTENT wantData attrs
+  when (Map.member AttrKeyType attrs) $
+    inconsistent "data template must not carry CKA_KEY_TYPE"
+  Right attrs
+
+readNew
+  :: Word64 -> [(AttributeType, AttributeValue)]
+  -> Either KeyDeny (Map AttributeType AttributeValue)
+readNew cls = first (uncurry KeyDeny) . readTemplate (Just cls)
+
+ofClass :: ReturnCode -> Word64 -> Map AttributeType AttributeValue -> Either KeyDeny ()
+ofClass code want attrs = when (Map.lookup AttrClass attrs /= Just (ValULong want)) $
+  Left (KeyDeny code ("template class is not " ++ show want ++ ": "
+    ++ show (Map.lookup AttrClass attrs)))
+
+-- | The key type of a template, or the default written into it.
+keyTypeOr
+  :: Word64 -> Map AttributeType AttributeValue
+  -> Either KeyDeny (Word64, Map AttributeType AttributeValue)
+keyTypeOr dflt attrs = case Map.lookup AttrKeyType attrs of
+  Nothing -> Right (dflt, Map.insert AttrKeyType (ValULong dflt) attrs)
+  Just (ValULong k) -> Right (k, attrs)
+  Just _ -> inconsistent "template key type is malformed"
+
+inconsistent :: String -> Either KeyDeny a
+inconsistent = Left . KeyDeny CKR_TEMPLATE_INCONSISTENT
 
 -- | Check an unwrap template: a secret key, or a private key when the
 -- template says so. The key type must fit the class.
@@ -254,32 +204,21 @@ data DerivedDomain
   | DomainRange !Int !Int
   deriving (Eq, Show)
 
--- | The served secret-key destination types of a derivation and
--- their algorithm length domains (bytes). Variable-length types -
--- generic secrets, HKDF and the HMAC families - take any positive
--- length the mechanism yields (their keygen rows cap at the 255-byte
--- frame, which is a generation limit, not a key domain). AES is
--- 16\/24\/32 and DES3 24 (the unwrap and PBKD2-generation tables),
--- ChaCha20 32, HOTP the backend-enforced 16..64, RC4 1..256; every
--- other served symmetric type takes its algorithm size from the keygen sweep
--- ('keygenSweepSpecs': fixed, discrete or ranged). Unlisted types -
--- asymmetric (RSA, EC, DSA, DH, ML-KEM, ...), unserved legacy and
--- vendor numerics - have no secret-key domain ('Nothing') and refuse
--- closed.
+-- | The secret-key types that a derivation or an unwrapping can make,
+-- with the lengths of each: those that 'symKeygens' generates, except
+-- that generic secrets, HKDF and the HMAC families take any length. All
+-- other types have no domain ('Nothing') and refuse.
 secretKeyDomain :: Word64 -> Maybe DerivedDomain
 secretKeyDomain kt
   | kt `elem` variableLength = Just DomainAnyLength
-  | kt == ckkAes = Just (DomainLengths [16, 24, 32])
+  -- DES3 generation also makes two-key values.
   | kt == ckkDes3 = Just (DomainLengths [24])
-  | kt == ckkChacha20 = Just (DomainLengths [32])
-  | kt == ckkHotp = Just (DomainRange hotpKeygenMinBytes hotpKeygenMaxBytes)
-  -- RC4 keys are 1 to 256 bytes (the keygen row stops at its
-  -- 255-byte frame).
+  -- RC4 keys are 1 to 256 bytes (generation stops at 255).
   | kt == ckkRc4 = Just (DomainRange 1 256)
-  | otherwise = case [lens | (_, (_, t, lens, _)) <- keygenSweepSpecs, t == kt]
+  | otherwise = case [skLens s | s <- symKeygens, skKeyType s == kt]
       ++ [lens | (t, lens) <- retiredKeyLens, t == kt] of
       KeygenFixed d : _ -> Just (DomainLengths [d])
-      KeygenDiscrete ns : _ -> Just (DomainLengths ns)
+      KeygenOneOf _ ns : _ -> Just (DomainLengths ns)
       KeygenRange lo hi : _ -> Just (DomainRange lo hi)
       [] -> Nothing
   where
@@ -370,83 +309,6 @@ sealedByteOpChildOk k = k `elem` sealedByteOpChildTypes
       , ckkBlake2b160Hmac, ckkBlake2b256Hmac, ckkBlake2b384Hmac
       , ckkBlake2b512Hmac
       ]
-
--- | Check one data-object template for data-output derivations
--- (@CKM_HKDF_DATA@): a history attribute refuses before any other
--- check, contradictions and wrong shapes reject, a missing class
--- defaults to the mechanism-implied @CKO_DATA@, a class that is
--- present but wrong is a key-type contradiction (the operation
--- derives data objects, never keys), and a @CKA_KEY_TYPE@
--- attribute is inconsistent (data objects carry no key type).
-checkDataTemplate
-  :: Word64 -> [(AttributeType, AttributeValue)]
-  -> Either KeyDeny (Map AttributeType AttributeValue)
-checkDataTemplate wantData tmpl
-  | Just (t, _) <- find ((`elem` historyAttrs) . fst) tmpl =
-      Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-        ("history attribute not allowed in data template: " ++ show t))
-  | otherwise =
-  case validateTemplate (ensureTemplateClass wantData tmpl) of
-  Left (TemplateContradiction t) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-    ("contradictory attribute: " ++ show t))
-  Left (TemplateWrongType t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("wrong shape for attribute: " ++ show t))
-  Left (TemplateBadValue t) -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-    ("undefined value for attribute: " ++ show t))
-  Left TemplateIncomplete -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-    "template is missing the class")
-  Right attrs -> case Map.lookup AttrClass attrs of
-    Just (ValULong c)
-      | c /= wantData -> Left (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-          ("template class " ++ show c ++ " is not a data object"))
-      | Map.member AttrKeyType attrs -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-          "data template must not carry CKA_KEY_TYPE")
-      | Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
-          Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-            ("key usage attribute does not apply to this object: " ++ show t))
-      | otherwise -> Right attrs
-    _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE "template is missing the class")
-
--- | Stamp one freshly generated key: the caller-wins protection
--- and usage defaults plus birth history. Secret and private keys take
--- ALWAYS_SENSITIVE at the birth sensitive mark,
--- NEVER_EXTRACTABLE at the negated birth extractable mark,
--- LOCAL true and the generating mechanism; public halves take the
--- origin pair and own no history rows. Explicit caller values
--- always win. Runs after validation, before 'pendingFromAttrs',
--- so pending objects carry the final flags. Non-key classes take
--- the protection defaults only (identity there).
-stampGenerated :: Word64 -> MechanismId -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-stampGenerated cls mech attrs
-  | cls == ckoPublicKey =
-      Map.insert AttrKeyGenMechanism (ValULong (unMechanismId mech))
-        (Map.insert AttrLocal (ValBool True) filled)
-  | cls == ckoPrivateKey || cls == ckoSecretKey =
-      Map.insert AttrKeyGenMechanism (ValULong (unMechanismId mech))
-        (Map.insert AttrLocal (ValBool True)
-          (Map.insert AttrNeverExtractable (ValBool (not ext))
-            (Map.insert AttrAlwaysSensitive (ValBool sens) filled)))
-  | otherwise = filled
-  where
-    filled = stampUsageDefaults (stampKeyDefaults cls attrs)
-    sens = Map.lookup AttrSensitive filled == Just (ValBool True)
-    ext = Map.lookup AttrExtractable filled == Just (ValBool True)
-
--- | Stamp one unwrapped key: the caller-wins unwrap defaults
--- (non-sensitive, extractable) and usage defaults plus import history. Unwrapped
--- material was exposed outside the token, so history and origin
--- read false. Runs after validation, before 'pendingFromAttrs'.
-stampUnwrapped :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-stampUnwrapped attrs =
-  Map.insert AttrKeyGenMechanism (ValULong maxBound)
-    (Map.insert AttrLocal (ValBool False)
-      (Map.insert AttrNeverExtractable (ValBool False)
-        (Map.insert AttrAlwaysSensitive (ValBool False) filled)))
-  where
-    filled = foldr insertMissing (stampUsageDefaults attrs) [(AttrSensitive, False), (AttrExtractable, True)]
-    insertMissing (t, v) acc
-      | Map.member t acc = acc
-      | otherwise = Map.insert t (ValBool v) acc
 
 -- | Pending object from validated template attributes: the token
 -- flag decides the lifetime owner, the calling session the home
@@ -648,6 +510,30 @@ rejectOf (KeyDeny code why) = Reject Rejection
   , rejCause = Nothing
   }
 
+-- | Plan work whose output has a known length: a size query and a short
+-- buffer answer the length and run nothing, so they make no key.
+withOutputOf :: String -> Int -> OutputIntent -> KeyPlan -> KeyPlan
+withOutputOf name len intent plan = case fitOf len intent of
+  FitWhole -> plan
+  FitQuery -> KeyImmediate (Immediate PreparedCommit
+    { pcCode = CKR_OK
+    , pcDelta = StateDelta []
+    , pcPersist = []
+    , pcOutputs = [lenOut]
+    , pcReleases = []
+    , pcReasons = [name ++ " length query"]
+    })
+  FitShort -> KeyImmediate (Reject Rejection
+    { rejCode = CKR_BUFFER_TOO_SMALL
+    , rejOutputs = [lenOut]
+    , rejDelta = StateDelta []
+    , rejReleases = []
+    , rejReasons = [name ++ " does not fit: short buffer"]
+    , rejCause = Nothing
+    })
+  where
+    lenOut = NativeOutput (RegionBytes name intent) (encodeValue (ValULong (fromIntegral len)))
+
 -- | An internal malfunction: malformed driver answers and
 -- publication-arity violations. Zero objects, always.
 internal :: String -> PlanResult
@@ -668,43 +554,6 @@ keyBytesOf ost = case Map.lookup AttrValue (osAttrs ost) of
   Just (ValBytes bs) -> Just bs
   _ -> Nothing
 
--- | One sweep row: label (for refusal detail), key type,
--- lengths, and whether the driver sets odd DES parity (FIPS
--- 46-3: DES and DES2 only).
-keygenSweepSpecs :: [(MechanismId, (String, Word64, KeygenLens, Bool))]
-keygenSweepSpecs =
-  [ (desKeyGenMech, ("DES", ckkDes, KeygenFixed 8, True))
-  , (des2KeyGenMech, ("DES2", ckkDes2, KeygenFixed 16, True))
-  , (ideaKeyGenMech, ("IDEA", ckkIdea, KeygenFixed 16, False))
-  , (seedKeyGenMech, ("SEED", ckkSeed, KeygenFixed 16, False))
-  , (poly1305KeyGenMech, ("POLY1305", ckkPoly1305, KeygenFixed 32, False))
-  , (ariaKeyGenMech, ("ARIA", ckkAria, KeygenDiscrete [16, 24, 32], False))
-  , (camelliaKeyGenMech, ("CAMELLIA", ckkCamellia, KeygenDiscrete [16, 24, 32], False))
-  , (aesXtsKeyGenMech, ("AES-XTS", ckkAesXts, KeygenDiscrete [32, 64], False))
-  , (castKeyGenMech, ("CAST", ckkCast, KeygenRange 1 8, False))
-  , (cast3KeyGenMech, ("CAST3", ckkCast3, KeygenRange 1 8, False))
-  , (cast128KeyGenMech, ("CAST128", ckkCast128, KeygenRange 1 16, False))
-  , (rc2KeyGenMech, ("RC2", ckkRc2, KeygenRange 1 128, False))
-  , (rc4KeyGenMech, ("RC4", ckkRc4, KeygenRange 1 255, False))
-  , (blowfishKeyGenMech, ("BLOWFISH", ckkBlowfish, KeygenRange 4 56, False))
-  , (hkdfKeyGenMech, ("HKDF", ckkHkdf, KeygenRange 1 255, False))
-  , (sha1KeyGenMech, ("SHA-1-HMAC", ckkSha1Hmac, KeygenRange 1 1024, False))
-  , (sha224KeyGenMech, ("SHA224-HMAC", ckkSha224Hmac, KeygenRange 1 1024, False))
-  , (sha256KeyGenMech, ("SHA256-HMAC", ckkSha256Hmac, KeygenRange 1 1024, False))
-  , (sha384KeyGenMech, ("SHA384-HMAC", ckkSha384Hmac, KeygenRange 1 1024, False))
-  , (sha512KeyGenMech, ("SHA512-HMAC", ckkSha512Hmac, KeygenRange 1 1024, False))
-  , (sha512_224KeyGenMech, ("SHA512/224-HMAC", ckkSha512_224Hmac, KeygenRange 1 1024, False))
-  , (sha512_256KeyGenMech, ("SHA512/256-HMAC", ckkSha512_256Hmac, KeygenRange 1 1024, False))
-  , (sha3_224KeyGenMech, ("SHA3-224-HMAC", ckkSha3_224Hmac, KeygenRange 1 1024, False))
-  , (sha3_256KeyGenMech, ("SHA3-256-HMAC", ckkSha3_256Hmac, KeygenRange 1 1024, False))
-  , (sha3_384KeyGenMech, ("SHA3-384-HMAC", ckkSha3_384Hmac, KeygenRange 1 1024, False))
-  , (sha3_512KeyGenMech, ("SHA3-512-HMAC", ckkSha3_512Hmac, KeygenRange 1 1024, False))
-  , (blake2b160KeyGenMech, ("BLAKE2B-160-HMAC", ckkBlake2b160Hmac, KeygenRange 1 1024, False))
-  , (blake2b256KeyGenMech, ("BLAKE2B-256-HMAC", ckkBlake2b256Hmac, KeygenRange 1 1024, False))
-  , (blake2b384KeyGenMech, ("BLAKE2B-384-HMAC", ckkBlake2b384Hmac, KeygenRange 1 1024, False))
-  , (blake2b512KeyGenMech, ("BLAKE2B-512-HMAC", ckkBlake2b512Hmac, KeygenRange 1 1024, False))
-  ]
-
 -- | Key types that no listed mechanism uses, so none generates
 -- them. Objects of these types still create, read and derive, with
 -- the lengths that 0.8 generated.
@@ -716,50 +565,7 @@ retiredKeyLens =
   , (ckkJuniper, KeygenFixed 40)
   , (ckkGost28147, KeygenFixed 32)
   , (ckkSalsa20, KeygenFixed 32)
-  , (ckkTwofish, KeygenDiscrete [16, 24, 32])
+  , (ckkTwofish, KeygenOneOf Nothing [16, 24, 32])
   , (ckkRc5, KeygenRange 1 255)
   , (ckkSha512THmac, KeygenRange 1 1024)
   ]
-
--- | Plan one table-driven keygen: the template check fixes the
--- class and key type, then the shape admits the length (fixed
--- sizes default when absent, anything else needs @CKA_VALUE_LEN@).
-planSweepKeygen
-  :: SessionState -> MechanismId -> String -> Word64 -> KeygenLens -> Bool
-  -> [(AttributeType, AttributeValue)]
-  -> Either KeyDeny (PendingWork, CryptoEffect)
-planSweepKeygen st mech label kt lens parity tmpl =
-  case checkKeyTemplate ckoSecretKey kt tmpl of
-    Left deny -> Left deny
-    Right attrs -> case Map.lookup AttrValueLen attrs of
-      Just (ValULong n)
-        | lenOk lens (fromIntegral n) ->
-            Right (effect attrs (fromIntegral n))
-        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            (label ++ " length must be " ++ lenDesc lens ++ ": " ++ show n))
-      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        (label ++ " value length is malformed"))
-      Nothing -> case lens of
-        KeygenFixed d -> Right (effect attrs d)
-        _ -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-          (label ++ " keygen needs CKA_VALUE_LEN"))
-  where
-    effect attrs n =
-      ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-      , FxGenerateKey mech BS.empty (encodeGenArgs (args n))
-      )
-    args n
-      | parity = GenParityBytes n
-      | otherwise = GenBytes n
-
--- | Admit one sweep length (bytes) against its shape.
-lenOk :: KeygenLens -> Int -> Bool
-lenOk (KeygenFixed d) n = n == d
-lenOk (KeygenDiscrete ns) n = n `elem` ns
-lenOk (KeygenRange lo hi) n = n >= lo && n <= hi
-
--- | Refusal detail for one sweep shape.
-lenDesc :: KeygenLens -> String
-lenDesc (KeygenFixed d) = show d ++ " bytes"
-lenDesc (KeygenDiscrete ns) = "one of " ++ show ns ++ " bytes"
-lenDesc (KeygenRange lo hi) = show lo ++ " to " ++ show hi ++ " bytes"

@@ -8,7 +8,7 @@ module Haskoki.Engine.Driver.Hmac
   ) where
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
-import Data.Maybe (isJust)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
@@ -19,6 +19,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial
   , MacSpec (..)
   )
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoResult (..))
 import Haskoki.Recipe.Hmac
@@ -68,31 +69,8 @@ runHmacStart env spec key part = do
           releaseResource env rid
           pure (GotCryptoError (toCryptoError err))
 
--- | Digest stem of an HMAC recipe name, without the parameter-shape
--- suffix.
+-- | The digest in the name of an HMAC mechanism.
 hmacDigest :: MechanismName -> Maybe DigestAlg
-hmacDigest name
-  | Just stem <- T.stripSuffix "_HMAC_GENERAL" name = stemAlg stem
-  | Just stem <- T.stripSuffix "_HMAC" name = stemAlg stem
-  | otherwise = Nothing
-  where
-    stemAlg :: MechanismName -> Maybe DigestAlg
-    stemAlg stem
-      | stem == "CKM_BLAKE2B_512" = Just D_BLAKE2B512
-      | stem == "CKM_BLAKE2B_160" = Just D_BLAKE2B160
-      | stem == "CKM_BLAKE2B_256" = Just D_BLAKE2B256
-      | stem == "CKM_BLAKE2B_384" = Just D_BLAKE2B384
-      | stem == "CKM_SHA224" = Just D_SHA224
-      | stem == "CKM_SHA256" = Just D_SHA256
-      | stem == "CKM_SHA384" = Just D_SHA384
-      | stem == "CKM_SHA512" = Just D_SHA512
-      | stem == "CKM_SHA512_224" = Just D_SHA512_224
-      | stem == "CKM_SHA512_256" = Just D_SHA512_256
-      | stem == "CKM_SHA3_224" = Just D_SHA3_224
-      | stem == "CKM_SHA3_256" = Just D_SHA3_256
-      | stem == "CKM_SHA3_384" = Just D_SHA3_384
-      | stem == "CKM_SHA3_512" = Just D_SHA3_512
-      | stem == "CKM_SHA_1" = Just D_SHA1
-      | stem == "CKM_MD5" = Just D_MD5
-      | stem == "CKM_RIPEMD160" = Just D_RIPEMD160
-      | otherwise = Nothing
+hmacDigest name = do
+  stem <- T.stripSuffix "_HMAC" (fromMaybe name (T.stripSuffix "_GENERAL" name))
+  digestOfStem =<< T.stripPrefix "CKM_" stem

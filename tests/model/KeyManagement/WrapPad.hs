@@ -92,7 +92,7 @@ foreignWrap c plain = do
 unwrap :: Ctx -> Model -> ByteString -> [(AttributeType, AttributeValue)]
   -> IO (Either ReturnCode (Model, ExternalHandle))
 unwrap c m blob tmpl =
-  case planUnwrapKey defaultRules m (cSt c) aesKwMech BS.empty (cKek c) blob tmpl of
+  case planUnwrapKey m (cSt c) aesKwMech BS.empty (cKek c) blob tmpl of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
       case finishWork defaultRules m (cSt c) pw res of
@@ -193,7 +193,7 @@ generated c mech kty pubExtra privExtra = do
   let pub = [ (AttrClass, ValULong ckoPublicKey), (AttrKeyType, ValULong kty)
             , (AttrToken, ValBool False) ] ++ pubExtra
       m = cModel c
-  case planGenerateKeyPair defaultRules m (cSt c) mech pub (privateT kty ++ privExtra) of
+  case planGenerateKeyPair m (cSt c) mech pub (privateT kty ++ privExtra) of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
       cm <- finishCommit m (cSt c) pw res 2
@@ -279,7 +279,7 @@ caseKwInitialValue = withKek $ \c ->
           unplanned -> assertFailure (label ++ " plan: " ++ show unplanned) >> undefined
         backendWith iv = runCipher (cEnv c) DirEncrypt mech (KeyBytes spKey) iv (material len)
         other = BS.replicate width 0x01
-        back iv blob = case planUnwrapKey defaultRules m (cSt c) mech iv (cKek c) blob
+        back iv blob = case planUnwrapKey m (cSt c) mech iv (cKek c) blob
                               (secretT ckkGenericSecret (Just len)) of
           KeyEffect pw fx -> do
             res <- answerReal (cEnv c) m fx

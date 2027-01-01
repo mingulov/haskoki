@@ -84,6 +84,7 @@ import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Der (derOctet, montgomerySpkiFields, spkiPoint, unwrapEcPoint)
 import Haskoki.Recipe.Ecdh (curveWidthOfName, ecdhKdfServed, xdhCurveOfDer, xdhSecretWidth)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -114,11 +115,7 @@ wrapCompEcdhRecipes =
 
 -- | Resolve a mechanism id to its wrap-composition recipe, if covered.
 wrapCompEcdhRecipeFor :: MechanismId -> Maybe WrapCompEcdhRecipe
-wrapCompEcdhRecipeFor mid =
-  case [ r | r <- wrapCompEcdhRecipes
-           , MechanismId (mustGeneratedId (wceName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+wrapCompEcdhRecipeFor = recipeLookup mustGeneratedId wceName wrapCompEcdhRecipes
 
 -- | The group's canonical parameter codec: the agreement frame
 -- (KDF selector, shared data) plus the AES strength word. No

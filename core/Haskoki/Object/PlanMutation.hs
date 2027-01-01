@@ -40,6 +40,7 @@ import Haskoki.Types
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
+import Haskoki.Object.NewKey (templateFault)
 import Haskoki.Object.PlanCerts
 import Haskoki.Object.PlanQuery
 import Haskoki.Object.PlanReject
@@ -225,11 +226,9 @@ planCopyObject model st h tmpl = case resolveHandle model h of
         templateReject CKR_ACTION_PROHIBITED
           "source object is not copyable (CKA_COPYABLE=false)"
     | otherwise -> case dropUnkept (osAttrs src) <$> checkDuplicates tmpl of
-        Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
-          ("contradictory attribute: " ++ show t)
+        Left t -> uncurry templateReject (templateFault (TemplateContradiction t))
         Right overRaw -> case wrongShape (Map.toList overRaw) of
-          Just t -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
-            ("wrong shape for attribute: " ++ show t)
+          Just t -> uncurry templateReject (templateFault (TemplateWrongType t))
           Nothing
             | Map.lookup AttrTrusted overRaw == Just (ValBool True)
             , ssLogin st /= LoginSO ->
@@ -404,11 +403,9 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
         templateReject (admitCode deny)
           "cannot modify token objects here: read-only session or write-protected token"
     | otherwise -> case dropUnkept (osAttrs ost) <$> checkDuplicates tmpl of
-        Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
-          ("contradictory attribute: " ++ show t)
+        Left t -> uncurry templateReject (templateFault (TemplateContradiction t))
         Right over -> case wrongShape (Map.toList over) of
-          Just t -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
-            ("wrong shape for attribute: " ++ show t)
+          Just t -> uncurry templateReject (templateFault (TemplateWrongType t))
           Nothing
             | Map.lookup AttrTrusted over == Just (ValBool True)
             , ssLogin st /= LoginSO ->

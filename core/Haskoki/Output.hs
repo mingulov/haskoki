@@ -32,6 +32,8 @@ module Haskoki.Output
   , OpDisposition (..)
   , ResultDisposition (..)
   , planOneShot
+  , Fit (..)
+  , fitOf
   , verdictPlan
   , maxOutputBytes
   , LengthError (..)
@@ -134,6 +136,20 @@ verdictPlan name code why = OutputPlan
   , opReasons = [why]
   }
 
+-- | How a caller's buffer answers an output of a known length.
+data Fit
+  = FitQuery -- ^ no buffer: the caller asks for the length
+  | FitShort -- ^ @CKR_BUFFER_TOO_SMALL@, with the length
+  | FitWhole
+  deriving (Eq, Show)
+
+fitOf :: Int -> OutputIntent -> Fit
+fitOf required intent = case intent of
+  IntentNull -> FitQuery
+  IntentBuffer cap
+    | cap < fromIntegral required -> FitShort
+    | otherwise -> FitWhole
+
 -- | Plan one call of a one-shot byte operation (the sign-final
 -- slice): @name@ is the region, @out@ the full required output.
 --
@@ -161,8 +177,8 @@ planOneShot (OpLive (Consumption n)) name out intent =
       required = fromIntegral (BS.length out)
       region = RegionBytes name intent
       disp code d = [ResultDisposition [name] code d]
-  in case intent of
-    IntentNull ->
+  in case fitOf (BS.length out) intent of
+    FitQuery ->
       ( OpLive (Consumption n)
       , OutputPlan
           { opCode = CKR_OK
@@ -172,27 +188,26 @@ planOneShot (OpLive (Consumption n)) name out intent =
           , opReasons = ["size query"]
           }
       )
-    IntentBuffer cap
-      | cap < required ->
-          ( OpLive (Consumption n)
-          , OutputPlan
-              { opCode = CKR_BUFFER_TOO_SMALL
-              , opWrites = []
-              , opLengths = [([name], required)]
-              , opDispositions = disp CKR_BUFFER_TOO_SMALL OpKeep
-              , opReasons = ["short buffer: retry with the reported length"]
-              }
-          )
-      | otherwise ->
-          ( OpLive (Consumption (n + 1))
-          , OutputPlan
-              { opCode = CKR_OK
-              , opWrites = [TypedWrite [name] region (PayloadBytes out)]
-              , opLengths = [([name], required)]
-              , opDispositions = disp CKR_OK OpTerminate
-              , opReasons = ["exact write; input consumed"]
-              }
-          )
+    FitShort ->
+      ( OpLive (Consumption n)
+      , OutputPlan
+          { opCode = CKR_BUFFER_TOO_SMALL
+          , opWrites = []
+          , opLengths = [([name], required)]
+          , opDispositions = disp CKR_BUFFER_TOO_SMALL OpKeep
+          , opReasons = ["short buffer: retry with the reported length"]
+          }
+      )
+    FitWhole ->
+      ( OpLive (Consumption (n + 1))
+      , OutputPlan
+          { opCode = CKR_OK
+          , opWrites = [TypedWrite [name] region (PayloadBytes out)]
+          , opLengths = [([name], required)]
+          , opDispositions = disp CKR_OK OpTerminate
+          , opReasons = ["exact write; input consumed"]
+          }
+      )
 
 -- ---------------------------------------------------------------------------
 -- Part 2: bounds, bindings, and region plans

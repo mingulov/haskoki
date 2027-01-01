@@ -45,6 +45,8 @@ module Haskoki.Engine.Synthetic.PureOps
   , x509StreamFrame
   , classCipher
   , classCipherFor
+  , classOpen
+  , classSeal
   , synthWrapSeal
   , synthWrapOpen
   , wrapTagKey
@@ -60,6 +62,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Data.Maybe (fromMaybe)
+import Data.List (isSuffixOf)
 import Data.Word (Word8, Word64)
 
 import Haskoki.Engine.Backend
@@ -576,6 +579,28 @@ classCipherFor :: CipherSpec -> ByteString -> ByteString -> ByteString -> ByteSt
 classCipherFor C_AES256_CBC kb iv input = classCipher kb iv input
 classCipherFor spec kb iv input =
   classCipher (BC8.pack (show spec) <> kb) iv input
+
+-- | Encrypt and decrypt for the cipher calls: the stream above, but a
+-- CBC block also takes in the ciphertext block before it, so that the
+-- last block depends on the whole message, as the block-cipher MACs need.
+classSeal, classOpen :: CipherSpec -> ByteString -> ByteString -> ByteString -> ByteString
+classSeal spec kb iv input
+  | isCbc spec = BS.concat (drop 1 (scanl chain (BS.replicate (BS.length iv) 0)
+      (blocksOf (BS.length iv) (classCipherFor spec kb iv input))))
+  | otherwise = classCipherFor spec kb iv input
+  where chain prev block = BS.packZipWith xor prev block
+classOpen spec kb iv input
+  | isCbc spec = classCipherFor spec kb iv
+      (BS.packZipWith xor input (BS.replicate (BS.length iv) 0 <> input))
+  | otherwise = classCipherFor spec kb iv input
+
+isCbc :: CipherSpec -> Bool
+isCbc = isSuffixOf "_CBC" . show
+
+blocksOf :: Int -> ByteString -> [ByteString]
+blocksOf n bs
+  | BS.null bs || n <= 0 = []
+  | otherwise = let (b, rest) = BS.splitAt n bs in b : blocksOf n rest
 
 -- | Synthetic wrap seal (test construction, NOT RFC 3394/5649):
 -- the input is zero-padded to a multiple of 8, XORed with the

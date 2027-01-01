@@ -20,7 +20,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest, x963Kdf)
+import Haskoki.Engine.Driver.Common (digestOfStem, x963Kdf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ecdh
@@ -51,7 +51,7 @@ ecdhParamsFor mech params = do
 ecdhKdfFor :: ByteString -> Maybe (DigestAlg, ByteString)
 ecdhKdfFor params = do
   (kdf, shared, _) <- decodeEcdhParams params
-  alg <- ecdhKdfStem kdf >>= rsaDigest
+  alg <- ecdhKdfStem kdf >>= digestOfStem
   pure (alg, shared)
 
 -- | An ECDH mechanism regardless of parameter validity (drives the

@@ -271,7 +271,7 @@ casePlan = do
       mh = mkMultiModel ckkSha256Hmac True
   -- Accepted: PRF multi over a generic base; the SK array resolves
   -- onto fxKeys in order; the missing length defaults to the width.
-  case planDerive experimentalRules m testSession multiMech baseHandle
+  case planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDeriveMulti mech (Just oid) keys params info total) -> do
       assertEqual "mech" multiMech mech
@@ -282,7 +282,7 @@ casePlan = do
       assertEqual "default width" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: PRF multi truncates left under an explicit short length.
-  case planDerive experimentalRules m testSession multiMech baseHandle
+  case planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDeriveMulti _ (Just oid) keys _ _ total) -> do
       assertEqual "base" baseOid oid
@@ -290,7 +290,7 @@ casePlan = do
       assertEqual "total" 16 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: PRF multi over an HMAC base.
-  case planDerive experimentalRules mh testSession multiMech baseHandle
+  case planDerive mh testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 32]) of
     KeyEffect _ (FxDeriveMulti mech (Just oid) _ _ _ total) -> do
       assertEqual "mech" multiMech mech
@@ -298,7 +298,7 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: PRF+ multi with an explicit length.
-  case planDerive experimentalRules m testSession multiMech baseHandle
+  case planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiPlusFrame [derivedTmpl 48]) of
     KeyEffect _ (FxDeriveMulti mech (Just oid) keys _ _ total) -> do
       assertEqual "mech" multiMech mech
@@ -307,23 +307,23 @@ casePlan = do
       assertEqual "total" 48 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: the missing key type defaults to generic secret.
-  case planDerive experimentalRules m testSession multiMech baseHandle
+  case planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmplNoType 32]) of
     KeyEffect (PwDerive _ _) (FxDeriveMulti _ _ _ _ _ total) ->
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse with the params code.
   expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 32]))
   -- An unmapped PRF selector refuses with the spec code.
   expectDeny "unmapped prf" CKR_MECHANISM_PARAM_INVALID
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams (encodeIke2MultiParams 0 False [405]
         (BS.replicate 16 1) (BS.replicate 16 2)) [derivedTmpl 32]))
   -- An unknown SK handle refuses typed.
   expectDeny "unknown sk" CKR_KEY_HANDLE_INVALID
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams (encodeIke2MultiParams 4 False [405, 999]
         (BS.replicate 16 1) (BS.replicate 16 2)) [derivedTmpl 32]))
   -- A wrong-typed SK refuses typed.
@@ -331,35 +331,35 @@ casePlan = do
         (\o -> o { osAttrs = Map.insert AttrKeyType (ValULong ckkEc) (osAttrs o) })
         sk2Oid (mObjects m) }
   expectDeny "ec sk" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive experimentalRules mEcSk testSession multiMech baseHandle
+    (planDerive mEcSk testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 32]))
   -- An SK without the derive mark refuses typed.
   let mSealedSk = m { mObjects = Map.adjust
         (\o -> o { osAttrs = Map.insert AttrDerive (ValBool False) (osAttrs o) })
         sk2Oid (mObjects m) }
   expectDeny "sealed sk" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive experimentalRules mSealedSk testSession multiMech baseHandle
+    (planDerive mSealedSk testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 32]))
   -- PRF output past the width refuses typed.
   expectDeny "prf over width" CKR_KEY_SIZE_RANGE
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 33]))
   -- PRF+ without a length refuses incomplete.
   expectDeny "prf+ no length" CKR_TEMPLATE_INCOMPLETE
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiPlusFrame [derivedTmplNoLen]))
   -- PRF+ past 255 widths refuses typed (SHA-256: 8160).
   expectDeny "prf+ over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive experimentalRules m testSession multiMech baseHandle
+    (planDerive m testSession multiMech baseHandle
       (encodeDeriveParams multiPlusFrame [derivedTmpl 8161]))
   -- A non-derive-marked base refuses typed.
   expectDeny "sealed base" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive experimentalRules (mkMultiModel ckkGenericSecret False)
+    (planDerive (mkMultiModel ckkGenericSecret False)
       testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 32]))
   -- A wrong-typed base refuses typed.
   expectDeny "ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive experimentalRules (mkMultiModel ckkEc True)
+    (planDerive (mkMultiModel ckkEc True)
       testSession multiMech baseHandle
       (encodeDeriveParams multiFrame [derivedTmpl 32]))
 
@@ -426,7 +426,7 @@ caseResumePlan = do
       mh = mkMultiModel ckkSha256Hmac True
   -- Accepted: resumption over a generic base; the missing length
   -- fills to exactly one PRF width.
-  case planDerive experimentalRules m testSession resumeMech baseHandle
+  case planDerive m testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" resumeMech mech
@@ -436,7 +436,7 @@ caseResumePlan = do
       assertEqual "one width" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: resumption over an HMAC base.
-  case planDerive experimentalRules mh testSession resumeMech baseHandle
+  case planDerive mh testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ (Just oid) Nothing _ _ total) -> do
       assertEqual "base" baseOid oid
@@ -444,28 +444,28 @@ caseResumePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse with the params code.
   expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
-    (planDerive experimentalRules m testSession resumeMech baseHandle
+    (planDerive m testSession resumeMech baseHandle
       (encodeDeriveParams "junk" [derivedTmplNoLen]))
   -- An unmapped PRF selector refuses with the spec code.
   expectDeny "unmapped prf" CKR_MECHANISM_PARAM_INVALID
-    (planDerive experimentalRules m testSession resumeMech baseHandle
+    (planDerive m testSession resumeMech baseHandle
       (encodeDeriveParams (encodeIke2ResumeParams 0
         (BS.replicate 16 1) (BS.replicate 16 2)) [derivedTmplNoLen]))
   -- Any explicit length refuses inconsistent, even the width itself.
   expectDeny "explicit width" CKR_TEMPLATE_INCONSISTENT
-    (planDerive experimentalRules m testSession resumeMech baseHandle
+    (planDerive m testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmpl 32]))
   expectDeny "explicit short" CKR_TEMPLATE_INCONSISTENT
-    (planDerive experimentalRules m testSession resumeMech baseHandle
+    (planDerive m testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmpl 16]))
   -- A non-derive-marked base refuses typed.
   expectDeny "sealed base" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive experimentalRules (mkMultiModel ckkGenericSecret False)
+    (planDerive (mkMultiModel ckkGenericSecret False)
       testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmplNoLen]))
   -- A wrong-typed base refuses typed.
   expectDeny "ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive experimentalRules (mkMultiModel ckkEc True)
+    (planDerive (mkMultiModel ckkEc True)
       testSession resumeMech baseHandle
       (encodeDeriveParams resumeFrame [derivedTmplNoLen]))
 

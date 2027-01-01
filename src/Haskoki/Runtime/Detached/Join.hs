@@ -535,7 +535,7 @@ replanRecipe rules m st recFunc recipe = case recipe of
     | otherwise -> Left "recipe/function incoherence"
   RecipeGenKey _ _ fx tmpl owned
     | recFunc == JobGenKey -> case fx of
-        FxGenerateKey mech params _ -> case planGenerateKey rules m st mech params (Map.toList tmpl) of
+        FxGenerateKey mech params _ -> case planGenerateKey m st mech params (Map.toList tmpl) of
           KeyEffect (PwGenerateKey k) fx'
             | fx' == fx -> Right (WorkKey (joinReservation st)
                 (PwGenerateKey k { poOwner = joinOwner owned }) fx')
@@ -548,7 +548,7 @@ replanRecipe rules m st recFunc recipe = case recipe of
   RecipeGenKeyPair _ _ fx pub priv pubOwned privOwned
     | recFunc == JobGenKeyPair -> case fx of
         FxGenerateKey mech _ _ ->
-          case planGenerateKeyPair rules m st mech (Map.toList pub) (Map.toList priv) of
+          case planGenerateKeyPair m st mech (Map.toList pub) (Map.toList priv) of
             KeyEffect (PwGeneratePair pubK privK) fx'
               | fx' == fx -> Right (WorkKey (joinReservation st)
                   (PwGeneratePair pubK { poOwner = joinOwner pubOwned }

@@ -72,6 +72,7 @@ import Data.Word (Word8)
 
 import Haskoki.Bytes (takeSized, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -198,8 +199,4 @@ tlsKdfRecipes =
 
 -- | Resolve a mechanism id to its TLS-KDF recipe, if covered.
 tlsKdfRecipeFor :: MechanismId -> Maybe TlsKdfRecipe
-tlsKdfRecipeFor mid =
-  case [ r | r <- tlsKdfRecipes
-           , MechanismId (mustGeneratedId (tkName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+tlsKdfRecipeFor = recipeLookup mustGeneratedId tkName tlsKdfRecipes

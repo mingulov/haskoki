@@ -257,7 +257,7 @@ casePlan :: IO ()
 casePlan = do
   let m = mkKeyMatModel ckkGenericSecret True
   -- Accepted: TLS 1.0 mac0/key16/iv16 plans two keys + two IVs.
-  case planDerive defaultRules m testSession tls10Mech baseHandle
+  case planDerive m testSession tls10Mech baseHandle
       (encodeDeriveParams tls10Frame [keyMatTmpl]) of
     KeyEffect (PwDeriveIv _ lens ivs) (FxDerive mech _ _ _ _ total) -> do
       assertEqual "mech" tls10Mech mech
@@ -266,7 +266,7 @@ casePlan = do
       assertEqual "block total" 64 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: TLS 1.2 mac160 plans four keys + two IVs.
-  case planDerive defaultRules m testSession tls12Mech baseHandle
+  case planDerive m testSession tls12Mech baseHandle
       (encodeDeriveParams tls12MacFrame [keyMatTmpl]) of
     KeyEffect (PwDeriveIv _ lens ivs) (FxDerive mech _ _ _ _ total) -> do
       assertEqual "mech" tls12Mech mech
@@ -275,7 +275,7 @@ casePlan = do
       assertEqual "block total" 104 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: KEY_SAFE suppresses IVs even when the frame carries them.
-  case planDerive defaultRules m testSession tlsSafeMech baseHandle
+  case planDerive m testSession tlsSafeMech baseHandle
       (encodeDeriveParams tls12Frame [keyMatTmpl]) of
     KeyEffect (PwDeriveIv _ lens ivs) (FxDerive mech _ _ _ _ total) -> do
       assertEqual "mech" tlsSafeMech mech
@@ -285,17 +285,17 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession tls12Mech baseHandle
+    (planDerive m testSession tls12Mech baseHandle
       (encodeDeriveParams "junk" [keyMatTmpl]))
   -- A template length refuses: lengths come from params.
   expectDeny "value len present" CKR_TEMPLATE_INCONSISTENT
-    (planDerive defaultRules m testSession tls12Mech baseHandle
+    (planDerive m testSession tls12Mech baseHandle
       (encodeDeriveParams tls12Frame
         [keyMatTmpl ++ [(AttrValueLen, ValULong 20)]]))
   -- Protection differing from the base refuses (the oracle's
   -- template-conflict leg).
   expectDeny "sensitive conflict" CKR_TEMPLATE_INCONSISTENT
-    (planDerive defaultRules m testSession tls10Mech baseHandle
+    (planDerive m testSession tls10Mech baseHandle
       (encodeDeriveParams tls10Frame
         [[ (AttrClass, ValULong ckoSecretKey)
         , (AttrKeyType, ValULong ckkGenericSecret)
@@ -305,7 +305,7 @@ casePlan = do
         ]]))
   -- A wrong-typed base refuses typed.
   expectDeny "aes base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules (mkKeyMatModel ckkAes True) testSession tls12Mech baseHandle
+    (planDerive (mkKeyMatModel ckkAes True) testSession tls12Mech baseHandle
       (encodeDeriveParams tls12Frame [keyMatTmpl]))
 
 caseDriverMap :: IO ()

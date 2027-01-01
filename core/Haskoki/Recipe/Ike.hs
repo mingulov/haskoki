@@ -57,6 +57,7 @@ import Data.Word (Word64, Word8)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -178,8 +179,4 @@ ikeRecipes =
 
 -- | Resolve a mechanism id to its IKE recipe, if covered.
 ikeRecipeFor :: MechanismId -> Maybe IkeRecipe
-ikeRecipeFor mid =
-  case [ r | r <- ikeRecipes
-           , MechanismId (mustGeneratedId (ikName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+ikeRecipeFor = recipeLookup mustGeneratedId ikName ikeRecipes

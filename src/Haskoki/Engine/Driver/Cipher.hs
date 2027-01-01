@@ -102,21 +102,21 @@ isRc2Mech mech = case cipherRecipeFor mech of
 -- to @K1||K2||K1@).
 cipherCtor :: MechanismName -> Int -> Maybe CipherSpec
 cipherCtor name keyLen
-  | name == "CKM_AES_CBC" || name == "CKM_AES_CBC_PAD" = aesCbc keyLen
-  | name == "CKM_AES_CTR" = aesCtr keyLen
-  | name == "CKM_AES_ECB" = aesEcb keyLen
-  | name == "CKM_AES_CTS" = aesCts keyLen
-  | name == "CKM_AES_CFB128" = aesCfb128 keyLen
-  | name == "CKM_AES_CFB8" = aesCfb8 keyLen
-  | name == "CKM_AES_CFB1" = aesCfb1 keyLen
-  | name == "CKM_AES_OFB" = aesOfb keyLen
-  | name == "CKM_AES_KEY_WRAP" = aesKw keyLen
-  | name == "CKM_AES_KEY_WRAP_KWP" = aesKwp keyLen
-  | name == "CKM_AES_KEY_WRAP_PAD" = aesKwp keyLen
+  | name == "CKM_AES_CBC" || name == "CKM_AES_CBC_PAD" = aesCbc
+  | name == "CKM_AES_CTR" = aesCtr
+  | name == "CKM_AES_ECB" = aesEcb
+  | name == "CKM_AES_CTS" = aesCts
+  | name == "CKM_AES_CFB128" = aesCfb128
+  | name == "CKM_AES_CFB8" = aesCfb8
+  | name == "CKM_AES_CFB1" = aesCfb1
+  | name == "CKM_AES_OFB" = aesOfb
+  | name == "CKM_AES_KEY_WRAP" = aesKw
+  | name == "CKM_AES_KEY_WRAP_KWP" = aesKwp
+  | name == "CKM_AES_KEY_WRAP_PAD" = aesKwp
   -- KW-PKCS7 pads in the pure layer and executes the plain KW
   -- spec (the optional caller IV rides the params, empty means
   -- the default AIV).
-  | name == "CKM_AES_KEY_WRAP_PKCS7" = aesKw keyLen
+  | name == "CKM_AES_KEY_WRAP_PKCS7" = aesKw
   | name == "CKM_AES_XTS" = aesXts keyLen
   | name == "CKM_DES3_CBC" || name == "CKM_DES3_CBC_PAD" = des3 C_DES3_CBC
   | name == "CKM_DES3_ECB" = des3 C_DES3_ECB
@@ -138,72 +138,27 @@ cipherCtor name keyLen
   | name == "CKM_BLOWFISH_CBC" || name == "CKM_BLOWFISH_CBC_PAD" = blowfish C_BLOWFISH_CBC
   | name == "CKM_RC4" = rc4any C_RC4
   | name == "CKM_ARIA_CBC" || name == "CKM_ARIA_CBC_PAD" =
-      aria C_ARIA128_CBC C_ARIA192_CBC C_ARIA256_CBC
-  | name == "CKM_ARIA_ECB" = aria C_ARIA128_ECB C_ARIA192_ECB C_ARIA256_ECB
+      byWidth C_ARIA128_CBC C_ARIA192_CBC C_ARIA256_CBC
+  | name == "CKM_ARIA_ECB" = byWidth C_ARIA128_ECB C_ARIA192_ECB C_ARIA256_ECB
   | name == "CKM_CAMELLIA_CBC" || name == "CKM_CAMELLIA_CBC_PAD" =
-      aria C_CAMELLIA128_CBC C_CAMELLIA192_CBC C_CAMELLIA256_CBC
+      byWidth C_CAMELLIA128_CBC C_CAMELLIA192_CBC C_CAMELLIA256_CBC
   | name == "CKM_CAMELLIA_ECB" =
-      aria C_CAMELLIA128_ECB C_CAMELLIA192_ECB C_CAMELLIA256_ECB
-  | name == "CKM_CAMELLIA_CTR" = camCtr keyLen
+      byWidth C_CAMELLIA128_ECB C_CAMELLIA192_ECB C_CAMELLIA256_ECB
+  | name == "CKM_CAMELLIA_CTR" = byWidth C_CAMELLIA128_CTR C_CAMELLIA192_CTR C_CAMELLIA256_CTR
   | otherwise = Nothing
   where
-    aesCbc n = case n of
-      16 -> Just C_AES128_CBC
-      24 -> Just C_AES192_CBC
-      32 -> Just C_AES256_CBC
-      _ -> Nothing
-    aesCtr n = case n of
-      16 -> Just C_AES128_CTR
-      24 -> Just C_AES192_CTR
-      32 -> Just C_AES256_CTR
-      _ -> Nothing
-    camCtr n = case n of
-      16 -> Just C_CAMELLIA128_CTR
-      24 -> Just C_CAMELLIA192_CTR
-      32 -> Just C_CAMELLIA256_CTR
-      _ -> Nothing
-    aesEcb n = case n of
-      16 -> Just C_AES128_ECB
-      24 -> Just C_AES192_ECB
-      32 -> Just C_AES256_ECB
-      _ -> Nothing
-    aesCts n = case n of
-      16 -> Just C_AES128_CTS
-      24 -> Just C_AES192_CTS
-      32 -> Just C_AES256_CTS
-      _ -> Nothing
-    aesCfb128 n = case n of
-      16 -> Just C_AES128_CFB128
-      24 -> Just C_AES192_CFB128
-      32 -> Just C_AES256_CFB128
-      _ -> Nothing
-    aesCfb8 n = case n of
-      16 -> Just C_AES128_CFB8
-      24 -> Just C_AES192_CFB8
-      32 -> Just C_AES256_CFB8
-      _ -> Nothing
-    aesCfb1 n = case n of
-      16 -> Just C_AES128_CFB1
-      24 -> Just C_AES192_CFB1
-      32 -> Just C_AES256_CFB1
-      _ -> Nothing
-    aesOfb n = case n of
-      16 -> Just C_AES128_OFB
-      24 -> Just C_AES192_OFB
-      32 -> Just C_AES256_OFB
-      _ -> Nothing
-    aesKw n = case n of
-      16 -> Just C_AES128_KW
-      24 -> Just C_AES192_KW
-      32 -> Just C_AES256_KW
-      _ -> Nothing
+    aesCbc = byWidth C_AES128_CBC C_AES192_CBC C_AES256_CBC
+    aesCtr = byWidth C_AES128_CTR C_AES192_CTR C_AES256_CTR
+    aesEcb = byWidth C_AES128_ECB C_AES192_ECB C_AES256_ECB
+    aesCts = byWidth C_AES128_CTS C_AES192_CTS C_AES256_CTS
+    aesCfb128 = byWidth C_AES128_CFB128 C_AES192_CFB128 C_AES256_CFB128
+    aesCfb8 = byWidth C_AES128_CFB8 C_AES192_CFB8 C_AES256_CFB8
+    aesCfb1 = byWidth C_AES128_CFB1 C_AES192_CFB1 C_AES256_CFB1
+    aesOfb = byWidth C_AES128_OFB C_AES192_OFB C_AES256_OFB
+    aesKw = byWidth C_AES128_KW C_AES192_KW C_AES256_KW
     -- CKM_AES_KEY_WRAP_PAD takes KWP semantics (the oracle runs no
     -- distinct vectors for it and calls it the "KWP-PAD path").
-    aesKwp n = case n of
-      16 -> Just C_AES128_KWP
-      24 -> Just C_AES192_KWP
-      32 -> Just C_AES256_KWP
-      _ -> Nothing
+    aesKwp = byWidth C_AES128_KWP C_AES192_KWP C_AES256_KWP
     -- XTS keys are double-width (data + tweak halves); there is no
     -- 192 width (the provider has no AES-192-XTS).
     aesXts n = case n of
@@ -229,7 +184,7 @@ cipherCtor name keyLen
     rc4any spec
       | keyLen >= 1 && keyLen <= 255 = Just spec
       | otherwise = Nothing
-    aria c128 c192 c256 = case keyLen of
+    byWidth c128 c192 c256 = case keyLen of
       16 -> Just c128
       24 -> Just c192
       32 -> Just c256

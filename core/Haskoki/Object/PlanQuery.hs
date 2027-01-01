@@ -52,6 +52,7 @@ import Haskoki.Types
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
+import Haskoki.Object.NewKey (templateFault)
 import Haskoki.Object.Mechanisms (mechanismObjects)
 import Haskoki.Object.PlanReject
 import Haskoki.Object.Profiles (profileObjects)
@@ -80,8 +81,7 @@ import Haskoki.Object.PlanCerts
 planFindObjects
   :: Rules -> Model -> SessionState -> [(AttributeType, AttributeValue)] -> PlanResult
 planFindObjects rules model st tmpl = case checkDuplicates tmpl of
-  Left t -> templateReject CKR_TEMPLATE_INCONSISTENT
-    ("contradictory attribute: " ++ show t)
+  Left t -> uncurry templateReject (templateFault (TemplateContradiction t))
   Right q ->
     let matches =
           [ (oid, ost)

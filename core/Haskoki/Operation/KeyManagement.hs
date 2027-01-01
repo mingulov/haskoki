@@ -173,8 +173,6 @@ module Haskoki.Operation.KeyManagement
   , pbeMd5Cast3KeyGenMech
   , pbeMd5Cast128KeyGenMech
   , pbkd2KeygenMaxBytes
-  , genericSecretKeygenMinBytes
-  , genericSecretKeygenMaxBytes
   , ecKeyPairGenMech
   , ecExtraBitsKeyPairGenMech
   , rsaKeyPairGenMech
@@ -210,6 +208,7 @@ module Haskoki.Operation.KeyManagement
   , checkDerivedTarget
   , sealedByteOpChildOk
   , pendingFromAttrs
+  , withOutputOf
   , ByteOpsProtection (..)
   , byteOpsProtectionOf
   , resolveByteOpsProtection
@@ -253,7 +252,6 @@ import Haskoki.Operation.KeyManagement.Template
 import Haskoki.Operation.KeyManagement.Types
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Request (OutputIntent (..))
-import Haskoki.Rules (Rules)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ReturnCode (..)
@@ -327,21 +325,21 @@ planWrapKey model st mech params wrapH targetH intent
 -- 'planRsaCompUnwrapKey', the RSA mechanisms measure
 -- modulus-wide through 'planRsaUnwrapKey'.
 planUnwrapKey
-  :: Rules -> Model -> SessionState -> MechanismId -> ByteString
+  :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planUnwrapKey rules model st mech params wrapH blob tmpl
-  | isCbcWrapMech mech = planCbcUnwrapKey rules model st mech params wrapH blob tmpl
+planUnwrapKey model st mech params wrapH blob tmpl
+  | isCbcWrapMech mech = planCbcUnwrapKey model st mech params wrapH blob tmpl
   | mech == aesKwMech || mech == aesKwPadMech || mech == aesKwpMech =
-      planAesKwUnwrapKey rules model st mech params wrapH blob tmpl
+      planAesKwUnwrapKey model st mech params wrapH blob tmpl
   | mech == aesKwp7Mech =
-      planAesKwPkcs7UnwrapKey rules model st mech params wrapH blob tmpl
+      planAesKwPkcs7UnwrapKey model st mech params wrapH blob tmpl
   | mech == ecdhAesKwMech || mech == ecdhCofAesKwMech || mech == ecdhXAesKwMech =
-      planEcdhCompUnwrapKey rules model st mech params wrapH blob tmpl
+      planEcdhCompUnwrapKey model st mech params wrapH blob tmpl
   | mech == rsaAesKwMech =
-      planRsaCompUnwrapKey rules model st mech params wrapH blob tmpl
+      planRsaCompUnwrapKey model st mech params wrapH blob tmpl
   | mech == rsaPkcsMech || mech == rsaOaepMech || mech == rsaX509Mech =
-      planRsaUnwrapKey rules model st mech params wrapH blob tmpl
+      planRsaUnwrapKey model st mech params wrapH blob tmpl
   | otherwise =
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a wrap mechanism: " ++ show mech))

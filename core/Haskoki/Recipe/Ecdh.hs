@@ -70,6 +70,7 @@ import qualified Data.Text.Encoding as TE
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Der (curveTable, montgomeryTable, whole)
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -231,8 +232,4 @@ ecdhRecipes =
 
 -- | Resolve a mechanism id to its ECDH recipe, if covered.
 ecdhRecipeFor :: MechanismId -> Maybe EcdhRecipe
-ecdhRecipeFor mid =
-  case [ r | r <- ecdhRecipes
-           , MechanismId (mustGeneratedId (rhName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+ecdhRecipeFor = recipeLookup mustGeneratedId rhName ecdhRecipes

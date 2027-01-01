@@ -48,15 +48,14 @@ module Haskoki.Operation.Derive
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (maybeToList)
+import Data.Maybe (fromMaybe, maybeToList)
 import Data.Word (Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
-import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState)
-import Haskoki.Object (effectiveAttrs, effectiveExtractable, effectiveSensitive)
+import Haskoki.Model (Model (..), ObjectState (..), SessionState)
+import Haskoki.Object (Origin (..), stampKey, effectiveAttrs, effectiveExtractable, effectiveSensitive)
 import Haskoki.Operation.Derive.Framing
 import Haskoki.Operation.Derive.Resolution
-import Haskoki.Operation.Derive.Stamping
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
@@ -80,6 +79,7 @@ import Haskoki.Operation.KeyManagement
   , resolveByteOpsProtection
   , sealedByteOpChildOk
   )
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Dh
   ( DhRecipe (..)
   , decodeDhParams
@@ -102,9 +102,7 @@ import Haskoki.Recipe.Ecdh
   , ecdhSecretWidth
   )
 import Haskoki.Recipe.Kdf
-  ( kdfCodeDigest
-  , kdfDigestWidth
-  , KdfRecipe (..)
+  ( KdfRecipe (..)
   , kdfParamsValid
   , kdfRecipeFor
   , kdfShaWidth
@@ -193,8 +191,6 @@ import Haskoki.Recipe.TlsPrf
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.KeyMatrix (cipherKeyTypes)
-import Haskoki.Rules (Rules)
-import Haskoki.Session (admitCode, admitObjects)
 import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 
 -- | Plan one (possibly multi-key) derivation: the mechanism must be
@@ -225,9 +221,9 @@ import Haskoki.Types (ExternalHandle (..), ReturnCode (..))
 -- EXACT validated template count (post-validation: an
 -- unvalidated count could over-refuse).
 planDerive
-  :: Rules -> Model -> SessionState -> MechanismId -> ExternalHandle
+  :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> ByteString -> KeyPlan
-planDerive rules model st mech baseH blob
+planDerive model st mech baseH blob
   | mech == hkdfDataMech = case decodeDeriveParams blob of
       Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
         "malformed derive arguments")
@@ -345,8 +341,8 @@ planDerive rules model st mech baseH blob
                 -- the templates ask for, and a target with no type
                 -- and no length takes the digest width.
                 | Just (kdf, _, _) <- decodeEcdhParams ecdhBlob
-                , Just w <- ecdhKdfStem kdf >>= kdfDigestWidth ->
-                    finishMerged (Right . stampDerived (osAttrs ost) []) tmpls
+                , Just w <- ecdhKdfStem kdf >>= digestWidth ->
+                    finishMerged (Right . stampKey (DerivedFrom [osAttrs ost])) tmpls
                       maxDerivedTotal "derived total exceeds the derive ceiling"
                       (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
                       (SpecLenDefault w True)
@@ -416,7 +412,7 @@ planDerive rules model st mech baseH blob
           -- 24) or refuses INCOMPLETE (AES has none); a length past
           -- the digest width is a capacity error.
           | otherwise -> case kdfShaWidth r of
-              Just w -> finishMerged (Right . stampDerived (osAttrs ost) []) tmpls w
+              Just w -> finishMerged (Right . stampKey (DerivedFrom [osAttrs ost])) tmpls w
                 "derived total exceeds the digest width"
                 (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty)
                 (SpecLenDefault w False)
@@ -597,7 +593,7 @@ planDerive rules model st mech baseH blob
                                 KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
                                   "IKE PRF output is always the PRF length")
                             | otherwise -> finishMerged
-                            (Right . stampDerived (osAttrs ost) (maybeToList mAuxAttrs)) tmpls
+                            (Right . stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs))) tmpls
                             (if truncates then BS.length mat else ceilingN)
                             "derived total exceeds the IKE ceiling"
                             -- The previous-key material rides the info
@@ -615,7 +611,7 @@ planDerive rules model st mech baseH blob
                 where
                   truncates = ikKind r == Ike1Extended && auxN == 0 && BS.null extra
                     && not (any (longerThan prfWidth) tmpls)
-                  prfWidth = maybe 0 id (kdfCodeDigest (fromIntegral prf) >>= kdfDigestWidth)
+                  prfWidth = fromMaybe 0 (prfHashLen prf)
                   longerThan n tmpl = case lookup AttrValueLen tmpl of
                     Just (ValULong want) -> toInteger want > toInteger n
                     _ -> False
@@ -678,7 +674,7 @@ planDerive rules model st mech baseH blob
                             then KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                               "IKEv2 multi-key seed exceeds the capacity")
                             else finishMerged
-                              (Right . stampDerived (osAttrs ost) (map osAttrs osts))
+                              (Right . stampKey (DerivedFrom (osAttrs ost : map osAttrs osts)))
                               tmpls
                               ceilingN
                               "derived total exceeds the IKEv2 multi-key ceiling"
@@ -725,7 +721,7 @@ planDerive rules model st mech baseH blob
                     Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                       "IKEv2 resumption PRF code without a digest width")
                     Just ceilingN -> finishMerged
-                      (Right . stampDerived (osAttrs ost) []) tmpls
+                      (Right . stampKey (DerivedFrom [osAttrs ost])) tmpls
                       ceilingN
                       "derived total exceeds the IKEv2 resumption width"
                       (FxDerive mech (Just (osId ost)) Nothing mBlob BS.empty)
@@ -900,7 +896,7 @@ planDerive rules model st mech baseH blob
       | Map.lookup AttrDecrypt attrs == Just (ValBool False) =
           Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "ENC keys always decrypt")
-      | otherwise = Right (stampDerived base []
+      | otherwise = Right (stampKey (DerivedFrom [base])
           (Map.insert AttrEncrypt (ValBool True)
             (Map.insert AttrDecrypt (ValBool True) attrs)))
     sshMerge SshMac base attrs
@@ -910,7 +906,7 @@ planDerive rules model st mech baseH blob
       | Map.lookup AttrVerify attrs == Just (ValBool False) =
           Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "MAC keys always verify")
-      | otherwise = Right (stampDerived base []
+      | otherwise = Right (stampKey (DerivedFrom [base])
           (Map.insert AttrSign (ValBool True)
             (Map.insert AttrVerify (ValBool True) attrs)))
     sshMerge SshIv base attrs
@@ -920,11 +916,11 @@ planDerive rules model st mech baseH blob
       | Map.lookup AttrExtractable attrs == Just (ValBool False) =
           Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
             "IV keying material is always extractable")
-      | otherwise = Right (stampDerived base []
+      | otherwise = Right (stampKey (DerivedFrom [base])
           (Map.insert AttrSensitive (ValBool False)
             (Map.insert AttrExtractable (ValBool True) attrs)))
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
-      finishMerged (Right . stampDerived baseAttrs (maybeToList mAuxAttrs)) tmpls ceilingN ceilingMsg fx
+      finishMerged (Right . stampKey (DerivedFrom (baseAttrs : maybeToList mAuxAttrs))) tmpls ceilingN ceilingMsg fx
         (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing
     -- | 'finish' with a per-template merge over the validated
     -- attributes: source inheritance plus history for every
@@ -969,10 +965,6 @@ planDerive rules model st mech baseH blob
           -- effect; one invalid template refuses the batch.
           | Left deny <- mapM_ (uncurry checkDerivedTarget) keyed ->
               KeyDenied deny
-          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
-              (length keyed) ->
-              KeyDenied (KeyDeny (admitCode deny)
-                ("admission denied: " ++ show deny))
           | otherwise ->
               let (pos, lens) = unzip
                     [(pendingFromAttrs st attrs, n) | (attrs, n) <- keyed]
@@ -983,18 +975,14 @@ planDerive rules model st mech baseH blob
     -- parameters and a zero length (the SPKI length rides the
     -- answer, which the finisher parses per key type).
     finishPub ost kty caller =
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () ->
-          let merged = Map.union caller (pubPrivMapAttrs (osAttrs ost))
-              withParams = case Map.lookup AttrEcParams (osAttrs ost) of
-                Just p | not (Map.member AttrEcParams merged) ->
-                  Map.insert AttrEcParams p merged
-                _ -> merged
-              po = pendingFromAttrs st withParams
-          in KeyEffect (PwDerivePub po kty)
-            (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty 0)
+      let merged = Map.union caller (pubPrivMapAttrs (osAttrs ost))
+          withParams = case Map.lookup AttrEcParams (osAttrs ost) of
+            Just p | not (Map.member AttrEcParams merged) ->
+              Map.insert AttrEcParams p merged
+            _ -> merged
+          po = pendingFromAttrs st withParams
+      in KeyEffect (PwDerivePub po kty)
+        (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty 0)
     -- | Byte-op admission after the frame and aux resolve: the
     -- natural output width per kind drives 'finish' (concat
     -- and XOR default a missing template length to the full
@@ -1074,7 +1062,7 @@ planDerive rules model st mech baseH blob
         -- aux), then the source-derived stamp (inherited
         -- protection for the omitted rows, derived history).
         byteOpsMerge mAuxAttrs =
-          fmap (stampDerived (osAttrs ost) (maybeToList mAuxAttrs))
+          fmap (stampKey (DerivedFrom (osAttrs ost : maybeToList mAuxAttrs)))
             . resolveByteOpsProtection (byteOpsProtectionOf (osAttrs ost) mAuxAttrs)
         natural mAuxAttrs sealed n
           | n < 1 = KeyDenied (KeyDeny CKR_KEY_SIZE_RANGE
@@ -1128,10 +1116,6 @@ planDerive rules model st mech baseH blob
               (outsFor attrs) -> KeyDenied deny
           | Just msg <- protectionMismatch (osAttrs ost) attrs ->
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
-          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
-              (length (outsFor attrs)) ->
-              KeyDenied (KeyDeny (admitCode deny)
-                ("admission denied: " ++ show deny))
           | otherwise ->
               let (pos, lens) = unzip
                     [(pendingFromAttrs st outAttrs, n) | (outAttrs, n) <- outsFor attrs]
@@ -1143,7 +1127,7 @@ planDerive rules model st mech baseH blob
         ivEff = case tkmKind r of KeyMatTls12Safe -> 0; _ -> iv
         total = 2 * mac + 2 * key + 2 * ivEff
         outsFor attrs =
-          [ ( stampDerived (osAttrs ost) []
+          [ ( stampKey (DerivedFrom [osAttrs ost])
                 (Map.insert AttrValueLen (ValULong (fromIntegral n))
                   (Map.insert AttrKeyType (ValULong (outType role)) attrs))
             , n
@@ -1185,10 +1169,6 @@ planDerive rules model st mech baseH blob
               (outsFor attrs) -> KeyDenied deny
           | Just msg <- protectionMismatch (osAttrs ost) attrs ->
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT msg)
-          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
-              (length (outsFor attrs)) ->
-              KeyDenied (KeyDeny (admitCode deny)
-                ("admission denied: " ++ show deny))
           | otherwise ->
               let (pos, lens) = unzip
                     [(pendingFromAttrs st outAttrs, n) | (outAttrs, n) <- outsFor attrs]
@@ -1199,7 +1179,7 @@ planDerive rules model st mech baseH blob
       where
         total = 2 * mac + 2 * key + 2 * iv
         outsFor attrs =
-          [ ( stampDerived (osAttrs ost) []
+          [ ( stampKey (DerivedFrom [osAttrs ost])
                 (Map.insert AttrValueLen (ValULong (fromIntegral n))
                   (Map.insert AttrKeyType (ValULong (outType role)) attrs))
             , n
@@ -1338,10 +1318,6 @@ planDerive rules model st mech baseH blob
               "derive needs at least one template")
           | sum (map snd keyed) > ceilingN ->
               KeyDenied (KeyDeny ceilingCode ceilingMsg)
-          | Left deny <- admitObjects (liveRules model rules) (Map.size (mObjects model))
-              (length keyed) ->
-              KeyDenied (KeyDeny (admitCode deny)
-                ("admission denied: " ++ show deny))
           | otherwise ->
               let (pos, lens) = unzip
                     [(pendingFromAttrs st attrs, n) | (attrs, n) <- keyed]

@@ -1096,7 +1096,7 @@ caseSubmitAcceptsCoherent = do
     Right _ -> pure ()
     Left deny -> assertFailure ("fixture sign submit refused: " ++ show deny)
   st <- sessionOf m0 sid
-  (pw, fx) <- case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let keyJr = JobRequest
@@ -1153,7 +1153,7 @@ caseHoldableBattery = do
         , FxMessageSign hmacMech Nothing BS.empty "hello"
         , FxSignRecover hmacMech Nothing BS.empty "hello" 28
         , FxVerifyRecover hmacMech Nothing BS.empty "sig" 28
-        , FxGenerateKey aesKeyGenMech BS.empty (encodeGenArgs (GenAes 16))
+        , FxGenerateKey aesKeyGenMech BS.empty (encodeGenArgs (GenBytes 16))
         , FxWrap (MechanismId 0x1082) Nothing BS.empty "padded-material!!"
         , FxUnwrap (MechanismId 0x1082) Nothing BS.empty "blob-blob-blob!!"
         , FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "padded-material!!"
@@ -1179,7 +1179,7 @@ casePairBattery = do
         [ (PwGeneratePair po po, genKey (encodeGenArgs (GenEc "P-256")))
         , (PwGeneratePair po po, genKey (encodeGenArgs (GenRsa 2048 65537)))
         , (PwGeneratePair po po, genKey (encodeGenArgs (GenMlKem 768)))
-        , (PwGenerateKey po, genKey (encodeGenArgs (GenAes 16)))
+        , (PwGenerateKey po, genKey (encodeGenArgs (GenBytes 16)))
         , (PwGenerateKey po, genKey (encodeGenArgs (GenBytes 32)))
         , (PwBlobOut "wrapped" WrapOrdinary, FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwBlobOut "wrapped" WrapAuthenticated, FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "p")
@@ -1194,9 +1194,9 @@ casePairBattery = do
         , (PwGenerateKey po, FxSign hmacMech Nothing BS.empty "hello")
         , (PwGenerateKey po, FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwGenerateKey po, genKey (encodeGenArgs (GenEc "P-256")))
-        , (PwGeneratePair po po, genKey (encodeGenArgs (GenAes 16)))
+        , (PwGeneratePair po po, genKey (encodeGenArgs (GenBytes 16)))
         , (PwGenerateKey po, genKey "not-args")
-        , (PwBlobOut "wrapped" WrapOrdinary, genKey (encodeGenArgs (GenAes 16)))
+        , (PwBlobOut "wrapped" WrapOrdinary, genKey (encodeGenArgs (GenBytes 16)))
         , (PwBlobOut "wrapped" WrapOrdinary, FxAuthWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwBlobOut "wrapped" WrapAuthenticated, FxWrap (MechanismId 0x1082) Nothing BS.empty "p")
         , (PwUnwrap po WrapOrdinary, FxAuthUnwrap (MechanismId 0x1082) Nothing BS.empty "b")
@@ -1210,8 +1210,8 @@ casePairBattery = do
   mapM_ (\(pw, fx) -> assertBool ("incoherent: " ++ show pw) (not (keyPairCompatible pw fx))) no
   -- The args codec round-trips (control: the refinement above
   -- cannot pass vacuously on undecodable fixtures).
-  assertEqual "genargs round-trip" (Just (GenAes 16))
-    (decodeGenArgs (encodeGenArgs (GenAes 16)))
+  assertEqual "genargs round-trip" (Just (GenBytes 16))
+    (decodeGenArgs (encodeGenArgs (GenBytes 16)))
 
 -- | Pending-work attribution: the carried wrap identity decides
 -- the C entry. Ordinary and authenticated legs attribute
@@ -1239,7 +1239,7 @@ caseDriveRefusesMismatch = do
   (sid, m0) <- openSession defaultRules seeded
   enableAsyncSession table sid
   st <- sessionOf m0 sid
-  (pw, _) <- case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, _) <- case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 _ -> pure (pw0, ())
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   -- Holdable (bytes-producing) but finisher-incoherent: a wrap
@@ -1325,7 +1325,7 @@ caseKeygenDoubleFault = do
   (sid, m1) <- openSession rulesB seeded
   mFull <- fillObjects rulesB sid 8 m1
   st <- sessionOf mFull sid
-  code <- denyCodeOf (planGenerateKey rulesB mFull st aesKeyGenMech BS.empty contradictoryTmpl)
+  code <- denyCodeOf (planGenerateKey mFull st aesKeyGenMech BS.empty contradictoryTmpl)
   assertEqual "keygen double-fault code" CKR_TEMPLATE_INCONSISTENT code
 
 -- | Keypair generation at a full store refuses the validation
@@ -1339,11 +1339,11 @@ caseKeypairDoubleFault = do
   st <- sessionOf mFull sid
   let privT = [(AttrClass, ValULong 3), (AttrKeyType, ValULong 3)]
   codeT <- denyCodeOf
-    (planGenerateKeyPair rulesB mFull st ecKeyPairGenMech contradictoryTmpl privT)
+    (planGenerateKeyPair mFull st ecKeyPairGenMech contradictoryTmpl privT)
   assertEqual "keypair double-fault (template) code" CKR_TEMPLATE_INCONSISTENT codeT
   let pubT = [(AttrClass, ValULong 2), (AttrKeyType, ValULong 3)]
   codeM <- denyCodeOf
-    (planGenerateKeyPair rulesB mFull st (MechanismId 0xFFFF) pubT privT)
+    (planGenerateKeyPair mFull st (MechanismId 0xFFFF) pubT privT)
   assertEqual "keypair double-fault (mechanism) code" CKR_MECHANISM_INVALID codeM
 
 -- | Fill to the bound holding one unwrap-capable AES wrapping key;
@@ -1388,14 +1388,14 @@ caseUnwrapDoubleFault = do
   let blob16 = BS.replicate 16 0x62
       codeOf kp = denyCodeOf kp
   codeIv <- codeOf
-    (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 8 0) hW blob16 (aesTmpl 16))
+    (planUnwrapKey mFull st aesCbcMech (BS.replicate 8 0) hW blob16 (aesTmpl 16))
   assertEqual "unwrap double-fault (IV) code" CKR_MECHANISM_PARAM_INVALID codeIv
   codeBlob <- codeOf
-    (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0) hW
+    (planUnwrapKey mFull st aesCbcMech (BS.replicate 16 0) hW
       (BS.replicate 20 0x62) (aesTmpl 16))
   assertEqual "unwrap double-fault (blob) code" CKR_WRAPPED_KEY_LEN_RANGE codeBlob
   codeH <- codeOf
-    (planUnwrapKey rulesB mFull st aesCbcMech (BS.replicate 16 0)
+    (planUnwrapKey mFull st aesCbcMech (BS.replicate 16 0)
       (ExternalHandle 9999) blob16 (aesTmpl 16))
   assertEqual "unwrap double-fault (handle) code" CKR_UNWRAPPING_KEY_HANDLE_INVALID codeH
 
@@ -1406,11 +1406,11 @@ caseAuthUnwrapDoubleFault :: IO ()
 caseAuthUnwrapDoubleFault = do
   (mFull, st, hW) <- fillWithWrapper
   codeIv <- denyCodeOf
-    (planAuthUnwrapKey rulesB mFull st (MechanismId 0x1087) BS.empty hW
+    (planAuthUnwrapKey mFull st (MechanismId 0x1087) BS.empty hW
       (BS.replicate 48 0x61) BS.empty (aesTmpl 16))
   assertEqual "auth-unwrap double-fault (IV) code" CKR_MECHANISM_PARAM_INVALID codeIv
   codeBlob <- denyCodeOf
-    (planAuthUnwrapKey rulesB mFull st (MechanismId 0x1087) (encodeGcmParams (BS.replicate 12 0) BS.empty 16) hW
+    (planAuthUnwrapKey mFull st (MechanismId 0x1087) (encodeGcmParams (BS.replicate 12 0) BS.empty 16) hW
       (BS.replicate 16 0x61) BS.empty (aesTmpl 16))
   assertEqual "auth-unwrap double-fault (blob) code" CKR_WRAPPED_KEY_LEN_RANGE codeBlob
 

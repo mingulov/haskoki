@@ -244,7 +244,7 @@ casePlan = do
       blob peer = encodeDeriveParams (encodeDhParams 0 peer)
   -- Accepted: single key under the prime width; the effect carries
   -- the DH blob as mechanism params with empty info.
-  case planDerive defaultRules m testSession dhMech baseHandle (blob dhPeerB [derivedTmpl 32]) of
+  case planDerive m testSession dhMech baseHandle (blob dhPeerB [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" dhMech mech
       assertEqual "base" baseOid oid
@@ -254,36 +254,36 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- X9.42 row accepts against a CKK_X9_42_DH base.
   let mx = mkBaseModel ckkX9_42Dh dhPrivA True
-  case planDerive defaultRules mx testSession x942Mech baseHandle (blob dhPeerB [derivedTmpl 64]) of
+  case planDerive mx testSession x942Mech baseHandle (blob dhPeerB [derivedTmpl 64]) of
     KeyEffect _ (FxDerive mech _ _ _ _ total) -> do
       assertEqual "x942 mech" x942Mech mech
       assertEqual "x942 total" 64 total
     other -> assertFailure ("expected x942 effect, got " ++ show other)
   -- Over the prime width is ARGUMENTS_BAD (truncation cap).
   expectDeny "over-width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession dhMech baseHandle (blob dhPeerB [derivedTmpl 257]))
+    (planDerive m testSession dhMech baseHandle (blob dhPeerB [derivedTmpl 257]))
   -- Bad params are PARAM_INVALID (never INVALID).
   expectDeny "bad params" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession dhMech baseHandle
+    (planDerive m testSession dhMech baseHandle
       (encodeDeriveParams (encodeDhParams 3 dhPeerB) [derivedTmpl 32]))
   -- Wrong base key type is INCONSISTENT (contradiction outranks shape).
   expectDeny "ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules (mkBaseModel ckkEc dhPrivA True) testSession
+    (planDerive (mkBaseModel ckkEc dhPrivA True) testSession
       dhMech baseHandle (blob dhPeerB [derivedTmpl 32]))
   -- Opaque material plans against the max width.
-  case planDerive defaultRules (mkBaseModel ckkDh (BS.replicate 40 0) True) testSession
+  case planDerive (mkBaseModel ckkDh (BS.replicate 40 0) True) testSession
     dhMech baseHandle (blob dhPeerB [derivedTmpl 512]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "opaque total" 512 total
     other -> assertFailure ("expected opaque effect, got " ++ show other)
   -- Truncated frames and empty templates refuse.
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession dhMech baseHandle "truncated")
+    (planDerive m testSession dhMech baseHandle "truncated")
   expectDeny "no templates" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession dhMech baseHandle (blob dhPeerB []))
+    (planDerive m testSession dhMech baseHandle (blob dhPeerB []))
   -- Missing CKA_VALUE_LEN defaults to the full agreement secret
   -- (PKCS#11 v3.2: "if it has one" a length); the default is
   -- stamped on the pending object so readback matches explicit.
-  case planDerive defaultRules m testSession dhMech baseHandle (blob dhPeerB [derivedTmplNoLen]) of
+  case planDerive m testSession dhMech baseHandle (blob dhPeerB [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "default total" 256 total
       assertEqual "default len" 256 n
@@ -291,16 +291,16 @@ casePlan = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- Unscannable base material defaults to the max width.
-  case planDerive defaultRules (mkBaseModel ckkDh (BS.replicate 40 0) True) testSession
+  case planDerive (mkBaseModel ckkDh (BS.replicate 40 0) True) testSession
         dhMech baseHandle (blob dhPeerB [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "opaque default total" 512 total
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- Base must permit derivation; handle must resolve.
   expectDeny "derive mark" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel ckkDh dhPrivA False) testSession
+    (planDerive (mkBaseModel ckkDh dhPrivA False) testSession
       dhMech baseHandle (blob dhPeerB [derivedTmpl 32]))
   expectDeny "bad handle" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules m testSession dhMech (ExternalHandle 999) (blob dhPeerB [derivedTmpl 32]))
+    (planDerive m testSession dhMech (ExternalHandle 999) (blob dhPeerB [derivedTmpl 32]))
 
 caseDriver :: IO ()
 caseDriver = do

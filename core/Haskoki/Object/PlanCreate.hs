@@ -21,9 +21,6 @@ import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  , historyAttrs
-  , keyUsageAttrs
-  , stampKeyDefaults
   )
 import Haskoki.Bytes (bitsOf)
 import Haskoki.Der.Primitives (derSeq, derSmallInt, seqTop, whole)
@@ -64,31 +61,11 @@ import Haskoki.Types
   , ReturnCode (..)
   )
 import Haskoki.Object.Handles
+import Haskoki.Object.NewKey
 import Haskoki.Object.PlanCerts
 import Haskoki.Object.PlanReject
 import Haskoki.Object.StorageAttrs
 import Haskoki.Object.TemplateValidation
-
--- | Stamp one imported key: the caller-wins protection and usage
--- defaults plus import history. Imported material was exposed outside the
--- token, so history and origin read false (secret and private
--- keys take false history rows; public keys take the origin pair
--- and own no history rows). Non-key classes pass through
--- unchanged. Runs after 'importMaterial', before admission.
-stampCreatedKey :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
-stampCreatedKey attrs = case Map.lookup AttrClass attrs of
-  Just (ValULong c)
-    | c == ckoPublicKey ->
-        Map.insert AttrKeyGenMechanism (ValULong maxBound)
-          (Map.insert AttrLocal (ValBool False) (filled c))
-    | c == ckoPrivateKey || c == ckoSecretKey ->
-        Map.insert AttrKeyGenMechanism (ValULong maxBound)
-          (Map.insert AttrLocal (ValBool False)
-            (Map.insert AttrNeverExtractable (ValBool False)
-              (Map.insert AttrAlwaysSensitive (ValBool False) (filled c))))
-  _ -> attrs
-  where
-    filled c = stampUsageDefaults (stampKeyDefaults c attrs)
 
 -- | Plan object creation: validate the template, derive key-import
 -- material ('importMaterial'), stamp creation history on keys,
@@ -97,33 +74,16 @@ stampCreatedKey attrs = case Map.lookup AttrClass attrs of
 -- and no binding.
 planCreateObject
   :: Model -> SessionState -> [(AttributeType, AttributeValue)] -> PlanResult
-planCreateObject model st tmpl = case validateTemplate tmpl of
-  Left (TemplateContradiction t) -> templateReject CKR_TEMPLATE_INCONSISTENT
-    ("contradictory attribute: " ++ show t)
-  Left (TemplateWrongType t) -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
-    ("wrong shape for attribute: " ++ show t)
-  Left (TemplateBadValue t) -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
-    ("undefined value for attribute: " ++ show t)
-  Left TemplateIncomplete -> templateReject CKR_TEMPLATE_INCOMPLETE
-    "template is missing the class"
+planCreateObject model st tmpl = case readTemplate Nothing tmpl of
+  Left (code, msg) -> templateReject code msg
   Right attrs
-    | Just t <- find (`elem` historyAttrs) (Map.keys attrs) ->
-        templateReject CKR_ATTRIBUTE_READ_ONLY
-          ("history attribute not allowed in creation template: " ++ show t)
     | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_PROFILE")) ->
         templateReject CKR_ATTRIBUTE_VALUE_INVALID
           "the token itself makes the profile objects"
     | Map.lookup AttrClass attrs == Just (ValULong (mustClassId "CKO_MECHANISM")) ->
         templateReject CKR_ATTRIBUTE_VALUE_INVALID
           "the token itself makes the mechanism objects"
-    | not (isKeyClass attrs)
-    , Just t <- find (`elem` keyUsageAttrs) (Map.keys attrs) ->
-        templateReject CKR_TEMPLATE_INCONSISTENT
-          ("key usage attribute does not apply to this object: " ++ show t)
-    | otherwise -> case checkCertificateDates attrs of
-    Left e -> templateReject CKR_ATTRIBUTE_VALUE_INVALID
-      ("certificate date: " ++ show e)
-    Right () -> case checkCertificateTemplate attrs of
+    | otherwise -> case checkCertificateTemplate attrs of
       Left TemplateIncomplete -> templateReject CKR_TEMPLATE_INCOMPLETE
         "the certificate or trust template lacks a required attribute"
       Left e -> templateReject CKR_TEMPLATE_INCONSISTENT
@@ -159,7 +119,7 @@ planCreateObject model st tmpl = case validateTemplate tmpl of
                   , pcReasons = ["created object " ++ show oid]
                   }
               where
-                stored = stampCreatedKey stored0
+                stored = stampKey Imported stored0
 
 
 -- | A question about the key in a creation template that only the

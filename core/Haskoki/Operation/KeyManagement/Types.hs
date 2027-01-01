@@ -10,7 +10,6 @@ module Haskoki.Operation.KeyManagement.Types
   , PendingObject (..)
   , PendingWork (..)
   , WrapIdentity (..)
-  , KeygenLens (..)
   ) where
 
 import Data.Map.Strict (Map)
@@ -116,12 +115,4 @@ data PendingWork
       { pwKey :: !PendingObject
       , pwPubKty :: !Word64
       }
-  deriving (Eq, Show)
-
--- | Sweep length shapes: fixed sizes mint the headline length when
--- @CKA_VALUE_LEN@ is absent; discrete and ranged shapes require it.
-data KeygenLens
-  = KeygenFixed !Int
-  | KeygenDiscrete ![Int]
-  | KeygenRange !Int !Int
   deriving (Eq, Show)

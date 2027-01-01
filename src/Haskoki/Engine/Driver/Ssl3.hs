@@ -7,8 +7,7 @@ module Haskoki.Engine.Driver.Ssl3
   , ssl3MacSpecFor
   , isSsl3MacMech
   , runSsl3
-  , runSsl3MacSign
-  , runSsl3MacVerify
+  , ssl3MacFor
   ) where
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -22,7 +21,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (macVerdict)
+import Haskoki.Engine.Driver.Common (Tagger, tagWithKeyBytes)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Hmac (decodeMacGeneral)
@@ -166,31 +165,13 @@ ssl3Block env secret cr sr total = go 1 []
                 EngineFail err -> pure (EngineFail err)
                 EngineOk d -> go (i + 1) (d : acc)
 
--- | SSL3 MAC sign effects: @H(secret + pad2 + H(secret +
--- pad1 + data))@ truncated to the requested whole-byte
--- length (pads 48 bytes MD5, 40 bytes SHA-1).
-runSsl3MacSign :: CryptoBackend b => BackendEnv b -> DigestAlg -> Int -> KeyMaterial -> ByteString -> IO CryptoResult
-runSsl3MacSign env alg n key input = case key of
-  KeyBytes kb -> do
-    r <- ssl3Mac env alg kb input
-    pure $ case r of
-      EngineFail err -> GotCryptoError (toCryptoError err)
-      EngineOk full -> GotBytes (BS.take n full)
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "SSL3 MAC needs raw symmetric key bytes"))
-
--- | SSL3 MAC verify effects: recompute, truncate,
--- constant-time compare. A mismatch is the 'False'
--- verdict, never a malfunction.
-runSsl3MacVerify :: CryptoBackend b => BackendEnv b -> DigestAlg -> Int -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runSsl3MacVerify env alg n key input tag = case key of
-  KeyBytes kb -> do
-    r <- ssl3Mac env alg kb input
-    pure $ case r of
-      EngineFail err -> GotCryptoError (toCryptoError err)
-      EngineOk full -> macVerdict (BS.take n full) tag
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "SSL3 MAC needs raw symmetric key bytes"))
+-- | The SSL3 MAC, cut to the length that the parameters give; 'Nothing'
+-- for other mechanisms and parameters.
+ssl3MacFor :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> Maybe Tagger
+ssl3MacFor env mech params = do
+  (alg, n) <- ssl3MacSpecFor mech params
+  pure $ tagWithKeyBytes "SSL3 MAC" Just $ \secret _ input ->
+    fmap (BS.take n) <$> ssl3Mac env alg secret input
 
 -- | The RFC 6101 MAC core over the resolved digest.
 ssl3Mac :: CryptoBackend b => BackendEnv b -> DigestAlg -> ByteString -> ByteString -> IO (EngineResult ByteString)

@@ -188,7 +188,7 @@ caseWrapMismatch = withSynth $ \answer -> do
       assertEqual "short IV code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("short IV must deny, got: " ++ show other)
   -- A ragged blob is a parameter refusal.
-  case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH "15-bytes-blob!!" tmpl of
+  case planUnwrapKey m2 st aesCbcMech iv16 wrapH "15-bytes-blob!!" tmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "ragged blob code" CKR_WRAPPED_KEY_LEN_RANGE code
     other -> assertFailure ("ragged blob must deny, got: " ++ show other)
@@ -237,7 +237,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
   -- pass, but the key type must refuse (AES-CBC wrap takes an AES
   -- secret key only - never foreign key material).
   let ecWrapTmpl = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
-  (m1, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl ecWrapTmpl of
+  (m1, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecWrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -255,7 +255,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
         , (AttrKeyType, ValULong ckkAes)
         , (AttrToken, ValBool False)
         ]
-  case planUnwrapKey defaultRules m2 st aesCbcMech iv16 privH (BS.replicate 32 0) tmpl of
+  case planUnwrapKey m2 st aesCbcMech iv16 privH (BS.replicate 32 0) tmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "unwrap key-type code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("EC unwrap must deny, got: " ++ show other)
@@ -274,7 +274,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
     KeyDenied (KeyDeny code _) ->
       assertEqual "generic wrap key-type code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("generic wrap must deny, got: " ++ show other)
-  case planUnwrapKey defaultRules m3 st aesCbcMech iv16 genH (BS.replicate 32 0) tmpl of
+  case planUnwrapKey m3 st aesCbcMech iv16 genH (BS.replicate 32 0) tmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "generic unwrap key-type code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("generic unwrap must deny, got: " ++ show other)
@@ -298,7 +298,7 @@ caseWrapKeyTypeGate = withSynth $ \answer -> do
     KeyDenied (KeyDeny code _) ->
       assertEqual "auth-wrap key-type code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("EC auth-wrap must deny, got: " ++ show other)
-  case planAuthUnwrapKey defaultRules m4 st gcmMech (gcmFrame iv16) privH (BS.replicate 48 0) aad tmpl of
+  case planAuthUnwrapKey m4 st gcmMech (gcmFrame iv16) privH (BS.replicate 48 0) aad tmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "auth-unwrap key-type code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("EC auth-unwrap must deny, got: " ++ show other)
@@ -323,7 +323,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
   let before = Map.size (mObjects m3)
       tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
   -- Wrong AAD fails closed.
-  case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH blob "wrong-aad" tmpl of
+  case planAuthUnwrapKey m3 st gcmMech (gcmFrame iv16) wrapH blob "wrong-aad" tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -334,7 +334,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
     other -> assertFailure ("unwrap must plan: " ++ show other)
   -- A tampered blob fails closed.
   let bad = BS.map complement blob
-  case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH bad aad tmpl of
+  case planAuthUnwrapKey m3 st gcmMech (gcmFrame iv16) wrapH bad aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -342,7 +342,7 @@ caseAuthWrapMismatch = withSynth $ \answer -> do
         other -> assertFailure ("tampered unwrap must reject, got: " ++ show other)
     other -> assertFailure ("unwrap must plan: " ++ show other)
   -- The WRONG wrapping key fails closed (the tag binds the key).
-  case planAuthUnwrapKey defaultRules m3 st gcmMech (gcmFrame iv16) wrapH2 blob aad tmpl of
+  case planAuthUnwrapKey m3 st gcmMech (gcmFrame iv16) wrapH2 blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -392,7 +392,7 @@ caseAuthWrapIvMismatch = withRealEnv $ \env -> do
     other -> assertFailure ("wrap must plan: " ++ show other) >> undefined
   let before = Map.size (mObjects m2)
       tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
-  case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame iv2) wrapH blob aad tmpl of
+  case planAuthUnwrapKey m2 st gcmMech (gcmFrame iv2) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork defaultRules m2 st pw res of
@@ -521,7 +521,7 @@ caseAttrsLand = withSynth $ \answer -> do
         , (AttrWrap, ValBool True)
         , (AttrUnwrap, ValBool False)
         ]
-  case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob tmpl of
+  case planUnwrapKey m2 st aesCbcMech iv16 wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1

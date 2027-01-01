@@ -18,7 +18,11 @@ module Haskoki.FFI.Standard.Crypto
   , runCryptoQuery
   , runCryptoSilent
   , runCryptoSilentDecoded
+  , outputCall
+  , inputFailure
+  , cryptoOutput
   , runKeyPlan
+  , runPlanWith
   , withDigestSurrender
   , encodeSilent
   , runStdSignBuffered
@@ -684,6 +688,42 @@ rebaseOtpPointers pOut = do
   poke (castPtr pOut :: Ptr Word64) (base + 16)
   poke (castPtr (pOut `plusPtr` 24) :: Ptr Word64) (base + 40)
 
+-- | The frame of every call with one input and one output: a missing
+-- length pointer or an unreadable input ends the operations of the call
+-- and refuses. Otherwise the input goes on, with the size of the
+-- caller's buffer, or 'Nothing' when there is no buffer and the call
+-- only asks for the length.
+outputCall
+  :: StablePtr StdInstance -> CULong -> [SlotKind] -> (DecodeError -> CULong)
+  -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong
+  -> (StdInstance -> SessionId -> ByteString -> Maybe Word64 -> IO CULong)
+  -> IO CULong
+outputCall ctx h slots failure pIn (CULong inLen) pOut pLen run =
+  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
+    let refuse rv = mapM_ (terminateSlot inst sid) slots >> pure rv
+    if pLen == nullPtr then refuse ckrArgsBad else do
+      eInput <- decodeInputBytes pIn inLen
+      case eInput of
+        Left err -> refuse (failure err)
+        Right input
+          | pOut == nullPtr -> run inst sid input Nothing
+          | otherwise -> do
+              CULong cap <- peek pLen
+              run inst sid input (Just cap)
+
+-- | The code for an unreadable input; an overlong one takes the given
+-- code.
+inputFailure :: ReturnCode -> DecodeError -> CULong
+inputFailure tooLong = rvOf . decodeFailureRv tooLong
+
+-- | 'runCryptoQuery' without a buffer, 'runCryptoBuffered' with one.
+cryptoOutput
+  :: StdInstance -> SessionId -> SlotKind -> FunctionId -> ByteString -> String
+  -> Ptr Word8 -> Ptr CULong -> Maybe Word64 -> IO CULong
+cryptoOutput inst sid kind func input region pOut pLen = maybe
+  (runCryptoQuery inst sid kind func input region pLen)
+  (runCryptoBuffered inst sid kind func input region pOut pLen)
+
 -- | Buffered one-shot/final dialogue for a classic slot.
 runCryptoBuffered
   :: StdInstance -> SessionId -> SlotKind -> FunctionId -> ByteString -> String
@@ -789,20 +829,11 @@ haskokiStdDigestInit ctx h (CULong mech) pParams (CULong paramsLen) =
 haskokiStdDigest
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDigest ctx h pData (CULong dataLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotDigest
-      else do
-        eInput <- decodeInputBytes pData dataLen
-        case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotDigest
-          Right input -> withStdAsyncIdle inst sid $
-            if pOut == nullPtr then runCryptoQuery inst sid SlotDigest F_Digest
-                input "digest" pLen
-            else do
-                CULong cap <- peek pLen
-                runStdDigestBuffered inst sid input pOut pLen cap
+haskokiStdDigest ctx h pData dataLen pOut pLen =
+  outputCall ctx h [SlotDigest] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+    withStdAsyncIdle inst sid . maybe
+      (runCryptoQuery inst sid SlotDigest F_Digest input "digest" pLen)
+      (runStdDigestBuffered inst sid input pOut pLen)
 
 -- | Only a fresh fixed-width FxDigest execution with adequate caller storage
 -- can become pending. Planner refusals, staged recalls, and short buffers all
@@ -979,17 +1010,9 @@ markKeyDigested inst sid = do
 haskokiStdDigestFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdDigestFinal ctx h pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotDigest
-      else withStdAsyncIdle inst sid $
-        if pOut == nullPtr
-          then runCryptoQuery inst sid SlotDigest F_DigestFinal BS.empty
-            "digest" pLen
-          else do
-            CULong cap <- peek pLen
-            runCryptoBuffered inst sid SlotDigest F_DigestFinal BS.empty
-              "digest" pOut pLen cap
+  outputCall ctx h [SlotDigest] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+    withStdAsyncIdle inst sid
+      . cryptoOutput inst sid SlotDigest F_DigestFinal input "digest" pOut pLen
 
 -- ---------------------------------------------------------------------------
 -- key generation
@@ -1006,20 +1029,8 @@ foreign export ccall "haskoki_std_generate_key_pair" haskokiStdGenerateKeyPair
 -- their termination and report; Immediate commits publish and
 -- their handle outputs decode; anything off-shape fails closed.
 publishKeyResult :: StdInstance -> PlanResult -> IO (Either CULong [Word64])
-publishKeyResult inst pr = case pr of
-  Reject rej -> do
-    publishRejection inst rej
-    pure (Left (rvOf (rejCode rej)))
-  Immediate pc -> do
-    ePub <- publishCommit inst pc
-    case ePub of
-      Left fault -> pure (Left (faultRv fault))
-      Right () -> case decodeHandles (pcOutputs pc) of
-        Nothing -> pure (Left ckrGeneralError)
-        Just hs
-          | pcCode pc == CKR_OK -> pure (Right hs)
-          | otherwise -> pure (Left (rvOf (pcCode pc)))
-  Execute _ _ -> pure (Left ckrGeneralError)
+publishKeyResult inst pr =
+  (>>= maybe (Left ckrGeneralError) Right . decodeHandles) <$> publishKeyResultFull inst pr
 
 -- | Publish one key-plan result with full outputs (the
 -- key-material path: handles plus IV bytes, which
@@ -1046,60 +1057,38 @@ withWriteFor pw inst refuse
   | pendingWantsToken pw = withWriteLock inst refuse
   | otherwise = id
 
--- | Execute one key-management plan: denials report their code;
--- effects run through the instance backend with snapshot keys and
--- finish against a fresh snapshot; immediate commits publish.
--- Owner-aware read-only enforcement ('admitPending') refuses
--- token-object creation before any effect runs. Returns the
--- decoded handle outputs, or the CK_RV.
+-- | Run one key plan and hand its result to the caller's publisher: the
+-- one path for generation, derivation, wrapping and encapsulation. A
+-- denial, or a plan that its finisher could not take, answers before the
+-- engine runs.
+runPlanWith
+  :: StdInstance -> Model -> SessionState -> KeyPlan
+  -> (CULong -> a) -> (PlanResult -> IO a) -> IO a
+runPlanWith inst m st kp refuse publish = case kp of
+  KeyDenied deny -> refused (kdCode deny)
+  KeyImmediate pr -> publish pr
+  KeyEffect pw fx
+    | not (keyPairCompatible pw fx) -> refused CKR_GENERAL_ERROR
+    | Left deny <- admitPending rules m st pw -> refused (kdCode deny)
+    | otherwise -> do
+        res <- runEffect (siBackend inst) (stdResolver m) fx
+        withWriteFor pw inst refuse $ do
+          m2 <- snapshotModel (siEnv inst)
+          publish (finishWork rules m2 st pw res)
+  where
+    rules = envRules (siEnv inst)
+    refused = pure . refuse . rvOf
+
+-- | 'runPlanWith' for the handles of the new objects.
 runKeyPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [Word64])
-runKeyPlan inst m st kp = case kp of
-  KeyDenied deny -> pure (Left (rvOf (kdCode deny)))
-  KeyImmediate pr -> publishKeyResult inst pr
-  -- Finisher-incoherent pairs refuse BEFORE any effect
-  -- runs (same GENERAL_ERROR class as 'finishWork' internals).
-  KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (Left (rvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending m st pw -> pure (Left (rvOf (kdCode deny)))
-    | otherwise -> do
-    res <- runEffect (siBackend inst) (stdResolver m) fx
-    withWriteFor pw inst Left $ do
-     m2 <- snapshotModel (siEnv inst)
-     case finishWork (envRules (siEnv inst)) m2 st pw res of
-      Immediate pc -> publishKeyResult inst (Immediate pc)
-      Reject rej -> publishKeyResult inst (Reject rej)
-      Execute res' (EffectCrypto fx') -> do
-        res2 <- runEffect (siBackend inst) (stdResolver m2) fx'
-        m3 <- snapshotModel (siEnv inst)
-        case finishEffect (envRules (siEnv inst)) m3 res' (encodeResult res2) of
-          Left rej -> publishKeyResult inst (Reject rej)
-          Right pc -> publishKeyResult inst (Immediate pc)
+runKeyPlan inst m st kp = runPlanWith inst m st kp Left (publishKeyResult inst)
 
--- | Execute one key-management plan with full outputs (the
--- key-material path): the 'runKeyPlan' flow, returning the
--- native outputs instead of decoded handles.
+-- | 'runPlanWith' for all outputs: the handles and the IVs of a
+-- key-material derivation.
 runKeyPlanFull
   :: StdInstance -> Model -> SessionState -> KeyPlan -> IO (Either CULong [NativeOutput])
-runKeyPlanFull inst m st kp = case kp of
-  KeyDenied deny -> pure (Left (rvOf (kdCode deny)))
-  KeyImmediate pr -> publishKeyResultFull inst pr
-  KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (Left (rvOf CKR_GENERAL_ERROR))
-    | Left deny <- admitPending m st pw -> pure (Left (rvOf (kdCode deny)))
-    | otherwise -> do
-    res <- runEffect (siBackend inst) (stdResolver m) fx
-    withWriteFor pw inst Left $ do
-     m2 <- snapshotModel (siEnv inst)
-     case finishWork (envRules (siEnv inst)) m2 st pw res of
-      Immediate pc -> publishKeyResultFull inst (Immediate pc)
-      Reject rej -> publishKeyResultFull inst (Reject rej)
-      Execute res' (EffectCrypto fx') -> do
-        res2 <- runEffect (siBackend inst) (stdResolver m2) fx'
-        m3 <- snapshotModel (siEnv inst)
-        case finishEffect (envRules (siEnv inst)) m3 res' (encodeResult res2) of
-          Left rej -> publishKeyResultFull inst (Reject rej)
-          Right pc -> publishKeyResultFull inst (Immediate pc)
+runKeyPlanFull inst m st kp = runPlanWith inst m st kp Left (publishKeyResultFull inst)
 
 -- | Publish one key-material result: handles into the ordered
 -- slots, IV bytes into the sized buffers (zero-length IVs
@@ -1198,7 +1187,7 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
               else case mIvSlot of
               Just slot -> do
                 eOut <- runKeyPlanFull inst m st
-                  (planGenerateKey (envRules (siEnv inst)) m st mid params entries)
+                  (planGenerateKey m st mid params entries)
                 case eOut of
                   Left rv -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
                   Right outs -> do
@@ -1206,7 +1195,7 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
                     usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
               Nothing -> do
                 eHs <- runKeyPlan inst m st
-                  (planGenerateKey (envRules (siEnv inst)) m st mid params entries)
+                  (planGenerateKey m st mid params entries)
                 case eHs of
                   Left rv -> usdtTerminalKey inst F_GenerateKey mid BS.empty Nothing rv
                   Right [oh] -> do
@@ -1251,7 +1240,7 @@ haskokiStdGenerateKeyPair ctx h (CULong mech)
               Right privT -> do
                 m <- snapshotModel (siEnv inst)
                 let mid = MechanismId (fromIntegral mech)
-                    plan = planGenerateKeyPair (envRules (siEnv inst)) m st mid pubT privT
+                    plan = planGenerateKeyPair m st mid pubT privT
                 settings <- liveSettings inst (Just (ssSlot st))
                 eHs <- case (plan, genAllowance settings mid pubT) of
                   -- One revision per call: the mechanism is re-checked

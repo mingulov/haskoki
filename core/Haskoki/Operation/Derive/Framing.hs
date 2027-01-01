@@ -24,9 +24,9 @@ import Data.Word (Word8)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Bytes (takeU16be, takeU32be, u16be, u32be)
 import Haskoki.Object (encodeTemplate, parseTemplate)
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Kdf
   ( kdfCodeDigest
-  , kdfDigestWidth
   )
 import Haskoki.Recipe.Sp800108
   ( sp800CmacPrf
@@ -138,19 +138,13 @@ decodeHkdfInfo bs = do
       | BS.length b < n = Nothing
       | otherwise = Just (BS.splitAt n b)
 
--- | PRF code onto its hash length: the decode-validated code
--- resolves through 'kdfCodeDigest' and the width through
--- 'kdfDigestWidth' (the two tables share their domain, so this
--- is total on decoded frames; 'Nothing' is defense in depth).
+-- | The output width of the hash behind a PRF code.
 prfHashLen :: Word8 -> Maybe Int
 prfHashLen prf =
-  kdfCodeDigest (fromIntegral prf) >>= kdfDigestWidth
+  kdfCodeDigest (fromIntegral prf) >>= digestWidth
 
--- | SP 800-108 hash length for a frame PRF code (the
--- 'kdfCodeDigest' space onto 'kdfDigestWidth').
+-- | 'prfHashLen' with the CMAC code of SP 800-108.
 sp800HashLen :: Word8 -> Maybe Int
 sp800HashLen code
   | code == sp800CmacPrf = Just 16
-  | otherwise = do
-      stem <- kdfCodeDigest (fromIntegral code)
-      kdfDigestWidth stem
+  | otherwise = prfHashLen code

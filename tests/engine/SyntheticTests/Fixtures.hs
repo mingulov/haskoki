@@ -21,107 +21,28 @@ module SyntheticTests.Fixtures
   , roundtripSigOn
   ) where
 
-import Data.Bits (complement, popCount, xor)
+import Data.Bits (complement)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Control.Exception (SomeException, evaluate, fromException, try)
-import Data.IORef (newIORef, readIORef, writeIORef)
-import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
-import qualified Data.Text as T
 import Numeric (showHex)
-import Test.Tasty (TestTree, testGroup)
-import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+import Test.Tasty.HUnit (assertEqual, assertFailure)
 
-import LazyWalk (TrackerFired (..), lazyClosures, trackedInt, trackedTail)
-
-import CapsBattery (assertCapsCommon, assertCapsSyntheticExtras)
 import HexBytes (hex)
-import OpenSSL.Fixtures (tamperLast)
-import SweepBounds (sweepLabelBounds)
-import Haskoki.Der (coveredCurveNames, mldsaPublicDer, spkiPoint)
 import Haskoki.Engine.Backend
-  ( AeadSpec (..)
-  , BackendCaps (..)
-  , BackendEnv
+  ( BackendEnv
   , BackendError (..)
-  , CipherCaps (..)
-  , CipherSpec (..)
-  , cipherIvLen
-  , cipherKeyLens
   , CryptoBackend (..)
   , DigestAlg (..)
-  , DigestCaps (..)
-  , EcdhSpec (..)
-  , DhSpec (..)
   , EcSpec (..)
   , EngineResult (..)
-  , forceCaps
-  , KdfCaps (..)
-  , KemCaps (..)
-  , KemSpec (..)
-  , KeyGenSpec (..)
   , KeyMaterial (..)
-  , KeyRef (..)
-  , MacCaps (..)
   , MacSpec (..)
-  , OaepParams (..)
-  , PqcKemAlg (..)
-  , PssParams (..)
-  , RsaCipherParams (..)
-  , PqcSigAlg (..)
-  , SigCaps (..)
   , SigSpec (..)
-  , slhdsaSets
-  , generateRandomMaxBytes
-  , seedRandomMaxBytes
   )
-import Haskoki.Engine.Driver (encodeResult, runEffect)
 import Haskoki.Engine.Synthetic
-  ( FixtureMaterial (..)
-  , synthCapsBuild
-  , OpNumber (..)
-  , Seed (..)
-  , Synthetic (..)
-  , deriveStream
-  , fixtureKey
-  , fixtureKeyPair
-  , nextBytes
-  , synthDigestLength
-  , synthEcdhWidth
-  , synthDhWidth
-  , synthKeyContextVersion
-  , synthMacLength
+  ( Synthetic (..)
   , synthSigLength
   )
-import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..), cryptoCode)
-import Haskoki.Operation.Prehash (PrehashDigest (..), prehashOutLen)
-import Haskoki.Operation.KeyManagement
-  (GenArgs (..), decodeKeyPair, encodeGenArgs, hotpKeyGenMech)
-import Haskoki.Operation.State (CipherDir (..))
-import qualified Haskoki.Outcome as O
-import Haskoki.Recipe.Gcm (encodeGcmParams)
-import Haskoki.Recipe.Hmac (encodeMacGeneral)
-import Haskoki.Recipe.Kdf (encodePbkd2Params)
-import Haskoki.Recipe.Pbe (encodePbeParams)
-import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams)
-import Haskoki.Recipe.Sp800108 (maxSp800Total)
-import Sp800Frame (sp800Frame)
-import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
-import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
-import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
-import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
-import Haskoki.Recipe.Ike (encodeIkeParams, maxIkeOutput)
-import Haskoki.Recipe.Ike2 (encodeIke2MultiParams, encodeIke2ResumeParams)
-import Haskoki.Recipe.MuGen (encodeMuParams)
-import Haskoki.Recipe.SshKdf (encodeSshKdfParams)
-import Haskoki.Recipe.TlsKdf (encodeTlsKdfParams, maxTlsKdfOutput)
-import Haskoki.Recipe.TlsPrf (encodeTlsPrfParams)
-import Haskoki.Recipe.Otp (encodeHotpParams)
-import Haskoki.Registry (MechanismId (..))
-import Haskoki.Registry.Generated (mustGeneratedId)
-import Haskoki.Request (FunctionId (..))
-import Haskoki.Types (EngineResourceId (..), ObjectId (..), ReturnCode (..))
 
 -- ---------------------------------------------------------------------------
 -- Helpers

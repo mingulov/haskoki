@@ -198,7 +198,7 @@ casePlan = do
   let m = mkBaseModel "secret" True
       good = encodeTlsPrfParams "test label" "test seed"
   -- Accepted: label + seed frame plus a VALUE_LEN template.
-  case planDerive defaultRules m testSession tlsPrfMech baseHandle
+  case planDerive m testSession tlsPrfMech baseHandle
       (encodeDeriveParams good [derivedTmpl 48]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" tlsPrfMech mech
@@ -209,14 +209,14 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession tlsPrfMech baseHandle
+    (planDerive m testSession tlsPrfMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 48]))
   -- Output past the ceiling refuses typed.
   expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession tlsPrfMech baseHandle
+    (planDerive m testSession tlsPrfMech baseHandle
       (encodeDeriveParams good [derivedTmpl (maxTlsPrfOutput + 1)]))
   -- A non-derivable base refuses at the key check.
   expectDeny "no derive flag" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel "secret" False) testSession
+    (planDerive (mkBaseModel "secret" False) testSession
       tlsPrfMech baseHandle
       (encodeDeriveParams good [derivedTmpl 48]))

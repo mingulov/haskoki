@@ -356,7 +356,7 @@ caseForbiddenPresent = do
 caseAesMissingLen :: IO ()
 caseAesMissingLen = do
   let tmpl = [(AttrClass, ValULong ckoSecretKey)]
-  case planGenerateKey defaultRules emptyModel testSession aesKeyGenMech BS.empty tmpl of
+  case planGenerateKey emptyModel testSession aesKeyGenMech BS.empty tmpl of
     KeyDenied (KeyDeny code reason) -> do
       assertEqual "incomplete code" CKR_TEMPLATE_INCOMPLETE code
       assertEqual "rule-citing reason"
@@ -367,7 +367,7 @@ caseEcMissingCurve :: IO ()
 caseEcMissingCurve = do
   let pubT = [(AttrClass, ValULong ckoPublicKey)]
       privT = [(AttrClass, ValULong ckoPrivateKey)]
-  case planGenerateKeyPair defaultRules emptyModel testSession ecKeyPairGenMech pubT privT of
+  case planGenerateKeyPair emptyModel testSession ecKeyPairGenMech pubT privT of
     KeyDenied (KeyDeny code reason) -> do
       assertEqual "incomplete code" CKR_TEMPLATE_INCOMPLETE code
       assertEqual "rule-citing reason"
@@ -384,7 +384,7 @@ caseEcOffSetCurve = do
              , (AttrEcParams, ValBytes "\x06\x09\x2b\x24\x03\x03\x02\x08\x01\x01\x01")
              ]
       privT = [(AttrClass, ValULong ckoPrivateKey)]
-  case planGenerateKeyPair defaultRules emptyModel testSession ecKeyPairGenMech pubT privT of
+  case planGenerateKeyPair emptyModel testSession ecKeyPairGenMech pubT privT of
     KeyDenied (KeyDeny code _) -> assertEqual "mechanism code"
       CKR_CURVE_NOT_SUPPORTED code
     other -> assertFailure ("must deny, got: " ++ show other)
@@ -393,7 +393,7 @@ caseRsaMissingBits :: IO ()
 caseRsaMissingBits = do
   let pubT = [(AttrClass, ValULong ckoPublicKey)]
       privT = [(AttrClass, ValULong ckoPrivateKey)]
-  case planGenerateKeyPair defaultRules emptyModel testSession rsaKeyPairGenMech pubT privT of
+  case planGenerateKeyPair emptyModel testSession rsaKeyPairGenMech pubT privT of
     KeyDenied (KeyDeny code reason) -> do
       assertEqual "incomplete code" CKR_TEMPLATE_INCOMPLETE code
       assertEqual "rule-citing reason"
@@ -433,14 +433,14 @@ casePairDisagree = do
   -- EC templates disagreeing on the curve.
   let pubT = [(AttrClass, ValULong ckoPublicKey), (AttrEcParams, ValBytes "P-256")]
       privT = [(AttrClass, ValULong ckoPrivateKey), (AttrEcParams, ValBytes "P-384")]
-  case planGenerateKeyPair defaultRules emptyModel testSession ecKeyPairGenMech pubT privT of
+  case planGenerateKeyPair emptyModel testSession ecKeyPairGenMech pubT privT of
     KeyDenied (KeyDeny code _) -> assertEqual "curve disagreement"
       CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
   -- RSA templates disagreeing on the modulus size.
   let rsaPub = [(AttrClass, ValULong ckoPublicKey), (AttrModulusBits, ValULong 2048)]
       rsaPriv = [(AttrClass, ValULong ckoPrivateKey), (AttrModulusBits, ValULong 3072)]
-  case planGenerateKeyPair defaultRules emptyModel testSession rsaKeyPairGenMech rsaPub rsaPriv of
+  case planGenerateKeyPair emptyModel testSession rsaKeyPairGenMech rsaPub rsaPriv of
     KeyDenied (KeyDeny code _) -> assertEqual "modulus disagreement"
       CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
@@ -448,7 +448,7 @@ casePairDisagree = do
 caseHotpMissingLen :: IO ()
 caseHotpMissingLen = do
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkHotp)]
-  case planGenerateKey defaultRules emptyModel testSession hotpKeyGenMech BS.empty tmpl of
+  case planGenerateKey emptyModel testSession hotpKeyGenMech BS.empty tmpl of
     KeyDenied (KeyDeny code reason) -> do
       assertEqual "incomplete code" CKR_TEMPLATE_INCOMPLETE code
       assertEqual "rule-citing reason"
@@ -541,7 +541,7 @@ caseClasslessAesKeygen = do
     Right attrs -> assertEqual "implied class"
       (Just (ValULong ckoSecretKey)) (Map.lookup AttrClass attrs)
     other -> assertFailure ("must accept, got: " ++ show other)
-  case planGenerateKey defaultRules emptyModel testSession aesKeyGenMech BS.empty tmpl of
+  case planGenerateKey emptyModel testSession aesKeyGenMech BS.empty tmpl of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("must plan, got: " ++ show other)
 
@@ -551,7 +551,7 @@ caseClasslessEcKeypair = do
   -- still gates, and the private side inherits it.
   let pubT = [(AttrEcParams, ValBytes "P-256")]
       privT = []
-  case planGenerateKeyPair defaultRules emptyModel testSession ecKeyPairGenMech pubT privT of
+  case planGenerateKeyPair emptyModel testSession ecKeyPairGenMech pubT privT of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("must plan, got: " ++ show other)
 

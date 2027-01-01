@@ -37,6 +37,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Experimental.Generated (mustExperimentalId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -109,8 +110,4 @@ muRecipes =
 
 -- | Resolve a mechanism id to its external-mu recipe, if covered.
 muRecipeFor :: MechanismId -> Maybe MuRecipe
-muRecipeFor mid =
-  case [ r | r <- muRecipes
-           , MechanismId (mustExperimentalId (muName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+muRecipeFor = recipeLookup mustExperimentalId muName muRecipes

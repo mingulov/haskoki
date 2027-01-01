@@ -126,7 +126,7 @@ caseByteOpsPlans = do
       fExt = encodeByteOpsParams 0 0 BS.empty
   -- Each row plans with its frame; concat-key binds fxKey2.
   mapM_ (\(mech, frame, n, needsAux) ->
-    case planDerive defaultRules m2 st mech baseH
+    case planDerive m2 st mech baseH
         (encodeDeriveParams frame [kid n]) of
       KeyEffect _ (FxDerive _ _ mAux _ _ total) -> do
         assertEqual ("total " ++ show mech) n total
@@ -139,19 +139,19 @@ caseByteOpsPlans = do
     , (extractMech, fExt, 16, False)
     ]
   -- Concat rows default a missing length to the full width.
-  case planDerive defaultRules m2 st concatDataMech baseH
+  case planDerive m2 st concatDataMech baseH
       (encodeDeriveParams fBD [kidNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "natural total" 48 total
     other -> assertFailure ("must default, got: " ++ show other)
   -- A wrong-row frame refuses typed.
-  case planDerive defaultRules m2 st concatKeyMech baseH
+  case planDerive m2 st concatKeyMech baseH
       (encodeDeriveParams fBD [kid 16]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- Output past the natural width refuses typed.
-  case planDerive defaultRules m2 st concatDataMech baseH
+  case planDerive m2 st concatDataMech baseH
       (encodeDeriveParams fBD [kid 49]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "natural code" CKR_KEY_SIZE_RANGE code
@@ -159,30 +159,30 @@ caseByteOpsPlans = do
   -- XOR over unequal lengths covers the shorter operand
   -- (section 6.43.6): the 16-byte data admits 16, and 17 refuses typed
   -- like every over-natural byte-op request.
-  case planDerive defaultRules m2 st xorMech baseH
+  case planDerive m2 st xorMech baseH
       (encodeDeriveParams fBD [kid 16]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "xor shorter-operand total" 16 total
     other -> assertFailure ("xor over unequal lengths must plan, got: " ++ show other)
-  case planDerive defaultRules m2 st xorMech baseH
+  case planDerive m2 st xorMech baseH
       (encodeDeriveParams fBD [kid 17]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "xor past the shorter length" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("xor past the shorter length must deny, got: " ++ show other)
   -- EXTRACT without a template length refuses typed.
-  case planDerive defaultRules m2 st extractMech baseH
+  case planDerive m2 st extractMech baseH
       (encodeDeriveParams fExt [kidNoLen]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "extract code" CKR_TEMPLATE_INCOMPLETE code
     other -> assertFailure ("extract no-len must deny, got: " ++ show other)
   -- EXTRACT past the base end refuses typed.
-  case planDerive defaultRules m2 st extractMech baseH
+  case planDerive m2 st extractMech baseH
       (encodeDeriveParams (encodeByteOpsParams 0 248 BS.empty) [kid 16]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "overrun code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("overrun must deny, got: " ++ show other)
   -- An unknown second handle denies typed.
-  case planDerive defaultRules m2 st concatKeyMech baseH
+  case planDerive m2 st concatKeyMech baseH
       (encodeDeriveParams (encodeByteOpsParams 999999 0 BS.empty) [kid 64]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aux code" CKR_KEY_HANDLE_INVALID code
@@ -266,11 +266,11 @@ caseSealedByteOpsRefuse = do
         , (AttrToken, ValBool False)
         ]
       refuses label code mech base frame tmpl =
-        case planDerive defaultRules m7 st mech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
           KeyDenied (KeyDeny got _) -> assertEqual label code got
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
       plans label total mech base frame tmpl =
-        case planDerive defaultRules m7 st mech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
           KeyEffect _ (FxDerive _ _ _ _ _ got) -> assertEqual label total got
           other -> assertFailure (label ++ " must plan, got: " ++ show other)
   -- EXTRACT on a sealed base refuses, at any offset and length.
@@ -332,7 +332,7 @@ caseSealedByteOpsRefuse = do
   -- floor (32) and the type domain (32) both pass, so only the
   -- gate refuses. The reason names the allow-list, telling the
   -- gate apart from the floor and domain checks sharing the code.
-  case planDerive defaultRules m7 st concatKeyMech sealed16H
+  case planDerive m7 st concatKeyMech sealed16H
       (encodeDeriveParams fKeySealed16 [kidTyped ckkPoly1305]) of
     KeyDenied (KeyDeny got reason) -> do
       assertEqual "sealed concat-key Poly1305/32"
@@ -466,12 +466,12 @@ caseSealedIkeTruncRefuse = do
       trunc = encodeIkeParams 4 0 0 0 BS.empty BS.empty 0
       withExtra = encodeIkeParams 4 0 0 0 ikeSeed32 BS.empty 0
       refuses label base frame tmpl =
-        case planDerive defaultRules m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
           KeyDenied (KeyDeny got _) ->
             assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED got
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
       plans label total base frame tmpl =
-        case planDerive defaultRules m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m3 st ikeExtMech base (encodeDeriveParams frame [tmpl]) of
           KeyEffect _ (FxDerive _ _ _ _ _ got) -> assertEqual label total got
           other -> assertFailure (label ++ " must plan, got: " ++ show other)
   refuses "sealed ike truncation" sealedH trunc (kid 16)
@@ -513,7 +513,7 @@ caseRealByteOpsVector = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         ]
       derive mech frame n = do
-        (m', [h]) <- case planDerive defaultRules m2 st mech baseH
+        (m', [h]) <- case planDerive m2 st mech baseH
             (encodeDeriveParams frame [kid n]) of
           KeyEffect pw fx -> do
             res <- answer m2 fx
@@ -627,7 +627,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- refuses the sealed base before the template merge, so its
   -- code is the permission refusal).
   mapM_ (\(mech, frame, n, code) ->
-    case planDerive defaultRules m5 st mech protBaseH
+    case planDerive m5 st mech protBaseH
         (encodeDeriveParams frame [kidDown n]) of
       KeyDenied (KeyDeny got _) ->
         assertEqual ("downgrade code " ++ show mech) code got
@@ -640,12 +640,12 @@ caseByteOpsProtection = withSynth $ \answer -> do
     ]
   -- Aux-only concat-key protection: the protected second input
   -- alone refuses a downgrade and seals an omitted template.
-  case planDerive defaultRules m5 st concatKeyMech plainBaseH
+  case planDerive m5 st concatKeyMech plainBaseH
       (encodeDeriveParams fKeyProtAux [kidDown 64]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aux-only downgrade code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("aux-only downgrade must deny, got: " ++ show other)
-  pendingSealed "aux-only omitted" (planDerive defaultRules m5 st concatKeyMech plainBaseH
+  pendingSealed "aux-only omitted" (planDerive m5 st concatKeyMech plainBaseH
     (encodeDeriveParams fKeyProtAux [kidOmit 64]))
   -- Split-flag sources prove the two rules are independent on every
   -- row: each flag alone refuses its own downgrade, stamps only
@@ -656,12 +656,12 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- answer first with the same code); the extract row refuses
   -- outright on either flag (separate block below).
   mapM_ (\(mech, frame, downN, fullN) -> do
-    case planDerive defaultRules m5 st mech sensOnlyH
+    case planDerive m5 st mech sensOnlyH
         (encodeDeriveParams frame [kidDown downN]) of
       KeyDenied (KeyDeny code _) ->
         assertEqual ("sens-only downgrade " ++ show mech) CKR_TEMPLATE_INCONSISTENT code
       other -> assertFailure ("sens-only downgrade must deny, got: " ++ show other)
-    case planDerive defaultRules m5 st mech sensOnlyH
+    case planDerive m5 st mech sensOnlyH
         (encodeDeriveParams frame [kid fullN sensOnlyFlags]) of
       KeyEffect (PwDerive (po : _) _) _ -> do
         assertEqual ("sens-only match sensitive " ++ show mech)
@@ -669,7 +669,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
         assertEqual ("sens-only match extractable " ++ show mech)
           (Just (ValBool True)) (Map.lookup AttrExtractable (poAttrs po))
       other -> assertFailure ("sens-only match must plan, got: " ++ show other)
-    case planDerive defaultRules m5 st mech sensOnlyH
+    case planDerive m5 st mech sensOnlyH
         (encodeDeriveParams frame [kidOmit fullN]) of
       KeyEffect (PwDerive (po : _) _) _ -> do
         assertEqual ("sens-only omitted sensitive " ++ show mech)
@@ -685,12 +685,12 @@ caseByteOpsProtection = withSynth $ \answer -> do
         assertEqual ("sens-only omitted kgm " ++ show mech)
           (Just (ValULong maxBound)) (Map.lookup AttrKeyGenMechanism (poAttrs po))
       other -> assertFailure ("sens-only omitted must plan, got: " ++ show other)
-    case planDerive defaultRules m5 st mech unextrOnlyH
+    case planDerive m5 st mech unextrOnlyH
         (encodeDeriveParams frame [kidDown downN]) of
       KeyDenied (KeyDeny code _) ->
         assertEqual ("unextr-only downgrade " ++ show mech) CKR_TEMPLATE_INCONSISTENT code
       other -> assertFailure ("unextr-only downgrade must deny, got: " ++ show other)
-    case planDerive defaultRules m5 st mech unextrOnlyH
+    case planDerive m5 st mech unextrOnlyH
         (encodeDeriveParams frame [kid fullN unextrOnlyFlags]) of
       KeyEffect (PwDerive (po : _) _) _ -> do
         assertEqual ("unextr-only match sensitive " ++ show mech)
@@ -698,7 +698,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
         assertEqual ("unextr-only match extractable " ++ show mech)
           (Just (ValBool False)) (Map.lookup AttrExtractable (poAttrs po))
       other -> assertFailure ("unextr-only match must plan, got: " ++ show other)
-    case planDerive defaultRules m5 st mech unextrOnlyH
+    case planDerive m5 st mech unextrOnlyH
         (encodeDeriveParams frame [kidOmit fullN]) of
       KeyEffect (PwDerive (po : _) _) _ -> do
         assertEqual ("unextr-only omitted sensitive " ++ show mech)
@@ -724,7 +724,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- with the permission code.
   mapM_ (\(tag, base, matchFlags) ->
     mapM_ (\(tmplTag, tmpl) ->
-      case planDerive defaultRules m5 st extractMech base
+      case planDerive m5 st extractMech base
           (encodeDeriveParams fExt [tmpl]) of
         KeyDenied (KeyDeny code _) ->
           assertEqual (tag ++ " extract " ++ tmplTag) CKR_KEY_FUNCTION_NOT_PERMITTED code
@@ -737,30 +737,30 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- Mixed inputs combine: a sensitivity-only base plus a
   -- nonextractable-only aux requires both flags, in either
   -- direction.
-  case planDerive defaultRules m5 st concatKeyMech sensOnlyH
+  case planDerive m5 st concatKeyMech sensOnlyH
       (encodeDeriveParams fKeyUnextrAux [kidDown 64]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "mixed downgrade code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("mixed downgrade must deny, got: " ++ show other)
-  pendingSealed "mixed omitted" (planDerive defaultRules m5 st concatKeyMech sensOnlyH
+  pendingSealed "mixed omitted" (planDerive m5 st concatKeyMech sensOnlyH
     (encodeDeriveParams fKeyUnextrAux [kidOmit 64]))
-  pendingSealed "mixed reversed omitted" (planDerive defaultRules m5 st concatKeyMech unextrOnlyH
+  pendingSealed "mixed reversed omitted" (planDerive m5 st concatKeyMech unextrOnlyH
     (encodeDeriveParams fKeySensAux [kidOmit 64]))
   -- Matching passes through and omitted stamps (full-width
   -- rows); an omitted length still defaults to the natural
   -- width with the sealed flags. The extract row refuses the
   -- sealed base at any length.
-  pendingSealed "match" (planDerive defaultRules m5 st concatKeyMech protBaseH
+  pendingSealed "match" (planDerive m5 st concatKeyMech protBaseH
     (encodeDeriveParams fKeyPlainAux [kidMatch 64]))
-  pendingSealed "omitted" (planDerive defaultRules m5 st concatDataMech protBaseH
+  pendingSealed "omitted" (planDerive m5 st concatDataMech protBaseH
     (encodeDeriveParams fBD [kidOmit 48]))
-  case planDerive defaultRules m5 st concatDataMech protBaseH
+  case planDerive m5 st concatDataMech protBaseH
       (encodeDeriveParams fBD [kidOmitNoLen]) of
     KeyEffect (PwDerive (po : _) _) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "natural total" 48 total
       assertSealed "natural omitted" (poAttrs po)
     other -> assertFailure ("natural default must plan, got: " ++ show other)
-  case planDerive defaultRules m5 st extractMech protBaseH
+  case planDerive m5 st extractMech protBaseH
       (encodeDeriveParams fExt [kidMatch 16]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "sealed extract code" CKR_KEY_FUNCTION_NOT_PERMITTED code
@@ -768,12 +768,12 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- Boundaries with protection: the sealed base refuses extract
   -- before the window check, so even a past-the-end request
   -- reports the permission refusal.
-  case planDerive defaultRules m5 st extractMech protBaseH
+  case planDerive m5 st extractMech protBaseH
       (encodeDeriveParams fExt [kidMatch 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "full-length code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("full-length extract must deny, got: " ++ show other)
-  case planDerive defaultRules m5 st extractMech protBaseH
+  case planDerive m5 st extractMech protBaseH
       (encodeDeriveParams fExt [kidMatch 33]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "overrun code" CKR_KEY_FUNCTION_NOT_PERMITTED code
@@ -783,7 +783,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- size check runs before the code match, so a plan that allocates
   -- fails here rather than below.
   let before = Map.size (mObjects m5)
-      deniedPlan = planDerive defaultRules m5 st extractMech protBaseH
+      deniedPlan = planDerive m5 st extractMech protBaseH
         (encodeDeriveParams fExt [kidDown 16])
   mAfterDeny <- expectRight (publishDelta m5 (denialDelta m5 deniedPlan))
   assertEqual "denied derive allocates nothing" before (Map.size (mObjects mAfterDeny))
@@ -794,7 +794,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- output bytes; readback and wrap then refuse typed. The
   -- full-width concat row carries the execution (extract refuses
   -- the sealed base).
-  (m6, childH) <- case planDerive defaultRules m5 st concatDataMech protBaseH
+  (m6, childH) <- case planDerive m5 st concatDataMech protBaseH
       (encodeDeriveParams fBD [kidMatch 48]) of
     KeyEffect pw fx -> do
       res <- answer m5 fx
@@ -845,7 +845,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- caller's readable template, and omitted attributes inherit the
   -- source-effective values (inherit-or-default when nothing is
   -- required).
-  case planDerive defaultRules m5 st extractMech plainBaseH
+  case planDerive m5 st extractMech plainBaseH
       (encodeDeriveParams fExt [kidDown 16]) of
     KeyEffect (PwDerive (po : _) _) _ -> do
       assertEqual "plain template sensitive"
@@ -853,7 +853,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
       assertEqual "plain template extractable"
         (Just (ValBool True)) (Map.lookup AttrExtractable (poAttrs po))
     other -> assertFailure ("plain derive must plan, got: " ++ show other)
-  case planDerive defaultRules m5 st concatKeyMech plainBaseH
+  case planDerive m5 st concatKeyMech plainBaseH
       (encodeDeriveParams fKeyPlainAux [kidOmit 64]) of
     KeyEffect (PwDerive (po : _) _) _ -> do
       assertEqual "plain omitted sensitive"
@@ -872,7 +872,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- Over a protected base the omitted template stamps sealed: the
   -- inherited protection plus history derived from the sources
   -- (both lack stored history, so it reads false).
-  case planDerive defaultRules m5 st concatKeyMech protBaseH
+  case planDerive m5 st concatKeyMech protBaseH
       (encodeDeriveParams fKeyPlainAux [kidOmit 64]) of
     KeyEffect (PwDerive (po : _) _) _ -> do
       assertEqual "protected omitted sensitive"
@@ -899,7 +899,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
     , (AttrToken, ValBool False)
     , (AttrDerive, ValBool True)
     ] baseMat
-  case planDerive defaultRules mAbsBase st concatDataMech absBaseH
+  case planDerive mAbsBase st concatDataMech absBaseH
       (encodeDeriveParams fBD [kidOmit 48]) of
     KeyEffect (PwDerive (po : _) _) _ -> do
       assertEqual "absent-base omitted sensitive"
@@ -919,7 +919,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- inconsistent and allocates nothing: publishing the denied
   -- plan's own delta leaves the pre-snapshot unchanged.
   let histBefore = Map.size (mObjects m5)
-      histPlan = planDerive defaultRules m5 st concatKeyMech plainBaseH
+      histPlan = planDerive m5 st concatKeyMech plainBaseH
         (encodeDeriveParams fKeyPlainAux [kidOmit 64 ++ [(AttrLocal, ValBool True)]])
   mAfterHist <- expectRight (publishDelta m5 (denialDelta m5 histPlan))
   assertEqual "refused history derive allocates nothing" histBefore (Map.size (mObjects mAfterHist))
@@ -931,7 +931,7 @@ caseByteOpsProtection = withSynth $ \answer -> do
   -- a readable template over a protected base still plans with the
   -- caller's flags (scoping control against a global rule).
   let hkdfKid = kidDown 32
-  case planDerive defaultRules m5 st hkdfDeriveMech protBaseH
+  case planDerive m5 st hkdfDeriveMech protBaseH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "p1-control") [hkdfKid]) of
     KeyEffect (PwDerive (po : _) _) _ -> do
       assertEqual "hkdf template sensitive"
@@ -957,7 +957,7 @@ caseKeyMatPlans = do
       f12m = encodeTlsKeyMatParams 4 20 16 16 keyMatCr keyMatSr
   -- Each row plans its key/IV shape with the block total.
   mapM_ (\(mech, frame, lens, ivs, total) ->
-    case planDerive defaultRules m1 st mech baseH
+    case planDerive m1 st mech baseH
         (encodeDeriveParams frame [keyMatKid]) of
       KeyEffect (PwDeriveIv _ gotLens gotIvs) (FxDerive _ _ _ _ _ gotTotal) -> do
         assertEqual ("lens " ++ show mech) lens gotLens
@@ -970,7 +970,7 @@ caseKeyMatPlans = do
     , (keyMatSafeMech, f12, [16, 16], (0, 0), 32)
     ]
   -- A template length other than the write key length refuses.
-  case planDerive defaultRules m1 st keyMat12Mech baseH
+  case planDerive m1 st keyMat12Mech baseH
       (encodeDeriveParams f12 [keyMatKid ++ [(AttrValueLen, ValULong 20)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "vlen code" CKR_TEMPLATE_INCONSISTENT code
@@ -984,13 +984,13 @@ caseKeyMatPlans = do
         , (AttrExtractable, ValBool True)
         , (AttrToken, ValBool False)
         ]
-  case planDerive defaultRules m1 st keyMat10Mech baseH
+  case planDerive m1 st keyMat10Mech baseH
       (encodeDeriveParams f10 [conflict]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "conflict code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("conflict must deny, got: " ++ show other)
   -- A wrong-row frame refuses typed.
-  case planDerive defaultRules m1 st keyMat10Mech baseH
+  case planDerive m1 st keyMat10Mech baseH
       (encodeDeriveParams f12 [keyMatKid]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
@@ -1020,20 +1020,20 @@ caseKeyMatAbsentBase = do
       omitted = kid []
       conflictSens = kid [(AttrSensitive, ValBool True), (AttrExtractable, ValBool False)]
       conflictExtr = kid [(AttrSensitive, ValBool False), (AttrExtractable, ValBool True)]
-  case planDerive defaultRules m1 st keyMat12Mech baseH
+  case planDerive m1 st keyMat12Mech baseH
       (encodeDeriveParams f12 [matchFalse]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("absent-base match must plan, got: " ++ show other)
-  case planDerive defaultRules m1 st keyMat12Mech baseH
+  case planDerive m1 st keyMat12Mech baseH
       (encodeDeriveParams f12 [omitted]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("absent-base omitted must plan, got: " ++ show other)
-  case planDerive defaultRules m1 st keyMat12Mech baseH
+  case planDerive m1 st keyMat12Mech baseH
       (encodeDeriveParams f12 [conflictSens]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "absent-base sens code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("absent-base sens must deny, got: " ++ show other)
-  case planDerive defaultRules m1 st keyMat12Mech baseH
+  case planDerive m1 st keyMat12Mech baseH
       (encodeDeriveParams f12 [conflictExtr]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "absent-base extr code" CKR_TEMPLATE_INCONSISTENT code
@@ -1053,7 +1053,7 @@ caseRealKeyMatVector = withRealEnv $ \env -> do
     , (AttrExtractable, ValBool True)
     ] (BS.pack [0 .. 47])
   let derive mech frame nKeys = do
-        (m', hs, ivs) <- case planDerive defaultRules m1 st mech baseH
+        (m', hs, ivs) <- case planDerive m1 st mech baseH
             (encodeDeriveParams frame [keyMatKid]) of
           KeyEffect pw fx -> do
             res <- answer m1 fx

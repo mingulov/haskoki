@@ -18,6 +18,7 @@ module Haskoki.Attribute
   , historyAttrs
   , keyUsageAttrs
   , stampKeyDefaults
+  , stampHistory
   , encodeValue
   , decodeValue
   , maxAttributeBytes
@@ -257,16 +258,10 @@ keyUsageAttrs =
   , AttrDecapsulate
   ]
 
--- | Stamp the caller-wins creation defaults for the protection
--- pair onto a validated key template: non-sensitive and
--- unextractable for secret and private keys, non-sensitive and
--- extractable for public keys (public material is always
--- readable, so the extractable default tells the truth).
--- Explicit values always win (absent rows only); non-key classes
--- pass through unchanged. History and origin rows are derived
--- per creation path at the call sites, never here. Lives here
--- (not in the object planner) so the recipe layer can share it
--- without an import cycle.
+-- | The protection that a new key takes when its template says nothing:
+-- not sensitive, and extractable only when it is public (public material
+-- is always readable). Objects that are not keys stay as they are. Here
+-- and not in the object planner, so that the recipes can use it.
 stampKeyDefaults :: Word64 -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
 stampKeyDefaults cls attrs
   | cls == mustClassId "CKO_PUBLIC_KEY" = fill [(AttrSensitive, False), (AttrExtractable, True)] attrs
@@ -278,6 +273,21 @@ stampKeyDefaults cls attrs
     insertMissing (t, v) acc
       | Map.member t acc = acc
       | otherwise = Map.insert t (ValBool v) acc
+
+-- | Write where a key comes from: the mechanism that generated it here,
+-- if any, and for a secret or private key whether it was always
+-- sensitive and never extractable.
+stampHistory
+  :: Word64 -> Maybe Word64 -> Bool -> Bool
+  -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
+stampHistory cls generator always never attrs = Map.fromList rows `Map.union` attrs
+  where
+    -- maxBound is CK_UNAVAILABLE_INFORMATION.
+    rows =
+      (AttrKeyGenMechanism, ValULong (maybe maxBound id generator))
+      : (AttrLocal, ValBool (maybe False (const True) generator))
+      : [ row | cls /= mustClassId "CKO_PUBLIC_KEY"
+        , row <- [(AttrNeverExtractable, ValBool never), (AttrAlwaysSensitive, ValBool always)] ]
 
 -- | Whether the payload ('AttrValue') of the given attribute map is
 -- sealed: sensitive or unextractable. Either flag alone seals it.

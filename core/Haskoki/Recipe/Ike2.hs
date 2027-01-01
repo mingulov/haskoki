@@ -51,6 +51,7 @@ import Data.Word (Word64, Word8)
 
 import Haskoki.Bytes (takeSized, takeU64be, u64be)
 import Haskoki.Recipe.Ike (maxIkeMaterial)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Experimental.Generated (mustExperimentalId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -174,8 +175,4 @@ ike2Recipes =
 
 -- | Resolve a mechanism id to its experimental IKEv2 recipe, if covered.
 ike2RecipeFor :: MechanismId -> Maybe Ike2Recipe
-ike2RecipeFor mid =
-  case [ r | r <- ike2Recipes
-           , MechanismId (mustExperimentalId (ik2Name r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+ike2RecipeFor = recipeLookup mustExperimentalId ik2Name ike2Recipes

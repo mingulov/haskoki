@@ -35,11 +35,20 @@ module Haskoki.Recipe.Digest
   , digestRecipeFor
   , digestCodec
   , digestParamsValid
+  , digestStem
+  , digestWidth
+  , rsaHashCode
+  , rsaHashOfCode
   ) where
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
+import Data.Text (Text)
+import qualified Data.Text as T
+import Data.Tuple (swap)
 
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -85,8 +94,28 @@ digestRecipes =
 
 -- | Resolve a mechanism id to its digest recipe, if covered.
 digestRecipeFor :: MechanismId -> Maybe DigestRecipe
-digestRecipeFor mid =
-  case [ r | r <- digestRecipes
-           , MechanismId (mustGeneratedId (drName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+digestRecipeFor = recipeLookup mustGeneratedId drName digestRecipes
+
+-- | The short name of a digest (@SHA3_256@): what the other recipes, the
+-- parameter frames and the engine driver call it.
+digestStem :: DigestRecipe -> Text
+digestStem = T.drop 4 . drName
+
+-- | The output width in bytes of the digest with this short name, for
+-- everything that is as long as a digest: HMAC tags, derived keys, salts
+-- and message representatives.
+digestWidth :: Text -> Maybe Int
+digestWidth = (`Map.lookup` widths)
+  where widths = Map.fromList [(digestStem r, drOutLen r) | r <- digestRecipes]
+
+-- | The codes that the OAEP and PSS parameter frames use for a hash.
+rsaHashes :: [(Text, Int)]
+rsaHashes = zip
+  [ "MD5", "SHA_1", "SHA224", "SHA256", "SHA384", "SHA512"
+  , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512", "RIPEMD160" ] [1 ..]
+
+rsaHashCode :: Text -> Maybe Int
+rsaHashCode = (`lookup` rsaHashes)
+
+rsaHashOfCode :: Int -> Maybe Text
+rsaHashOfCode = (`lookup` map swap rsaHashes)

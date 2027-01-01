@@ -91,6 +91,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
 import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -444,11 +445,7 @@ cipherRecipes =
 
 -- | Resolve a mechanism id to its block-cipher recipe, if covered.
 cipherRecipeFor :: MechanismId -> Maybe BlockCipherRecipe
-cipherRecipeFor mid =
-  case [ r | r <- cipherRecipes
-           , MechanismId (mustGeneratedId (crName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+cipherRecipeFor = recipeLookup mustGeneratedId crName cipherRecipes
 
 -- | Resolve a mechanism id to its CTR recipe row, if it is a CTR
 -- mechanism (drives the FFI struct translation and the driver

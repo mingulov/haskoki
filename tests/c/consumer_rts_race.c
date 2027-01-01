@@ -1,28 +1,29 @@
 /* tests/c/consumer_rts_race.c - concurrent first-call RTS-start race.
  *
- * The unlocked native exports (haskoki_async_*, haskoki_crypto_* in
- * cbits/exports.c) reach haskoki_rts_ensure without any lock. When N
- * host threads make their FIRST provider call at the same time, the
- * compare-and-swap winner starts the RTS with hs_init_ghc while the
- * losers must wait for that start to finish before they enter
- * Haskell; entering early kills the process with "newBoundTask: RTS
- * is not initialised".
+ * haskoki_rts_ensure starts the RTS. A caller that loses the
+ * compare-and-swap must wait until the winner's hs_init_ghc has
+ * returned before it enters Haskell; entering early kills the process
+ * with "newBoundTask: RTS is not initialised".
  *
  * Each child process loads the built module fresh (the RTS starts
- * once per process), resolves haskoki_async_open/close, and releases
- * 8 threads from a pthread barrier onto their first call. All 8 must
- * return the normal result (a non-NULL context, closable through the
- * handle slot). After the opens succeed and close, each child forks
- * once more: the post-init fork child must refuse the native
- * surface (haskoki_rts_ensure answers -1, haskoki_async_open
- * answers NULL) instead of entering inherited Haskell state; the
- * child's exit status is that leg's verdict. The parent runs 20
- * such fresh processes and requires every one to succeed.
+ * once per process) and releases 8 threads from a pthread barrier
+ * onto their first call. Every other thread calls haskoki_rts_ensure
+ * itself first, which takes no lock, so that it meets the C_Initialize
+ * that the other threads make. Exactly one C_Initialize must answer
+ * CKR_OK and the rest CKR_CRYPTOKI_ALREADY_INITIALIZED, and
+ * C_Finalize must succeed. Then each child forks once more: the
+ * post-init fork child must refuse (haskoki_rts_ensure answers -1,
+ * C_Initialize answers CKR_GENERAL_ERROR) instead of entering
+ * inherited Haskell state; the child's exit status is that leg's
+ * verdict. The parent runs 20 such fresh processes and requires every
+ * one to succeed.
  *
  * Usage: consumer_rts_race <module.so>               (parent: runs 20 children)
  *        consumer_rts_race <module.so> child <i>      (one child; run by the parent)
  */
 #define _GNU_SOURCE
+
+#include "pkcs11.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -34,11 +35,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* Local opaque handles (consumer-independence: no provider headers
- * beyond dlsym names; cf. tests/c/async_attached.c). */
-typedef void *haskoki_async_ctx_t;
-typedef haskoki_async_ctx_t (*fn_open)(void);
-typedef void (*fn_close)(haskoki_async_ctx_t *pctx);
 typedef int (*fn_ensure)(void);
 
 #define NTHREADS 8
@@ -98,17 +94,18 @@ static void write_config(void) {
   }
 }
 
-static fn_open g_open;
-static fn_close g_close;
+static CK_FUNCTION_LIST_PTR g_fl;
 static fn_ensure g_ensure;
 static pthread_barrier_t g_bar;
-static haskoki_async_ctx_t g_results[NTHREADS];
+static CK_RV g_results[NTHREADS];
+static int g_ensured[NTHREADS];
 
 static void *worker(void *arg) {
   long i = (long)arg;
   int brc = pthread_barrier_wait(&g_bar);
   (void)brc;
-  g_results[i] = g_open();
+  g_ensured[i] = (i % 2 == 0) ? g_ensure() : 0;
+  g_results[i] = g_fl->C_Initialize(NULL_PTR);
   return NULL;
 }
 
@@ -121,7 +118,9 @@ static int run_child(const char *mod, const char *tag) {
   void *handle;
   pthread_t threads[NTHREADS];
   long i;
-  int nulls = 0;
+  int winners = 0;
+  int others = 0;
+  CK_C_GetFunctionList get_list;
   pid_t fork_pid;
   int fork_st;
   int fork_w;
@@ -133,17 +132,16 @@ static int run_child(const char *mod, const char *tag) {
     printf("dlopen failed: %s\n", dlerror());
     return 1;
   }
-  g_open = (fn_open)dlsym(handle, "haskoki_async_open");
-  g_close = (fn_close)dlsym(handle, "haskoki_async_close");
+  get_list = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
   g_ensure = (fn_ensure)dlsym(handle, "haskoki_rts_ensure");
-  CHECK(g_open != NULL && g_close != NULL && g_ensure != NULL,
-        "child %s: trampolines resolve", tag);
-  if (g_open == NULL || g_close == NULL || g_ensure == NULL) {
+  CHECK(get_list != NULL && g_ensure != NULL, "child %s: symbols resolve", tag);
+  if (get_list == NULL || g_ensure == NULL) {
     printf("dlsym failed: %s\n", dlerror());
     return 1;
   }
-  for (i = 0; i < NTHREADS; i++) {
-    g_results[i] = NULL;
+  if (get_list(&g_fl) != CKR_OK || g_fl == NULL_PTR) {
+    printf("child %s: FAIL: function list unavailable\n", tag);
+    return 1;
   }
   if (pthread_barrier_init(&g_bar, NULL, NTHREADS) != 0) {
     printf("child %s: FAIL: barrier init failed\n", tag);
@@ -160,25 +158,23 @@ static int run_child(const char *mod, const char *tag) {
   }
   pthread_barrier_destroy(&g_bar);
   for (i = 0; i < NTHREADS; i++) {
-    if (g_results[i] == NULL) {
-      nulls++;
+    if (g_results[i] == CKR_OK) {
+      winners++;
+    } else if (g_results[i] != CKR_CRYPTOKI_ALREADY_INITIALIZED ||
+               g_ensured[i] != 0) {
+      printf("child %s: thread %ld: rv=0x%lx ensure=%d\n", tag, i,
+             (unsigned long)g_results[i], g_ensured[i]);
+      others++;
     }
   }
-  printf("child %s: nulls=%d\n", tag, nulls);
-  CHECK(nulls == 0, "child %s: every first call returns a context", tag);
-  if (nulls != 0) {
+  CHECK(winners == 1 && others == 0,
+        "child %s: one C_Initialize wins, the rest find it initialized", tag);
+  if (winners != 1 || others != 0) {
     return 1;
   }
-  for (i = 0; i < NTHREADS; i++) {
-    g_close(&g_results[i]);
-    if (g_results[i] != NULL) {
-      printf("child %s: FAIL: close did not null slot %ld\n", tag, i);
-      return 1;
-    }
-  }
+  CHECK(g_fl->C_Finalize(NULL_PTR) == CKR_OK, "child %s: C_Finalize ok", tag);
   /* Post-init fork leg: a child forked after the start completed
-   * must refuse the native surface instead of entering inherited
-   * Haskell state (ensure answers -1, open answers NULL). The
+   * must refuse instead of entering inherited Haskell state. The
    * forked child is silent; its exit status is the verdict. */
   fflush(stdout);
   fork_pid = fork();
@@ -188,11 +184,11 @@ static int run_child(const char *mod, const char *tag) {
   }
   if (fork_pid == 0) {
     int e;
-    void *r;
+    CK_RV r;
     alarm(10);
     e = g_ensure();
-    r = g_open();
-    _exit(e == -1 && r == NULL ? 0 : 1);
+    r = g_fl->C_Initialize(NULL_PTR);
+    _exit(e == -1 && r == CKR_GENERAL_ERROR ? 0 : 1);
   }
   fork_w = waitpid(fork_pid, &fork_st, 0);
   while (fork_w < 0 && errno == EINTR) {

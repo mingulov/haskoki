@@ -18,7 +18,7 @@ consumers:
   'CKR_MECHANISM_PARAM_INVALID');
 * the driver maps every covered (mechanism, params, key length)
   triple to its cipher spec plus truncation ('cbcmacSpecFor')
-  and executes CBC-MAC chaining over the backend ECB route;
+  and executes CBC-MAC chaining over the backend CBC route;
 * engines execute the pinned KATs (RoutingE2ESpec CBC-MAC
   vectors on the real backend, SyntheticSpec constructions).
 -}
@@ -240,38 +240,38 @@ caseInitParams = do
 -- Driver mapping
 -- ---------------------------------------------------------------------------
 
--- | (suffix, key length, ECB spec).
-ecbOf :: Text -> Int -> CipherSpec
-ecbOf suffix k = case T.unpack suffix of
+-- | (suffix, key length, CBC spec).
+cbcOf :: Text -> Int -> CipherSpec
+cbcOf suffix k = case T.unpack suffix of
   'A' : 'E' : 'S' : _ -> case k of
-    16 -> C_AES128_ECB
-    24 -> C_AES192_ECB
-    _ -> C_AES256_ECB
+    16 -> C_AES128_CBC
+    24 -> C_AES192_CBC
+    _ -> C_AES256_CBC
   'A' : 'R' : 'I' : 'A' : _ -> case k of
-    16 -> C_ARIA128_ECB
-    24 -> C_ARIA192_ECB
-    _ -> C_ARIA256_ECB
+    16 -> C_ARIA128_CBC
+    24 -> C_ARIA192_CBC
+    _ -> C_ARIA256_CBC
   _ -> case k of
-    16 -> C_CAMELLIA128_ECB
-    24 -> C_CAMELLIA192_ECB
-    _ -> C_CAMELLIA256_ECB
+    16 -> C_CAMELLIA128_CBC
+    24 -> C_CAMELLIA192_CBC
+    _ -> C_CAMELLIA256_CBC
 
 caseDriverMap :: IO ()
 caseDriverMap = do
   let aes = MechanismId ckm_AES_MAC
       aesGen = MechanismId ckm_AES_MAC_GENERAL
   assertEqual "aes-128 half block"
-    (Just (C_AES128_ECB, Just 8)) (cbcmacSpecFor aes BS.empty 16)
+    (Just (C_AES128_CBC, Just 8)) (cbcmacSpecFor aes BS.empty 16)
   assertEqual "aes-192 half block"
-    (Just (C_AES192_ECB, Just 8)) (cbcmacSpecFor aes BS.empty 24)
+    (Just (C_AES192_CBC, Just 8)) (cbcmacSpecFor aes BS.empty 24)
   assertEqual "aes-256 half block"
-    (Just (C_AES256_ECB, Just 8)) (cbcmacSpecFor aes BS.empty 32)
+    (Just (C_AES256_CBC, Just 8)) (cbcmacSpecFor aes BS.empty 32)
   assertEqual "bad length" Nothing (cbcmacSpecFor aes BS.empty 15)
   assertEqual "bad params" Nothing (cbcmacSpecFor aes "x" 16)
   assertEqual "general trunc"
-    (Just (C_AES256_ECB, Just 5)) (cbcmacSpecFor aesGen (encodeMacGeneral 5) 32)
+    (Just (C_AES256_CBC, Just 5)) (cbcmacSpecFor aesGen (encodeMacGeneral 5) 32)
   assertEqual "general full"
-    (Just (C_AES128_ECB, Just 16)) (cbcmacSpecFor aesGen (encodeMacGeneral 16) 16)
+    (Just (C_AES128_CBC, Just 16)) (cbcmacSpecFor aesGen (encodeMacGeneral 16) 16)
   assertEqual "general over block" Nothing (cbcmacSpecFor aesGen (encodeMacGeneral 17) 24)
   assertEqual "general zero" Nothing (cbcmacSpecFor aesGen (encodeMacGeneral 0) 16)
   assertEqual "non-MAC uncovered" Nothing
@@ -283,8 +283,8 @@ caseDriverMap = do
     let mech = MechanismId (mustGeneratedId (mechName suffix))
     mapM_ (\k ->
       case cbcmacSpecFor mech (if isGen then encodeMacGeneral 8 else BS.empty) k of
-        Just (got, _) -> assertEqual ("ecb " ++ T.unpack suffix ++ "/" ++ show k)
-          (ecbOf suffix k) got
+        Just (got, _) -> assertEqual ("cbc " ++ T.unpack suffix ++ "/" ++ show k)
+          (cbcOf suffix k) got
         Nothing -> assertFailure ("unmapped " ++ T.unpack suffix ++ "/" ++ show k)
       ) [16, 24, 32]
     ) groupShape

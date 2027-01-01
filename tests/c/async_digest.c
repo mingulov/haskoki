@@ -343,6 +343,39 @@ void cancellations(void) {  for (unsigned mode = 0; mode < 3; ++mode) {
   }
 }
 
+/* The provider holds eight open jobs; a ninth submit is refused and the
+ * eight keep running. */
+void job_table_full(void) {
+  CK_BYTE input[] = {'a', 'b', 'c'};
+  CK_SESSION_HANDLE sessions[9];
+  Output outputs[9];
+  Result result;
+  unsigned open = 0;
+  while (open < 8) {
+    sessions[open] = fixture_session(1);
+    if (!submit(sessions[open], &outputs[open], 32, "table-fill")) {
+      ++open;
+      goto done;
+    }
+    ++open;
+  }
+  sessions[open] = fixture_session(1);
+  reset_output(&outputs[open], 32);
+  if (digest_init(sessions[open], "table-ninth")) {
+    expect_rv("C_Digest", "table-ninth",
+        api->C_Digest(sessions[open], input, sizeof(input), outputs[open].bytes,
+                      &outputs[open].length), CKR_HOST_MEMORY);
+    clean_output("C_Digest", "table-ninth-not-written", &outputs[open], 32);
+  }
+  ++open;
+  for (unsigned i = 0; i < 8; ++i) {
+    reset_result(&result, NULL);
+    complete_pair(sessions[i], &outputs[i], &result, "table-held");
+  }
+done:
+  while (open > 0) fixture_close(sessions[--open]);
+}
+
 /* Workers do not print or modify shared assertion counters. The coordinator
  * joins them, then normalizes winner/loser labels independently of scheduling. */
 void *completer_thread(void *argument) {  Completer *worker = argument;

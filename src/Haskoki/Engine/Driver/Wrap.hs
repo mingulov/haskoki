@@ -25,7 +25,7 @@ import Haskoki.Engine.Backend
   , RsaCipherParams (..)
   )
 import Haskoki.Engine.Driver.Cipher (runCipher)
-import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, rsaDigest, x963Kdf)
+import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, digestOfStem, x963Kdf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
@@ -172,7 +172,7 @@ compKek
 compKek env params secret n =
   case decodeWrapCompEcdhParams params of
     Just (kdf, shared, _)
-      | Just alg <- ecdhKdfStem kdf >>= rsaDigest -> do
+      | Just alg <- ecdhKdfStem kdf >>= digestOfStem -> do
           k <- x963Kdf env alg secret shared n
           pure $ case k of
             EngineFail err -> Left (GotCryptoError (toCryptoError err))
@@ -196,7 +196,7 @@ runRsaCompWrap env _ wrapKey params target = case keyBytesOf wrapKey of
     "composition wrapping key has no bytes"))
   Just wrapB ->
     case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
-      (Just k, Just aesBytes, Just (d, m, label)) -> case (rsaDigest d, rsaDigest m) of
+      (Just k, Just aesBytes, Just (d, m, label)) -> case (digestOfStem d, digestOfStem m) of
         (Just dh, Just mh) -> do
           g <- generateKey env (GenSym "AES" aesBytes)
           case g of
@@ -237,7 +237,7 @@ runRsaCompUnwrap env _ unwrapKey params blob = case keyBytesOf unwrapKey of
         case wrapCompRsaSplitBlob k blob of
           Nothing -> pure (GotCryptoError (CryptoFailed
             "driver: composition blob framing rejected"))
-          Just (framed, kwpBlob) -> case (rsaDigest d, rsaDigest m) of
+          Just (framed, kwpBlob) -> case (digestOfStem d, digestOfStem m) of
             (Just dh, Just mh) -> do
               let inner = wrapCompRsaUnframeHead k (aesBytes + 16) framed
               o <- pkeyDecrypt env (RsaOaep (OaepParams dh mh label)) unwrapKey inner

@@ -36,9 +36,8 @@ module Haskoki.Recipe.RsaOaep
   , encodeOaepParams
   , decodeOaepParams
   , rsaOaepParamsValid
-  , oaepDigestCode
-  , oaepCodeDigest
-  , oaepDigestWidth
+  , rsaHashCode
+  , rsaHashOfCode
   ) where
 
 import Data.ByteString (ByteString)
@@ -46,6 +45,8 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 
 import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Recipe.Digest (rsaHashCode, rsaHashOfCode)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -62,46 +63,13 @@ rsaOaepCodec = ParameterCodec "oaep-params" 1
 rsaOaepCodecFor :: RsaOaepRecipe -> ParameterCodec
 rsaOaepCodecFor _ = rsaOaepCodec
 
--- | Digest stems onto wire codes (shared convention with the PSS
--- codec; unknown stems never encode).
-oaepDigestCode :: Text -> Maybe Int
-oaepDigestCode stem
-  | stem == "MD5" = Just 1
-  | stem == "SHA_1" = Just 2
-  | stem == "SHA224" = Just 3
-  | stem == "SHA256" = Just 4
-  | stem == "SHA384" = Just 5
-  | stem == "SHA512" = Just 6
-  | stem == "SHA3_224" = Just 7
-  | stem == "SHA3_256" = Just 8
-  | stem == "SHA3_384" = Just 9
-  | stem == "SHA3_512" = Just 10
-  | stem == "RIPEMD160" = Just 11
-  | otherwise = Nothing
-
--- | Wire codes back onto digest stems.
-oaepCodeDigest :: Int -> Maybe Text
-oaepCodeDigest code
-  | code == 1 = Just "MD5"
-  | code == 2 = Just "SHA_1"
-  | code == 3 = Just "SHA224"
-  | code == 4 = Just "SHA256"
-  | code == 5 = Just "SHA384"
-  | code == 6 = Just "SHA512"
-  | code == 7 = Just "SHA3_224"
-  | code == 8 = Just "SHA3_256"
-  | code == 9 = Just "SHA3_384"
-  | code == 10 = Just "SHA3_512"
-  | code == 11 = Just "RIPEMD160"
-  | otherwise = Nothing
-
 -- | Encode OAEP parameters (unknown stems encode as code 0, which
 -- never validates: encoding is total, validation is strict).
 encodeOaepParams :: Text -> Text -> ByteString -> ByteString
 encodeOaepParams digest mgf label =
   u64be (code digest) <> u64be (code mgf) <> label
   where
-    code stem = case oaepDigestCode stem of
+    code stem = case rsaHashCode stem of
       Just c -> c
       Nothing -> 0
 
@@ -113,8 +81,8 @@ decodeOaepParams bs = do
       (w2, label) = BS.splitAt 8 r1
   c1 <- exactU64be w1
   c2 <- exactU64be w2
-  d <- oaepCodeDigest c1
-  m <- oaepCodeDigest c2
+  d <- rsaHashOfCode c1
+  m <- rsaHashOfCode c2
   pure (d, m, label)
 
 -- | OAEP parameter validation: strict decoding with table codes.
@@ -123,33 +91,10 @@ rsaOaepParamsValid _ params = case decodeOaepParams params of
   Just _ -> True
   Nothing -> False
 
--- | Output width of an OAEP digest stem ('Nothing' for unknown
--- stems, which never validate). The wrap planner bounds payloads
--- by the main hash width (mLen <= k - 2*hLen - 2); the MGF width
--- never enters the bound.
-oaepDigestWidth :: Text -> Maybe Int
-oaepDigestWidth stem
-  | stem == "MD5" = Just 16
-  | stem == "SHA_1" = Just 20
-  | stem == "SHA224" = Just 28
-  | stem == "SHA256" = Just 32
-  | stem == "SHA384" = Just 48
-  | stem == "SHA512" = Just 64
-  | stem == "SHA3_224" = Just 28
-  | stem == "SHA3_256" = Just 32
-  | stem == "SHA3_384" = Just 48
-  | stem == "SHA3_512" = Just 64
-  | stem == "RIPEMD160" = Just 20
-  | otherwise = Nothing
-
 -- | The single covered mechanism.
 rsaOaepRecipes :: [RsaOaepRecipe]
 rsaOaepRecipes = [RsaOaepRecipe "CKM_RSA_PKCS_OAEP"]
 
 -- | Resolve a mechanism id to its OAEP recipe, if covered.
 rsaOaepRecipeFor :: MechanismId -> Maybe RsaOaepRecipe
-rsaOaepRecipeFor mid =
-  case [ r | r <- rsaOaepRecipes
-           , MechanismId (mustGeneratedId (roName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+rsaOaepRecipeFor = recipeLookup mustGeneratedId roName rsaOaepRecipes

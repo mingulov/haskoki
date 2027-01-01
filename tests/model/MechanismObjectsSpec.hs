@@ -40,11 +40,10 @@ import Haskoki.Object.Mechanisms
   )
 import Haskoki.Object.Profiles (profileObjects)
 import Haskoki.Outcome (NativeOutput (..), PlanResult (..), PreparedCommit (..), Rejection (..))
-import Haskoki.Operation.KeyManagement (ckoSecretKey)
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_AES_CBC, ckm_ML_DSA, ckm_ML_KEM, ckm_SLH_DSA)
 import Haskoki.Rules (Rules, defaultRules, experimentalRules)
-import Haskoki.Types (ExternalHandle (..), ObjectId (..), ReturnCode (..), SlotId (..))
+import Haskoki.Types (ExternalHandle (..), ReturnCode (..), SlotId (..))
 import TestSession (testSession, testSessionOn)
 
 spec :: TestTree
@@ -141,7 +140,7 @@ caseHandles = do
 packLE :: [Word64] -> BS.ByteString
 packLE ws = BS.pack (concatMap word ws)
   where
-    word w = [fromIntegral ((w `div` (256 ^ s)) `mod` 256) | s <- [0 .. 7]]
+    word w = [fromIntegral ((w `div` (256 ^ s)) `mod` 256) | s <- [0 .. 7 :: Int]]
 
 caseReads :: IO ()
 caseReads = do

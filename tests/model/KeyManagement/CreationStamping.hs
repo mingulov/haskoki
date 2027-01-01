@@ -299,7 +299,7 @@ casePairStampsBothHalves = withSynth $ \answer -> do
         , (AttrPrivate, ValBool True)
         ]
   (m1, pubH, privH) <-
-    case planGenerateKeyPair defaultRules m0 st mlKemKeyPairGenMech pub priv of
+    case planGenerateKeyPair m0 st mlKemKeyPairGenMech pub priv of
       KeyEffect pw fx -> do
         res <- answer m0 fx
         c <- finishCommit m0 st pw res 2
@@ -397,7 +397,7 @@ caseGenerateStampsEveryKeygen = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
   mapM_ (\(mech, wantKey) ->
-    case planGenerateKey defaultRules m11 st mech pbeFrame (pbeBare wantKey) of
+    case planGenerateKey m11 st mech pbeFrame (pbeBare wantKey) of
       KeyEffect (PwGenerateKey po) _ ->
         assertBirthHistory ("pbe " ++ show mech) (poAttrs po) mech
       KeyEffect (PwGenerateKeyIv po _) _ ->
@@ -446,7 +446,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
         , (AttrPrivate, ValBool True)
         ]
       mintOne m (tag, mech, pubT, privT) =
-        case planGenerateKeyPair defaultRules m st mech pubT privT of
+        case planGenerateKeyPair m st mech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -504,7 +504,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
   -- Domain-parameter outputs are not keys: no protection or
   -- history rows are stamped.
   mapM_ (\(tag, mech, tmpl) ->
-    case planGenerateKey defaultRules m1 st mech BS.empty tmpl of
+    case planGenerateKey m1 st mech BS.empty tmpl of
       KeyEffect (PwGenerateKey po) _ -> assertNoKeyRows tag (poAttrs po)
       other -> assertFailure (tag ++ " paramgen must plan, got: " ++ show other))
     [ ("dsa-params", dsaParameterGenMech, dsaParamsTmpl 1024)
@@ -518,7 +518,7 @@ casePairStampsEveryPair = withSynth $ \answer -> do
       expPriv =
         barePriv ckkRsa ++ [(AttrModulusBits, ValULong 2048)
           , (AttrSensitive, ValBool True), (AttrExtractable, ValBool True)]
-  case planGenerateKeyPair defaultRules m1 st rsaKeyPairGenMech expPub expPriv of
+  case planGenerateKeyPair m1 st rsaKeyPairGenMech expPub expPriv of
     KeyEffect (PwGeneratePair pub priv) _ -> do
       assertStoredBool "explicit pub sensitive" (poAttrs pub) AttrSensitive True
       assertStoredBool "explicit pub extractable" (poAttrs pub) AttrExtractable True
@@ -603,7 +603,7 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
               other -> assertFailure ("wrap finish must commit, got: " ++ show other) >> undefined
           other -> assertFailure ("wrap plan is not an effect: " ++ show other) >> undefined
       mintPair m tag mech pubT privT =
-        case planGenerateKeyPair defaultRules m st mech pubT privT of
+        case planGenerateKeyPair m st mech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -615,19 +615,19 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
             >> undefined
   -- The AES rows plan over shaped blobs (no wrap needed).
   poCbc <- unwrapPending "aes-cbc"
-    (planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH (BS.replicate 32 0) bareTmpl)
+    (planUnwrapKey m2 st aesCbcMech iv16 wrapH (BS.replicate 32 0) bareTmpl)
   assertImportHistory "aes-cbc" poCbc
   poKw <- unwrapPending "aes-kw"
-    (planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH (BS.replicate 24 0) bareTmpl)
+    (planUnwrapKey m2 st aesKwMech BS.empty wrapH (BS.replicate 24 0) bareTmpl)
   assertImportHistory "aes-kw" poKw
   poKwp <- unwrapPending "aes-kwp"
-    (planUnwrapKey defaultRules m2 st aesKwpMech BS.empty wrapH (BS.replicate 16 0) bareTmpl)
+    (planUnwrapKey m2 st aesKwpMech BS.empty wrapH (BS.replicate 16 0) bareTmpl)
   assertImportHistory "aes-kwp" poKwp
   poKwPad <- unwrapPending "aes-kw-pad"
-    (planUnwrapKey defaultRules m2 st aesKwPadMech BS.empty wrapH (BS.replicate 16 0) bareTmpl)
+    (planUnwrapKey m2 st aesKwPadMech BS.empty wrapH (BS.replicate 16 0) bareTmpl)
   assertImportHistory "aes-kw-pad" poKwPad
   poKwp7 <- unwrapPending "aes-kw-pkcs7"
-    (planUnwrapKey defaultRules m2 st aesKwp7Mech BS.empty wrapH (BS.replicate 24 0) bareTmpl)
+    (planUnwrapKey m2 st aesKwp7Mech BS.empty wrapH (BS.replicate 24 0) bareTmpl)
   assertImportHistory "aes-kw-pkcs7" poKwp7
   -- The RSA rows plan over modulus-wide blobs.
   (m3, rsaPubH, rsaPrivH) <- mintPair m2 "rsa" rsaKeyPairGenMech
@@ -636,13 +636,13 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
   let oaep = encodeOaepParams "SHA256" "SHA256" BS.empty
       rsaBlob = BS.replicate 256 0
   poPkcs <- unwrapPending "rsa-pkcs"
-    (planUnwrapKey defaultRules m3 st rsaPkcsMech BS.empty rsaPrivH rsaBlob bareTmpl)
+    (planUnwrapKey m3 st rsaPkcsMech BS.empty rsaPrivH rsaBlob bareTmpl)
   assertImportHistory "rsa-pkcs" poPkcs
   poOaep <- unwrapPending "rsa-oaep"
-    (planUnwrapKey defaultRules m3 st rsaOaepMech oaep rsaPrivH rsaBlob bareTmpl)
+    (planUnwrapKey m3 st rsaOaepMech oaep rsaPrivH rsaBlob bareTmpl)
   assertImportHistory "rsa-oaep" poOaep
   poX509 <- unwrapPending "rsa-x509"
-    (planUnwrapKey defaultRules m3 st rsaX509Mech BS.empty rsaPrivH rsaBlob
+    (planUnwrapKey m3 st rsaX509Mech BS.empty rsaPrivH rsaBlob
       (bareTmpl ++ [(AttrValueLen, ValULong 16)]))
   assertImportHistory "rsa-x509" poX509
   -- The composition rows plan over freshly wrapped blobs.
@@ -653,7 +653,7 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
   mapM_ (\mech -> do
     blob <- wrapBlob m4 mech compParams ecPubH targetH
     po <- unwrapPending (show mech)
-      (planUnwrapKey defaultRules m4 st mech compParams ecPrivH blob bareTmpl)
+      (planUnwrapKey m4 st mech compParams ecPrivH blob bareTmpl)
     assertImportHistory (show mech) po)
     [ecdhAesKwMech, ecdhCofAesKwMech]
   (m5, xdPubH, xdPrivH) <- mintPair m4 "xdh" montgomeryKeyPairGenMech
@@ -661,22 +661,22 @@ caseUnwrapStampsEveryMech = withSynth $ \answer -> do
     (xdPrivTmpl ++ [(AttrUnwrap, ValBool True)])
   blobX <- wrapBlob m5 ecdhXAesKwMech compParams xdPubH targetH
   poX <- unwrapPending "ecdh-x"
-    (planUnwrapKey defaultRules m5 st ecdhXAesKwMech compParams xdPrivH blobX bareTmpl)
+    (planUnwrapKey m5 st ecdhXAesKwMech compParams xdPrivH blobX bareTmpl)
   assertImportHistory "ecdh-x" poX
   let rsaCompParams = encodeWrapCompRsaParams "SHA256" "SHA256" BS.empty 256
   blobRsa <- wrapBlob m5 rsaAesKwMech rsaCompParams rsaPubH targetH
   poRsa <- unwrapPending "rsa-comp"
-    (planUnwrapKey defaultRules m5 st rsaAesKwMech rsaCompParams rsaPrivH blobRsa bareTmpl)
+    (planUnwrapKey m5 st rsaAesKwMech rsaCompParams rsaPrivH blobRsa bareTmpl)
   assertImportHistory "rsa-comp" poRsa
   -- Authenticated unwrap stamps the same import history.
   poAuth <- unwrapPending "auth"
-    (planAuthUnwrapKey defaultRules m5 st gcmMech (gcmFrame iv16) wrapH
+    (planAuthUnwrapKey m5 st gcmMech (gcmFrame iv16) wrapH
       (BS.replicate 64 0) "auth-aad" bareTmpl)
   assertImportHistory "auth" poAuth
   -- Explicit caller flags win on the child but history stays
   -- false: unwrapped material was exposed outside the token.
   poExp <- unwrapPending "explicit"
-    (planUnwrapKey defaultRules m5 st aesCbcMech iv16 wrapH (BS.replicate 32 0)
+    (planUnwrapKey m5 st aesCbcMech iv16 wrapH (BS.replicate 32 0)
       (bareTmpl ++ [(AttrSensitive, ValBool True), (AttrExtractable, ValBool False)]))
   assertStoredBool "explicit sensitive" poExp AttrSensitive True
   assertStoredBool "explicit extractable" poExp AttrExtractable False
@@ -699,7 +699,7 @@ sha256KdfMech = MechanismId ckm_SHA256_KEY_DERIVATION
 derivePending :: String -> Model -> SessionState -> MechanismId -> ExternalHandle
   -> ByteString -> [[(AttributeType, AttributeValue)]] -> IO (Map.Map AttributeType AttributeValue)
 derivePending tag m st mech base blob tmpls =
-  case planDerive defaultRules m st mech base (encodeDeriveParams blob tmpls) of
+  case planDerive m st mech base (encodeDeriveParams blob tmpls) of
     KeyEffect (PwDerive (po : _) _) _ -> pure (poAttrs po)
     other -> assertFailure (tag ++ " derive must plan, got: " ++ show other) >> undefined
 
@@ -790,7 +790,7 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
   poTlsKdf <- derivePending "tls-kdf" m7 st tlsKdfFreeMech plainH
     (encodeTlsKdfParams 4 "key expansion" tlsKdfSeed64 BS.empty) [kid 32]
   assertDerivedHistory "tls-kdf" poTlsKdf False True False False
-  case planDerive defaultRules m7 st keyMat12Mech plainH
+  case planDerive m7 st keyMat12Mech plainH
       (encodeDeriveParams (encodeTlsKeyMatParams 4 0 16 16 keyMatCr keyMatSr)
         [[(AttrClass, ValULong ckoSecretKey)
           , (AttrKeyType, ValULong ckkGenericSecret)
@@ -807,7 +807,7 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
       , (AttrDerive, ValBool True)
       ]]
   assertDerivedHistory "ssl3-master" poSsl3m False True False False
-  case planDerive defaultRules m7 st ssl3KeyMatMech plainH
+  case planDerive m7 st ssl3KeyMatMech plainH
       (encodeDeriveParams (encodeSsl3KeyMatParams 16 16 16 ssl3Cr ssl3Sr)
         [[(AttrClass, ValULong ckoSecretKey)
           , (AttrKeyType, ValULong ckkGenericSecret)
@@ -832,7 +832,7 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
   poEncData <- derivePending "encrypt-data" m7 st encDataMech aesH
     (iv16 <> BS.pack [0 .. 31]) [kid 32]
   assertDerivedHistory "encrypt-data" poEncData False False False False
-  case planDerive defaultRules m7 st hkdfDataMech plainH
+  case planDerive m7 st hkdfDataMech plainH
       (encodeDeriveParams (encodeHkdfInfo 4 0x03 BS.empty rfcInfo)
         [[ (AttrClass, ValULong ckoData)
           , (AttrValueLen, ValULong 42)
@@ -840,7 +840,7 @@ caseDeriveStampsEveryFamily = withSynth $ \answer -> do
           ]]) of
     KeyEffect (PwDerive (po : _) _) _ -> assertNoKeyRows "hkdf-data" (poAttrs po)
     other -> assertFailure ("hkdf-data must plan, got: " ++ show other)
-  case planDerive defaultRules m7 st pubPrivMech rsaH
+  case planDerive m7 st pubPrivMech rsaH
       (encodeDeriveParams BS.empty
         [[ (AttrClass, ValULong ckoPublicKey)
           , (AttrKeyType, ValULong ckkRsa)
@@ -1054,7 +1054,7 @@ caseDeriveEcdhRefusesSecretEc = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoSecretKey ckkEc True) gateMat
   expectGateRefused "secret-class EC base"
-    (planDerive defaultRules m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
+    (planDerive m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
 
 -- | A secret-class Montgomery base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the plain ECDH row.
@@ -1064,7 +1064,7 @@ caseDeriveEcdhRefusesSecretMont = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoSecretKey ckkEcMontgomery True) gateMat
   expectGateRefused "secret-class Montgomery base"
-    (planDerive defaultRules m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
+    (planDerive m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
 
 -- | A public-class EC base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the plain ECDH row.
@@ -1074,7 +1074,7 @@ caseDeriveEcdhRefusesPublicEc = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoPublicKey ckkEc True) gateMat
   expectGateRefused "public-class EC base"
-    (planDerive defaultRules m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
+    (planDerive m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame)
 
 -- | A secret-class EC base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the cofactor ECDH row.
@@ -1084,7 +1084,7 @@ caseDeriveEcdhRefusesSecretEcCofactor = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoSecretKey ckkEc True) gateMat
   expectGateRefused "secret-class EC base, cofactor row"
-    (planDerive defaultRules m1 st (MechanismId ckm_ECDH1_COFACTOR_DERIVE) h gateEcdhFrame)
+    (planDerive m1 st (MechanismId ckm_ECDH1_COFACTOR_DERIVE) h gateEcdhFrame)
 
 -- | Correctly-classed private EC and Montgomery bases still plan
 -- on both ECDH rows.
@@ -1097,11 +1097,11 @@ caseDeriveEcdhPlansPrivate = do
   let mech = MechanismId ckm_ECDH1_DERIVE
       cofactorMech = MechanismId ckm_ECDH1_COFACTOR_DERIVE
   expectGatePlans "private-class EC base"
-    (planDerive defaultRules m2 st mech privEcH gateEcdhFrame)
+    (planDerive m2 st mech privEcH gateEcdhFrame)
   expectGatePlans "private-class Montgomery base"
-    (planDerive defaultRules m2 st mech privMontH gateEcdhFrame)
+    (planDerive m2 st mech privMontH gateEcdhFrame)
   expectGatePlans "private-class EC base, cofactor row"
-    (planDerive defaultRules m2 st cofactorMech privEcH gateEcdhFrame)
+    (planDerive m2 st cofactorMech privEcH gateEcdhFrame)
 
 -- | A secret-class DH base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the PKCS#3 row.
@@ -1111,7 +1111,7 @@ caseDeriveDhRefusesSecretDh = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoSecretKey ckkDh True) gateMat
   expectGateRefused "secret-class DH base"
-    (planDerive defaultRules m1 st (MechanismId ckm_DH_PKCS_DERIVE) h gateDhFrame)
+    (planDerive m1 st (MechanismId ckm_DH_PKCS_DERIVE) h gateDhFrame)
 
 -- | A public-class DH base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the PKCS#3 row.
@@ -1121,7 +1121,7 @@ caseDeriveDhRefusesPublicDh = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoPublicKey ckkDh True) gateMat
   expectGateRefused "public-class DH base"
-    (planDerive defaultRules m1 st (MechanismId ckm_DH_PKCS_DERIVE) h gateDhFrame)
+    (planDerive m1 st (MechanismId ckm_DH_PKCS_DERIVE) h gateDhFrame)
 
 -- | A secret-class X9.42 base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the X9.42 row.
@@ -1131,7 +1131,7 @@ caseDeriveDhRefusesSecretX942 = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoSecretKey ckkX9_42Dh True) gateMat
   expectGateRefused "secret-class X9.42 base"
-    (planDerive defaultRules m1 st (MechanismId ckm_X9_42_DH_DERIVE) h gateDhFrame)
+    (planDerive m1 st (MechanismId ckm_X9_42_DH_DERIVE) h gateDhFrame)
 
 -- | A public-class X9.42 base with the derive mark refuses
 -- KEY_TYPE_INCONSISTENT on the X9.42 row.
@@ -1141,7 +1141,7 @@ caseDeriveDhRefusesPublicX942 = do
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoPublicKey ckkX9_42Dh True) gateMat
   expectGateRefused "public-class X9.42 base"
-    (planDerive defaultRules m1 st (MechanismId ckm_X9_42_DH_DERIVE) h gateDhFrame)
+    (planDerive m1 st (MechanismId ckm_X9_42_DH_DERIVE) h gateDhFrame)
 
 -- | Correctly-classed private DH and X9.42 bases still plan on
 -- their rows.
@@ -1152,9 +1152,9 @@ caseDeriveDhPlansPrivate = do
   (m1, privDhH) <- plantKey m0 st (gateBaseAttrs ckoPrivateKey ckkDh True) gateMat
   (m2, privX942H) <- plantKey m1 st (gateBaseAttrs ckoPrivateKey ckkX9_42Dh True) gateMat
   expectGatePlans "private-class DH base"
-    (planDerive defaultRules m2 st (MechanismId ckm_DH_PKCS_DERIVE) privDhH gateDhFrame)
+    (planDerive m2 st (MechanismId ckm_DH_PKCS_DERIVE) privDhH gateDhFrame)
   expectGatePlans "private-class X9.42 base"
-    (planDerive defaultRules m2 st (MechanismId ckm_X9_42_DH_DERIVE) privX942H gateDhFrame)
+    (planDerive m2 st (MechanismId ckm_X9_42_DH_DERIVE) privX942H gateDhFrame)
 
 -- | A private-class ML-KEM key (right type, right set, usage
 -- mark set) presented to encapsulate refuses
@@ -1235,7 +1235,7 @@ caseDeriveRefusalOrderPin = withSynth $ \answer -> do
         ]
       mech = MechanismId ckm_ECDH1_DERIVE
       frame = encodeDeriveParams (encodeEcdhParams 0 BS.empty "peer") [tmpl]
-  case planDerive defaultRules m1 st mech aesH frame of
+  case planDerive m1 st mech aesH frame of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-type DERIVE=false code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("wrong-type DERIVE=false base must not plan: " ++ show other)
@@ -1249,7 +1249,7 @@ caseDeriveMarkBeforeClassPin = do
   m0 <- seedModel
   st <- getSession m0
   (m1, h) <- plantKey m0 st (gateBaseAttrs ckoPublicKey ckkEc False) gateMat
-  case planDerive defaultRules m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame of
+  case planDerive m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame of
     KeyDenied (KeyDeny code _) ->
       assertEqual "public-class DERIVE=false code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("public-class DERIVE=false base must not plan: " ++ show other)
@@ -1266,7 +1266,7 @@ caseDeriveAllowedBeforeTypePin = do
     (gateBaseAttrs ckoSecretKey ckkAes True
       ++ [(AttrAllowedMechanisms, allowedList [hmacSha256Mech])])
     gateMat
-  case planDerive defaultRules m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame of
+  case planDerive m1 st (MechanismId ckm_ECDH1_DERIVE) h gateEcdhFrame of
     KeyDenied (KeyDeny code _) ->
       assertEqual "excluded-list wrong-type code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("excluded-list wrong-type base must not plan: " ++ show other)
@@ -1297,24 +1297,24 @@ caseWrapWithTrustedNotKept = withSynth $ \answer -> do
         with <- pendingAttrs label (plan (tmpl ++ [no]))
         without <- pendingAttrs label (plan tmpl)
         assertEqual label without with
-  same "generate" (planGenerateKey defaultRules m4 st aesKeyGenMech BS.empty)
+  same "generate" (planGenerateKey m4 st aesKeyGenMech BS.empty)
     (aesTmpl 16)
   same "key pair, private half"
-    (\t -> planGenerateKeyPair defaultRules m4 st ecKeyPairGenMech ecPubTmpl t)
+    (\t -> planGenerateKeyPair m4 st ecKeyPairGenMech ecPubTmpl t)
     ecPrivTmpl
   same "unwrap a secret key"
-    (planUnwrapKey defaultRules m4 st aesKwMech BS.empty wrapH (BS.replicate 24 0))
+    (planUnwrapKey m4 st aesKwMech BS.empty wrapH (BS.replicate 24 0))
     (secret ckkAes)
   same "unwrap a private key"
-    (planUnwrapKey defaultRules m4 st aesKwMech BS.empty wrapH (BS.replicate 48 0))
+    (planUnwrapKey m4 st aesKwMech BS.empty wrapH (BS.replicate 48 0))
     [ (AttrClass, ValULong ckoPrivateKey), (AttrKeyType, ValULong ckkEc)
     , (AttrToken, ValBool False) ]
   same "derive"
-    (\t -> planDerive defaultRules m4 st hkdfDeriveMech baseH
+    (\t -> planDerive m4 st hkdfDeriveMech baseH
        (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [t]))
     sized
   same "public key from a private key"
-    (\t -> planDerive defaultRules m4 st pubPrivMech rsaPrivH
+    (\t -> planDerive m4 st pubPrivMech rsaPrivH
        (encodeDeriveParams BS.empty [t]))
     [(AttrToken, ValBool False)]
   same "encapsulate"

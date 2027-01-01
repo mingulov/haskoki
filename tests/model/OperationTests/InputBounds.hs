@@ -22,13 +22,11 @@ module OperationTests.InputBounds
   , caseHmacOneShotBound
   ) where
 
-import Data.Bits (complement)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit
-  ( assertBool
-  , assertEqual
+  ( assertBool, assertEqual
   , assertFailure
   )
 
@@ -38,14 +36,12 @@ import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
   , ObjectState (..)
-  , SessionState (..)
   , emptyModel
   )
 import Haskoki.Operation
   ( CipherDir (..)
   , CipherSpec (..)
   , CryptoEffect (..)
-  , CryptoError (..)
   , CryptoResult (..)
   , InitArgs (..)
   , InitOutcome (..)
@@ -79,17 +75,10 @@ import Haskoki.Operation
   )
 import Haskoki.Operation.Cipher
   ( finishCipher
-  , finishCipherUpdate
   , planCipherFinal
   , planCipherOneShot
   , planCipherUpdate
   , retryCipherFinal
-  )
-import Haskoki.Operation.Digest
-  ( finishDigest
-  , planDigestFinal
-  , planDigestOneShot
-  , planDigestUpdate
   )
 import Haskoki.Operation.KeyManagement (ckkRsa, ckoPrivateKey, ckoPublicKey)
 import Haskoki.Operation.Message
@@ -110,14 +99,12 @@ import Haskoki.Operation.Signature
   , planVerifyUpdate
   , appendSignatureIn
   )
-import Haskoki.Output (OutputPlan (..), TypedWrite (..), WritePayload (..))
 import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
   , mkCapabilities
   )
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
-import Haskoki.Session (SessionLogin (..))
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)

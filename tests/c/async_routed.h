@@ -167,6 +167,7 @@ void occupied_and_classic_refusals(void);
 void memory_no_store(void);
 void cancellations(void);
 void session_churn(void);
+void job_table_full(void);
 void concurrent_completers(void);
 void selector_pages(void);
 void race_submit_phase(void);

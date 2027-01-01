@@ -280,7 +280,7 @@ casePlan = do
   let m = mkIkeModel ckkGenericSecret True
       mh = mkIkeModel ckkSha256Hmac True
   -- Accepted: prf+ over a generic base, no aux.
-  case planDerive defaultRules m testSession plusMech baseHandle
+  case planDerive m testSession plusMech baseHandle
       (encodeDeriveParams plusFrame [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" plusMech mech
@@ -290,7 +290,7 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: ike-prf over an HMAC base.
-  case planDerive defaultRules mh testSession prfMech baseHandle
+  case planDerive mh testSession prfMech baseHandle
       (encodeDeriveParams prfFrame [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing _ _ total) -> do
       assertEqual "mech" prfMech mech
@@ -298,7 +298,7 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: ike1 resolves the aux handle onto fxKey2.
-  case planDerive defaultRules mh testSession ike1Mech baseHandle
+  case planDerive mh testSession ike1Mech baseHandle
       (encodeDeriveParams ike1Frame [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) (Just aux) _ _ total) -> do
       assertEqual "mech" ike1Mech mech
@@ -307,7 +307,7 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: extended without aux.
-  case planDerive defaultRules m testSession extMech baseHandle
+  case planDerive m testSession extMech baseHandle
       (encodeDeriveParams extFrame [derivedTmpl 48]) of
     KeyEffect _ (FxDerive mech (Just _) Nothing _ _ total) -> do
       assertEqual "mech" extMech mech
@@ -315,36 +315,36 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession plusMech baseHandle
+    (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 32]))
   -- The prf+ ceiling is per-PRF (255 blocks of the hash width):
   -- SHA-256 tops out at 8160, below the flat 16320 cap.
   expectDeny "prf-plus small-hash ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession plusMech baseHandle
+    (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams plusFrame [derivedTmpl 9000]))
   -- Output past the ceiling refuses typed.
   expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession plusMech baseHandle
+    (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams plusFrame [derivedTmpl (maxIkeOutput + 1)]))
   -- A non-derive-marked base refuses typed.
   expectDeny "sealed base" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkIkeModel ckkGenericSecret False) testSession plusMech baseHandle
+    (planDerive (mkIkeModel ckkGenericSecret False) testSession plusMech baseHandle
       (encodeDeriveParams plusFrame [derivedTmpl 32]))
   -- A wrong-typed base refuses typed.
   expectDeny "ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules (mkIkeModel ckkEc True) testSession plusMech baseHandle
+    (planDerive (mkIkeModel ckkEc True) testSession plusMech baseHandle
       (encodeDeriveParams plusFrame [derivedTmpl 32]))
   -- An unmapped PRF selector refuses with the spec code.
   expectDeny "unmapped prf" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession plusMech baseHandle
+    (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams (encodeIkeParams 0 0 0 0 (BS.replicate 32 9) BS.empty 0) [derivedTmpl 32]))
   -- IKE1 without aux refuses typed.
   expectDeny "ike1 no aux" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules mh testSession ike1Mech baseHandle
+    (planDerive mh testSession ike1Mech baseHandle
       (encodeDeriveParams (encodeIkeParams 4 0 7 0 (BS.replicate 16 1) (BS.replicate 16 2) 0) [derivedTmpl 32]))
   -- An unknown aux handle refuses typed.
   expectDeny "unknown aux" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules mh testSession ike1Mech baseHandle
+    (planDerive mh testSession ike1Mech baseHandle
       (encodeDeriveParams (encodeIkeParams 4 0 7 999 (BS.replicate 16 1) (BS.replicate 16 2) 0) [derivedTmpl 32]))
 
 caseDriverMap :: IO ()

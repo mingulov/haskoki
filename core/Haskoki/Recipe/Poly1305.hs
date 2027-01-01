@@ -42,6 +42,7 @@ import Data.ByteString (ByteString)
 import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -81,8 +82,4 @@ poly1305Recipes = [Poly1305Recipe "CKM_POLY1305"]
 
 -- | Resolve a mechanism id to its Poly1305 recipe, if covered.
 poly1305RecipeFor :: MechanismId -> Maybe Poly1305Recipe
-poly1305RecipeFor mid =
-  case [ r | r <- poly1305Recipes
-           , MechanismId (mustGeneratedId (polyName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+poly1305RecipeFor = recipeLookup mustGeneratedId polyName poly1305Recipes

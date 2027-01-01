@@ -60,7 +60,7 @@ Destruction behavior:
 
 - The shipped foreign library, exercised by the C drivers
   (`scripts/test-c-abi.sh`, `test-c-output.sh`, `test-loader.sh`,
-  `test-consumers.sh`, `test-crypto-routed.sh`) with no hooks compiled in.
+  `test-consumers.sh`) with no hooks compiled in.
 - `san-prod`: the same source configuration as the shipped object (no
   `HSK_OSSL4_TEST_HOOKS`), compiled with the sanitizers and driven by the
   harness. It is a different build of the same source, not the shipped object.

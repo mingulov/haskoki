@@ -47,8 +47,12 @@ module Haskoki.Operation.Prehash
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import qualified Data.Text as T
 import Data.Word (Word64)
 
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Registry.Generated (mustGeneratedId)
 
 -- | The ten PKCS #11 v3.2 pre-hash digests (spec Tables
@@ -89,37 +93,27 @@ prehashOid d = BS.pack
     oidLast PH_SHAKE128 = 0x0b
     oidLast PH_SHAKE256 = 0x0c
 
--- | The pre-hash output width in bytes: the fixed digest
--- widths, plus the calibrated SHAKE rule (128: 32, 256: 64).
+-- | The short name of one digest, as in the digest recipes.
+prehashStem :: PrehashDigest -> Text
+prehashStem = T.pack . drop 3 . show
+
+-- | The pre-hash output width in bytes: that of the digest, and twice the
+-- security level for SHAKE.
 prehashOutLen :: PrehashDigest -> Int
 prehashOutLen d = case d of
-  PH_SHA224 -> 28
-  PH_SHA256 -> 32
-  PH_SHA384 -> 48
-  PH_SHA512 -> 64
-  PH_SHA3_224 -> 28
-  PH_SHA3_256 -> 32
-  PH_SHA3_384 -> 48
-  PH_SHA3_512 -> 64
   PH_SHAKE128 -> 32
   PH_SHAKE256 -> 64
+  _ -> fromMaybe 0 (digestWidth (prehashStem d))
 
 -- | The @CK_MECHANISM_TYPE@ naming one digest in a generic
 -- @CK_HASH_SIGN_ADDITIONAL_CONTEXT.hash@ word: the eight
 -- digest CKMs, plus the two SHAKE key-derive CKMs (the only
 -- SHAKE function ids in the 3.2 header).
 prehashCkm :: PrehashDigest -> Word64
-prehashCkm d = case d of
-  PH_SHA224 -> mustGeneratedId "CKM_SHA224"
-  PH_SHA256 -> mustGeneratedId "CKM_SHA256"
-  PH_SHA384 -> mustGeneratedId "CKM_SHA384"
-  PH_SHA512 -> mustGeneratedId "CKM_SHA512"
-  PH_SHA3_224 -> mustGeneratedId "CKM_SHA3_224"
-  PH_SHA3_256 -> mustGeneratedId "CKM_SHA3_256"
-  PH_SHA3_384 -> mustGeneratedId "CKM_SHA3_384"
-  PH_SHA3_512 -> mustGeneratedId "CKM_SHA3_512"
-  PH_SHAKE128 -> mustGeneratedId "CKM_SHAKE_128_KEY_DERIVATION"
-  PH_SHAKE256 -> mustGeneratedId "CKM_SHAKE_256_KEY_DERIVATION"
+prehashCkm d = mustGeneratedId $ case d of
+  PH_SHAKE128 -> "CKM_SHAKE_128_KEY_DERIVATION"
+  PH_SHAKE256 -> "CKM_SHAKE_256_KEY_DERIVATION"
+  _ -> "CKM_" <> prehashStem d
 
 -- | The digest named by a generic hash word, if it names one
 -- of the ten ('Nothing' for every other CKM id, including

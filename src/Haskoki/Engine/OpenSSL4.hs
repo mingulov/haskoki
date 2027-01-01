@@ -93,13 +93,15 @@ import Data.ByteString (ByteString)
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Set as Set
 import Data.Word (Word32)
 import Foreign.ForeignPtr (ForeignPtr, finalizeForeignPtr, newForeignPtr, withForeignPtr)
 import Foreign.Ptr (Ptr, nullPtr)
 
 import qualified Haskoki.FFI.OpenSSL4.Raw as Raw
+import Haskoki.Registry.SymKeygen (lenDesc, lenOk, symKeygenLens)
+import Haskoki.Registry.KeySizes (fips186Sizes, rsaModulusOk)
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames, integerToBE, montgomeryCurveNames)
 import Haskoki.Engine.Backend
 import Haskoki.Engine.OpenSSL4.Pqc (mldsaContext, mldsaNativeAlg, osslMldsaNotes, osslMldsaSpecNames, prehashSignMessage, prehashVerifyMessage, slhdsaContext, slhdsaNativeAlg, osslSlhdsaNotes, osslSlhdsaSpecNames, t16MldsaLevels, t16SlhdsaSets)
@@ -2042,7 +2044,7 @@ genSupported (OSSL4Backend env) spec
   -- checks again).
   | GenDSAParams p q <- spec
   , Set.member "DSA-RAW" (scSpecs (bcSigs (osslCaps env)))
-  , (p, q) `elem` [(1024, 160), (2048, 224), (2048, 256), (3072, 256)] = Nothing
+  , (p, q) `elem` fips186Sizes = Nothing
   | GenDSAKeypair {} <- spec
   , Set.member "DSA-RAW" (scSpecs (bcSigs (osslCaps env))) = Nothing
   -- DH generation gates on the DH agreement probe ('DH' in the
@@ -2068,9 +2070,7 @@ genSupported (OSSL4Backend env) spec
   | GenMLKEM alg <- spec
   , Set.member alg (kcAlgs (bcKems (osslCaps env))) = Nothing
   | GenSym alg _ <- spec
-  , alg `elem` ["AES", "DES3", "HOTP", "GENERIC", "BLAKE2B-512-HMAC", "ChaCha20"] = Nothing
-  | GenSym alg _ <- spec
-  , alg `elem` map fst symKeygenBounds = Nothing
+  , isJust (symKeygenLens alg) = Nothing
   | GenRSA {} <- spec
   , Set.member "RSA-PSS" (scSpecs (bcSigs (osslCaps env))) = Nothing
   | otherwise = Just ("keygen not in set: " ++ show spec)
@@ -2079,41 +2079,21 @@ genSupported (OSSL4Backend env) spec
 -- bits, odd exponent >= 3). 'Nothing' when the pair may execute.
 rsaLenOk :: Int -> Integer -> Maybe String
 rsaLenOk bits e
-  | bits < 1024 || bits > 4096 || odd bits =
-      Just ("RSA keygen bits must be even, 1024 to 4096: " ++ show bits)
+  | not (rsaModulusOk bits) =
+      Just ("RSA modulus size is not generated: " ++ show bits)
   | e < 3 || even e =
       Just ("RSA keygen exponent must be odd and >= 3: " ++ show e)
   | otherwise = Nothing
 
 
 
--- | Symmetric keygen bounds: the key planner's windows.
--- 'Nothing' when the (algorithm, length) may execute.
+-- | Why a symmetric key of this length is not generated, if it is not.
 symLenOk :: String -> Int -> Maybe String
-symLenOk "AES" n
-  | n `elem` [16, 24, 32] = Nothing
-  | otherwise = Just ("AES keygen length must be 16, 24 or 32 bytes: " ++ show n)
-symLenOk "DES3" n
-  | n `elem` [16, 24] = Nothing
-  | otherwise = Just ("DES3 keygen length must be 16 or 24 bytes: " ++ show n)
-symLenOk "HOTP" n
-  | n >= 16 && n <= 64 = Nothing
-  | otherwise = Just ("HOTP keygen length must be 16 to 64 bytes: " ++ show n)
-symLenOk "GENERIC" n
-  | n >= 1 && n <= 1024 = Nothing
-  | otherwise = Just ("generic-secret keygen length must be 1 to 1024 bytes: " ++ show n)
-symLenOk "BLAKE2B-512-HMAC" n
-  | n >= 1 && n <= 1024 = Nothing
-  | otherwise = Just ("BLAKE2B-512-HMAC keygen length must be 1 to 1024 bytes: " ++ show n)
-symLenOk "ChaCha20" n
-  | n == 32 = Nothing
-  | otherwise = Just ("ChaCha20 keygen length must be 32 bytes: " ++ show n)
-symLenOk alg n
-  | Just bound <- lookup alg symKeygenBounds
-  , symLenBoundOk bound n = Nothing
-  | Just bound <- lookup alg symKeygenBounds =
-      Just (alg ++ " keygen length out of range " ++ show bound ++ ": " ++ show n)
-  | otherwise = Just ("symmetric keygen not in set: " ++ alg)
+symLenOk alg n = case symKeygenLens alg of
+  Nothing -> Just ("symmetric keygen not in set: " ++ alg)
+  Just lens
+    | lenOk lens n -> Nothing
+    | otherwise -> Just (alg ++ " keygen length must be " ++ lenDesc lens ++ ": " ++ show n)
 
 -- ---------------------------------------------------------------------------
 -- Execution helpers

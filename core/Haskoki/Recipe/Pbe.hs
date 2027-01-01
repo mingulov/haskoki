@@ -66,6 +66,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 import Haskoki.Bytes (takeU16be, takeU64be, u16be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -121,11 +122,7 @@ pbeRecipes =
 
 -- | Resolve a mechanism id to its PBE recipe, if covered.
 pbeRecipeFor :: MechanismId -> Maybe PbeRecipe
-pbeRecipeFor mid =
-  case [ r | r <- pbeRecipes
-           , MechanismId (mustGeneratedId (pbeName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+pbeRecipeFor = recipeLookup mustGeneratedId pbeName pbeRecipes
 
 -- | Fixed key length per row (bytes).
 pbeKeyLen :: PbeKind -> Int

@@ -332,7 +332,7 @@ casePlan = do
       blob peer = encodeDeriveParams (encodeEcdhParams 0 BS.empty peer)
   -- Accepted: single key under the P-256 width; the effect carries
   -- the ECDH blob as mechanism params with empty info.
-  case planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 32]) of
+  case planDerive m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" ecdhMech mech
       assertEqual "base" baseOid oid
@@ -341,55 +341,55 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Multi-template fan-out sums under the width.
-  case planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 16, derivedTmpl 16]) of
+  case planDerive m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 16, derivedTmpl 16]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- The cofactor row plans identically (flag is mechanism-side).
-  case planDerive defaultRules m testSession ecdhCofMech baseHandle (blob p256Pub [derivedTmpl 32]) of
+  case planDerive m testSession ecdhCofMech baseHandle (blob p256Pub [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech _ _ _ _ _) -> assertEqual "mech" ecdhCofMech mech
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Width ceiling: 33 bytes from a 32-byte secret denies, zero objects.
   expectDeny "over width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 33]))
+    (planDerive m testSession ecdhMech baseHandle (blob p256Pub [derivedTmpl 33]))
   -- Unscannable base (synthetic opaque bytes) plans against the max width.
-  case planDerive defaultRules (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
+  case planDerive (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
         ecdhMech baseHandle (blob p256Pub [derivedTmpl 72]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 72 total
     other -> assertFailure ("expected effect, got " ++ show other)
   expectDeny "over max width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
+    (planDerive (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
       ecdhMech baseHandle (blob p256Pub [derivedTmpl 73]))
   -- Base/peer curve mismatch denies (both scan, curves differ).
   expectDeny "curve mismatch" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession ecdhMech baseHandle (blob p384Pub [derivedTmpl 32]))
+    (planDerive m testSession ecdhMech baseHandle (blob p384Pub [derivedTmpl 32]))
   -- KDF selectors deny as bad mechanism parameters; malformed
   -- blobs deny at the frame.
   -- A KDF has no natural output width: it gives what the
   -- template asks for, past the secret width too; a generic
   -- secret without a length takes the digest width.
   let kdfBlob tmpls = encodeDeriveParams (encodeEcdhParams 6 "info" p256Pub) tmpls
-      planKdf tmpls = planDerive defaultRules m testSession ecdhMech baseHandle (kdfBlob tmpls)
+      planKdf tmpls = planDerive m testSession ecdhMech baseHandle (kdfBlob tmpls)
   expectLens "kdf long generic" [100] (planKdf [derivedTmpl 100])
   expectLens "kdf default width" [32] (planKdf [derivedTmplNoLen])
   expectDeny "kdf AES needs a length" CKR_TEMPLATE_INCOMPLETE (planKdf
     [[ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes) ]])
   expectDeny "kdf selector" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession ecdhMech baseHandle
+    (planDerive m testSession ecdhMech baseHandle
       (encodeDeriveParams (encodeEcdhParams 1 BS.empty p256Pub) [derivedTmpl 32]))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession ecdhMech baseHandle "truncated")
+    (planDerive m testSession ecdhMech baseHandle "truncated")
   expectDeny "no templates" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub []))
+    (planDerive m testSession ecdhMech baseHandle (blob p256Pub []))
   -- Base-key faults mirror the HKDF denials.
   expectDeny "no derive mark" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel ckkEc p256Priv False) testSession
+    (planDerive (mkBaseModel ckkEc p256Priv False) testSession
       ecdhMech baseHandle (blob p256Pub [derivedTmpl 32]))
   expectDeny "unknown handle" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules m testSession ecdhMech (ExternalHandle 999) (blob p256Pub [derivedTmpl 32]))
+    (planDerive m testSession ecdhMech (ExternalHandle 999) (blob p256Pub [derivedTmpl 32]))
   -- HKDF still plans (ECDH extension changes nothing there).
   -- HKDF takes a generic-secret base, so this leg plans
   -- against a generic model, not the EC base above.
-  case planDerive defaultRules (mkBaseModel ckkGenericSecret (BS.replicate 32 9) True)
+  case planDerive (mkBaseModel ckkGenericSecret (BS.replicate 32 9) True)
       testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmpl 32]) of
     KeyEffect _ _ -> pure ()
@@ -400,7 +400,7 @@ casePlan = do
   -- HKDF legs below plan against a generic model (HKDF takes a
   -- generic-secret base, not the EC base above).
   let gm0 = mkBaseModel ckkGenericSecret (BS.replicate 32 9) True
-  case planDerive defaultRules m testSession ecdhMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
+  case planDerive m testSession ecdhMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "default total" 32 total
       assertEqual "default len" 32 n
@@ -408,11 +408,11 @@ casePlan = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- The cofactor row defaults identically.
-  case planDerive defaultRules m testSession ecdhCofMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
+  case planDerive m testSession ecdhCofMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "cofactor default total" 32 total
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- Unscannable base material defaults to the max width.
-  case planDerive defaultRules (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
+  case planDerive (mkBaseModel ckkEc (BS.replicate 32 0) True) testSession
         ecdhMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "opaque default total" 72 total
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
@@ -420,7 +420,7 @@ casePlan = do
   -- length, so they keep INCOMPLETE without one. HKDF instead
   -- defaults to the hash length: the mechanism doc says VALUE_LEN
   -- "should be set" (non-mandatory), and callers omit it.
-  case planDerive defaultRules gm0 testSession (MechanismId ckm_HKDF_DERIVE)
+  case planDerive gm0 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf default total" 32 total
@@ -432,7 +432,7 @@ casePlan = do
   -- (over a 64-byte base: HKDF admits hash-long input keys
   -- only).
   let gm512 = mkBaseModel ckkGenericSecret (BS.replicate 64 9) True
-  case planDerive defaultRules gm512 testSession (MechanismId ckm_HKDF_DERIVE)
+  case planDerive gm512 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 6 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "hkdf512 default total" 64 total
@@ -442,7 +442,7 @@ casePlan = do
     other -> assertFailure ("hkdf512 must default the length, got " ++ show other)
   let gm = mkBaseModel ckkGenericSecret (BS.replicate 32 0x11) True
   expectDeny "sha-kdf generic needs length" CKR_TEMPLATE_INCOMPLETE
-    (planDerive defaultRules gm testSession (MechanismId ckm_SHA256_KEY_DERIVATION)
+    (planDerive gm testSession (MechanismId ckm_SHA256_KEY_DERIVATION)
       baseHandle (encodeDeriveParams BS.empty [derivedTmplNoLen]))
 
 caseWidthMontgomery :: IO ()
@@ -459,7 +459,7 @@ casePlanMontgomery = do
   let m = mkBaseModel ckkEcMontgomery x19P8 True
       blob peer = encodeDeriveParams (encodeEcdhParams 0 BS.empty peer)
   -- Accepted: the raw 32-byte peer derives under the X25519 width.
-  case planDerive defaultRules m testSession ecdhMech baseHandle (blob x19Peer [derivedTmpl 32]) of
+  case planDerive m testSession ecdhMech baseHandle (blob x19Peer [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" ecdhMech mech
       assertEqual "base" baseOid oid
@@ -468,12 +468,12 @@ casePlanMontgomery = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- X448 plans under its own width.
-  case planDerive defaultRules (mkBaseModel ckkEcMontgomery x48P8 True) testSession
+  case planDerive (mkBaseModel ckkEcMontgomery x48P8 True) testSession
       ecdhMech baseHandle (blob x48Peer [derivedTmpl 56]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "x448 total" 56 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Missing CKA_VALUE_LEN defaults to the curve width, not the max.
-  case planDerive defaultRules m testSession ecdhMech baseHandle (blob x19Peer [derivedTmplNoLen]) of
+  case planDerive m testSession ecdhMech baseHandle (blob x19Peer [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
       assertEqual "default total" 32 total
       assertEqual "default len" 32 n
@@ -482,12 +482,12 @@ casePlanMontgomery = do
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
   -- Width ceiling: 33 bytes from a 32-byte secret denies.
   expectDeny "over width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession ecdhMech baseHandle (blob x19Peer [derivedTmpl 33]))
+    (planDerive m testSession ecdhMech baseHandle (blob x19Peer [derivedTmpl 33]))
   -- Off-width peers deny as bad mechanism parameters (the
   -- invalid-peer legs of the wycheproof XDH files).
   mapM_ (\(label, peer) ->
     expectDeny label CKR_MECHANISM_PARAM_INVALID
-      (planDerive defaultRules m testSession ecdhMech baseHandle (blob peer [derivedTmpl 32]))
+      (planDerive m testSession ecdhMech baseHandle (blob peer [derivedTmpl 32]))
     ) [ ("short peer", BS.take 31 x19Peer)
       , ("long peer", x19Peer <> BS.singleton 0)
       , ("x448 peer on x25519", x48Peer)
@@ -496,7 +496,7 @@ casePlanMontgomery = do
   -- Unscannable Montgomery base (synthetic opaque bytes) plans
   -- against the max width; the peer check cannot run and the
   -- backend arbitrates (the Weierstrass opaque precedent).
-  case planDerive defaultRules (mkBaseModel ckkEcMontgomery (BS.replicate 32 0) True) testSession
+  case planDerive (mkBaseModel ckkEcMontgomery (BS.replicate 32 0) True) testSession
         ecdhMech baseHandle (blob x19Peer [derivedTmpl 72]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "opaque total" 72 total
     other -> assertFailure ("expected effect, got " ++ show other)
@@ -504,10 +504,10 @@ casePlanMontgomery = do
   -- gap: clamping already clears the cofactor and the composed
   -- operation has no PKCS#11 definition).
   expectDeny "cofactor over montgomery" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession ecdhCofMech baseHandle (blob x19Peer [derivedTmpl 32]))
+    (planDerive m testSession ecdhCofMech baseHandle (blob x19Peer [derivedTmpl 32]))
   -- A non-EC, non-Montgomery base still contradicts the key type.
   expectDeny "generic base contradicts" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules (mkBaseModel ckkGenericSecret x19P8 True) testSession
+    (planDerive (mkBaseModel ckkGenericSecret x19P8 True) testSession
       ecdhMech baseHandle (blob x19Peer [derivedTmpl 32]))
 
 -- ---------------------------------------------------------------------------

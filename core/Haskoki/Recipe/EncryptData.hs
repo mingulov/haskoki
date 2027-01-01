@@ -42,6 +42,7 @@ module Haskoki.Recipe.EncryptData
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -95,11 +96,7 @@ encryptDataRecipes =
 
 -- | Resolve a mechanism id to its encrypt-data recipe, if covered.
 encryptDataRecipeFor :: MechanismId -> Maybe EncryptDataRecipe
-encryptDataRecipeFor mid =
-  case [ r | r <- encryptDataRecipes
-           , MechanismId (mustGeneratedId (erName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+encryptDataRecipeFor = recipeLookup mustGeneratedId erName encryptDataRecipes
 
 -- | Parameter validation: CBC rows need the IV plus non-empty
 -- block-multiple data; ECB rows need non-empty block-multiple

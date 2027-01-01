@@ -52,13 +52,13 @@ import Haskoki.Operation.KeyManagement
   , ckkGenericSecret
   , ckoSecretKey
   )
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Kdf
   ( KdfRecipe (..)
   , decodePbkd2Params
   , encodePbkd2Params
   , kdfCodecFor
   , kdfCodeDigest
-  , kdfDigestWidth
   , kdfParamsValid
   , kdfPbkd2Codec
   , kdfPlainCodec
@@ -243,7 +243,7 @@ caseDigestWidths = do
         ]
   mapM_ (\(c, w) -> case kdfCodeDigest c of
     Nothing -> assertFailure ("unmapped code " ++ show c)
-    Just stem -> assertEqual ("width " ++ show c) (Just w) (kdfDigestWidth stem)
+    Just stem -> assertEqual ("width " ++ show c) (Just w) (digestWidth stem)
     ) widths
   mapM_ (\c -> assertEqual ("code refused " ++ show c) Nothing (kdfCodeDigest c))
     [0, 14, 99]
@@ -420,7 +420,7 @@ aesTmpl n =
 casePlanBlake2 :: IO ()
 casePlanBlake2 = do
   let m = mkBaseModel "password" True
-      derive mech tmpl = planDerive defaultRules m testSession mech baseHandle
+      derive mech tmpl = planDerive m testSession mech baseHandle
         (encodeDeriveParams BS.empty [tmpl])
   -- Default templates succeed at full digest width (generic secret).
   mapM_ (\(mech, w) -> case derive mech defaultTmpl of
@@ -463,7 +463,7 @@ casePlanSha :: IO ()
 casePlanSha = do
   let m = mkBaseModel "password" True
   -- Accepted at full width and truncated; empty params/info.
-  case planDerive defaultRules m testSession sha256Mech baseHandle
+  case planDerive m testSession sha256Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" sha256Mech mech
@@ -472,33 +472,33 @@ casePlanSha = do
       assertEqual "info empty" BS.empty info
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
-  case planDerive defaultRules m testSession sha256Mech baseHandle
+  case planDerive m testSession sha256Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 16, derivedTmpl 16]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Width ceiling per digest.
   expectDeny "over sha256 width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession sha256Mech baseHandle
+    (planDerive m testSession sha256Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 33]))
-  case planDerive defaultRules m testSession sha1Mech baseHandle
+  case planDerive m testSession sha1Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 20]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 20 total
     other -> assertFailure ("expected effect, got " ++ show other)
   expectDeny "over sha1 width" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession sha1Mech baseHandle
+    (planDerive m testSession sha1Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 21]))
   -- Non-empty info denies (no parameters).
   expectDeny "nonempty info" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession sha256Mech baseHandle
+    (planDerive m testSession sha256Mech baseHandle
       (encodeDeriveParams "x" [derivedTmpl 32]))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession sha256Mech baseHandle "truncated")
+    (planDerive m testSession sha256Mech baseHandle "truncated")
   -- Base-key faults mirror the HKDF denials.
   expectDeny "no derive mark" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel "password" False) testSession
+    (planDerive (mkBaseModel "password" False) testSession
       sha256Mech baseHandle (encodeDeriveParams BS.empty [derivedTmpl 32]))
   expectDeny "unknown handle" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules m testSession sha256Mech (ExternalHandle 999)
+    (planDerive m testSession sha256Mech (ExternalHandle 999)
       (encodeDeriveParams BS.empty [derivedTmpl 32]))
 
 casePlanPbkd2 :: IO ()
@@ -506,7 +506,7 @@ casePlanPbkd2 = do
   let m = mkBaseModel "password" True
       blob = encodePbkd2Params prfSha256 4096 "salt" BS.empty
   -- Accepted; the blob travels as mechanism params.
-  case planDerive defaultRules m testSession pbkd2Mech baseHandle
+  case planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams blob [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" pbkd2Mech mech
@@ -516,26 +516,26 @@ casePlanPbkd2 = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Multi-block totals plan (PBKDF2 output is unbounded).
-  case planDerive defaultRules m testSession pbkd2Mech baseHandle
+  case planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams blob [derivedTmpl 64, derivedTmpl 64]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "total" 128 total
     other -> assertFailure ("expected effect, got " ++ show other)
   expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession pbkd2Mech baseHandle
+    (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams blob [derivedTmpl (maxDerivedTotal + 1)]))
   -- Bad blobs deny at the frame.
   expectDeny "bad prf" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession pbkd2Mech baseHandle
+    (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams (encodePbkd2Params 99 1 "s" BS.empty) [derivedTmpl 32]))
   expectDeny "zero iters" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession pbkd2Mech baseHandle
+    (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams (encodePbkd2Params prfSha256 0 "s" BS.empty) [derivedTmpl 32]))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession pbkd2Mech baseHandle "truncated")
+    (planDerive m testSession pbkd2Mech baseHandle "truncated")
   expectDeny "no templates" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession pbkd2Mech baseHandle (encodeDeriveParams blob []))
+    (planDerive m testSession pbkd2Mech baseHandle (encodeDeriveParams blob []))
   expectDeny "no derive mark" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel "password" False) testSession
+    (planDerive (mkBaseModel "password" False) testSession
       pbkd2Mech baseHandle (encodeDeriveParams blob [derivedTmpl 32]))
 
 -- ---------------------------------------------------------------------------

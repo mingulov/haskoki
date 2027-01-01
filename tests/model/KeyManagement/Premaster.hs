@@ -192,11 +192,11 @@ caseDeriveAllowedMechanisms = do
         , (AttrToken, ValBool False)
         ]
       plans label mech base frame tmpl =
-        case planDerive defaultRules m7 st mech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
           KeyEffect _ (FxDerive _ _ _ _ _ got) -> pure got
           other -> assertFailure (label ++ " must plan, got: " ++ show other) >> undefined
       refuses label mech base frame tmpl =
-        case planDerive defaultRules m7 st mech base (encodeDeriveParams frame [tmpl]) of
+        case planDerive m7 st mech base (encodeDeriveParams frame [tmpl]) of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED code
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
@@ -244,12 +244,12 @@ caseWrapAllowedMechanisms = withSynth $ \answer -> do
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
       refusesUnwrap label mech wrapH blob =
-        case planUnwrapKey defaultRules m3 st mech BS.empty wrapH blob unwrapTmpl of
+        case planUnwrapKey m3 st mech BS.empty wrapH blob unwrapTmpl of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED code
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
       plansUnwrap label mech wrapH blob =
-        case planUnwrapKey defaultRules m3 st mech BS.empty wrapH blob unwrapTmpl of
+        case planUnwrapKey m3 st mech BS.empty wrapH blob unwrapTmpl of
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
   refusesWrap "unlisted AES wrap" aesKwMech kwOtherH
@@ -274,12 +274,12 @@ caseWrapAllowedMechanisms = withSynth $ \answer -> do
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
       refusesRsaUnwrap label wrapH =
-        case planUnwrapKey defaultRules m5 st rsaOaepMech oaep wrapH (BS.replicate 256 0) unwrapTmpl of
+        case planUnwrapKey m5 st rsaOaepMech oaep wrapH (BS.replicate 256 0) unwrapTmpl of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED code
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
       plansRsaUnwrap label wrapH =
-        case planUnwrapKey defaultRules m5 st rsaOaepMech oaep wrapH (BS.replicate 256 0) unwrapTmpl of
+        case planUnwrapKey m5 st rsaOaepMech oaep wrapH (BS.replicate 256 0) unwrapTmpl of
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
   refusesRsaWrap "unlisted RSA wrap" rsaPubOtherH
@@ -293,7 +293,7 @@ caseWrapAllowedMechanisms = withSynth $ \answer -> do
       ecPubOther = ecPubTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True), (AttrAllowedMechanisms, otherList)]
       ecPrivOther = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True), (AttrAllowedMechanisms, otherList)]
       genEcPair m pubT privT =
-        case planGenerateKeyPair defaultRules m st ecKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m st ecKeyPairGenMech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -314,12 +314,12 @@ caseWrapAllowedMechanisms = withSynth $ \answer -> do
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
       refusesEcUnwrap label wrapH =
-        case planUnwrapKey defaultRules m7 st ecdhAesKwMech compParams wrapH (BS.replicate 93 0) unwrapTmpl of
+        case planUnwrapKey m7 st ecdhAesKwMech compParams wrapH (BS.replicate 93 0) unwrapTmpl of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_KEY_FUNCTION_NOT_PERMITTED code
           other -> assertFailure (label ++ " must deny, got: " ++ show other)
       plansEcUnwrap label wrapH =
-        case planUnwrapKey defaultRules m7 st ecdhAesKwMech compParams wrapH (BS.replicate 93 0) unwrapTmpl of
+        case planUnwrapKey m7 st ecdhAesKwMech compParams wrapH (BS.replicate 93 0) unwrapTmpl of
           KeyDenied deny -> assertFailure (label ++ " must plan, got: " ++ show deny)
           _ -> pure ()
   refusesEcWrap "unlisted EC-comp wrap" ecPubOtherH
@@ -337,7 +337,7 @@ caseKemAllowedMechanisms = withSynth $ \answer -> do
   let otherList = allowedList [aesCbcMech]
       listed = allowedList [mlKemMech]
       genPair m pubT privT =
-        case planGenerateKeyPair defaultRules m st mlKemKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m st mlKemKeyPairGenMech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -579,7 +579,7 @@ caseUnwrapRefusesAsymmetric = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
   mapM_ (\(tag, kty) ->
-    case planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH blob (mkTmpl kty) of
+    case planUnwrapKey m2 st aesKwMech BS.empty wrapH blob (mkTmpl kty) of
       KeyDenied (KeyDeny code _) ->
         assertEqual ("reject code " ++ tag) CKR_TEMPLATE_INCONSISTENT code
       other -> assertFailure ("must deny, got (" ++ tag ++ "): " ++ show other))
@@ -587,7 +587,7 @@ caseUnwrapRefusesAsymmetric = withSynth $ \answer -> do
     , ("EC", ckkEc)
     , ("ML-KEM", ckkMlKem)
     ]
-  case planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH blob (mkTmpl ckkAes) of
+  case planUnwrapKey m2 st aesKwMech BS.empty wrapH blob (mkTmpl ckkAes) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("coherent unwrap must plan, got: " ++ show other)
 
@@ -653,17 +653,17 @@ caseEcParamsDisagree = withSynth $ \answer -> do
       barePrivTmpl = dropT AttrEcParams ecPrivTmpl
   -- Disagreeing halves refuse at plan time, before any driver
   -- call: the public result is CKR_TEMPLATE_INCONSISTENT.
-  case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl disagreePriv of
+  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl disagreePriv of
     KeyDenied (KeyDeny code _) ->
       assertEqual "disagreeing curves refuse" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("disagreeing curves must refuse at plan time: " ++ show other)
   -- Equal values are accepted.
-  case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("equal curves must plan: " ++ show other)
   -- A private template lacking CKA_EC_PARAMS plans, and the
   -- minted private object carries the public curve.
-  case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl barePrivTmpl of
+  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl barePrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2

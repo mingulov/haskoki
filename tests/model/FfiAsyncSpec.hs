@@ -307,7 +307,6 @@ caseCommitThrowReportsOnlyUncommitted = withHome $ \plain -> do
   withStoreCtx store $ \ctx -> do
     initDigestOn ctx
     pid0 <- submitDetached ctx
-    initDigestOn ctx
     pid1 <- submitDetached ctx
     jid0 <- joinDigest ctx pid0
     jid1 <- joinDigest ctx pid1

@@ -253,7 +253,7 @@ blob :: BS.ByteString -> [[(AttributeType, AttributeValue)]] -> BS.ByteString
 blob frame tmpls = encodeDeriveParams frame tmpls
 
 plan :: Model -> BS.ByteString -> [[(AttributeType, AttributeValue)]] -> KeyPlan
-plan m frame tmpls = planDerive experimentalRules m testSession sshMech baseHandle (blob frame tmpls)
+plan m frame tmpls = planDerive m testSession sshMech baseHandle (blob frame tmpls)
 
 expectDeny :: String -> ReturnCode -> KeyPlan -> IO ()
 expectDeny label code p = case p of
@@ -346,7 +346,7 @@ casePlan = do
   expectDeny "unmapped hash" CKR_MECHANISM_PARAM_INVALID
     (plan m (encodeSshKdfParams 0 3 h32 s32) [secretTmpl ckkAes 32])
   expectDeny "bad handle" CKR_KEY_HANDLE_INVALID
-    (planDerive experimentalRules m testSession sshMech (ExternalHandle 999)
+    (planDerive m testSession sshMech (ExternalHandle 999)
       (blob encFrame [secretTmpl ckkAes 32]))
 
 caseDriverMap :: IO ()

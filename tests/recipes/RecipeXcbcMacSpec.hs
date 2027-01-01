@@ -14,7 +14,7 @@ consumers:
   'CKR_MECHANISM_PARAM_INVALID');
 * the driver maps every covered (mechanism, params, key length)
   triple to AES-128-ECB plus truncation ('xcbcSpecFor') and
-  executes the RFC 3566 composition over the backend ECB route;
+  executes the RFC 3566 composition over the backend CBC route;
 * engines execute the pinned KATs (RoutingE2ESpec XCBC vectors
   on the real backend, SyntheticSpec constructions).
 -}
@@ -201,12 +201,12 @@ caseDriverMap = do
   let plain = MechanismId ckm_AES_XCBC_MAC
       trunc = MechanismId ckm_AES_XCBC_MAC_96
   assertEqual "128-bit full tag"
-    (Just (C_AES128_ECB, Just 16)) (xcbcSpecFor plain BS.empty 16)
+    (Just (C_AES128_CBC, Just 16)) (xcbcSpecFor plain BS.empty 16)
   assertEqual "192 refused" Nothing (xcbcSpecFor plain BS.empty 24)
   assertEqual "256 refused" Nothing (xcbcSpecFor plain BS.empty 32)
   assertEqual "bad params" Nothing (xcbcSpecFor plain "x" 16)
   assertEqual "96 truncates"
-    (Just (C_AES128_ECB, Just 12)) (xcbcSpecFor trunc BS.empty 16)
+    (Just (C_AES128_CBC, Just 12)) (xcbcSpecFor trunc BS.empty 16)
   assertEqual "96 192 refused" Nothing (xcbcSpecFor trunc BS.empty 24)
   assertEqual "non-MAC uncovered" Nothing
     (xcbcSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 16)

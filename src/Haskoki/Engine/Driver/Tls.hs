@@ -31,7 +31,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest, xorB)
+import Haskoki.Engine.Driver.Common (digestOfStem, xorB)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
@@ -103,7 +103,7 @@ tlsKdfParamsFor mech params = do
     then pure (TlsKdfExec (tkKind r) True Nothing lab seed ctx)
     else do
       stem <- kdfCodeDigest (fromIntegral prf)
-      alg <- rsaDigest stem
+      alg <- digestOfStem stem
       pure (TlsKdfExec (tkKind r) False (Just alg) lab seed ctx)
 
 -- | One decoded key-material execution: the row kind, the PRF
@@ -210,7 +210,7 @@ runKeyMat env ex key outLen = case key of
         let seedFull = tlsKeyMatLabel <> kmeSr ex <> kmeCr ex
         r <- if kmePrf ex == 0
           then tlsPrfExpand env kb seedFull outLen
-          else case kdfCodeDigest (fromIntegral (kmePrf ex)) >>= rsaDigest of
+          else case kdfCodeDigest (fromIntegral (kmePrf ex)) >>= digestOfStem of
             Just alg -> pHash env alg (KeyBytes kb) seedFull outLen
             Nothing -> pure (EngineFail (BackendBadParam "runKeyMat"
               "key-material hash PRF without a digest"))

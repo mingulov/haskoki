@@ -104,7 +104,7 @@ genPremasterKey :: (Model -> CryptoEffect -> IO CryptoResult)
   -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
 genPremasterKey answer m st mech params tmpl =
-  case planGenerateKey defaultRules m st mech params tmpl of
+  case planGenerateKey m st mech params tmpl of
     KeyEffect pw fx -> do
       res <- answer m fx
       c <- finishCommit m st pw res 1
@@ -148,7 +148,7 @@ genericTmpl n =
 genKeyWith :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> MechanismId -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genKeyWith answer m st mech tmpl = case planGenerateKey defaultRules m st mech BS.empty tmpl of
+genKeyWith answer m st mech tmpl = case planGenerateKey m st mech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -216,7 +216,7 @@ caseKeyTemplatesRefuseHistory = do
         , (AttrAlwaysSensitive, ValBool True)
         ]
       before = Map.size (mObjects m0)
-      genPlan = planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty tmpl
+      genPlan = planGenerateKey m0 st aesKeyGenMech BS.empty tmpl
   mAfterGen <- expectRight (publishDelta m0 (denialDelta m0 genPlan))
   assertEqual "refused history generate allocates nothing" before (Map.size (mObjects mAfterGen))
   case genPlan of
@@ -251,7 +251,7 @@ caseDeriveTemplateRefusesUniqueId = do
         ]
       blob = encodeHkdfInfo 4 0x02 BS.empty "derive-info"
       derive m baseH tmpl = withKeyTemplate AttrDeriveTemplate m st baseH [tmpl] $
-        planDerive defaultRules m st hkdfDeriveMech baseH . encodeDeriveParams blob
+        planDerive m st hkdfDeriveMech baseH . encodeDeriveParams blob
   -- The inherited ID refuses and allocates nothing.
   (m1, idBaseH) <- plantKey m0 st
     (baseTmpl [(AttrDeriveTemplate, ValBytes (encodeTemplate [(AttrUniqueId, ValBytes "myID")]))])
@@ -316,7 +316,7 @@ caseDeriveRefusesBadDates = do
         ]
       blob = encodeHkdfInfo 4 0x02 BS.empty "derive-info"
       deny label date =
-        case planDerive defaultRules m1 st hkdfDeriveMech baseH
+        case planDerive m1 st hkdfDeriveMech baseH
                (encodeDeriveParams blob [kid ++ [date]]) of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_ATTRIBUTE_VALUE_INVALID code

@@ -29,7 +29,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.SshKdf
@@ -61,7 +61,7 @@ sshParamsFor mech params = do
   guard (sshKdfParamsValid r params)
   (hashCode, sel, h, session) <- decodeSshKdfParams params
   stem <- sshCodeDigest hashCode
-  alg <- rsaDigest stem
+  alg <- digestOfStem stem
   x <- sshSelectorChar sel
   pure (SshExec alg x h session)
 

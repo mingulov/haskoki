@@ -55,6 +55,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Word (Word64, Word8)
 
 import Haskoki.Bytes (foldBE)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -159,8 +160,4 @@ encodeOtpSignatureInfo digits = BL.toStrict (toLazyByteString
 
 -- | Resolve a mechanism id to its HOTP recipe, if covered.
 hotpRecipeFor :: MechanismId -> Maybe OtpRecipe
-hotpRecipeFor mid =
-  case [ r | r <- hotpRecipes
-           , MechanismId (mustGeneratedId (otpName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+hotpRecipeFor = recipeLookup mustGeneratedId otpName hotpRecipes

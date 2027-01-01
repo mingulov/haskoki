@@ -535,7 +535,7 @@ caseSynthGenKey = withSynth $ \be -> do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   mA <- snapshotModel (lgEnv genA)
-  (pw, fx) <- case planGenerateKey defaultRules mA (lgSession genA) aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pw, fx) <- case planGenerateKey mA (lgSession genA) aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let reqA = JobRequest
@@ -598,7 +598,7 @@ caseSynthGenKeyPair = withSynth $ \be -> do
   genA <- openLiveGen
   dcA <- mkDetached storeA
   mA <- snapshotModel (lgEnv genA)
-  (pw, fx) <- case planGenerateKeyPair defaultRules mA (lgSession genA)
+  (pw, fx) <- case planGenerateKeyPair mA (lgSession genA)
     mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)
@@ -767,7 +767,7 @@ caseNoAddresses = withSynth $ \be -> do
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected sign unsaveable, got " ++ show other)
   m <- snapshotModel (lgEnv gen)
-  (pwK, fxK) <- case planGenerateKey defaultRules m (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
+  (pwK, fxK) <- case planGenerateKey m (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
   let reqK = JobRequest
@@ -779,7 +779,7 @@ caseNoAddresses = withSynth $ \be -> do
         }
   Right jKey <- startJob (lgTable gen) reqK
   _ <- detachOk dc gen jKey JobGenKey
-  (pwP, fxP) <- case planGenerateKeyPair defaultRules m (lgSession gen)
+  (pwP, fxP) <- case planGenerateKeyPair m (lgSession gen)
     mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)

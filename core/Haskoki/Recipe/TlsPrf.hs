@@ -46,6 +46,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -101,8 +102,4 @@ tlsPrfRecipes = [TlsPrfRecipe "CKM_TLS_PRF"]
 
 -- | Resolve a mechanism id to its TLS-PRF recipe, if covered.
 tlsPrfRecipeFor :: MechanismId -> Maybe TlsPrfRecipe
-tlsPrfRecipeFor mid =
-  case [ r | r <- tlsPrfRecipes
-           , MechanismId (mustGeneratedId (rtName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+tlsPrfRecipeFor = recipeLookup mustGeneratedId rtName tlsPrfRecipes

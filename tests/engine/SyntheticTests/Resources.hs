@@ -20,11 +20,7 @@ import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import qualified Data.Map.Strict as Map
-import qualified Data.Set as Set
-import qualified Data.Text as T
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
-
 
 import SweepBounds (sweepLabelBounds)
 import Haskoki.Der (spkiPoint)
@@ -55,7 +51,6 @@ import Haskoki.Engine.Synthetic
   , synthSigLength
   )
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
-import qualified Haskoki.Outcome as O
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
 import Haskoki.Recipe.WrapCompRsa (encodeWrapCompRsaParams)
 import Haskoki.Registry (MechanismId (..))

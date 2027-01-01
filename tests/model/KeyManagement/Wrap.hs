@@ -145,7 +145,7 @@ caseWrapRoundtrip = withSynth $ \answer -> do
         , (AttrLabel, ValBytes "unwrapped")
         , (AttrEncrypt, ValBool True)
         ]
-  case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob tmpl of
+  case planUnwrapKey m2 st aesCbcMech iv16 wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -164,7 +164,7 @@ caseWrapRoundtrip = withSynth $ \answer -> do
         , (AttrKeyType, ValULong ckkAes)
         , (AttrToken, ValBool False)
         ]
-  case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob bareTmpl of
+  case planUnwrapKey m2 st aesCbcMech iv16 wrapH blob bareTmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -247,7 +247,7 @@ caseAesKwWrapRoundtrip = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         , (AttrLabel, ValBytes "unwrapped-kw")
         ]
-  case planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH blob tmpl of
+  case planUnwrapKey m2 st aesKwMech BS.empty wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -263,7 +263,7 @@ caseAesKwWrapRoundtrip = withSynth $ \answer -> do
     KeyDenied d -> assertEqual "floor code" CKR_DATA_LEN_RANGE (kdCode d)
     other -> assertFailure ("short target accepted, got: " ++ show other)
   -- A 16-byte blob cannot be a KW wrap (minimum 24).
-  case planUnwrapKey defaultRules m2 st aesKwMech BS.empty wrapH (BS.replicate 16 0) tmpl of
+  case planUnwrapKey m2 st aesKwMech BS.empty wrapH (BS.replicate 16 0) tmpl of
     KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
 
@@ -300,7 +300,7 @@ caseAesKwpWrapRoundtrip = withSynth $ \answer -> do
         , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrToken, ValBool False)
         ]
-  case planUnwrapKey defaultRules m2 st aesKwpMech BS.empty wrapH blob tmpl of
+  case planUnwrapKey m2 st aesKwpMech BS.empty wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -310,7 +310,7 @@ caseAesKwpWrapRoundtrip = withSynth $ \answer -> do
       assertEqual "unwrapped material" (Just targetMat) (keyBytesOf ost)
     other -> assertFailure ("kwp unwrap plan is not an effect: " ++ show other)
   -- A 10-byte blob is not KWP framing (multiple of 8, >= 16).
-  case planUnwrapKey defaultRules m2 st aesKwpMech BS.empty wrapH (BS.replicate 10 0) tmpl of
+  case planUnwrapKey m2 st aesKwpMech BS.empty wrapH (BS.replicate 10 0) tmpl of
     KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged blob accepted, got: " ++ show other)
 
@@ -360,7 +360,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
         , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrToken, ValBool False)
         ]
-  case planUnwrapKey defaultRules m2 st aesKwp7Mech iv8 wrapH blob tmpl of
+  case planUnwrapKey m2 st aesKwp7Mech iv8 wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -372,7 +372,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
   -- Unwrap under the WRONG (empty) IV plans, then the driver
   -- answers AuthFailed and the finish rejects with nothing
   -- published (fail closed, never wrong plaintext).
-  case planUnwrapKey defaultRules m2 st aesKwp7Mech BS.empty wrapH blob tmpl of
+  case planUnwrapKey m2 st aesKwp7Mech BS.empty wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork defaultRules m2 st pw res of
@@ -385,7 +385,7 @@ caseAesKwPkcs7WrapRoundtrip = withSynth $ \answer -> do
     KeyDenied d -> assertEqual "floor code" CKR_DATA_LEN_RANGE (kdCode d)
     other -> assertFailure ("short target accepted, got: " ++ show other)
   -- A 16-byte blob is not PKCS7 framing (multiple of 8, >= 24).
-  case planUnwrapKey defaultRules m2 st aesKwp7Mech BS.empty wrapH (BS.replicate 16 0) tmpl of
+  case planUnwrapKey m2 st aesKwp7Mech BS.empty wrapH (BS.replicate 16 0) tmpl of
     KeyDenied d -> assertEqual "blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
 
@@ -398,7 +398,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   -- takes the PUBLIC half, unwrap takes the private half.
   let ecPubWrapTmpl = ecPubTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
       ecPrivWrapTmpl = ecPrivTmpl ++ [(AttrWrap, ValBool True), (AttrUnwrap, ValBool True)]
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubWrapTmpl ecPrivWrapTmpl of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubWrapTmpl ecPrivWrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -444,7 +444,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
   -- Unwrap roundtrip recovers the target material.
-  case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH blob tmpl of
+  case planUnwrapKey m2 st ecdhAesKwMech params128 privH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -457,7 +457,7 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   -- and the finish rejects with nothing published (fail closed).
   let (pre, tailB) = BS.splitAt 69 blob
       badTail = BS.pack [BS.index tailB 0 `xor` 0x01] <> BS.drop 1 tailB
-  case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (pre <> badTail) tmpl of
+  case planUnwrapKey m2 st ecdhAesKwMech params128 privH (pre <> badTail) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork defaultRules m2 st pw res of
@@ -493,14 +493,14 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
   case planWrapKey m4 st ecdhAesKwMech params128 privH targetH IntentNull of
     KeyDenied d -> assertEqual "priv-half code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("private-half wrapping accepted, got: " ++ show other)
-  case planUnwrapKey defaultRules m4 st ecdhAesKwMech params128 pubH blob tmpl of
+  case planUnwrapKey m4 st ecdhAesKwMech params128 pubH blob tmpl of
     KeyDenied d -> assertEqual "pub-half unwrap code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("public-half unwrap accepted, got: " ++ show other)
   -- Row gates: X refuses the EC key, cofactor refuses Montgomery.
   case planWrapKey m2 st ecdhXAesKwMech params128 pubH targetH IntentNull of
     KeyDenied d -> assertEqual "x/ec code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("X over EC accepted, got: " ++ show other)
-  (m5, montPubH) <- case planGenerateKeyPair defaultRules m4 st montgomeryKeyPairGenMech
+  (m5, montPubH) <- case planGenerateKeyPair m4 st montgomeryKeyPairGenMech
       (xdPubTmpl ++ [(AttrWrap, ValBool True)])
       (xdPrivTmpl ++ [(AttrUnwrap, ValBool True)]) of
     KeyEffect pw fx -> do
@@ -518,10 +518,10 @@ caseEcdhCompWrapRoundtrip = withSynth $ \answer -> do
     [NativeOutput (RegionBytes "wrapped" IntentNull) (encodeValue (ValULong 93))]
     =<< queryLen m5 montPubH ecdhAesKwMech params128
   -- Blob framing: short and ragged tails refuse argument-bad.
-  case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (BS.replicate 80 0) tmpl of
+  case planUnwrapKey m2 st ecdhAesKwMech params128 privH (BS.replicate 80 0) tmpl of
     KeyDenied d -> assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
-  case planUnwrapKey defaultRules m2 st ecdhAesKwMech params128 privH (BS.replicate 69 0 <> BS.replicate 20 0) tmpl of
+  case planUnwrapKey m2 st ecdhAesKwMech params128 privH (BS.replicate 69 0 <> BS.replicate 20 0) tmpl of
     KeyDenied d -> assertEqual "ragged code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged tail accepted, got: " ++ show other)
   -- The secret-width rule: a P-192 key (24-byte secret) refuses
@@ -604,7 +604,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
   -- Unwrap roundtrip recovers the target material.
-  case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH blob tmpl of
+  case planUnwrapKey m2 st rsaAesKwMech params256 privH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -617,7 +617,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   -- published).
   let (hd, tl) = BS.splitAt 256 blob
       badHead = BS.pack [BS.index hd 0 `xor` 0x01] <> BS.drop 1 hd
-  case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (badHead <> tl) tmpl of
+  case planUnwrapKey m2 st rsaAesKwMech params256 privH (badHead <> tl) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork defaultRules m2 st pw res of
@@ -625,7 +625,7 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
         other -> assertFailure ("tampered head committed, got: " ++ show other)
     other -> assertFailure ("tampered-head unwrap plan is not an effect: " ++ show other)
   let badTail = BS.pack [BS.index tl 0 `xor` 0x01] <> BS.drop 1 tl
-  case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (hd <> badTail) tmpl of
+  case planUnwrapKey m2 st rsaAesKwMech params256 privH (hd <> badTail) tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       case finishWork defaultRules m2 st pw res of
@@ -659,14 +659,14 @@ caseRsaCompWrapRoundtrip = withSynth $ \answer -> do
   case planWrapKey m4 st rsaAesKwMech params256 privH targetH IntentNull of
     KeyDenied d -> assertEqual "priv-half code" CKR_WRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("private-half wrapping accepted, got: " ++ show other)
-  case planUnwrapKey defaultRules m4 st rsaAesKwMech params256 pubH blob tmpl of
+  case planUnwrapKey m4 st rsaAesKwMech params256 pubH blob tmpl of
     KeyDenied d -> assertEqual "pub-half unwrap code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT (kdCode d)
     other -> assertFailure ("public-half unwrap accepted, got: " ++ show other)
   -- Blob framing: short and ragged tails refuse argument-bad.
-  case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (BS.replicate 270 0) tmpl of
+  case planUnwrapKey m2 st rsaAesKwMech params256 privH (BS.replicate 270 0) tmpl of
     KeyDenied d -> assertEqual "short blob code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("short blob accepted, got: " ++ show other)
-  case planUnwrapKey defaultRules m2 st rsaAesKwMech params256 privH (BS.replicate 256 0 <> BS.replicate 20 0) tmpl of
+  case planUnwrapKey m2 st rsaAesKwMech params256 privH (BS.replicate 256 0 <> BS.replicate 20 0) tmpl of
     KeyDenied d -> assertEqual "ragged code" CKR_WRAPPED_KEY_LEN_RANGE (kdCode d)
     other -> assertFailure ("ragged tail accepted, got: " ++ show other)
   -- The KEK-fit rule: a 512-bit modulus (64-byte head) refuses
@@ -720,7 +720,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
         , (AttrExtractable, ValBool True)
         ]
   -- 16 bytes as DES3 refuses at commit (the confusion leg).
-  case planUnwrapKey defaultRules m3 st aesKwMech BS.empty wrapH blob16 des3UnwrapTmpl of
+  case planUnwrapKey m3 st aesKwMech BS.empty wrapH blob16 des3UnwrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -730,7 +730,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
         other -> assertFailure ("confused unwrap committed, got: " ++ show other)
     other -> assertFailure ("unwrap plan is not an effect: " ++ show other)
   -- 24 bytes as DES3 commits (the type path itself works).
-  case planUnwrapKey defaultRules m3 st aesKwMech BS.empty wrapH blob32 des3UnwrapTmpl of
+  case planUnwrapKey m3 st aesKwMech BS.empty wrapH blob32 des3UnwrapTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       c <- finishCommit m3 st pw res 1
@@ -744,7 +744,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
   Just target32 <- pure (resolveHandle m5 target32H)
   Just target32Mat <- pure (keyBytesOf target32)
   blob40 <- doWrap aesKwMech m5 st answer wrapH target32H 40
-  case planUnwrapKey defaultRules m5 st aesKwMech BS.empty wrapH blob40 xtsTmpl of
+  case planUnwrapKey m5 st aesKwMech BS.empty wrapH blob40 xtsTmpl of
     KeyEffect pw fx -> do
       res <- answer m5 fx
       c <- finishCommit m5 st pw res 1
@@ -756,7 +756,7 @@ caseUnwrapKeyTypeLength = withSynth $ \answer -> do
   -- 12 bytes as XTS refuses (not a double width).
   (m7, target12H) <- genKeyWith answer m5 st genericSecretKeyGenMech (secretTmplN 12)
   blob24 <- doWrap aesKwpMech m7 st answer wrapH target12H 24
-  case planUnwrapKey defaultRules m7 st aesKwpMech BS.empty wrapH blob24 xtsTmpl of
+  case planUnwrapKey m7 st aesKwpMech BS.empty wrapH blob24 xtsTmpl of
     KeyEffect pw fx -> do
       res <- answer m7 fx
       case finishWork defaultRules m7 st pw res of
@@ -806,7 +806,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
   -- planner accepts the wrapped length and the synthetic open
   -- recovers the target material.
   mapM_ (\(mech, params, blob) ->
-    case planUnwrapKey defaultRules m2 st mech params privH blob
+    case planUnwrapKey m2 st mech params privH blob
       [ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong ckkAes)
       , (AttrToken, ValBool False)
@@ -822,7 +822,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
   -- (coherent, modulus-wide blob), and the finisher stores the
   -- answer raw (no PKCS#7 framing to strip).
   mapM_ (unwrapPlanOk m2 st privH) [(rsaPkcsMech, BS.empty), (rsaOaepMech, oaep)]
-  case planUnwrapKey defaultRules m2 st rsaPkcsMech BS.empty privH
+  case planUnwrapKey m2 st rsaPkcsMech BS.empty privH
     (BS.replicate 256 0)
     [ (AttrClass, ValULong ckoSecretKey)
     , (AttrKeyType, ValULong ckkAes)
@@ -861,7 +861,7 @@ caseRsaWrapRoundtrip = withSynth $ \answer -> do
             other -> assertFailure ("wrap finish must commit, got: " ++ show other) >> undefined
         other -> assertFailure ("wrap plan is not an effect: " ++ show other) >> undefined
     unwrapPlanOk m st wrapH (mech, params) =
-      case planUnwrapKey defaultRules m st mech params wrapH (BS.replicate 256 0)
+      case planUnwrapKey m st mech params wrapH (BS.replicate 256 0)
         [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)] of
         KeyEffect pw@(PwUnwrapRaw _) fx@(FxUnwrap {}) ->
           assertBool ("raw pair coherent " ++ show mech) (keyPairCompatible pw fx)
@@ -882,7 +882,7 @@ caseRsaWrapMismatch = withSynth $ \answer -> do
         KeyDenied (KeyDeny code _) -> pure code
         other -> assertFailure ("wrap must deny, got: " ++ show other) >> undefined
       denyUnwrap m mech params wrapH blob outTmpl =
-        case planUnwrapKey defaultRules m st mech params wrapH blob outTmpl of
+        case planUnwrapKey m st mech params wrapH blob outTmpl of
           KeyDenied (KeyDeny code _) -> pure code
           other -> assertFailure ("unwrap must deny, got: " ++ show other) >> undefined
       tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
@@ -979,7 +979,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         , (AttrExtractable, ValBool True)
         ]
-  case planUnwrapKey defaultRules m2 st rsaX509Mech BS.empty privH blob tmpl16 of
+  case planUnwrapKey m2 st rsaX509Mech BS.empty privH blob tmpl16 of
     KeyEffect pw@(PwUnwrapTail _ 256 16) fx@(FxUnwrap {}) -> do
       assertBool "tail pair coherent" (keyPairCompatible pw fx)
       res <- answer m2 fx
@@ -993,7 +993,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
     other -> assertFailure ("unwrap plan is not a tail effect: " ++ show other)
   -- Direct finisher pin: the key is the trailing value_len bytes.
   let block = BS.replicate 240 0 <> targetMat
-  case planUnwrapKey defaultRules m2 st rsaX509Mech BS.empty privH
+  case planUnwrapKey m2 st rsaX509Mech BS.empty privH
     (BS.replicate 256 0) tmpl16 of
     KeyEffect pw@(PwUnwrapTail _ 256 16) _ ->
       case finishWork defaultRules m2 st pw (GotBytes block) of
@@ -1010,7 +1010,7 @@ caseRsaX509Wrap = withSynth $ \answer -> do
           KeyDenied (KeyDeny code _) -> pure code
           other -> assertFailure ("wrap must deny, got: " ++ show other) >> undefined
       denyUnwrap m mech params wrapH wrapBlob tmpl =
-        case planUnwrapKey defaultRules m st mech params wrapH wrapBlob tmpl of
+        case planUnwrapKey m st mech params wrapH wrapBlob tmpl of
           KeyDenied (KeyDeny code _) -> pure code
           other -> assertFailure ("unwrap must deny, got: " ++ show other) >> undefined
       notmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
@@ -1104,7 +1104,7 @@ caseAuthWrapRoundtrip = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         , (AttrDecrypt, ValBool True)
         ]
-  case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame iv16) wrapH blob aad tmpl of
+  case planAuthUnwrapKey m2 st gcmMech (gcmFrame iv16) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -1167,7 +1167,7 @@ caseRealWrapVector = withRealEnv $ \env -> do
   -- so the blob opens with the F.2.5 ciphertext block.
   assertEqual "SP 800-38A F.2.5 first block" spC1 (BS.take 16 blob)
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
-  case planUnwrapKey defaultRules m2 st aesCbcMech spIv wrapH blob tmpl of
+  case planUnwrapKey m2 st aesCbcMech spIv wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -1210,7 +1210,7 @@ caseRealAuthWrap = withRealEnv $ \env -> do
   assertEqual "as another implementation"
     (hex "954eab0d283b03997542e9940aa826498cd7ff5ab692db4900a64165816cd052") blob
   let tmpl = [(AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong ckkAes)]
-  case planAuthUnwrapKey defaultRules m2 st gcmMech (gcmFrame spIv) wrapH blob aad tmpl of
+  case planAuthUnwrapKey m2 st gcmMech (gcmFrame spIv) wrapH blob aad tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1

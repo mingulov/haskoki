@@ -292,7 +292,7 @@ handleOf _ = assertFailure "expected a handle output" >> undefined
 -- (public, private) handles.
 genKemPair :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> IO (Model, ExternalHandle, ExternalHandle)
-genKemPair answer m st = case planGenerateKeyPair defaultRules m st mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
+genKemPair answer m st = case planGenerateKeyPair m st mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 2
@@ -414,7 +414,7 @@ genRsaPair :: (Model -> CryptoEffect -> IO CryptoResult)
   -> [(AttributeType, AttributeValue)] -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle, ExternalHandle)
 genRsaPair answer m st pubT privT =
-  case planGenerateKeyPair defaultRules m st rsaKeyPairGenMech pubT privT of
+  case planGenerateKeyPair m st rsaKeyPairGenMech pubT privT of
     KeyEffect pw fx -> do
       res <- answer m fx
       c <- finishCommit m st pw res 2

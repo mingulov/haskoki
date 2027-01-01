@@ -17,7 +17,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ecdsa
   ( EcdsaRecipe (..)
@@ -45,7 +45,7 @@ ecdsaSpecFor mech params key = do
   enc <- ecdsaEncodingOf params
   alg <- case reDigestStem r of
     Nothing -> pure Nothing
-    Just stem -> Just <$> rsaDigest stem
+    Just stem -> Just <$> digestOfStem stem
   let curve = fromMaybe "P-256" (ecCurveOfKey key)
   pure (SigECDSA (EcSpec (T.unpack curve) (T.unpack enc)) alg)
 

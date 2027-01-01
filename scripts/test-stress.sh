@@ -42,7 +42,6 @@ fairness-8-mutex    test-consumers      HASKOKI_QUAL_ONLY=consumer_multithread H
 hint-strict         test-consumers      HASKOKI_QUAL_ONLY=consumer_multithread HASKOKI_MT_HINT_STRICT=1
 async-reroute       test-consumers      HASKOKI_QUAL_ONLY=async_routed HASKOKI_ASYNC_REROUTE=1
 async-parallel-seed test-consumers      HASKOKI_QUAL_ONLY=async_routed HASKOKI_ASYNC_PARALLEL_SEED=8
-async-socket        test-async-detached HASKOKI_SOCKET_CPU=0
 sim-thread-reuse    test-sim-threaded   HASKOKI_SIM_WAVES=3 HASKOKI_SIM_ITERS=5000 HASKOKI_SIM_M=20
 sim-socket-quiet    test-sim-threaded   HASKOKI_SOCKET_CPU=0
 finalize-wait       test-finalize-race  HASKOKI_FINALIZE_WAIT_CYCLES=200

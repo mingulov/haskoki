@@ -404,7 +404,8 @@ testDestroyedBytesGone :: IO ()
 testDestroyedBytesGone =
   bracket (makeTempDir "haskoki-storage-erase") removeDirectoryRecursive $ \dir -> do
     let path = dir </> "store.db"
-        marker = BC8.pack "seed-bytes-a"
+        -- "seed-bytes-a" as the attribute document stores it.
+        marker = BC8.pack "c2VlZC1ieXRlcy1h"
     s <- either (assertFailure . show) pure =<< openSQLiteStore path
     (_, recs) <- seedStore s
     before <- BS.readFile path

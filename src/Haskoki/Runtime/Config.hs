@@ -491,8 +491,8 @@ build kvs = do
   protectedAuth <- getBool kvs ("", "protected_auth") False
   pinTries <- getInt kvs ("", "pin_tries") (0, 1000000) 3
   refuseExample <- getBool kvs ("", "refuse_example_pins") False
-  storageKindName <- fromMaybe "memory" <$> getStr kvs ("storage", "kind")
-  storageKind <- case storageKindName of
+  kindWritten <- fromMaybe "memory" <$> getStr kvs ("storage", "kind")
+  storageKind <- case kindWritten of
     "memory" -> Right StorageMemory
     "sqlite" -> Right StorageSQLite
     other -> Left (CfgInvalid ("storage.kind must be \"memory\" or \"sqlite\", not " ++ tomlText (TStr other)))

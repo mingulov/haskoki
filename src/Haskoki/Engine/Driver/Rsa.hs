@@ -38,7 +38,7 @@ import Haskoki.Engine.Backend
   , RsaCipherParams (..)
   , SigSpec (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Engine.Driver.Result (toBytes)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
@@ -72,7 +72,7 @@ rsaPkcs1SpecFor mech params = do
   guard (rsaPkcs1ParamsValid r params)
   case rrDigestStem r of
     Nothing -> pure SigRSA_Raw
-    Just stem -> SigRSA_PKCS1v15 <$> rsaDigest stem
+    Just stem -> SigRSA_PKCS1v15 <$> digestOfStem stem
 
 -- | An RSA v1.5 mechanism regardless of parameter validity (drives
 -- the parameter-refusal branch: malformed RSA params are
@@ -110,8 +110,8 @@ rsaPssSpecFor mech params = do
   r <- rsaPssRecipeFor mech
   guard (rsaPssParamsValid r params)
   (d, m, salt) <- decodePssParams params
-  hashAlg <- rsaDigest d
-  mgfAlg <- rsaDigest m
+  hashAlg <- digestOfStem d
+  mgfAlg <- digestOfStem m
   let pss = PssParams hashAlg mgfAlg salt
   pure (maybe (SigRSA_PSS_Raw pss) (const (SigRSA_PSS pss)) (rpDigestStem r))
 
@@ -130,8 +130,8 @@ rsaOaepParamsFor mech params = do
   r <- rsaOaepRecipeFor mech
   guard (rsaOaepParamsValid r params)
   (d, m, label) <- decodeOaepParams params
-  hashAlg <- rsaDigest d
-  mgfAlg <- rsaDigest m
+  hashAlg <- digestOfStem d
+  mgfAlg <- digestOfStem m
   pure (OaepParams hashAlg mgfAlg label)
 
 -- | An OAEP mechanism regardless of parameter validity (drives the

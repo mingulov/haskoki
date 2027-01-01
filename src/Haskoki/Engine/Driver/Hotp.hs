@@ -4,8 +4,7 @@
 module Haskoki.Engine.Driver.Hotp
   ( hotpParamsFor
   , isHotpMech
-  , runHotpSign
-  , runHotpVerify
+  , hotpFor
   ) where
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
@@ -20,7 +19,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (macVerdict)
+import Haskoki.Engine.Driver.Common (Tagger)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Otp
@@ -47,52 +46,20 @@ hotpParamsFor mech params = do
 isHotpMech :: MechanismId -> Bool
 isHotpMech mech = isJust (hotpRecipeFor mech)
 
--- | HOTP sign effects: HMAC-SHA1 over the counter, then RFC
--- 4226 dynamic truncation to ASCII digits. The input is always
--- empty (HOTP signs the counter only); anything else is a
--- 'CryptoFailed' parameter refusal, never silently signed.
-runHotpSign :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> KeyMaterial -> ByteString -> IO CryptoResult
-runHotpSign env mech params key input = case key of
-  KeyBytes _ -> case hotpParamsFor mech params of
-    Just (counter, digits)
-      | BS.null input -> do
-          r <- macSign env (MacHMAC D_SHA1 Nothing) key (encodeHotpCounter counter)
-          pure $ case r of
-            EngineFail err -> GotCryptoError (toCryptoError err)
-            EngineOk mac -> case hotpTruncate mac digits of
-              Just code -> GotBytes code
-              Nothing -> shortMac
-      | otherwise -> pure (GotCryptoError (CryptoFailed
-          "driver: HOTP signs the counter only: input must be empty"))
-    _ -> pure (GotCryptoError (CryptoFailed
-        "driver: HOTP takes hotp-params/1 (counter, 6-8 digits)"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "HOTP needs raw symmetric key bytes"))
-
--- | HOTP verify effects: recompute, truncate, constant-time
--- compare. A mismatch is the 'False' verdict, never a
--- malfunction.
-runHotpVerify :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runHotpVerify env mech params key input want = case key of
-  KeyBytes _ -> case hotpParamsFor mech params of
-    Just (counter, digits)
-      | BS.null input -> do
-          r <- macSign env (MacHMAC D_SHA1 Nothing) key (encodeHotpCounter counter)
-          pure $ case r of
-            EngineFail err -> GotCryptoError (toCryptoError err)
-            EngineOk mac -> case hotpTruncate mac digits of
-              Just code -> macVerdict code want
-              Nothing -> shortMac
-      | otherwise -> pure (GotCryptoError (CryptoFailed
-          "driver: HOTP signs the counter only: input must be empty"))
-    _ -> pure (GotCryptoError (CryptoFailed
-        "driver: HOTP takes hotp-params/1 (counter, 6-8 digits)"))
-  _ -> pure (GotCryptoError (CryptoBadKey "driver"
-    "HOTP needs raw symmetric key bytes"))
-
--- | A backend MAC shorter than HMAC-SHA1's 20 bytes breaks the
--- backend contract; the truncation cannot run. Both shipped
--- backends return full-width MACs, so this arm is defensive.
-shortMac :: CryptoResult
-shortMac = GotCryptoError (CryptoFailed
-  "driver: HOTP backend MAC too short to truncate")
+-- | HOTP (RFC 4226): HMAC-SHA1 over the counter, cut to ASCII digits. It
+-- signs the counter only, so input refuses.
+hotpFor :: CryptoBackend b => BackendEnv b -> MechanismId -> ByteString -> Maybe Tagger
+hotpFor env mech params
+  | isHotpMech mech = Just $ \key input -> case (key, hotpParamsFor mech params) of
+      (KeyBytes _, Just (counter, digits))
+        | not (BS.null input) -> refuse "HOTP signs the counter only: input must be empty"
+        | otherwise -> do
+            r <- macSign env (MacHMAC D_SHA1 Nothing) key (encodeHotpCounter counter)
+            case r of
+              EngineFail err -> pure (Left (toCryptoError err))
+              EngineOk mac -> maybe (refuse "HOTP backend MAC too short to truncate")
+                (pure . Right) (hotpTruncate mac digits)
+      (KeyBytes _, Nothing) -> refuse "HOTP takes hotp-params/1 (counter, 6-8 digits)"
+      _ -> pure (Left (CryptoBadKey "driver" "HOTP needs raw symmetric key bytes"))
+  | otherwise = Nothing
+  where refuse = pure . Left . CryptoFailed . ("driver: " ++)

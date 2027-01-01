@@ -43,6 +43,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Recipe.Gcm (decodeGcmParams, gcmCodec, gcmTagLens)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -90,8 +91,4 @@ gmacRecipes = [GmacRecipe "CKM_AES_GMAC"]
 
 -- | Resolve a mechanism id to its GMAC recipe, if covered.
 gmacRecipeFor :: MechanismId -> Maybe GmacRecipe
-gmacRecipeFor mid =
-  case [ r | r <- gmacRecipes
-           , MechanismId (mustGeneratedId (gmName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+gmacRecipeFor = recipeLookup mustGeneratedId gmName gmacRecipes

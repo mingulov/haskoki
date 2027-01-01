@@ -41,6 +41,7 @@ module Haskoki.Recipe.RsaX509
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -88,8 +89,4 @@ rsaX509Recipes = [RsaX509Recipe "CKM_RSA_X_509"]
 
 -- | Resolve a mechanism id to its X.509 recipe, if covered.
 rsaX509RecipeFor :: MechanismId -> Maybe RsaX509Recipe
-rsaX509RecipeFor mid =
-  case [ r | r <- rsaX509Recipes
-           , MechanismId (mustGeneratedId (rxName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+rsaX509RecipeFor = recipeLookup mustGeneratedId rxName rsaX509Recipes

@@ -248,7 +248,7 @@ casePlan :: IO ()
 casePlan = do
   let m = mkByteOpsModel ckkGenericSecret True
   -- Accepted: concat-key resolves the second handle onto fxKey2.
-  case planDerive defaultRules m testSession concatKeyMech baseHandle
+  case planDerive m testSession concatKeyMech baseHandle
       (encodeDeriveParams concatKeyFrame [derivedTmpl 64]) of
     KeyEffect _ (FxDerive mech (Just oid) (Just aux) params _ total) -> do
       assertEqual "mech" concatKeyMech mech
@@ -258,7 +258,7 @@ casePlan = do
       assertEqual "total" 64 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: concat-data truncates to the template length.
-  case planDerive defaultRules m testSession concatDataMech baseHandle
+  case planDerive m testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing _ _ total) -> do
       assertEqual "mech" concatDataMech mech
@@ -266,20 +266,20 @@ casePlan = do
       assertEqual "total" 16 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: concat rows default to the full natural output.
-  case planDerive defaultRules m testSession concatDataMech baseHandle
+  case planDerive m testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "natural total" 48 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: xor over equal lengths.
-  case planDerive defaultRules m testSession xorMech baseHandle
+  case planDerive m testSession xorMech baseHandle
       (encodeDeriveParams xorFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDerive mech _ _ _ _ total) -> do
       assertEqual "mech" xorMech mech
       assertEqual "total" 16 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: extract at a byte-aligned offset.
-  case planDerive defaultRules m testSession extractMech baseHandle
+  case planDerive m testSession extractMech baseHandle
       (encodeDeriveParams extractFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDerive mech _ _ _ _ total) -> do
       assertEqual "mech" extractMech mech
@@ -287,45 +287,45 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession concatDataMech baseHandle
+    (planDerive m testSession concatDataMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 16]))
   -- Output past the natural length refuses typed.
   expectDeny "over natural" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession concatDataMech baseHandle
+    (planDerive m testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 49]))
   -- XOR over unequal lengths uses the shorter one (PKCS#11
   -- section 6.43.6: the natural length is min(base, data)). Base 32 /
   -- data 16 gives 16 bytes, by template or by default; base 32 /
   -- data 48 gives 32; a template length past the minimum refuses
   -- typed like every byte-op over-natural request.
-  case planDerive defaultRules m testSession xorMech baseHandle
+  case planDerive m testSession xorMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "xor short data, explicit" 16 total
     other -> assertFailure ("expected xor effect, got " ++ show other)
-  case planDerive defaultRules m testSession xorMech baseHandle
+  case planDerive m testSession xorMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "xor short data, natural" 16 total
     other -> assertFailure ("expected xor effect, got " ++ show other)
-  case planDerive defaultRules m testSession xorMech baseHandle
+  case planDerive m testSession xorMech baseHandle
       (encodeDeriveParams xorLongFrame [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) ->
       assertEqual "xor long data, natural" 32 total
     other -> assertFailure ("expected xor effect, got " ++ show other)
   expectDeny "xor past the shorter length" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession xorMech baseHandle
+    (planDerive m testSession xorMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 17]))
   -- EXTRACT without a template length refuses typed.
   expectDeny "extract no length" CKR_TEMPLATE_INCOMPLETE
-    (planDerive defaultRules m testSession extractMech baseHandle
+    (planDerive m testSession extractMech baseHandle
       (encodeDeriveParams extractFrame [derivedTmplNoLen]))
   -- EXTRACT past the base end refuses typed.
   expectDeny "extract overrun" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession extractMech baseHandle
+    (planDerive m testSession extractMech baseHandle
       (encodeDeriveParams (encodeByteOpsParams 0 248 BS.empty) [derivedTmpl 16]))
   -- Any secret key serves as the base; a private key does not.
-  case planDerive defaultRules (mkByteOpsModel (mustKeyTypeId "CKK_AES") True)
+  case planDerive (mkByteOpsModel (mustKeyTypeId "CKK_AES") True)
       testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 16]) of
     KeyEffect _ _ -> pure ()
@@ -334,13 +334,12 @@ casePlan = do
                         (ValULong (mustClassId "CKO_PRIVATE_KEY")) (osAttrs o) }
       ecModel = mkByteOpsModel ckkEc True
   expectDeny "private ec base" CKR_KEY_TYPE_INCONSISTENT
-    (planDerive defaultRules
-      ecModel { mObjects = Map.map private (mObjects ecModel) }
+    (planDerive ecModel { mObjects = Map.map private (mObjects ecModel) }
       testSession concatDataMech baseHandle
       (encodeDeriveParams concatDataFrame [derivedTmpl 16]))
   -- An unknown second handle refuses typed.
   expectDeny "unknown aux" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules m testSession concatKeyMech baseHandle
+    (planDerive m testSession concatKeyMech baseHandle
       (encodeDeriveParams (encodeByteOpsParams 999 0 BS.empty) [derivedTmpl 64]))
 
 caseDriverMap :: IO ()

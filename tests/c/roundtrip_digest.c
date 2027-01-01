@@ -1,4 +1,4 @@
-/* roundtrip_digest.c: digest (one-shot/multipart + routed trampolines) legs (C3 split of consumer_roundtrip.c, verbatim;
+/* roundtrip_digest.c: digest (one-shot/multipart) legs (C3 split of consumer_roundtrip.c, verbatim;
  * driver calls roundtrip_digest_legs() in the original position).
  */
 #define _POSIX_C_SOURCE 200809L
@@ -25,20 +25,11 @@ static const CK_BYTE kWant[32] = {
 
 void roundtrip_digest_legs(struct rt_fixture *fx) {
   CK_FUNCTION_LIST_PTR f = fx->f;
-  void *handle = fx->handle;
   int isProxy = fx->isProxy;
   CK_RV rv;
   CK_MECHANISM mech;
   CK_BYTE out[64];
   CK_ULONG outLen;
-  CK_BYTE routed[64];
-  CK_ULONG routedLen;
-  int routedRan = 0;
-  fn_crypto_open pOpen;
-  fn_crypto_close pClose;
-  fn_crypto_digest_init pInit;
-  fn_crypto_digest pDigest;
-  haskoki_crypto_ctx_t ctx;
   mech.mechanism = CKM_SHA256;
   mech.pParameter = NULL_PTR;
   mech.ulParameterLen = 0;
@@ -318,36 +309,5 @@ void roundtrip_digest_legs(struct rt_fixture *fx) {
     }
     rv = f->C_CloseSession(dsess);
     CHECKC(rv == CKR_OK, "digest session closes");
-  }
-
-  /* ---- SAME bytes via the routed Haskell-engine trampolines ----
-   * Direct topology only: the shim exports no vendor trampolines. */
-  pOpen = (fn_crypto_open)dlsym(handle, "haskoki_crypto_open");
-  pClose = (fn_crypto_close)dlsym(handle, "haskoki_crypto_close");
-  pInit = (fn_crypto_digest_init)dlsym(handle, "haskoki_crypto_digest_init");
-  pDigest = (fn_crypto_digest)dlsym(handle, "haskoki_crypto_digest");
-  if (!pOpen || !pClose || !pInit || !pDigest) {
-    if (!isProxy) {
-      CHECKR(0, "routed trampolines resolve");
-    } else {
-      printf("routed: skip: shim has no vendor trampolines\n");
-    }
-  } else {
-    ctx = pOpen();
-    CHECKR(ctx != NULL, "routed ctx opens");
-    if (ctx != NULL) {
-      rv = pInit(ctx, 1, CKM_SHA256, NULL_PTR, 0);
-      CHECKR(rv == CKR_OK, "routed digest init ok");
-      routedLen = sizeof(routed);
-      rv = pDigest(ctx, 1, (CK_BYTE_PTR) "abc", 3, routed, &routedLen);
-      CHECKR(rv == CKR_OK && routedLen == 32 && memcmp(routed, kWant, 32) == 0,
-             "routed digest yields FIPS bytes");
-      routedRan = (rv == CKR_OK && routedLen == 32);
-      pClose(ctx);
-    }
-  }
-  if (!isProxy && routedRan) {
-    CHECKR(memcmp(out, routed, 32) == 0,
-           "C-surface and routed bytes agree");
   }
 }

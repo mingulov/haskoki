@@ -140,12 +140,12 @@ pUnwrapGate =
         , (AttrToken, ValBool False)
         ]
       (mA, stA, wrapHA, _targetHA) = plantForGate ckkAes
-      positive = case planUnwrapKey defaultRules mA stA aesCbcMech iv16 wrapHA (BS.replicate 32 0) tmpl of
+      positive = case planUnwrapKey mA stA aesCbcMech iv16 wrapHA (BS.replicate 32 0) tmpl of
         KeyEffect _ _ -> property True
         other -> counterexample ("AES must plan, got: " ++ show other) False
       negative = forAll nonAesKeyType $ \kt ->
         let (m, st, wrapH, _targetH) = plantForGate kt
-        in case planUnwrapKey defaultRules m st aesCbcMech iv16 wrapH (BS.replicate 32 0) tmpl of
+        in case planUnwrapKey m st aesCbcMech iv16 wrapH (BS.replicate 32 0) tmpl of
           KeyDenied (KeyDeny code _) -> code === CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT
           other -> counterexample ("must deny, got: " ++ show other) False
   in positive .&&. negative

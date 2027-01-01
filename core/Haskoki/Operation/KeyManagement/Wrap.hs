@@ -34,32 +34,25 @@ import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
-  , encodeValue
   )
 import Haskoki.Der (rsaDerModulusBytes)
-import Haskoki.Model (liveRules, Model (..), ObjectState (..), SessionState (..))
+import Haskoki.Model (Model (..), ObjectState (..), SessionState (..))
 import Haskoki.Object
   ( effectiveAttrs
   , exportPrivateKeyInfo
   , objectVisible
   , resolveHandle
   )
+import Haskoki.Object.NewKey (Origin (..), stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
 import Haskoki.Operation.KeyManagement.Template
 import Haskoki.Operation.KeyManagement.Types
-import Haskoki.Outcome
-  ( NativeOutput (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Rejection (..)
-  , StateDelta (..)
-  )
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.RsaOaep
   ( decodeOaepParams
-  , oaepDigestWidth
   , rsaOaepParamsValid
   , rsaOaepRecipeFor
   )
@@ -73,9 +66,7 @@ import Haskoki.Recipe.WrapComp
   )
 import Haskoki.Recipe.Cipher (cipherParamsValid, cipherRecipeFor)
 import Haskoki.Registry (MechanismId (..))
-import Haskoki.Request (OutputIntent (..), OutputRegion (..))
-import Haskoki.Rules (Rules)
-import Haskoki.Session (admitCode, admitObjects)
+import Haskoki.Request (OutputIntent (..))
 import Haskoki.Types
   ( ExternalHandle (..)
   , ObjectId (..)
@@ -252,7 +243,7 @@ rsaWrapOverhead mech params
   | otherwise = case rsaOaepRecipeFor mech of
       Just r | rsaOaepParamsValid r params ->
         case decodeOaepParams params of
-          Just (d, _, _) -> case oaepDigestWidth d of
+          Just (d, _, _) -> case digestWidth d of
             Just h -> Right (2 * h + 2)
             -- Unreachable post-validation (the width table covers
             -- every code the codec admits); typed, never a crash.
@@ -349,17 +340,13 @@ planCbcWrapKey model st mech iv wrapH targetH intent = case cbcWrap mech of
 -- then admission just before the effect. The pending work is raw
 -- (no PKCS#7 framing to strip).
 planRsaUnwrapKey
-  :: Rules -> Model -> SessionState -> MechanismId -> ByteString
+  :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
+planRsaUnwrapKey model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
-    Right (pw, fx) ->
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () -> KeyEffect pw fx
+    Right (pw, fx) -> KeyEffect pw fx
   where
     validated =
       case rsaWrapOverhead mech params of
@@ -379,7 +366,7 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
                   | mech == rsaX509Mech -> case Map.lookup AttrValueLen attrs of
                       Just (ValULong n)
                         | n >= 1 && fromIntegral n <= k -> Right
-                            ( PwUnwrapTail (pendingFromAttrs st (stampUnwrapped attrs)) k (fromIntegral n)
+                            ( PwUnwrapTail (pendingFromAttrs st (stampKey Unwrapped attrs)) k (fromIntegral n)
                             , FxUnwrap mech (Just wrapOid) params blob
                             )
                         | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -389,7 +376,7 @@ planRsaUnwrapKey rules model st mech params wrapH blob tmpl =
                       Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
                         "X.509 unwrap needs CKA_VALUE_LEN")
                   | otherwise -> Right
-                      ( PwUnwrapRaw (pendingFromAttrs st (stampUnwrapped attrs))
+                      ( PwUnwrapRaw (pendingFromAttrs st (stampKey Unwrapped attrs))
                       , FxUnwrap mech (Just wrapOid) params blob
                       )
 
@@ -439,27 +426,7 @@ zeroPad width bs = bs <> BS.replicate ((- BS.length bs) `mod` width) 0
 -- the wrap effect runs.
 answerWrapLength :: Int -> OutputIntent -> CryptoEffect -> KeyPlan
 answerWrapLength blobLen intent fx =
-  let lenOut = NativeOutput (RegionBytes "wrapped" intent)
-        (encodeValue (ValULong (fromIntegral blobLen)))
-  in case intent of
-    IntentNull -> KeyImmediate (Immediate PreparedCommit
-      { pcCode = CKR_OK
-      , pcDelta = StateDelta []
-      , pcPersist = []
-      , pcOutputs = [lenOut]
-      , pcReleases = []
-      , pcReasons = ["wrap length query"]
-      })
-    IntentBuffer cap
-      | cap < fromIntegral blobLen -> KeyImmediate (Reject Rejection
-          { rejCode = CKR_BUFFER_TOO_SMALL
-          , rejOutputs = [lenOut]
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["short buffer"]
-          , rejCause = Nothing
-          })
-      | otherwise -> KeyEffect (PwBlobOut "wrapped" WrapOrdinary) fx
+  withOutputOf "wrapped" blobLen intent (KeyEffect (PwBlobOut "wrapped" WrapOrdinary) fx)
 
 -- | Wrapped-blob length for a payload length, or 'Nothing' when
 -- the payload violates the row's floor (KW: >= 9; KWP under
@@ -483,17 +450,13 @@ kwBlobLen mech n
 -- mechanism, IV, blob, key, template, then the bound check just
 -- before the effect.
 planCbcUnwrapKey
-  :: Rules -> Model -> SessionState -> MechanismId -> ByteString
+  :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planCbcUnwrapKey rules model st mech iv wrapH blob tmpl =
+planCbcUnwrapKey model st mech iv wrapH blob tmpl =
   case maybe (Left notCbc) validated (cbcWrap mech) of
     Left deny -> KeyDenied deny
-    Right (pw, fx) ->
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () -> KeyEffect pw fx
+    Right (pw, fx) -> KeyEffect pw fx
   where
     notCbc = KeyDeny CKR_MECHANISM_INVALID ("not a CBC wrap mechanism: " ++ show mech)
     validated row
@@ -509,7 +472,7 @@ planCbcUnwrapKey rules model st mech iv wrapH blob tmpl =
           Right (wrapOid, _) -> case checkUnwrapTemplate tmpl of
             Left deny -> Left deny
             Right attrs -> Right
-              ( finisher row (pendingFromAttrs st (stampUnwrapped attrs))
+              ( finisher row (pendingFromAttrs st (stampKey Unwrapped attrs))
               , FxUnwrap mech (Just wrapOid) iv blob
               )
     finisher row po
@@ -527,17 +490,13 @@ planCbcUnwrapKey rules model st mech iv wrapH blob tmpl =
 -- is raw (the backend answers exact plaintext, consumed framing);
 -- KW's cuts the zero padding.
 planAesKwUnwrapKey
-  :: Rules -> Model -> SessionState -> MechanismId -> ByteString
+  :: Model -> SessionState -> MechanismId -> ByteString
   -> ExternalHandle -> ByteString -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
+planAesKwUnwrapKey model st mech params wrapH blob tmpl =
   case validated of
     Left deny -> KeyDenied deny
-    Right (pw, fx) ->
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () -> KeyEffect pw fx
+    Right (pw, fx) -> KeyEffect pw fx
   where
     validated
       | not (kwInitialValueOk mech params) =
@@ -555,7 +514,7 @@ planAesKwUnwrapKey rules model st mech params wrapH blob tmpl =
             Left deny -> Left deny
             Right attrs -> Right
               ( (if mech == aesKwMech then (`PwUnwrapZeros` 8) else PwUnwrapRaw)
-                  (pendingFromAttrs st (stampUnwrapped attrs))
+                  (pendingFromAttrs st (stampKey Unwrapped attrs))
               , FxUnwrap mech (Just wrapOid) params blob
               )
 

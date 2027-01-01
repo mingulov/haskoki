@@ -773,7 +773,7 @@ caseReadFindAgreement = do
         ]
       blob = encodeDeriveParams BS.empty [tmpl]
   (d1, privH) <- plantKey d0 stD privT pubPrivSec1P256
-  case planDerive defaultRules d1 stD pubPrivMech privH blob of
+  case planDerive d1 stD pubPrivMech privH blob of
     KeyEffect pw _fx -> do
       c <- finishCommit d1 stD pw (GotBytes spki) 1
       h <- handleOf (pcOutputs c !! 0)

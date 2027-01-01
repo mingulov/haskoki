@@ -13,8 +13,8 @@ module OpenSSL.Lifecycle
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, takeMVar)
 import Control.Monad (replicateM_)
 import qualified Data.ByteString as BS
-import Data.List (isInfixOf, stripPrefix, tails)
-import System.Directory (doesFileExist)
+import Data.List (isInfixOf, isPrefixOf, stripPrefix, tails)
+import System.Directory (doesFileExist, listDirectory)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 import Data.Word (Word32)
 import Haskoki.Engine.Backend
@@ -59,7 +59,7 @@ caseIsolation = do
 
 caseShimHygiene :: IO ()
 caseShimHygiene = do
-  src <- findShim ["cbits/ossl4_ctx.c", "../cbits/ossl4_ctx.c", "haskoki/cbits/ossl4_ctx.c"]
+  src <- concat <$> (mapM readFile =<< shimFiles ["cbits", "../cbits", "haskoki/cbits"])
   let low = lower src
   -- A provider *string* (quoted literal or header include), not a prose
   -- mention in a comment, would load a token-backed provider.
@@ -82,10 +82,13 @@ caseShimHygiene = do
               Just _ -> True
               Nothing -> False
             _ -> False
-    findShim [] = assertFailure "cbits/ossl4_ctx.c not found from test cwd"
-    findShim (p:ps) = do
-      exists <- doesFileExist p
-      if exists then readFile p else findShim ps
+    shimFiles [] = assertFailure "the ossl4 sources were not found from the test cwd"
+    shimFiles (dir : dirs) = do
+      exists <- doesFileExist (dir ++ "/ossl4_ctx.c")
+      if exists
+        then map ((dir ++ "/") ++) . filter isShim <$> listDirectory dir
+        else shimFiles dirs
+    isShim name = "ossl4_" `isPrefixOf` name
 
 caseInvalidInputs :: IO ()
 caseInvalidInputs = withBackend $ \env -> do

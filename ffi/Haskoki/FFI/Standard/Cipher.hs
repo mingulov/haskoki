@@ -30,7 +30,6 @@ import Foreign.StablePtr
   ( StablePtr
   )
 import Foreign.Marshal.Utils (copyBytes)
-import Foreign.Storable ( peek)
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Engine.Backend
@@ -40,7 +39,6 @@ import Haskoki.Engine.Backend
   , generateRandomMaxBytes
   , seedRandomMaxBytes
   )
-import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes)
 import Haskoki.FFI.Encode
   ( encodeLength
   )
@@ -206,59 +204,28 @@ haskokiStdEncryptInit ctx h mech pParams paramsLen key =
 haskokiStdEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdEncrypt ctx h pData (CULong dataLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotEncrypt
-      else do
-        eInput <- decodeInputBytes pData dataLen
-        case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotEncrypt
-          Right input
-            | pOut == nullPtr -> runCryptoQuery inst sid SlotEncrypt F_Encrypt
-                input "encrypt" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoBuffered inst sid SlotEncrypt F_Encrypt input "encrypt"
-                  pOut pLen cap
+haskokiStdEncrypt ctx h pData dataLen pOut pLen =
+  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotEncrypt F_Encrypt input "encrypt" pOut pLen
 
 -- | Encrypt multipart update (streams releasable blocks; retains
 -- the suffix; short buffers refuse without consuming).
 haskokiStdEncryptUpdate
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdEncryptUpdate ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotEncrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotEncrypt
-          Right input
-            | pOut == nullPtr -> runCryptoUpdateQuery inst sid SlotEncrypt
-                F_EncryptUpdate input "encrypt" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate
-                  input "encrypt" pOut pLen cap
+haskokiStdEncryptUpdate ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) pPart partLen pOut pLen $ \inst sid input ->
+    maybe
+      (runCryptoUpdateQuery inst sid SlotEncrypt F_EncryptUpdate input "encrypt" pLen)
+      (runCryptoUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate input "encrypt" pOut pLen)
 
 -- | Encrypt final (size-query and short-buffer recall per the
 -- shared dialogue).
 haskokiStdEncryptFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdEncryptFinal ctx h pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotEncrypt
-      else
-        if pOut == nullPtr
-          then runCryptoQuery inst sid SlotEncrypt F_EncryptFinal BS.empty
-            "encrypt" pLen
-          else do
-            CULong cap <- peek pLen
-            runCryptoBuffered inst sid SlotEncrypt F_EncryptFinal BS.empty
-              "encrypt" pOut pLen cap
+  outputCall ctx h [SlotEncrypt] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotEncrypt F_EncryptFinal input "encrypt" pOut pLen
 
 -- | Initialize a decrypt operation over one key.
 haskokiStdDecryptInit
@@ -273,59 +240,28 @@ haskokiStdDecryptInit ctx h mech pParams paramsLen key =
 haskokiStdDecrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDecrypt ctx h pData (CULong dataLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotDecrypt
-      else do
-        eInput <- decodeInputBytes pData dataLen
-        case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotDecrypt
-          Right input
-            | pOut == nullPtr -> runCryptoQuery inst sid SlotDecrypt F_Decrypt
-                input "decrypt" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoBuffered inst sid SlotDecrypt F_Decrypt input "decrypt"
-                  pOut pLen cap
+haskokiStdDecrypt ctx h pData dataLen pOut pLen =
+  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) pData dataLen pOut pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotDecrypt F_Decrypt input "decrypt" pOut pLen
 
 -- | Decrypt multipart update (streams releasable blocks; retains
 -- the suffix; short buffers refuse without consuming).
 haskokiStdDecryptUpdate
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDecryptUpdate ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotDecrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left _ -> refuseArgsTerminate inst sid SlotDecrypt
-          Right input
-            | pOut == nullPtr -> runCryptoUpdateQuery inst sid SlotDecrypt
-                F_DecryptUpdate input "decrypt" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate
-                  input "decrypt" pOut pLen cap
+haskokiStdDecryptUpdate ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) pPart partLen pOut pLen $ \inst sid input ->
+    maybe
+      (runCryptoUpdateQuery inst sid SlotDecrypt F_DecryptUpdate input "decrypt" pLen)
+      (runCryptoUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate input "decrypt" pOut pLen)
 
 -- | Decrypt final (size-query and short-buffer recall per the
 -- shared dialogue).
 haskokiStdDecryptFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdDecryptFinal ctx h pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotDecrypt
-      else
-        if pOut == nullPtr
-          then runCryptoQuery inst sid SlotDecrypt F_DecryptFinal BS.empty
-            "decrypt" pLen
-          else do
-            CULong cap <- peek pLen
-            runCryptoBuffered inst sid SlotDecrypt F_DecryptFinal BS.empty
-              "decrypt" pOut pLen cap
+  outputCall ctx h [SlotDecrypt] (const ckrArgsBad) nullPtr 0 pOut pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotDecrypt F_DecryptFinal input "decrypt" pOut pLen
 
 -- ---------------------------------------------------------------------------
 -- dual updates
@@ -343,24 +279,6 @@ foreign export ccall "haskoki_std_dual_sign_encrypt" haskokiStdDualSignEncrypt
 foreign export ccall "haskoki_std_dual_decrypt_verify" haskokiStdDualDecryptVerify
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-
--- | Refuse a dual data call with ARGS_BAD after terminating both
--- sides (a malformed dual call ends the joint step on both slots).
--- Staged bytes dying on either side get their abandoned end from
--- 'terminateSlot' itself, which flushes.
-refuseDualArgsTerminate :: StdInstance -> SessionId -> SlotKind -> SlotKind -> IO CULong
-refuseDualArgsTerminate inst sid ka kb =
-  terminateSlot inst sid ka >> terminateSlot inst sid kb >> pure ckrArgsBad
-
--- | 'refuseDualArgsTerminate' with the decoded-input code: both
--- sides still terminate, but an overlong input reports the length
--- code that names it.
-refuseDualDecodeTerminate
-  :: StdInstance -> SessionId -> SlotKind -> SlotKind -> ReturnCode -> DecodeError
-  -> IO CULong
-refuseDualDecodeTerminate inst sid ka kb tooLarge err =
-  terminateSlot inst sid ka >> terminateSlot inst sid kb
-    >> pure (rvOf (decodeFailureRv tooLarge err))
 
 -- | The cipher output bytes of an update commit: exactly the one
 -- byte region updates emit (nothing buffered yields no regions).
@@ -556,96 +474,57 @@ runDualUpdateQuery inst sid cKind cFunc cRegion dKind input pLen = do
 haskokiStdDualDigestEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDualDigestEncrypt ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseDualArgsTerminate inst sid SlotDigest SlotEncrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left err -> refuseDualDecodeTerminate inst sid SlotDigest SlotEncrypt
-            CKR_DATA_LEN_RANGE err
-          Right input
-            | pOut == nullPtr -> runDualUpdateQuery inst sid SlotEncrypt
-                F_EncryptUpdate "encrypt" SlotDigest input pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt"
-                  SlotDigest F_DigestUpdate False input pOut pLen cap
+haskokiStdDualDigestEncrypt ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotDigest, SlotEncrypt] (inputFailure CKR_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+    maybe
+      (runDualUpdateQuery inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotDigest input pLen)
+      (runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotDigest F_DigestUpdate False
+        input pOut pLen)
 
 -- | Decrypt+digest combined update (decrypts the part, digests the
 -- recovered plaintext).
 haskokiStdDualDecryptDigest
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDualDecryptDigest ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseDualArgsTerminate inst sid SlotDigest SlotDecrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left err -> refuseDualDecodeTerminate inst sid SlotDigest SlotDecrypt
-            CKR_ENCRYPTED_DATA_LEN_RANGE err
-          Right input
-            | pOut == nullPtr -> runDualUpdateQuery inst sid SlotDecrypt
-                F_DecryptUpdate "decrypt" SlotDigest input pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt"
-                  SlotDigest F_DigestUpdate True input pOut pLen cap
+haskokiStdDualDecryptDigest ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotDigest, SlotDecrypt] (inputFailure CKR_ENCRYPTED_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+    maybe
+      (runDualUpdateQuery inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotDigest input pLen)
+      (runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotDigest F_DigestUpdate True
+        input pOut pLen)
 
 -- | Sign+encrypt combined update (signs and encrypts the part).
 haskokiStdDualSignEncrypt
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDualSignEncrypt ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseDualArgsTerminate inst sid SlotSign SlotEncrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left err -> refuseDualDecodeTerminate inst sid SlotSign SlotEncrypt
-            CKR_DATA_LEN_RANGE err
-          Right input
-            | pOut == nullPtr -> runDualUpdateQuery inst sid SlotEncrypt
-                F_EncryptUpdate "encrypt" SlotSign input pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt"
-                  SlotSign F_SignUpdate False input pOut pLen cap
+haskokiStdDualSignEncrypt ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotSign, SlotEncrypt] (inputFailure CKR_DATA_LEN_RANGE) pPart partLen pOut pLen $ \inst sid input ->
+    maybe
+      (runDualUpdateQuery inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotSign input pLen)
+      (runDualUpdateBuffered inst sid SlotEncrypt F_EncryptUpdate "encrypt" SlotSign F_SignUpdate False
+        input pOut pLen)
 
 -- | Decrypt+verify combined update (decrypts the part, verifies the
 -- recovered plaintext).
 haskokiStdDualDecryptVerify
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdDualDecryptVerify ctx h pPart (CULong partLen) pOut pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseDualArgsTerminate inst sid SlotVerify SlotDecrypt
-      else do
-        eInput <- decodeInputBytes pPart partLen
-        case eInput of
-          Left err -> refuseDualDecodeTerminate inst sid SlotVerify SlotDecrypt
-            CKR_ENCRYPTED_DATA_LEN_RANGE err
-          Right input
-            | pOut == nullPtr -> runDualUpdateQuery inst sid SlotDecrypt
-                F_DecryptUpdate "decrypt" SlotVerify input pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                m <- snapshotModel (siEnv inst)
-                -- Either verify form may be the peer.
-                let withSignature = isJust $ do
-                      st <- lookupSession m sid
-                      active <- lookupSingle (ssOps st) SlotVerify
-                      signatureOf (commonOf active)
-                    peerFunc
-                      | withSignature = F_VerifySignatureUpdate
-                      | otherwise = F_VerifyUpdate
-                runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt"
-                  SlotVerify peerFunc True input pOut pLen cap
+haskokiStdDualDecryptVerify ctx h pPart partLen pOut pLen =
+  outputCall ctx h [SlotVerify, SlotDecrypt] (inputFailure CKR_ENCRYPTED_DATA_LEN_RANGE)
+      pPart partLen pOut pLen $ \inst sid input -> maybe
+    (runDualUpdateQuery inst sid SlotDecrypt F_DecryptUpdate "decrypt" SlotVerify input pLen)
+    (\cap -> do
+      m <- snapshotModel (siEnv inst)
+      -- Either verify form may be the peer.
+      let withSignature = isJust $ do
+            st <- lookupSession m sid
+            active <- lookupSingle (ssOps st) SlotVerify
+            signatureOf (commonOf active)
+          peerFunc
+            | withSignature = F_VerifySignatureUpdate
+            | otherwise = F_VerifyUpdate
+      runDualUpdateBuffered inst sid SlotDecrypt F_DecryptUpdate "decrypt"
+        SlotVerify peerFunc True input pOut pLen cap)
 
 -- ---------------------------------------------------------------------------
 -- random

@@ -30,7 +30,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ike
@@ -80,7 +80,7 @@ ikeParamsFor mech params = do
   (prf, flags, keynum, _aux, b1, b2, _prev) <- decodeIkeParams params
   guard (prf /= 0)
   stem <- kdfCodeDigest (fromIntegral prf)
-  alg <- rsaDigest stem
+  alg <- digestOfStem stem
   pure (IkeExec (ikKind r) alg flags keynum b1 b2)
 
 -- | An IKE mechanism (drives the parameter-refusal
@@ -216,7 +216,7 @@ ike2ParamsFor mech params = do
 prfDigest :: Word8 -> Maybe DigestAlg
 prfDigest prf = do
   stem <- kdfCodeDigest (fromIntegral prf)
-  rsaDigest stem
+  digestOfStem stem
 
 -- | A multi-key mechanism (drives the parameter-refusal
 -- branches).

@@ -58,10 +58,13 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
 import Data.Map.Strict (Map)
+import Data.Maybe (isJust)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64)
 
+import Haskoki.Registry.SymKeygen (lenDesc, lenOk, symKeygenLens)
+import Haskoki.Registry.KeySizes (fips186Sizes)
 import Haskoki.Engine.Backend
   ( AeadSpec (..)
   , BackendCaps (..)
@@ -101,8 +104,6 @@ import Haskoki.Engine.Backend
   , KeyGenSpec (..)
   , KeyMaterial (..)
   , KeyRef (..)
-  , symKeygenBounds
-  , symLenBoundOk
   , MacCaps (..)
   , MacSpec (..)
   , OaepParams (..)
@@ -127,9 +128,6 @@ import Haskoki.Engine.Synthetic.Capabilities
 import Haskoki.Engine.Synthetic.Codecs
 import Haskoki.Engine.Synthetic.Framing
 import Haskoki.Engine.Synthetic.PureOps
-import Haskoki.Operation.KeyManagement
-  (genericSecretKeygenMaxBytes, genericSecretKeygenMinBytes)
-import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Recipe.RsaX931 (rsaX931BareDigest)
 import Haskoki.Types (EngineResourceId (..))
 
@@ -324,11 +322,11 @@ instance CryptoBackend Synthetic where
 
   cipherEncrypt be spec key iv input
     | isWrapSpec spec = wrapRun be "cipherEncrypt" True spec key iv input
-    | otherwise = cipherRun be "cipherEncrypt" spec key iv input
+    | otherwise = cipherRun be "cipherEncrypt" classSeal spec key iv input
 
   cipherDecrypt be spec key iv input
     | isWrapSpec spec = wrapRun be "cipherDecrypt" False spec key iv input
-    | otherwise = cipherRun be "cipherDecrypt" spec key iv input
+    | otherwise = cipherRun be "cipherDecrypt" classOpen spec key iv input
 
   aeadEncrypt be spec key iv aad input = do
     r <- aeadRun be "aeadEncrypt" True spec key iv aad input BS.empty
@@ -494,43 +492,13 @@ instance CryptoBackend Synthetic where
     ctr <- modifyMVar (seGenCtr env) $ \c -> pure (c + 1, c)
     seed <- readMVar (seSeed env)
     case spec of
-      GenSym "AES" n
-        | n `elem` [16, 24, 32] ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "AES" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "AES key length must be 16, 24, or 32 bytes"))
-      GenSym "DES3" n
-        | n `elem` [16, 24] ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "DES3" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "DES3 key length must be 16 or 24 bytes"))
-      GenSym "HOTP" n
-        | n >= hotpKeygenMinBytes && n <= hotpKeygenMaxBytes ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "HOTP" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "HOTP key length must be 16 to 64 bytes"))
-      GenSym "GENERIC" n
-        | n >= genericSecretKeygenMinBytes && n <= genericSecretKeygenMaxBytes ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "GENERIC" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "generic-secret key length must be 1 to 1024 bytes"))
-      GenSym "BLAKE2B-512-HMAC" n
-        | n >= 1 && n <= 1024 ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "BLAKE2B-512-HMAC" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "BLAKE2B-512-HMAC key length must be 1 to 1024 bytes"))
-      GenSym "ChaCha20" n
-        | n == 32 ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr "ChaCha20" n), Nothing))
-        | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
-            "ChaCha20 key length must be 32 bytes"))
-      GenSym label n
-        | Just bound <- lookup label symKeygenBounds
-        , symLenBoundOk bound n ->
-            pure (B.EngineOk (KeyBytes (genSymBytes seed ctr (BC8.pack label) n), Nothing))
-        | Just bound <- lookup label symKeygenBounds ->
-            pure (B.EngineFail (BackendBadParam "generateKey"
-              (label ++ " keygen length out of range " ++ show bound ++ ": " ++ show n)))
+      GenSym label n -> case symKeygenLens label of
+        Just lens
+          | lenOk lens n ->
+              pure (B.EngineOk (KeyBytes (genSymBytes seed ctr (BC8.pack label) n), Nothing))
+          | otherwise -> pure (B.EngineFail (BackendBadParam "generateKey"
+              (label ++ " key length must be " ++ lenDesc lens ++ ": " ++ show n)))
+        Nothing -> pure (B.EngineFail (BackendUnsupported "generateKey" ("no such key: " ++ label)))
       GenEC ec
         | genCurveOk (ecCurve ec) ->
             pure (B.EngineOk (genPair seed ctr))
@@ -560,8 +528,6 @@ instance CryptoBackend Synthetic where
       GenSLHDSA {} ->
         pure (B.EngineOk (genPair seed ctr))
       GenMLKEM alg -> pure (B.EngineOk (genKemPair seed ctr alg))
-      _ -> pure (B.EngineFail
-        (BackendUnsupported "generateKey" ("not in synthetic set: " ++ show spec)))
 
   -- Seeded-stream bytes under the generation counter
   -- (same seed plus same call sequence replays; the "random"
@@ -726,7 +692,7 @@ synthCapsBuild () = forceCaps BackendCaps
        , ("RSA-OAEP", "deterministic labeled modulus-wide envelope; 8-byte tag; label free")
        , ("ECDH", "deterministic test agreement; 72-byte max-width secrets")
        , ("ECDH-COFACTOR", "deterministic test agreement; cofactor bit in domain")
-       , ("keygen", "GenSym AES 16/24/32 bytes; GenSym DES3 16/24 bytes; GenSym HOTP 16-64 bytes; GenSym GENERIC 1-1024 bytes; GenSym BLAKE2B-512-HMAC 1-1024 bytes; GenSym sweep labels per symKeygenBounds; GenEC pairs on all 22 covered curves; GenRSA 1024 to 4096-bit pairs (odd exponent 3..2^64-1); GenDSAParams approved (L,N) pairs; GenDSAKeypair opaque pairs; GenDHKeypair opaque pairs; GenEdDSAKeypair opaque pairs; GenXDHKeypair opaque pairs; GenMLDSA opaque pairs; GenSLHDSA opaque pairs; GenMLKEM pairs")
+       , ("keygen", "GenSym AES 16/24/32 bytes; GenSym DES3 16/24 bytes; GenSym HOTP 16-64 bytes; GenSym GENERIC 1-1024 bytes; GenSym BLAKE2B-512-HMAC 1-1024 bytes; GenSym labels per symKeygens; GenEC pairs on all 22 covered curves; GenRSA 1024 to 4096-bit pairs (odd exponent 3..2^64-1); GenDSAParams approved (L,N) pairs; GenDSAKeypair opaque pairs; GenDHKeypair opaque pairs; GenEdDSAKeypair opaque pairs; GenXDHKeypair opaque pairs; GenMLDSA opaque pairs; GenSLHDSA opaque pairs; GenMLKEM pairs")
        , ("KEM", "deterministic test construction; standard ct lengths, 32-byte secrets")
        ])
   }
@@ -806,11 +772,12 @@ cipherSupported (SynthBackend env) spec
 
 -- | Shared encrypt/decrypt path: guard, key resolution, per-spec
 -- shape checks ('cipherKeyLens' / 'cipherIvLenOk'), then the
--- length-preserving stream construction (XOR, so encrypt and
--- decrypt are one function).
-cipherRun :: BackendEnv Synthetic -> String -> CipherSpec -> KeyMaterial
+-- length-preserving construction for the direction.
+cipherRun :: BackendEnv Synthetic -> String
+          -> (CipherSpec -> ByteString -> ByteString -> ByteString -> ByteString)
+          -> CipherSpec -> KeyMaterial
           -> ByteString -> ByteString -> IO (B.EngineResult ByteString)
-cipherRun be op spec key iv input =
+cipherRun be op run spec key iv input =
   runGuarded be op (cipherSupported be spec) $ \env -> do
     mkey <- resolveKeyBytes env key
     case mkey of
@@ -831,7 +798,7 @@ cipherRun be op spec key iv input =
         | isXtsSpec spec && BS.length input < 16 ->
             pure (B.EngineFail (BackendBadParam op
               "XTS input must be at least 16 bytes (IEEE 1619 data unit)"))
-        | otherwise -> pure (B.EngineOk (classCipherFor spec kb iv input))
+        | otherwise -> pure (B.EngineOk (run spec kb iv input))
 
 -- | Synthetic wrap path: same guards as 'cipherRun' plus the wrap
 -- geometry (KW: multiple-of-8 input >= 16; KWP: non-empty input;
@@ -934,17 +901,11 @@ resolveKeyBytes env (KeyRefMaterial (KeyRef rid _)) = do
 
 genSupported :: BackendEnv Synthetic -> KeyGenSpec -> Maybe String
 genSupported _ spec = case spec of
-  GenSym "AES" _ -> Nothing
-  GenSym "DES3" _ -> Nothing
-  GenSym "HOTP" _ -> Nothing
-  GenSym "GENERIC" _ -> Nothing
-  GenSym "BLAKE2B-512-HMAC" _ -> Nothing
-  GenSym "ChaCha20" _ -> Nothing
-  GenSym label _ | label `elem` map fst symKeygenBounds -> Nothing
+  GenSym label _ | isJust (symKeygenLens label) -> Nothing
   GenEC ec | genCurveOk (ecCurve ec) -> Nothing
   GenRSA {} -> Nothing
   GenDSAParams p q
-    | (p, q) `elem` [(1024, 160), (2048, 224), (2048, 256), (3072, 256)] -> Nothing
+    | (p, q) `elem` fips186Sizes -> Nothing
   GenDSAKeypair {} -> Nothing
   GenDHKeypair {} -> Nothing
   GenDHKeypairSized {} -> Nothing

@@ -55,9 +55,10 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..), stampKeyDefaults)
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..), stampHistory, stampKeyDefaults)
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Der (ecPkcs8HasPub, ecSec1HasPub)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -78,11 +79,7 @@ pubPrivRecipes =
 
 -- | Resolve a mechanism id to its recipe, if covered.
 pubPrivRecipeFor :: MechanismId -> Maybe PubPrivRecipe
-pubPrivRecipeFor mid =
-  case [ r | r <- pubPrivRecipes
-           , MechanismId (mustGeneratedId (pprName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+pubPrivRecipeFor = recipeLookup mustGeneratedId pprName pubPrivRecipes
 
 -- | Empty parameters only.
 pubPrivParamsValid :: PubPrivRecipe -> ByteString -> Bool
@@ -142,10 +139,9 @@ pubPrivMapAttrs
   :: Map AttributeType AttributeValue
   -> Map AttributeType AttributeValue
 pubPrivMapAttrs base =
-  Map.insert AttrKeyGenMechanism (ValULong maxBound)
-    (Map.insert AttrLocal (ValBool False)
-      (stampKeyDefaults (mustClassId "CKO_PUBLIC_KEY") mapped))
+  stampHistory public Nothing False False (stampKeyDefaults public mapped)
   where
+    public = mustClassId "CKO_PUBLIC_KEY"
     mapped = Map.fromList forced <> Map.fromList reflected <> Map.fromList copied
     reflected =
       [ (dst, v)

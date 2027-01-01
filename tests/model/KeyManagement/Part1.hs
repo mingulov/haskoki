@@ -123,7 +123,7 @@ caseGeneratedPublicReads = withSynth $ \answer -> do
     mint answer m st tag mech pubT privT = do
       assertBool (tag ++ ": public template carries no protection flags")
         (all (\(t, _) -> t /= AttrSensitive && t /= AttrExtractable) pubT)
-      case planGenerateKeyPair defaultRules m st mech pubT privT of
+      case planGenerateKeyPair m st mech pubT privT of
         KeyEffect pw fx -> do
           res <- answer m fx
           c <- finishCommit m st pw res 2

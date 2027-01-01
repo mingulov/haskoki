@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {- | Crypto backend abstraction: shared types plus the 'CryptoBackend' class.
 
 Pure types only. This module must never import @Foreign.*@, declare
@@ -49,6 +50,7 @@ module Haskoki.Engine.Backend
     -- * Parameter descriptors (explicit, no defaults-by-magic)
   , DigestAlg (..)
   , digestOutLen
+  , digestOfStem
   , digestSizedOut
   , isXofAlg
   , xofFetchName
@@ -95,9 +97,6 @@ module Haskoki.Engine.Backend
   , KeyMaterial (..)
   , KeyHalf (..)
   , KeyRef (..)
-  , SymLenBound (..)
-  , symKeygenBounds
-  , symLenBoundOk
     -- * Class
   , CryptoBackend (..)
     -- * Random reseed bound
@@ -113,7 +112,10 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import Data.Set (Set)
 import qualified Data.Set as Set
+import Data.Text (Text)
+import qualified Data.Text as T
 
+import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames)
 import Haskoki.Operation.Prehash (PrehashDigest (..))
 import Haskoki.Types (EngineResourceId (..), redactShown)
@@ -167,7 +169,7 @@ data KeyHalf = KeyHalfPublic | KeyHalfPrivate
 data EngineResult a
   = EngineOk !a
   | EngineFail !BackendError
-  deriving (Eq, Show)
+  deriving (Eq, Functor, Show)
 
 -- | Why a backend resource cannot be snapshotted. Typed so callers can
 -- distinguish "the provider cannot serialize this" from "no such
@@ -201,31 +203,39 @@ data DigestAlg
   | D_BLAKE2B160 | D_BLAKE2B256 | D_BLAKE2B384
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | Fixed output width in bytes of a digest algorithm. 'Nothing'
--- for the SHAKE XOFs (variable output; never a fixed-width tag).
--- RecipeHmacSpec pins this against the HMAC recipe widths, so the
--- engine truncation guards and the recipe can never drift silently.
-digestOutLen :: DigestAlg -> Maybe Int
-digestOutLen alg = case alg of
-  D_MD5 -> Just 16
-  D_SHA1 -> Just 20
-  D_SHA224 -> Just 28
-  D_SHA256 -> Just 32
-  D_SHA384 -> Just 48
-  D_SHA512 -> Just 64
-  D_SHA512_224 -> Just 28
-  D_SHA512_256 -> Just 32
-  D_SHA3_224 -> Just 28
-  D_SHA3_256 -> Just 32
-  D_SHA3_384 -> Just 48
-  D_SHA3_512 -> Just 64
-  D_RIPEMD160 -> Just 20
+-- | The short name of a digest, as in the digest recipes. 'Nothing' for
+-- the SHAKE XOFs, which are no digests there.
+stemOfDigest :: DigestAlg -> Maybe Text
+stemOfDigest alg = case alg of
+  D_MD5 -> Just "MD5"
+  D_SHA1 -> Just "SHA_1"
+  D_SHA224 -> Just "SHA224"
+  D_SHA256 -> Just "SHA256"
+  D_SHA384 -> Just "SHA384"
+  D_SHA512 -> Just "SHA512"
+  D_SHA512_224 -> Just "SHA512_224"
+  D_SHA512_256 -> Just "SHA512_256"
+  D_SHA3_224 -> Just "SHA3_224"
+  D_SHA3_256 -> Just "SHA3_256"
+  D_SHA3_384 -> Just "SHA3_384"
+  D_SHA3_512 -> Just "SHA3_512"
+  D_RIPEMD160 -> Just "RIPEMD160"
   D_SHAKE128 -> Nothing
   D_SHAKE256 -> Nothing
-  D_BLAKE2B512 -> Just 64
-  D_BLAKE2B160 -> Just 20
-  D_BLAKE2B256 -> Just 32
-  D_BLAKE2B384 -> Just 48
+  D_BLAKE2B512 -> Just "BLAKE2B_512"
+  D_BLAKE2B160 -> Just "BLAKE2B_160"
+  D_BLAKE2B256 -> Just "BLAKE2B_256"
+  D_BLAKE2B384 -> Just "BLAKE2B_384"
+
+-- | The digest with this short name.
+digestOfStem :: Text -> Maybe DigestAlg
+digestOfStem = (`Map.lookup` Map.fromList
+  [(stem, alg) | alg <- [minBound ..], Just stem <- [stemOfDigest alg]])
+
+-- | Fixed output width in bytes of a digest algorithm. 'Nothing'
+-- for the SHAKE XOFs (variable output; never a fixed-width tag).
+digestOutLen :: DigestAlg -> Maybe Int
+digestOutLen alg = stemOfDigest alg >>= digestWidth
 
 -- | The SHAKE XOF algorithms (variable output; the only
 -- 'digestXof' inputs).
@@ -260,37 +270,21 @@ xofServable caps alg
 -- entry points branch on this: sized algorithms run the sized
 -- shim calls, never a truncated full-width digest.
 digestSizedOut :: DigestAlg -> Maybe Int
-digestSizedOut alg = case alg of
-  D_BLAKE2B160 -> Just 20
-  D_BLAKE2B256 -> Just 32
-  D_BLAKE2B384 -> Just 48
-  _ -> Nothing
+digestSizedOut alg
+  | alg `elem` [D_BLAKE2B160, D_BLAKE2B256, D_BLAKE2B384] = digestOutLen alg
+  | otherwise = Nothing
 
 -- | Short MAC capability stem per digest algorithm ('Nothing' for
 -- the XOFs, which never make fixed-width tags). Both engines derive
 -- the @HMAC-\<stem\>@ and @HMAC-\<stem\>-GENERAL@ capability strings
 -- from this; the engine specs pin the full advertised sets.
 digestMacStem :: DigestAlg -> Maybe String
-digestMacStem alg = case alg of
-  D_MD5 -> Just "MD5"
-  D_SHA1 -> Just "SHA1"
-  D_SHA224 -> Just "SHA224"
-  D_SHA256 -> Just "SHA256"
-  D_SHA384 -> Just "SHA384"
-  D_SHA512 -> Just "SHA512"
-  D_SHA512_224 -> Just "SHA512-224"
-  D_SHA512_256 -> Just "SHA512-256"
-  D_SHA3_224 -> Just "SHA3-224"
-  D_SHA3_256 -> Just "SHA3-256"
-  D_SHA3_384 -> Just "SHA3-384"
-  D_SHA3_512 -> Just "SHA3-512"
-  D_RIPEMD160 -> Just "RIPEMD160"
-  D_SHAKE128 -> Nothing
-  D_SHAKE256 -> Nothing
-  D_BLAKE2B512 -> Just "BLAKE2B-512"
-  D_BLAKE2B160 -> Just "BLAKE2B-160"
-  D_BLAKE2B256 -> Just "BLAKE2B-256"
-  D_BLAKE2B384 -> Just "BLAKE2B-384"
+digestMacStem alg
+  | alg == D_SHA1 = Just "SHA1"
+  | otherwise = map dash . T.unpack <$> stemOfDigest alg
+  where
+    dash '_' = '-'
+    dash c = c
 
 -- | The engine digest algorithm for one pre-hash digest (the
 -- ten PKCS #11 v3.2 pre-hash digests, spec Tables 284/294).
@@ -893,55 +887,6 @@ data KeyGenSpec
   | GenMLDSA { genSigAlg :: !PqcSigAlg }
   | GenSLHDSA { genSigAlg :: !PqcSigAlg }
   deriving (Eq, Show)
-
--- | Sweep 'GenSym' label bounds (slice 11a): mirrors the planner
--- table ('Haskoki.Operation.KeyManagement.keygenSweepSpecs') so
--- both backends re-check lengths as defense in depth.
-data SymLenBound
-  = SymRange !Int !Int
-  | SymDiscrete ![Int]
-  deriving (Eq, Show)
-
--- | Admit one symmetric length (bytes) against its bound.
-symLenBoundOk :: SymLenBound -> Int -> Bool
-symLenBoundOk (SymRange lo hi) n = n >= lo && n <= hi
-symLenBoundOk (SymDiscrete ns) n = n `elem` ns
-
--- | Label bounds for the sweep keygens (fixed sizes are
--- single-element discrete sets).
-symKeygenBounds :: [(String, SymLenBound)]
-symKeygenBounds =
-  [ ("DES", SymDiscrete [8])
-  , ("DES2", SymDiscrete [16])
-  , ("IDEA", SymDiscrete [16])
-  , ("SEED", SymDiscrete [16])
-  , ("POLY1305", SymDiscrete [32])
-  , ("ARIA", SymDiscrete [16, 24, 32])
-  , ("CAMELLIA", SymDiscrete [16, 24, 32])
-  , ("AES-XTS", SymDiscrete [32, 64])
-  , ("CAST", SymRange 1 8)
-  , ("CAST3", SymRange 1 8)
-  , ("CAST128", SymRange 1 16)
-  , ("RC2", SymRange 1 128)
-  , ("RC4", SymRange 1 255)
-  , ("BLOWFISH", SymRange 4 56)
-  , ("HKDF", SymRange 1 255)
-  , ("SHA-1-HMAC", SymRange 1 1024)
-  , ("SHA224-HMAC", SymRange 1 1024)
-  , ("SHA256-HMAC", SymRange 1 1024)
-  , ("SHA384-HMAC", SymRange 1 1024)
-  , ("SHA512-HMAC", SymRange 1 1024)
-  , ("SHA512-224-HMAC", SymRange 1 1024)
-  , ("SHA512-256-HMAC", SymRange 1 1024)
-  , ("SHA3-224-HMAC", SymRange 1 1024)
-  , ("SHA3-256-HMAC", SymRange 1 1024)
-  , ("SHA3-384-HMAC", SymRange 1 1024)
-  , ("SHA3-512-HMAC", SymRange 1 1024)
-  , ("BLAKE2B-160-HMAC", SymRange 1 1024)
-  , ("BLAKE2B-256-HMAC", SymRange 1 1024)
-  , ("BLAKE2B-384-HMAC", SymRange 1 1024)
-  , ("TLS-PRE-MASTER", SymDiscrete [46])
-  ]
 
 -- ---------------------------------------------------------------------------
 -- Capability reports

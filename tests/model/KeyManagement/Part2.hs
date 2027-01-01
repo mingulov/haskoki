@@ -90,7 +90,7 @@ caseDes3Keygen = withSynth $ \answer -> do
   case keyBytesOf ost2 of
     Just mat2 -> assertEqual "DES3 two-key material" 16 (BS.length mat2)
     Nothing -> assertFailure "generated key lacks material"
-  case planGenerateKey defaultRules m2 st des3KeyGenMech BS.empty (des3Tmpl 32) of
+  case planGenerateKey m2 st des3KeyGenMech BS.empty (des3Tmpl 32) of
     KeyDenied deny -> assertEqual "bad length code"
       CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("32-byte DES3 must refuse: " ++ show other)
@@ -131,15 +131,15 @@ caseBlake2b512Keygen = withSynth $ \answer -> do
   case keyBytesOf ost4 of
     Just mat4 -> assertEqual "BLAKE2B-512 maximal material" 1024 (BS.length mat4)
     Nothing -> assertFailure "generated key lacks material"
-  case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 0) of
+  case planGenerateKey m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 0) of
     KeyDenied deny -> assertEqual "empty length code"
       CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("0-byte BLAKE2B-512 must refuse: " ++ show other)
-  case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 1025) of
+  case planGenerateKey m4 st blake2b512KeyGenMech BS.empty (blake2b512Tmpl 1025) of
     KeyDenied deny -> assertEqual "over-frame length code"
       CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("256-byte BLAKE2B-512 must refuse: " ++ show other)
-  case planGenerateKey defaultRules m4 st blake2b512KeyGenMech BS.empty
+  case planGenerateKey m4 st blake2b512KeyGenMech BS.empty
       [a | a@(t, _) <- blake2b512Tmpl 64, t /= AttrValueLen] of
     KeyDenied deny -> assertEqual "missing length code"
       CKR_TEMPLATE_INCOMPLETE (kdCode deny)
@@ -150,7 +150,7 @@ caseBlake2b512Keygen = withSynth $ \answer -> do
 genBlake2b512Key :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genBlake2b512Key answer m st tmpl = case planGenerateKey defaultRules m st blake2b512KeyGenMech BS.empty tmpl of
+genBlake2b512Key answer m st tmpl = case planGenerateKey m st blake2b512KeyGenMech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -182,11 +182,11 @@ caseChacha20Keygen = withSynth $ \answer -> do
     Nothing -> assertFailure "generated key lacks material"
   -- Off-width refuses the value; a missing length refuses
   -- incomplete (exact-32, the HOTP explicit-length precedent).
-  case planGenerateKey defaultRules m1 st chacha20KeyGenMech BS.empty (chacha20Tmpl 16) of
+  case planGenerateKey m1 st chacha20KeyGenMech BS.empty (chacha20Tmpl 16) of
     KeyDenied deny -> assertEqual "bad length code"
       CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("16-byte ChaCha20 must refuse: " ++ show other)
-  case planGenerateKey defaultRules m1 st chacha20KeyGenMech BS.empty
+  case planGenerateKey m1 st chacha20KeyGenMech BS.empty
       [a | a@(t, _) <- chacha20Tmpl 32, t /= AttrValueLen] of
     KeyDenied deny -> assertEqual "missing length code"
       CKR_TEMPLATE_INCOMPLETE (kdCode deny)
@@ -196,7 +196,7 @@ caseChacha20Keygen = withSynth $ \answer -> do
 genChacha20Key :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genChacha20Key answer m st tmpl = case planGenerateKey defaultRules m st chacha20KeyGenMech BS.empty tmpl of
+genChacha20Key answer m st tmpl = case planGenerateKey m st chacha20KeyGenMech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -232,12 +232,12 @@ caseKeygenDateFormat = withSynth $ \answer -> do
         Reject rej -> assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (rejCode rej)
         other -> assertFailure (label ++ " must refuse: " ++ show other)
       denyGen label tmpl =
-        case planGenerateKey defaultRules mLogin st aesKeyGenMech BS.empty tmpl of
+        case planGenerateKey mLogin st aesKeyGenMech BS.empty tmpl of
           KeyDenied deny ->
             assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
           other -> assertFailure (label ++ " must refuse: " ++ show other)
       denyPair label pubT privT =
-        case planGenerateKeyPair defaultRules mLogin st ecKeyPairGenMech pubT privT of
+        case planGenerateKeyPair mLogin st ecKeyPairGenMech pubT privT of
           KeyDenied deny ->
             assertEqual label CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
           other -> assertFailure (label ++ " must refuse: " ++ show other)
@@ -273,7 +273,7 @@ caseKeygenDateFormat = withSynth $ \answer -> do
   assertEqual "generated end stored"
     (Just (ValBytes "20250131")) (Map.lookup AttrEndDate (osAttrs ost2))
   -- Good dates on both pair halves generate and store per half.
-  case planGenerateKeyPair defaultRules m2 st ecKeyPairGenMech
+  case planGenerateKeyPair m2 st ecKeyPairGenMech
       (ecPubTmpl ++ [goodStart]) (ecPrivTmpl ++ [goodEnd]) of
     KeyEffect pw fx -> do
       res <- answer m2 fx

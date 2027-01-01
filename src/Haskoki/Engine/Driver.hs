@@ -20,9 +20,8 @@ table by @CKM_*@ name; no hand-typed numerics):
   GENERAL mechanisms take the 8-byte big-endian tag length
   (truncated tag); an HMAC mechanism with malformed parameters is a
   'CryptoFailed' parameter refusal, never 'CryptoUnsupported'.
-* CMAC sign\/verify runs the SP 800-38B composition over the backend
-  ECB route ('cmacSpecFor' maps (mechanism, params, key length) to
-  the cipher plus truncation; GENERAL rows reuse the HMAC
+* CMAC and the other block-cipher MACs run over the backend's CBC
+  ('Haskoki.Engine.Driver.BlockMac'; GENERAL rows reuse the HMAC
   tag-length shape). Off-geometry triples are 'CryptoFailed'
   parameter refusals, never 'CryptoUnsupported'.
 * HOTP sign\/verify runs HMAC-SHA1 over the counter plus the
@@ -199,6 +198,7 @@ module Haskoki.Engine.Driver
   ) where
 
 import Data.Maybe (isNothing)
+import Haskoki.Registry.SymKeygen (skLabel, symKeygenFor)
 import Haskoki.Recipe.Ccm (ccmRecipeFor)
 import Haskoki.Recipe.Gcm (gcmRecipeFor)
 import qualified Data.ByteString as BS
@@ -221,6 +221,12 @@ import Haskoki.Engine.Driver.Aead
   , runAead
   , runAeadMessage
   )
+import Haskoki.Engine.Driver.BlockMac
+  ( cbcmacSpecFor
+  , cmacSpecFor
+  , des3macSpecFor
+  , xcbcSpecFor
+  )
 import Haskoki.Engine.Driver.ByteOps
   ( ByteOpsExec (..)
   , byteOpsNeedsAux
@@ -228,65 +234,37 @@ import Haskoki.Engine.Driver.ByteOps
   , isByteOpsMech
   , runByteOps
   )
-import Haskoki.Engine.Driver.CbcMac
-  ( cbcmacSpecFor
-  , isCbcMacMech
-  , runCbcMacSign
-  , runCbcMacVerify
-  )
 import Haskoki.Engine.Driver.Cipher
   ( cipherSpecFor
   , isCipherMech
   , runCipher
   )
-import Haskoki.Engine.Driver.Cmac
-  ( cmacSpecFor
-  , isCmacMech
-  , runCmacSign
-  , runCmacVerify
-  )
 import Haskoki.Engine.Driver.Common
   ( KeyResolver
-  , rsaDigest
+  , digestOfStem
   , runPubFromPriv
   , unsupported
   , withKey
   )
-import Haskoki.Engine.Driver.Des3Mac
-  ( des3macSpecFor
-  , isDes3MacMech
-  , runDes3MacSign
-  , runDes3MacVerify
-  )
 import Haskoki.Engine.Driver.Digest (digestAlgFor)
 import Haskoki.Engine.Driver.Dh (dhParamsFor, isDhMech, runDh)
-import Haskoki.Engine.Driver.Dsa (dsaRefusal, dsaSpecFor, isDsaMech)
+import Haskoki.Engine.Driver.Dsa (dsaSpecFor)
 import Haskoki.Engine.Driver.Ecdh (ecdhKdfFor, ecdhParamsFor, isEcdhMech, runEcdh)
 import Haskoki.Engine.Driver.Ecdsa
   ( ecCurveOfKey
-  , ecdsaRefusal
   , ecdsaSpecFor
-  , isEcdsaMech
   )
 import Haskoki.Engine.Driver.Eddsa
   ( eddsaCurveOfKey
-  , eddsaRefusal
   , eddsaSpecFor
-  , isEddsaMech
   )
 import Haskoki.Engine.Driver.Gmac
   ( gmacSpecFor
-  , isGmacMech
-  , runGmacSign
-  , runGmacVerify
   )
 import Haskoki.Engine.Driver.Hmac (hmacSpecFor, isHmacMech, runHmacStart)
 import Haskoki.Engine.Driver.Kmac (isKmacMech, kmacSpecFor)
 import Haskoki.Engine.Driver.Hotp
   ( hotpParamsFor
-  , isHotpMech
-  , runHotpSign
-  , runHotpVerify
   )
 import Haskoki.Recipe.Ike2 (Ike2Kind (..))
 import Haskoki.Engine.Driver.Ike
@@ -336,20 +314,15 @@ import Haskoki.Engine.Driver.MuGen
   , runMuGen
   )
 import Haskoki.Engine.Driver.MlDsa
-  ( isMldsaMech
-  , mldsaLevelOfKey
-  , mldsaRefusalFor
+  ( mldsaLevelOfKey
   , mldsaSpecFor
   )
 import Haskoki.Engine.Driver.Pbe (runPbe, runPbkdf1)
-import Haskoki.Engine.Driver.Poly1305 (isPoly1305Mech, poly1305MacFor)
+import Haskoki.Engine.Driver.Poly1305 (poly1305MacFor)
 import Haskoki.Engine.Driver.Rsa
   ( isRsaOaepMech
-  , isRsaPkcs1Mech
   , isRsaPkcsCipherMech
-  , isRsaPssMech
   , isRsaX509Mech
-  , isRsaX931Mech
   , recoverType1Pad
   , recoverType1Strip
   , rsaOaepParamsFor
@@ -365,10 +338,15 @@ import Haskoki.Engine.Driver.Rsa
   , runPkcs1Cipher
   , runX509
   )
+import Haskoki.Engine.Driver.Sign
+  ( Signer (..)
+  , signWith
+  , signerFor
+  , signsMessages
+  , verifyWith
+  )
 import Haskoki.Engine.Driver.SlhDsa
-  ( isSlhdsaMech
-  , slhdsaLevelOfKey
-  , slhdsaRefusalFor
+  ( slhdsaLevelOfKey
   , slhdsaSpecFor
   )
 import Haskoki.Recipe.Sp800108 (decodeSp800Lens)
@@ -380,12 +358,8 @@ import Haskoki.Engine.Driver.Sp800
   , sp800ParamsFor
   )
 import Haskoki.Engine.Driver.Ssl3
-  ( isSsl3MacMech
-  , isSsl3Mech
+  ( isSsl3Mech
   , runSsl3
-  , runSsl3MacSign
-  , runSsl3MacVerify
-  , ssl3MacSpecFor
   , ssl3ParamsFor
   )
 import Haskoki.Engine.Driver.Tls
@@ -410,17 +384,10 @@ import Haskoki.Engine.Driver.Wrap
   , runRsaCompUnwrap
   , runRsaCompWrap
   )
-import Haskoki.Engine.Driver.Xcbc
-  ( isXcbcMech
-  , runXcbcSign
-  , runXcbcVerify
-  , xcbcSpecFor
-  )
 import Haskoki.Engine.Driver.KeyGen
   ( mlDsaAlg
   , mlKemAlg
   , slhDsaAlg
-  , symKeygenLabels
   , toKeyPair
   , toParityPair
   , toPqcKem
@@ -438,7 +405,6 @@ import Haskoki.Engine.Driver.Result
   , toResource
   , toUnit
   , toVerifyBool
-  , toVerifyUnit
   )
 import Haskoki.Operation.Derive (hkdfDataMech, hkdfDeriveMech, pubPrivMech)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoError (..), CryptoResult (..))
@@ -525,150 +491,18 @@ runEffect env resolve fx = case fx of
   FxDigestFeed rid input -> toUnit <$> digestUpdate env rid input
   FxDigestConsume rid -> toBytes <$> digestFinal env rid
   FxHmacStart mech mkey params part
-    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        runHmacStart env spec key part
-    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
-        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
-    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        runHmacStart env spec key part
-    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
-        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
+    | isHmacMech mech || isKmacMech mech -> case signerFor env mech params of
+        Just (ByMac spec) -> withKey resolve mkey $ \key -> runHmacStart env spec key part
+        Just (Refused refusal) -> pure refusal
+        _ -> pure (unsupported fx)
     | otherwise -> pure (unsupported fx)
   FxHmacFeed rid input -> toUnit <$> hmacUpdate env rid input
   FxHmacSign rid -> toBytes <$> hmacFinal env rid
   FxHmacVerify rid sig -> toVerifyBool <$> hmacVerify env rid sig
-  FxSign mech mkey params input
-    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> macSign env spec key input
-    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
-        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
-    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> macSign env spec key input
-    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
-        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
-    | isCmacMech mech -> withKey resolve mkey $ \key ->
-        runCmacSign env mech params key input
-    | isDes3MacMech mech -> withKey resolve mkey $ \key ->
-        runDes3MacSign env mech params key input
-    | isCbcMacMech mech -> withKey resolve mkey $ \key ->
-        runCbcMacSign env mech params key input
-    | isXcbcMech mech -> withKey resolve mkey $ \key ->
-        runXcbcSign env mech params key input
-    | isGmacMech mech -> withKey resolve mkey $ \key ->
-        runGmacSign env mech params key input
-    | isHotpMech mech -> withKey resolve mkey $ \key ->
-        runHotpSign env mech params key input
-    | Just spec <- poly1305MacFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> macSign env spec key input
-    | isPoly1305Mech mech -> pure (GotCryptoError (CryptoFailed
-        "Poly1305 takes empty mechanism parameters"))
-    | Just (alg, n) <- ssl3MacSpecFor mech params -> withKey resolve mkey $ \key ->
-        runSsl3MacSign env alg n key input
-    | isSsl3MacMech mech -> pure (GotCryptoError (CryptoFailed
-        "driver: SSL3 MAC takes a tag length of 4 to 8 bytes"))
-    | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA v1.5 takes empty mechanism parameters"))
-    | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
-    | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X.509 takes empty mechanism parameters"))
-    | Just spec <- rsaX931SigFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaX931Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X9.31 takes empty mechanism parameters"))
-    | isEcdsaMech mech -> withKey resolve mkey $ \key ->
-        case ecdsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure ecdsaRefusal
-    | isDsaMech mech -> withKey resolve mkey $ \key ->
-        case dsaSpecFor mech params of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure dsaRefusal
-    | isEddsaMech mech -> withKey resolve mkey $ \key ->
-        case eddsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure eddsaRefusal
-    | isMldsaMech mech -> withKey resolve mkey $ \key ->
-        case mldsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure (mldsaRefusalFor mech)
-    | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
-        case slhdsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure (slhdsaRefusalFor mech)
-    | otherwise -> pure (unsupported fx)
-  FxVerify mech mkey params input sig
-    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyBool <$> macVerify env spec key input sig
-    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
-        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
-    | Just spec <- kmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyBool <$> macVerify env spec key input sig
-    | isKmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "kmac"
-        "KMAC takes kmac-params/1 (key handle, tag length 1..256, customization)"))
-    | isCmacMech mech -> withKey resolve mkey $ \key ->
-        runCmacVerify env mech params key input sig
-    | isDes3MacMech mech -> withKey resolve mkey $ \key ->
-        runDes3MacVerify env mech params key input sig
-    | isCbcMacMech mech -> withKey resolve mkey $ \key ->
-        runCbcMacVerify env mech params key input sig
-    | isXcbcMech mech -> withKey resolve mkey $ \key ->
-        runXcbcVerify env mech params key input sig
-    | isGmacMech mech -> withKey resolve mkey $ \key ->
-        runGmacVerify env mech params key input sig
-    | isHotpMech mech -> withKey resolve mkey $ \key ->
-        runHotpVerify env mech params key input sig
-    | Just spec <- poly1305MacFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyBool <$> macVerify env spec key input sig
-    | isPoly1305Mech mech -> pure (GotCryptoError (CryptoFailed
-        "Poly1305 takes empty mechanism parameters"))
-    | Just (alg, n) <- ssl3MacSpecFor mech params -> withKey resolve mkey $ \key ->
-        runSsl3MacVerify env alg n key input sig
-    | isSsl3MacMech mech -> pure (GotCryptoError (CryptoFailed
-        "driver: SSL3 MAC takes a tag length of 4 to 8 bytes"))
-    | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA v1.5 takes empty mechanism parameters"))
-    | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
-    | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X.509 takes empty mechanism parameters"))
-    | Just spec <- rsaX931SigFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaX931Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X9.31 takes empty mechanism parameters"))
-    | isEcdsaMech mech -> withKey resolve mkey $ \key ->
-        case ecdsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure ecdsaRefusal
-    | isDsaMech mech -> withKey resolve mkey $ \key ->
-        case dsaSpecFor mech params of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure dsaRefusal
-    | isEddsaMech mech -> withKey resolve mkey $ \key ->
-        case eddsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure eddsaRefusal
-    | isMldsaMech mech -> withKey resolve mkey $ \key ->
-        case mldsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure (mldsaRefusalFor mech)
-    | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
-        case slhdsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure (slhdsaRefusalFor mech)
-    | otherwise -> pure (unsupported fx)
+  FxSign mech mkey params input ->
+    signing mech mkey params $ \signer key -> signWith env signer key input
+  FxVerify mech mkey params input sig ->
+    signing mech mkey params $ \signer key -> verifyWith env signer key input sig
   FxCipher dir mech mkey params input
     | isCipherMech mech -> withKey resolve mkey $ \key ->
         runCipher env dir mech key params input
@@ -702,116 +536,12 @@ runEffect env resolve fx = case fx of
     | otherwise -> withKey resolve mkey $ \key ->
         runCipher env dir mech key params input
   FxMessageSign mech mkey params input
-    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> macSign env spec key input
-    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
-        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
-    | isCmacMech mech -> withKey resolve mkey $ \key ->
-        runCmacSign env mech params key input
-    | isDes3MacMech mech -> withKey resolve mkey $ \key ->
-        runDes3MacSign env mech params key input
-    | isCbcMacMech mech -> withKey resolve mkey $ \key ->
-        runCbcMacSign env mech params key input
-    | isXcbcMech mech -> withKey resolve mkey $ \key ->
-        runXcbcSign env mech params key input
-    | isGmacMech mech -> withKey resolve mkey $ \key ->
-        runGmacSign env mech params key input
-    | Just spec <- poly1305MacFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> macSign env spec key input
-    | isPoly1305Mech mech -> pure (GotCryptoError (CryptoFailed
-        "Poly1305 takes empty mechanism parameters"))
-    | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA v1.5 takes empty mechanism parameters"))
-    | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
-    | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X.509 takes empty mechanism parameters"))
-    | Just spec <- rsaX931SigFor mech params -> withKey resolve mkey $ \key ->
-        toBytes <$> sign env spec key input
-    | isRsaX931Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X9.31 takes empty mechanism parameters"))
-    | isEcdsaMech mech -> withKey resolve mkey $ \key ->
-        case ecdsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure ecdsaRefusal
-    | isDsaMech mech -> withKey resolve mkey $ \key ->
-        case dsaSpecFor mech params of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure dsaRefusal
-    | isEddsaMech mech -> withKey resolve mkey $ \key ->
-        case eddsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure eddsaRefusal
-    | isMldsaMech mech -> withKey resolve mkey $ \key ->
-        case mldsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure (mldsaRefusalFor mech)
-    | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
-        case slhdsaSpecFor mech params key of
-          Just spec -> toBytes <$> sign env spec key input
-          Nothing -> pure (slhdsaRefusalFor mech)
+    | signsMessages mech ->
+        signing mech mkey params $ \signer key -> signWith env signer key input
     | otherwise -> pure (unsupported fx)
   FxMessageVerify mech mkey params input sig
-    | Just spec <- hmacSpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyBool <$> macVerify env spec key input sig
-    | isHmacMech mech -> pure (GotCryptoError (CryptoMechParamInvalid "hmac"
-        "HMAC: plain takes empty params, GENERAL takes the 8-byte tag length"))
-    | isCmacMech mech -> withKey resolve mkey $ \key ->
-        runCmacVerify env mech params key input sig
-    | isDes3MacMech mech -> withKey resolve mkey $ \key ->
-        runDes3MacVerify env mech params key input sig
-    | isCbcMacMech mech -> withKey resolve mkey $ \key ->
-        runCbcMacVerify env mech params key input sig
-    | isXcbcMech mech -> withKey resolve mkey $ \key ->
-        runXcbcVerify env mech params key input sig
-    | isGmacMech mech -> withKey resolve mkey $ \key ->
-        runGmacVerify env mech params key input sig
-    | Just spec <- poly1305MacFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyBool <$> macVerify env spec key input sig
-    | isPoly1305Mech mech -> pure (GotCryptoError (CryptoFailed
-        "Poly1305 takes empty mechanism parameters"))
-    | Just spec <- rsaPkcs1SpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaPkcs1Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA v1.5 takes empty mechanism parameters"))
-    | Just spec <- rsaPssSpecFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaPssMech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-PSS takes pss-params/1 (hash, MGF1 hash, salt length)"))
-    | Just spec <- rsaX509SigFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaX509Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X.509 takes empty mechanism parameters"))
-    | Just spec <- rsaX931SigFor mech params -> withKey resolve mkey $ \key ->
-        toVerifyUnit <$> verify env spec key input sig
-    | isRsaX931Mech mech -> pure (GotCryptoError (CryptoFailed
-        "RSA-X9.31 takes empty mechanism parameters"))
-    | isEcdsaMech mech -> withKey resolve mkey $ \key ->
-        case ecdsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure ecdsaRefusal
-    | isDsaMech mech -> withKey resolve mkey $ \key ->
-        case dsaSpecFor mech params of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure dsaRefusal
-    | isEddsaMech mech -> withKey resolve mkey $ \key ->
-        case eddsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure eddsaRefusal
-    | isMldsaMech mech -> withKey resolve mkey $ \key ->
-        case mldsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure (mldsaRefusalFor mech)
-    | isSlhdsaMech mech -> withKey resolve mkey $ \key ->
-        case slhdsaSpecFor mech params key of
-          Just spec -> toVerifyUnit <$> verify env spec key input sig
-          Nothing -> pure (slhdsaRefusalFor mech)
+    | signsMessages mech ->
+        signing mech mkey params $ \signer key -> verifyWith env signer key input sig
     | otherwise -> pure (unsupported fx)
   -- Sign-recover over the raw private op: the crossed
   -- 'pkeyDecrypt' entry (raw RSA has no sign/verify backend
@@ -878,30 +608,17 @@ runEffect env resolve fx = case fx of
             Just alg -> toKeyPair <$> generateKey env (GenMLKEM alg)
             Nothing -> pure (GotCryptoError (CryptoFailed
               ("driver: unknown KEM parameter set: " ++ show n)))
-          (m, GenAes n) | m == aesKeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "AES" n)
-          (m, GenBytes n) | m == des3KeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "DES3" n)
-          (m, GenBytes n) | m == hotpKeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "HOTP" n)
-          (m, GenBytes n) | m == blake2b512KeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "BLAKE2B-512-HMAC" n)
-          (m, GenBytes n) | m == chacha20KeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "ChaCha20" n)
-          (m, GenBytes n) | m == genericSecretKeyGenMech ->
-            toKeyPair <$> generateKey env (GenSym "GENERIC" n)
-          (m, GenBytes n) | Just label <- lookup m symKeygenLabels ->
-            toKeyPair <$> generateKey env (GenSym label n)
-          (m, GenParityBytes n) | Just label <- lookup m symKeygenLabels -> do
-            res <- generateKey env (GenSym label n)
-            pure (toParityPair res)
+          (m, GenBytes n) | Just row <- symKeygenFor m ->
+            toKeyPair <$> generateKey env (GenSym (skLabel row) n)
+          (m, GenParityBytes n) | Just row <- symKeygenFor m ->
+            toParityPair <$> generateKey env (GenSym (skLabel row) n)
           (m, GenTlsPremaster major minor)
             | m == tlsPremasterKeyGenMech || m == ssl3PremasterKeyGenMech ->
                 toPrefixedPair (BS.pack [major, minor])
                   <$> generateKey env (GenSym "TLS-PRE-MASTER" 46)
           (m, GenPbkd2 n) | m == pbkd2KeyGenMech ->
             case decodePbkd2Params params of
-              Just (stem, iters, salt, pwd) -> case rsaDigest stem of
+              Just (stem, iters, salt, pwd) -> case digestOfStem stem of
                 Just alg
                   | n >= 1 && n <= pbkd2KeygenMaxBytes -> do
                       r <- pbkdf2 env alg iters salt (KeyBytes pwd) n
@@ -1215,3 +932,9 @@ runEffect env resolve fx = case fx of
         "driver: IKEv2 multi-key mechanism parameters rejected by the recipe"))
     | otherwise -> pure (unsupported fx)
 
+  where
+    -- Parameters that do not fit refuse before the key is looked up.
+    signing mech mkey params use = case signerFor env mech params of
+      Nothing -> pure (unsupported fx)
+      Just (Refused refusal) -> pure refusal
+      Just signer -> withKey resolve mkey (use signer)

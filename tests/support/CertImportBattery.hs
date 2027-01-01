@@ -16,7 +16,6 @@ module CertImportBattery
   , rsaQinv
   ) where
 
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import HexBytes (hex)
 

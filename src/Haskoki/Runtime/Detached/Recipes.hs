@@ -26,8 +26,10 @@ import Haskoki.Bytes (prefixed, takePrefixed, takeU32be, takeW64be, u32be, u64be
 import Haskoki.CallWork (callWorkEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
-  ( PendingObject (..)
+  ( GenArgs (..)
+  , PendingObject (..)
   , PendingWork (..)
+  , encodeGenArgs
   )
 import Haskoki.Outcome
   ( EffectRequest (..)
@@ -236,8 +238,15 @@ takeEffect bs = case BS.uncons bs of
     (m, rest1) <- takeW64be rest0
     (params, rest2) <- takePrefixed rest1
     (input, rest3) <- takePrefixed rest2
-    pure (FxGenerateKey (MechanismId m) params input, rest3)
+    pure (FxGenerateKey (MechanismId m) params (todaysGenArgs input), rest3)
   _ -> Nothing
+
+-- | Haskoki 0.9 wrote the length of an AES key under tag 0, and that of
+-- other secret keys as 'GenBytes'; now all of them are 'GenBytes'.
+todaysGenArgs :: ByteString -> ByteString
+todaysGenArgs input = case BS.unpack input of
+  [0, n] -> encodeGenArgs (GenBytes (fromIntegral n))
+  _ -> input
 
 -- | Optional logical key reference: @0x00@ = none, @0x01@ + u64be id.
 encodeKey :: Maybe ObjectId -> ByteString

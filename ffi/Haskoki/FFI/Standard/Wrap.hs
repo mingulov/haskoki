@@ -33,7 +33,6 @@ import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
   )
-import Haskoki.Engine.Driver ( runEffect)
 import Haskoki.FFI.Decode ( decodeInputBytes)
 import Haskoki.FFI.MessageParams
   ( AeadCall (..)
@@ -68,12 +67,8 @@ import Haskoki.Recipe.SshKdf (sshRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
 import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
-  , KeyPlan (..)
-  , admitPending
-  , finishWork
+  ( KeyPlan (..)
   , keyBytesOf
-  , keyPairCompatible
   , planAuthUnwrapKey
   , planAuthWrapKey
   , planUnwrapKey
@@ -168,18 +163,8 @@ publishEncapsResult inst pr pOut pLen phKey = case pr of
 runEncapsPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan
   -> Ptr Word8 -> Ptr CULong -> Ptr CULong -> IO CULong
-runEncapsPlan inst m st kp pOut pLen phKey = case kp of
-  KeyDenied deny -> pure (rvOf (kdCode deny))
-  KeyImmediate pr -> publishEncapsResult inst pr pOut pLen phKey
-  -- Finisher-incoherent pairs refuse BEFORE any effect runs.
-  KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (rvOf CKR_GENERAL_ERROR)
-    | Left deny <- admitPending m st pw -> pure (rvOf (kdCode deny))
-    | otherwise -> do
-    res <- runEffect (siBackend inst) (stdResolver m) fx
-    withWriteFor pw inst id $ do
-     m2 <- snapshotModel (siEnv inst)
-     publishEncapsResult inst (finishWork (envRules (siEnv inst)) m2 st pw res) pOut pLen phKey
+runEncapsPlan inst m st kp pOut pLen phKey =
+  runPlanWith inst m st kp id $ \pr -> publishEncapsResult inst pr pOut pLen phKey
 
 -- | Encapsulate to a KEM public key: @CKM_ML_KEM@ takes no
 -- mechanism parameters (anything non-empty is
@@ -343,16 +328,8 @@ keyPlanFunction def _ = def
 runWrapPlan
   :: StdInstance -> Model -> SessionState -> KeyPlan -> Ptr Word8 -> Ptr CULong
   -> IO CULong
-runWrapPlan inst m st kp pOut pLen = case kp of
-  KeyDenied deny -> pure (rvOf (kdCode deny))
-  KeyImmediate pr -> publishWrapResult inst pr pOut pLen
-  -- Finisher-incoherent pairs refuse BEFORE any effect runs.
-  KeyEffect pw fx
-    | not (keyPairCompatible pw fx) -> pure (rvOf CKR_GENERAL_ERROR)
-    | otherwise -> do
-    res <- runEffect (siBackend inst) (stdResolver m) fx
-    m2 <- snapshotModel (siEnv inst)
-    publishWrapResult inst (finishWork (envRules (siEnv inst)) m2 st pw res) pOut pLen
+runWrapPlan inst m st kp pOut pLen =
+  runPlanWith inst m st kp id $ \pr -> publishWrapResult inst pr pOut pLen
 
 -- | 'obeyWrapTemplate' with the computed attributes of the target that
 -- the template of the wrapping key names.
@@ -500,7 +477,7 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
                     m <- snapshotModel (siEnv inst)
                     let plan = withKeyTemplate AttrUnwrapTemplate m st
                           (ExternalHandle (fromIntegral wrapH)) [entries] $
-                          planUnwrapKey (envRules (siEnv inst)) m st mid params
+                          planUnwrapKey m st mid params
                             (ExternalHandle (fromIntegral wrapH)) blob . concat
                         fid = keyPlanFunction F_UnwrapKey plan
                     eHs <- runKeyPlan inst m st plan
@@ -551,7 +528,7 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
                           m <- snapshotModel (siEnv inst)
                           let plan = withKeyTemplate AttrUnwrapTemplate m st
                                 (ExternalHandle (fromIntegral wrapH)) [entries] $
-                                planAuthUnwrapKey (envRules (siEnv inst)) m st mid params
+                                planAuthUnwrapKey m st mid params
                                   (ExternalHandle (fromIntegral wrapH)) (blob <> tag)
                                   aad . concat
                               fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
@@ -628,7 +605,7 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
                     m <- snapshotModel (siEnv inst)
                     let plan = withKeyTemplate AttrDeriveTemplate m st
                           (ExternalHandle (fromIntegral baseH)) (entries : extraTmpls) $
-                          planDerive (envRules (siEnv inst)) m st mid
+                          planDerive m st mid
                             (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams blob
                     case wb of
                       WbKeyMat slots -> do
@@ -867,7 +844,7 @@ haskokiStdDeriveHkdf ctx h (CULong mech) pInfo (CULong infoLen)
                 if mid /= hkdfDeriveMech && mid /= hkdfDataMech
                   then pure (rvOf CKR_MECHANISM_INVALID)
                   else do
-                    let planned = planDerive (envRules (siEnv inst)) m st mid
+                    let planned = planDerive m st mid
                           (ExternalHandle (fromIntegral baseH)) . encodeDeriveParams
                             (encodeHkdfInfo (fromIntegral prf) (fromIntegral mode) salt info)
                     -- The template is for keys; HKDF-DATA makes a data object.

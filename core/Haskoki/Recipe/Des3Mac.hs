@@ -21,7 +21,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.des3macSpecFor' maps covered (mechanism,
   params, key length) triples to the backend cipher spec plus
   truncation; RecipeDes3MacSpec pins the mapping against this table;
-* the driver executes CBC-MAC chaining over the backend ECB route
+* the driver executes CBC-MAC chaining over the backend CBC route
   (real 3DES on the real backend, test constructions on
   synthetic) - pinned by RoutingE2ESpec KATs and SyntheticSpec
   constructions.
@@ -44,6 +44,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec, hmacPlainCodec)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -100,8 +101,4 @@ des3macRecipes =
 
 -- | Resolve a mechanism id to its 3DES-MAC recipe, if covered.
 des3macRecipeFor :: MechanismId -> Maybe Des3MacRecipe
-des3macRecipeFor mid =
-  case [ r | r <- des3macRecipes
-           , MechanismId (mustGeneratedId (rdmName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+des3macRecipeFor = recipeLookup mustGeneratedId rdmName des3macRecipes

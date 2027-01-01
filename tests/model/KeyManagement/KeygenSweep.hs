@@ -185,7 +185,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
       m1 <- mintGood m good
       mapM_ (refuseBad m1) bad
       m2 <- missingLen m1 g0 defLen
-      case planGenerateKey defaultRules m2 st mech BS.empty (sweepTmpl ckkAes g0) of
+      case planGenerateKey m2 st mech BS.empty (sweepTmpl ckkAes g0) of
         KeyDenied deny -> assertEqual (label ++ " wrong type code")
           CKR_TEMPLATE_INCONSISTENT (kdCode deny)
         other -> assertFailure (label ++ " wrong key type must refuse: " ++ show other)
@@ -207,7 +207,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
             else pure ()
         Nothing -> assertFailure (label ++ " generated key lacks material")
       mintGood m'' ns
-    refuseBad m' n = case planGenerateKey defaultRules m' st mech BS.empty (sweepTmpl kt n) of
+    refuseBad m' n = case planGenerateKey m' st mech BS.empty (sweepTmpl kt n) of
       KeyDenied deny -> assertEqual (label ++ " bad length code " ++ show n)
         CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
       other -> assertFailure (label ++ " length " ++ show n ++ " must refuse: " ++ show other)
@@ -219,7 +219,7 @@ runSweepRow answer st m (label, mech, kt, lens, parity) = do
         Nothing -> assertFailure (label ++ " generated key lacks material")
       pure m''
     missingLen m' n Nothing =
-      case planGenerateKey defaultRules m' st mech BS.empty (dropValueLen (sweepTmpl kt n)) of
+      case planGenerateKey m' st mech BS.empty (dropValueLen (sweepTmpl kt n)) of
         KeyDenied deny -> do
           assertEqual (label ++ " missing length code")
             CKR_TEMPLATE_INCOMPLETE (kdCode deny)
@@ -236,7 +236,7 @@ genSweepKey :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> MechanismId
   -> [(AttributeType, AttributeValue)]
   -> IO (Model, ExternalHandle)
-genSweepKey answer m st mech tmpl = case planGenerateKey defaultRules m st mech BS.empty tmpl of
+genSweepKey answer m st mech tmpl = case planGenerateKey m st mech BS.empty tmpl of
   KeyEffect pw fx -> do
     res <- answer m fx
     c <- finishCommit m st pw res 1
@@ -263,7 +263,7 @@ caseKeygenForeignMechanism = do
   let aesCbc = MechanismId 0x1082
       iv = BS.replicate 16 7
   mapM_
-    (\params -> case planGenerateKey defaultRules m st aesCbc params (sweepTmpl ckkAes 16) of
+    (\params -> case planGenerateKey m st aesCbc params (sweepTmpl ckkAes 16) of
       KeyDenied deny ->
         assertEqual "code" CKR_MECHANISM_INVALID (kdCode deny)
       other -> assertFailure ("must refuse: " ++ show other))

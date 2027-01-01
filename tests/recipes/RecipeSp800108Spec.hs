@@ -312,7 +312,7 @@ casePlan :: IO ()
 casePlan = do
   let m = mkBaseModel "secret" True
   -- Accepted: the oracle-profile frame plus a VALUE_LEN template.
-  case planDerive defaultRules m testSession counterMech baseHandle
+  case planDerive m testSession counterMech baseHandle
       (encodeDeriveParams oracleFrame [derivedTmpl 16]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" counterMech mech
@@ -323,30 +323,30 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
-    (planDerive defaultRules m testSession counterMech baseHandle
+    (planDerive m testSession counterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 16]))
   -- Output past the ceiling refuses typed.
   expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession counterMech baseHandle
+    (planDerive m testSession counterMech baseHandle
       (encodeDeriveParams oracleFrame [derivedTmpl (maxSp800Total + 1)]))
   -- A total whose bit-length does not fit the L width refuses
   -- typed (320 bits need more than 8).
   let narrow = sp800Frame 4 32 8 BS.empty oracleFixed
   expectDeny "L does not fit" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession counterMech baseHandle
+    (planDerive m testSession counterMech baseHandle
       (encodeDeriveParams narrow [derivedTmpl 40]))
   -- Counter mode past 2^r - 1 iterations refuses typed (256
   -- blocks need more than 8 counter bits; the counter never
   -- wraps).
   let short = sp800Frame 4 8 32 BS.empty oracleFixed
   expectDeny "counter does not fit" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession counterMech baseHandle
+    (planDerive m testSession counterMech baseHandle
       (encodeDeriveParams short [derivedTmpl 8192]))
   -- The base key fits the PRF: an HMAC key type goes with its own
   -- HMAC, and AES-CMAC takes an AES key.
   let cmacFrame = sp800Frame 14 32 32 BS.empty oracleFixed
       planWith kty frame =
-        planDerive defaultRules (mkTypedModel kty) testSession counterMech
+        planDerive (mkTypedModel kty) testSession counterMech
           baseHandle (encodeDeriveParams frame [derivedTmpl 16])
       accepts label plan = case plan of
         KeyEffect _ _ -> pure ()
@@ -361,6 +361,6 @@ casePlan = do
     (planWith "CKK_GENERIC_SECRET" cmacFrame)
   -- A non-derivable base refuses at the key check.
   expectDeny "no derive flag" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel "secret" False) testSession
+    (planDerive (mkBaseModel "secret" False) testSession
       counterMech baseHandle
       (encodeDeriveParams oracleFrame [derivedTmpl 16]))

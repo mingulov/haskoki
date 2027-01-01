@@ -624,7 +624,7 @@ caseOuterCallUnderKeyRefused = do
   assertRefusalsUnknown table env [JobGenKey, JobGenKeyPair] next0 runs del
   assertEqual "runner never fired" 0 =<< readIORef runs
   assertEqual "sink never written" [] =<< writesOf cap
-  (pw, fx) <- case planGenerateKey defaultRules m0 st aesKeyGenMech
+  (pw, fx) <- case planGenerateKey m0 st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
@@ -650,11 +650,11 @@ caseOuterKeyUnderCallRefused = do
   runs <- newIORef (0 :: Int)
   cap <- newCapture
   let del = captureDelivery 64 cap
-  (pw1, fx1) <- case planGenerateKey defaultRules m0 st aesKeyGenMech
+  (pw1, fx1) <- case planGenerateKey m0 st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair defaultRules m0 st
+  (pwP, fxP) <- case planGenerateKeyPair m0 st
       mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)
@@ -725,11 +725,11 @@ caseRealPlansSubmitFirstTry = do
   ktable <- newAsyncTable 8
   let ksid = ssId st
   enableAsyncSession ktable ksid
-  (pw1, fx1) <- case planGenerateKey defaultRules m0 st aesKeyGenMech
+  (pw1, fx1) <- case planGenerateKey m0 st aesKeyGenMech
       BS.empty (aesTmpl 32) of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair defaultRules m0 st
+  (pwP, fxP) <- case planGenerateKeyPair m0 st
       mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
     KeyEffect pw0 fx0 -> pure (pw0, fx0)
     other -> assertFailure ("genkeypair is not an effect: " ++ show other)

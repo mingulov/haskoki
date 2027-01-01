@@ -39,6 +39,7 @@ import Data.Word (Word64)
 
 import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Bytes (takeSized, takeU64be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -122,8 +123,4 @@ byteOpsRecipes =
 
 -- | Resolve a mechanism id to its byte-op recipe, if covered.
 byteOpsRecipeFor :: MechanismId -> Maybe ByteOpsRecipe
-byteOpsRecipeFor mid =
-  case [ r | r <- byteOpsRecipes
-           , MechanismId (mustGeneratedId (boName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+byteOpsRecipeFor = recipeLookup mustGeneratedId boName byteOpsRecipes

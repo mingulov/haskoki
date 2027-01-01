@@ -110,7 +110,7 @@ raw c r mech dir bytes = do
 unwrap :: Ctx -> Row -> Model -> ByteString -> [(AttributeType, AttributeValue)]
   -> IO (Either ReturnCode (Model, ExternalHandle))
 unwrap c r m blob tmpl =
-  case planUnwrapKey defaultRules m (cSt c) (rMech r) (iv r) (cKek c) blob tmpl of
+  case planUnwrapKey m (cSt c) (rMech r) (iv r) (cKek c) blob tmpl of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
       case finishWork defaultRules m (cSt c) pw res of
@@ -223,7 +223,7 @@ caseCbcUnwrapRefusesBadDates :: IO ()
 caseCbcUnwrapRefusesBadDates = withKek ckkAes aesCbc $ \c -> do
   blob <- raw c aesCbc aesCbcMech DirEncrypt (material 16)
   let deny label date =
-        case planUnwrapKey defaultRules (cModel c) (cSt c) (rMech aesCbc)
+        case planUnwrapKey (cModel c) (cSt c) (rMech aesCbc)
                (iv aesCbc) (cKek c) blob (secretT ckkGenericSecret (Just 16) ++ [date]) of
           KeyDenied (KeyDeny code _) ->
             assertEqual label CKR_ATTRIBUTE_VALUE_INVALID code
@@ -244,7 +244,7 @@ generated c mech kty extra = do
   let pub = [ (AttrClass, ValULong ckoPublicKey), (AttrKeyType, ValULong kty)
             , (AttrToken, ValBool False) ] ++ extra
       m = cModel c
-  case planGenerateKeyPair defaultRules m (cSt c) mech pub (privateT kty ++ extra) of
+  case planGenerateKeyPair m (cSt c) mech pub (privateT kty ++ extra) of
     KeyEffect pw fx -> do
       res <- answerReal (cEnv c) m fx
       cm <- finishCommit m (cSt c) pw res 2

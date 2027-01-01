@@ -319,7 +319,7 @@ casePlan :: IO ()
 casePlan = do
   let aesBase = mkBaseModel ckkAes (BS.replicate 16 0x11) True
       frame = BS.replicate 16 0xcb <> BS.replicate 32 0xda
-      derive m mech params tmpl = planDerive defaultRules m testSession mech baseHandle
+      derive m mech params tmpl = planDerive m testSession mech baseHandle
         (encodeDeriveParams params [tmpl])
   -- Accepted at full data width; the frame travels as params.
   case derive aesBase aesCbcMech frame (derivedTmpl 32) of
@@ -363,7 +363,7 @@ casePlan = do
   expectDeny "ragged ecb data" CKR_MECHANISM_PARAM_INVALID
     (derive aesBase aesEcbMech (BS.replicate 20 0) (derivedTmpl 16))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules aesBase testSession aesCbcMech baseHandle "truncated")
+    (planDerive aesBase testSession aesCbcMech baseHandle "truncated")
   -- Base-key faults: the key-type contradiction outranks shape (the
   -- Init-matrix ordering, shared with the ECDH/SHA-KDF arms).
   let genericBase = mkBaseModel ckkGenericSecret (BS.replicate 16 0x11) True
@@ -383,7 +383,7 @@ casePlan = do
   expectDeny "no derive mark" CKR_KEY_FUNCTION_NOT_PERMITTED
     (derive (mkBaseModel ckkAes (BS.replicate 16 0x11) False) aesCbcMech frame (derivedTmpl 32))
   expectDeny "unknown handle" CKR_KEY_HANDLE_INVALID
-    (planDerive defaultRules aesBase testSession aesCbcMech (ExternalHandle 999)
+    (planDerive aesBase testSession aesCbcMech (ExternalHandle 999)
       (encodeDeriveParams frame [derivedTmpl 32]))
   -- Caller-supplied CKA_VALUE in a derive template is rejected.
   expectDeny "value injection" CKR_TEMPLATE_INCONSISTENT

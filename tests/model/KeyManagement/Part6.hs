@@ -207,7 +207,7 @@ casePbePlans = do
   -- rides the effect and the pair stays coherent. The RC4
   -- rows plan key-only work, every other row key+iv.
   mapM_ (\(mech, wantKey, wantLen, wantIv) ->
-    case planGenerateKey defaultRules m0 st mech frame (pbeTmpl wantKey) of
+    case planGenerateKey m0 st mech frame (pbeTmpl wantKey) of
       KeyEffect pw fx@(FxGenerateKey _ gotFrame gotArgs) -> do
         assertEqual ("frame " ++ show mech) frame gotFrame
         assertEqual ("args " ++ show mech) (Just (GenPbe wantLen)) (decodeGenArgs gotArgs)
@@ -230,28 +230,28 @@ casePbePlans = do
     , (pbeMd5Cast128Mech, ckkCast128, 16, True)
     ]
   -- A present length must match the fixed width.
-  case planGenerateKey defaultRules m0 st pbeDes3Mech frame
+  case planGenerateKey m0 st pbeDes3Mech frame
       (pbeTmpl ckkDes3 ++ [(AttrValueLen, ValULong 16)]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "des3-16 code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("DES3-16 must deny, got: " ++ show other)
-  case planGenerateKey defaultRules m0 st pbeDes3Mech frame
+  case planGenerateKey m0 st pbeDes3Mech frame
       (pbeTmpl ckkDes3 ++ [(AttrValueLen, ValULong 24)]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("DES3-24 must plan, got: " ++ show other)
-  case planGenerateKey defaultRules m0 st pbeDes2Mech frame
+  case planGenerateKey m0 st pbeDes2Mech frame
       (pbeTmpl ckkDes2 ++ [(AttrValueLen, ValULong 24)]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "des2-24 code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("DES2-24 must deny, got: " ++ show other)
   -- A foreign key type refuses.
-  case planGenerateKey defaultRules m0 st pbeDes3Mech frame (pbeTmpl ckkAes) of
+  case planGenerateKey m0 st pbeDes3Mech frame (pbeTmpl ckkAes) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aes-type code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("AES type must deny, got: " ++ show other)
   -- Malformed frames refuse with the parameter code.
   mapM_ (\params ->
-    case planGenerateKey defaultRules m0 st pbeDes3Mech params (pbeTmpl ckkDes3) of
+    case planGenerateKey m0 st pbeDes3Mech params (pbeTmpl ckkDes3) of
       KeyDenied (KeyDeny code _) ->
         assertEqual ("params code " ++ show params) CKR_MECHANISM_PARAM_INVALID code
       other -> assertFailure ("params must deny, got: " ++ show other))
@@ -267,7 +267,7 @@ caseRealPbeVector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey defaultRules m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1
@@ -296,7 +296,7 @@ caseRealPbeSha1Vector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey defaultRules m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1
@@ -336,7 +336,7 @@ caseRealPbeMd5Vector = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       frame = encodePbeParams 1024 pbePw pbeSalt
-      gen mech tmpl = case planGenerateKey defaultRules m0 st mech frame tmpl of
+      gen mech tmpl = case planGenerateKey m0 st mech frame tmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 1

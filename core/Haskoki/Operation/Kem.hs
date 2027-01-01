@@ -29,9 +29,9 @@ import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..), encodeValue, stampKeyDefaults)
+import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model, ObjectState (..), SessionState)
-import Haskoki.Object (objectVisible, resolveHandle, stampUsageDefaults)
+import Haskoki.Object (objectVisible, Origin (..), resolveHandle, stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement
   ( KeyDeny (..)
@@ -45,18 +45,11 @@ import Haskoki.Operation.KeyManagement
   , ckoPublicKey
   , ckoSecretKey
   , mechAllowed
-  , pendingFromAttrs
-  )
-import Haskoki.Outcome
-  ( NativeOutput (..)
-  , PlanResult (..)
-  , PreparedCommit (..)
-  , Rejection (..)
-  , StateDelta (..)
+  , pendingFromAttrs, withOutputOf
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_ML_KEM, ckm_ML_KEM_KEY_PAIR_GEN)
-import Haskoki.Request (OutputIntent (..), OutputRegion (..))
+import Haskoki.Request (OutputIntent (..))
 import Haskoki.Types (ExternalHandle, ReturnCode (..))
 
 -- | The ML-KEM parameter sets. Ciphertext lengths are the standard
@@ -121,25 +114,6 @@ kemAlgOfKey model h = case resolveHandle model h of
     _ -> KemMl768
   Nothing -> KemMl768
 
--- | Stamp one KEM output secret: the caller-wins protection
--- defaults plus false history and origin. Unlike other secret keys
--- the standard makes a KEM output extractable unless the caller
--- says otherwise. Shared-secret
--- material is exposed through the ciphertext, so history and origin
--- read false (never a never-extracted claim) and the mechanism id
--- reads unavailable. Explicit caller flags always win. Runs after
--- validation, before 'pendingFromAttrs', on both the encapsulate
--- and decapsulate paths.
-stampKemOutput :: Map.Map AttributeType AttributeValue -> Map.Map AttributeType AttributeValue
-stampKemOutput attrs =
-  Map.insert AttrKeyGenMechanism (ValULong maxBound)
-    (Map.insert AttrLocal (ValBool False)
-      (Map.insert AttrNeverExtractable (ValBool False)
-        (Map.insert AttrAlwaysSensitive (ValBool False) filled)))
-  where
-    filled = stampUsageDefaults $ stampKeyDefaults ckoSecretKey
-      (Map.insertWith (\_ old -> old) AttrExtractable (ValBool True) attrs)
-
 -- | Plan one encapsulation against a peer public key: the mechanism
 -- must be ML-KEM, the handle must resolve to a visible ML-KEM key
 -- of this parameter set carrying the encapsulate mark, and the
@@ -186,31 +160,10 @@ planKemEncaps model st mech h alg tmpl intent
             Right attrs -> case checkSecretLen attrs of
               Left deny -> KeyDenied deny
               Right attrs' ->
-                let po = pendingFromAttrs st (stampKemOutput attrs')
-                    ctLen = kemCtLen alg
-                    lenOut = NativeOutput (RegionBytes "ciphertext" intent)
-                      (encodeValue (ValULong (fromIntegral ctLen)))
-                in case intent of
-                  IntentNull -> KeyImmediate (Immediate PreparedCommit
-                    { pcCode = CKR_OK
-                    , pcDelta = StateDelta []
-                    , pcPersist = []
-                    , pcOutputs = [lenOut]
-                    , pcReleases = []
-                    , pcReasons = ["encapsulation length query; no key created"]
-                    })
-                  IntentBuffer cap
-                    | cap < fromIntegral ctLen -> KeyImmediate (Reject Rejection
-                        { rejCode = CKR_BUFFER_TOO_SMALL
-                        , rejOutputs = [lenOut]
-                        , rejDelta = StateDelta []
-                        , rejReleases = []
-                        , rejReasons = ["short buffer; no key created"]
-                        , rejCause = Nothing
-                        })
-                    | otherwise -> KeyEffect
-                        (PwEncaps po ctLen (kemSsLen alg))
-                        (FxKemEncaps mech (Just (osId ost)) (kemAlgName alg) mempty)
+                withOutputOf "ciphertext" (kemCtLen alg) intent $ KeyEffect
+                  (PwEncaps (pendingFromAttrs st (stampKey KemSecret attrs'))
+                    (kemCtLen alg) (kemSsLen alg))
+                  (FxKemEncaps mech (Just (osId ost)) (kemAlgName alg) mempty)
 
 -- | The secret template must ask for a 32-byte secret: absent
 -- defaults to 32, anything else is inconsistent.
@@ -306,5 +259,5 @@ planKemDecaps model st mech h alg ct tmpl
             Right attrs -> case checkSecretLen attrs of
               Left deny -> KeyDenied deny
               Right attrs' ->
-                KeyEffect (PwDecaps (pendingFromAttrs st (stampKemOutput attrs')))
+                KeyEffect (PwDecaps (pendingFromAttrs st (stampKey KemSecret attrs')))
                   (FxKemDecaps mech (Just (osId ost)) (kemAlgName alg) ct)

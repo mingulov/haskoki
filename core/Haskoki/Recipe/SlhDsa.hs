@@ -96,6 +96,7 @@ import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
   , prehashOfCkm
   )
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -251,11 +252,7 @@ slhdsaRecipes =
 
 -- | Resolve a mechanism id to its SLH-DSA recipe, if covered.
 slhdsaRecipeFor :: MechanismId -> Maybe SlhdsaRecipe
-slhdsaRecipeFor mid =
-  case [ r | r <- slhdsaRecipes
-           , MechanismId (mustGeneratedId (rslName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+slhdsaRecipeFor = recipeLookup mustGeneratedId rslName slhdsaRecipes
 
 -- | The SLH-DSA set for DER key bytes: the first
 -- 'Haskoki.Der.slhdsaTable' OID found as a substring, table order

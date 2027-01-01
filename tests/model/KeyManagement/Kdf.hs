@@ -280,13 +280,13 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
   Just expOst <- pure (resolveHandle m4 expH)
   assertEqual "explicit true stored" (Just (ValBool True))
     (Map.lookup AttrDerive (osAttrs expOst))
-  case planDerive defaultRules m4 st hkdfDeriveMech expH
+  case planDerive m4 st hkdfDeriveMech expH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [childTmpl 32]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("explicit-derive base must plan: " ++ show other)
   -- A derive from a key generated without DERIVE refuses with
   -- CKR_KEY_FUNCTION_NOT_PERMITTED (the resolveBase gate).
-  case planDerive defaultRules m4 st hkdfDeriveMech secH
+  case planDerive m4 st hkdfDeriveMech secH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [childTmpl 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "default-false code" CKR_KEY_FUNCTION_NOT_PERMITTED code
@@ -341,7 +341,7 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
         >> undefined
       Execute _ _ -> assertFailure (tag ++ ": read must not execute") >> undefined
     genEcPair ans m st0 pubT privT =
-      case planGenerateKeyPair defaultRules m st0 ecKeyPairGenMech pubT privT of
+      case planGenerateKeyPair m st0 ecKeyPairGenMech pubT privT of
         KeyEffect pw fx -> do
           res <- ans m fx
           c <- finishCommit m st0 pw res 2
@@ -374,7 +374,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
         , (AttrValueLen, ValULong 32)
         , (AttrToken, ValBool False)
         ]
-  (m3, unwH) <- case planUnwrapKey defaultRules m2 st aesCbcMech iv16 wrapH blob tmpl of
+  (m3, unwH) <- case planUnwrapKey m2 st aesCbcMech iv16 wrapH blob tmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -399,7 +399,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
   assertBool "derive-child misses derive-true" (dh `notElem` hitsT)
   -- Enforcement is unchanged: deriving from the unwrapped key
   -- refuses with CKR_KEY_FUNCTION_NOT_PERMITTED.
-  case planDerive defaultRules m5 st hkdfDeriveMech unwH
+  case planDerive m5 st hkdfDeriveMech unwH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "no-permit") [childTmpl 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "unwrapped base code" CKR_KEY_FUNCTION_NOT_PERMITTED code
@@ -413,7 +413,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
         , (AttrValueLen, ValULong 32)
         , (AttrToken, ValBool False)
         ]
-  (m6, expH) <- case planUnwrapKey defaultRules m5 st aesCbcMech iv16 wrapH blob
+  (m6, expH) <- case planUnwrapKey m5 st aesCbcMech iv16 wrapH blob
       (tmplG ++ [(AttrDerive, ValBool True)]) of
     KeyEffect pw fx -> do
       res <- answer m5 fx
@@ -434,7 +434,7 @@ caseDeriveReadViewUnwrapDerive = withSynth $ \answer -> do
       _ -> assertFailure "explicit read outputs arity" >> undefined
     Reject rej -> assertFailure ("explicit read rejected: " ++ show (rejCode rej)) >> undefined
     Execute _ _ -> assertFailure "explicit read must not execute" >> undefined
-  case planDerive defaultRules m6 st hkdfDeriveMech expH
+  case planDerive m6 st hkdfDeriveMech expH
       (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "permit") [childTmpl 32]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("explicit-derive base must plan: " ++ show other)
@@ -479,7 +479,7 @@ caseDeriveSingle = withSynth $ \answer -> do
         ]
       blob = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "derive-info") [soloTmpl]
       before = Map.size (mObjects m1)
-  mats <- case planDerive defaultRules m1 st hkdfDeriveMech baseH blob of
+  mats <- case planDerive m1 st hkdfDeriveMech baseH blob of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -495,7 +495,7 @@ caseDeriveSingle = withSynth $ \answer -> do
         Nothing -> assertFailure "derived key lacks material" >> undefined
     other -> assertFailure ("derive plan is not an effect: " ++ show other) >> undefined
   -- Deterministic construction: the same derive replays its bytes.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH blob of
+  case planDerive m1 st hkdfDeriveMech baseH blob of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -542,11 +542,11 @@ caseDeriveEcdhWrongKeyType = do
     Right _ -> assertFailure "plant must mint one handle" >> undefined
   let garbage = encodeDeriveParams "not-ecdh-params" [tmpl]
       wellFormed = encodeDeriveParams (encodeEcdhParams 0 BS.empty "peer") [tmpl]
-  case planDerive defaultRules m1 st mech baseH garbage of
+  case planDerive m1 st mech baseH garbage of
     KeyDenied (KeyDeny code _) ->
       assertEqual "garbage params, RSA base" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("RSA base must not plan: " ++ show other)
-  case planDerive defaultRules m1 st mech baseH wellFormed of
+  case planDerive m1 st mech baseH wellFormed of
     KeyDenied (KeyDeny code _) ->
       assertEqual "valid params, RSA base" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("RSA base must not plan: " ++ show other)
@@ -565,7 +565,7 @@ caseDeriveEcdhBadParams = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
       mech = MechanismId ckm_ECDH1_DERIVE
-  (m1, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl privTmpl of
+  (m1, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl privTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -573,7 +573,7 @@ caseDeriveEcdhBadParams = withSynth $ \answer -> do
       m' <- expectRight (publishDelta m0 (pcDelta c))
       pure (m', h)
     other -> assertFailure ("EC keypair must plan: " ++ show other) >> undefined
-  case planDerive defaultRules m1 st mech privH (encodeDeriveParams "garbage" [tmpl]) of
+  case planDerive m1 st mech privH (encodeDeriveParams "garbage" [tmpl]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "EC base, garbage params" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("garbage params must not plan: " ++ show other)
@@ -592,7 +592,7 @@ caseDeriveKdfBadHandle = do
         , (AttrToken, ValBool False)
         ]
       mech = MechanismId ckm_SHA256_KEY_DERIVATION
-  case planDerive defaultRules m0 st mech (ExternalHandle 99999)
+  case planDerive m0 st mech (ExternalHandle 99999)
       (encodeDeriveParams BS.empty [tmpl]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "destroyed base handle" CKR_KEY_HANDLE_INVALID code
@@ -613,7 +613,7 @@ caseDeriveKdfWrongKeyType = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         ]
       mech = MechanismId ckm_SHA256_KEY_DERIVATION
-  case planDerive defaultRules m1 st mech baseH (encodeDeriveParams BS.empty [tmpl]) of
+  case planDerive m1 st mech baseH (encodeDeriveParams BS.empty [tmpl]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "AES base" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("AES base must not plan: " ++ show other)
@@ -659,7 +659,7 @@ caseRealHkdfVector = withRealEnv $ \env -> do
         , (AttrValueLen, ValULong 42)
         , (AttrToken, ValBool False)
         ]
-  (m2, [h]) <- case planDerive defaultRules m1 st hkdfDeriveMech baseH (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [kid]) of
+  (m2, [h]) <- case planDerive m1 st hkdfDeriveMech baseH (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [kid]) of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -672,7 +672,7 @@ caseRealHkdfVector = withRealEnv $ \env -> do
   -- The synthetic construction is a different (test-only) MAC, so it
   -- must replay itself rather than the RFC vector.
   withSynth $ \sanswer -> do
-    let deriveOnce mm = case planDerive defaultRules mm st hkdfDeriveMech baseH (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [kid]) of
+    let deriveOnce mm = case planDerive mm st hkdfDeriveMech baseH (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [kid]) of
           KeyEffect pw fx -> do
             res <- sanswer mm fx
             c <- finishCommit mm st pw res 1
@@ -709,14 +709,14 @@ caseHkdfShortBaseDenied = do
         , (AttrToken, ValBool False)
         ]
   forM_ [(rfcSalt, rfcInfo), (BS.empty, BS.empty)] $ \(salt, info) ->
-    case planDerive defaultRules m2 st hkdfDeriveMech shortH
+    case planDerive m2 st hkdfDeriveMech shortH
         (encodeDeriveParams (encodeHkdfInfo 4 0x03 salt info) [kid]) of
       KeyDenied (KeyDeny code _) ->
         assertEqual "short base" CKR_KEY_SIZE_RANGE code
       other -> assertFailure ("short base must deny: " ++ show other)
   -- Synthetic replays itself on the same extract profile.
   withSynth $ \sanswer -> do
-    let once mm = case planDerive defaultRules mm st hkdfDeriveMech baseH
+    let once mm = case planDerive mm st hkdfDeriveMech baseH
           (encodeDeriveParams (encodeHkdfInfo 4 0x03 rfcSalt rfcInfo) [kid]) of
             KeyEffect pw fx -> do
               res <- sanswer mm fx
@@ -762,7 +762,7 @@ caseRealHkdfMultiPrf = withRealEnv $ \env -> do
         , (AttrValueLen, ValULong 42)
         , (AttrToken, ValBool False)
         ]
-      deriveWith mm prf base = case planDerive defaultRules mm st hkdfDeriveMech base
+      deriveWith mm prf base = case planDerive mm st hkdfDeriveMech base
         (encodeDeriveParams (encodeHkdfInfo prf 0x03 rfcSalt rfcInfo) [kid]) of
           KeyEffect pw fx -> do
             res <- answer mm fx
@@ -773,7 +773,7 @@ caseRealHkdfMultiPrf = withRealEnv $ \env -> do
           other -> assertFailure ("derive must plan: " ++ show other) >> undefined
   -- A short base refuses under every PRF, whatever its hash.
   forM_ [2, 6] $ \prf ->
-    case planDerive defaultRules m3 st hkdfDeriveMech shortH
+    case planDerive m3 st hkdfDeriveMech shortH
         (encodeDeriveParams (encodeHkdfInfo prf 0x03 rfcSalt rfcInfo) [kid]) of
       KeyDenied (KeyDeny code _) ->
         assertEqual "short base" CKR_KEY_SIZE_RANGE code
@@ -813,7 +813,7 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
         (encodeHkdfInfo 4 0x01 rfcSalt rfcInfo) [t]
       len n = [(AttrValueLen, ValULong n)]
   -- A short secret base is not a hash-long input key.
-  case planDerive defaultRules m2 st hkdfDeriveMech shortH
+  case planDerive m2 st hkdfDeriveMech shortH
       (frame (kid ckkGenericSecret)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "short secret base" CKR_KEY_SIZE_RANGE code
@@ -823,7 +823,7 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
         , (hkdfDeriveMech, kid ckkGenericSecret ++ len 32)
         , (hkdfDataMech, dat)
         ] $ \(mech, tmpl) ->
-    case planDerive defaultRules m2 st mech baseH (frame tmpl) of
+    case planDerive m2 st mech baseH (frame tmpl) of
       KeyEffect pw fx -> do
         res <- answerReal env m2 fx
         c <- finishCommit m2 st pw res 1
@@ -836,7 +836,7 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
       other -> assertFailure ("extract-only must plan: " ++ show other)
   -- The PRK has the length of the hash, no other.
   forM_ [16, 64] $ \n ->
-    case planDerive defaultRules m2 st hkdfDeriveMech baseH
+    case planDerive m2 st hkdfDeriveMech baseH
         (frame (kid ckkGenericSecret ++ len n)) of
       KeyDenied (KeyDeny code _) ->
         assertEqual "other length" CKR_TEMPLATE_INCONSISTENT code
@@ -844,7 +844,7 @@ caseHkdfExtractOnly = withRealEnv $ \env -> do
   -- Expand past 255 hash lengths.
   forM_ [(hkdfDeriveMech, kid ckkGenericSecret), (hkdfDataMech, dat)] $
     \(mech, tmpl) ->
-      case planDerive defaultRules m2 st mech baseH (encodeDeriveParams
+      case planDerive m2 st mech baseH (encodeDeriveParams
             (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [tmpl ++ len (255 * 32 + 1)]) of
         KeyDenied (KeyDeny code _) ->
           assertEqual "expand ceiling" CKR_KEY_SIZE_RANGE code
@@ -894,7 +894,7 @@ caseHkdfDataBase = withRealEnv $ \env -> do
   forM_ [ (hkdfDeriveMech, kid ckkGenericSecret)
         , (hkdfDataMech, dat)
         ] $ \(mech, tmpl) ->
-    case planDerive defaultRules m1 st mech baseH (frame 0x01 rfcSalt tmpl) of
+    case planDerive m1 st mech baseH (frame 0x01 rfcSalt tmpl) of
       KeyEffect pw fx -> do
         res <- answerReal env m1 fx
         c <- finishCommit m1 st pw res 1
@@ -905,13 +905,13 @@ caseHkdfDataBase = withRealEnv $ \env -> do
           (BS.length <$> keyBytesOf ost)
       other -> assertFailure ("data base must plan: " ++ show other)
   -- Expand-only with a data base: no extract stage to feed.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+  case planDerive m1 st hkdfDeriveMech baseH
       (frame 0x02 rfcSalt (kid ckkGenericSecret)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "expand-only data base" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("expand-only must deny: " ++ show other)
   -- Extract with an empty salt: the exception needs a salt.
-  case planDerive defaultRules m1 st hkdfDeriveMech baseH
+  case planDerive m1 st hkdfDeriveMech baseH
       (frame 0x01 BS.empty (kid ckkGenericSecret)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "saltless data base" CKR_MECHANISM_PARAM_INVALID code
@@ -921,7 +921,7 @@ caseHkdfDataBase = withRealEnv $ \env -> do
     [ (AttrClass, ValULong ckoData)
     , (AttrToken, ValBool False)
     ] (BS.replicate 22 0x0b)
-  case planDerive defaultRules m9 st hkdfDeriveMech shortH
+  case planDerive m9 st hkdfDeriveMech shortH
       (frame 0x01 rfcSalt (kid ckkGenericSecret)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "short data base" CKR_KEY_SIZE_RANGE code
@@ -956,36 +956,36 @@ caseHkdfDataPlans = do
       noLen = [ (AttrClass, ValULong ckoData)
               , (AttrToken, ValBool False)
               ]
-  case planDerive defaultRules m2 st hkdfDataMech baseH
+  case planDerive m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [dat]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("data output must plan, got: " ++ show other)
-  case planDerive defaultRules m2 st hkdfDataMech baseH
+  case planDerive m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [key]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "key-class code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("key output must deny, got: " ++ show other)
   -- Base acceptance mirrors HKDF-DERIVE (a hash-long
   -- derive-marked base): only the output class differs.
-  case planDerive defaultRules m2 st hkdfDataMech hkdfH
+  case planDerive m2 st hkdfDataMech hkdfH
       (encodeDeriveParams frame [dat]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("hkdf base must plan, got: " ++ show other)
-  case planDerive defaultRules m2 st hkdfDataMech baseH
+  case planDerive m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [noLen]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "missing length code" CKR_TEMPLATE_INCOMPLETE code
     other -> assertFailure ("missing length must deny, got: " ++ show other)
   -- A history attribute in a data-output template refuses
   -- read-only, like every other creation entry.
-  case planDerive defaultRules m2 st hkdfDataMech baseH
+  case planDerive m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [dat ++ [(AttrLocal, ValBool True)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "history data code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("history data must deny, got: " ++ show other)
   -- A key-usage attribute in a data-output template refuses
   -- inconsistent, like create (#114 follow-up).
-  case planDerive defaultRules m2 st hkdfDataMech baseH
+  case planDerive m2 st hkdfDataMech baseH
       (encodeDeriveParams frame [dat ++ [(AttrSign, ValBool True)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "usage data code" CKR_TEMPLATE_INCONSISTENT code
@@ -1011,7 +1011,7 @@ caseEncryptDataShortDataRange = do
         , (AttrToken, ValBool False)
         ]
       mech = MechanismId ckm_AES_CBC_ENCRYPT_DATA
-  case planDerive defaultRules m1 st mech baseH (encodeDeriveParams frame [kid]) of
+  case planDerive m1 st mech baseH (encodeDeriveParams frame [kid]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "short-data code" CKR_DATA_LEN_RANGE code
     other -> assertFailure ("short data must refuse, got: " ++ show other)
@@ -1037,7 +1037,7 @@ caseRealHkdfDataVector = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         ]
       frame = encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty rfcInfo) [dat]
-  (m2, [h]) <- case planDerive defaultRules m1 st hkdfDataMech baseH frame of
+  (m2, [h]) <- case planDerive m1 st hkdfDataMech baseH frame of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -1052,7 +1052,7 @@ caseRealHkdfDataVector = withRealEnv $ \env -> do
   -- The synthetic construction replays itself on the data-output
   -- arm (same determinism bar as the key-output arm).
   withSynth $ \sanswer -> do
-    let deriveOnce mm = case planDerive defaultRules mm st hkdfDataMech baseH frame of
+    let deriveOnce mm = case planDerive mm st hkdfDataMech baseH frame of
           KeyEffect pw fx -> do
             res <- sanswer mm fx
             c <- finishCommit mm st pw res 1
@@ -1086,7 +1086,7 @@ caseSp800Plans = do
       feedback = sp800Frame 4 0 32 (BS.pack [0 .. 15]) sp800Fixed
       dbl = sp800Frame 4 0 32 BS.empty sp800Fixed
   -- All three modes plan with a VALUE_LEN template.
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid 16]) of
     KeyEffect _ (FxDerive mech _ _ params info total) -> do
       assertEqual "counter mech" sp800CounterMech mech
@@ -1094,23 +1094,23 @@ caseSp800Plans = do
       assertEqual "counter info empty" BS.empty info
       assertEqual "counter total" 16 total
     other -> assertFailure ("counter must plan: " ++ show other)
-  case planDerive defaultRules m1 st sp800FeedbackMech baseH
+  case planDerive m1 st sp800FeedbackMech baseH
       (encodeDeriveParams feedback [kid 16]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("feedback must plan: " ++ show other)
-  case planDerive defaultRules m1 st sp800DoubleMech baseH
+  case planDerive m1 st sp800DoubleMech baseH
       (encodeDeriveParams dbl [kid 32]) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("double-pipeline must plan: " ++ show other)
   -- Junk frames refuse typed.
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams "junk" [kid 16]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "junk code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("junk must deny, got: " ++ show other)
   -- An IV on a counter frame refuses typed (mode/IV
   -- consistency).
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams feedback [kid 16]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "counter-iv code" CKR_MECHANISM_PARAM_INVALID code
@@ -1121,20 +1121,20 @@ caseSp800Plans = do
         , (AttrKeyType, ValULong ckkAes)
         , (AttrToken, ValBool False)
         ]
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [noLen]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "no-length code" CKR_TEMPLATE_INCOMPLETE code
     other -> assertFailure ("missing length must deny, got: " ++ show other)
   -- Output past the ceiling refuses typed.
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid (fromIntegral (maxSp800Total + 1))]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "ceiling code" CKR_KEY_SIZE_RANGE code
     other -> assertFailure ("over-ceiling must deny, got: " ++ show other)
   -- L must fit its width (320 bits need more than 8).
   let narrow = sp800Frame 4 32 8 BS.empty sp800Fixed
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams narrow [kid 40]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "L-fit code" CKR_KEY_SIZE_RANGE code
@@ -1142,7 +1142,7 @@ caseSp800Plans = do
   -- Counter mode past 2^r - 1 iterations refuses typed (256
   -- blocks need more than 8 counter bits).
   let short = sp800Frame 4 8 32 BS.empty sp800Fixed
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams short [kid 8192]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "counter-fit code" CKR_KEY_SIZE_RANGE code
@@ -1166,7 +1166,7 @@ caseRealSp800Vector = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         ]
       frame = sp800Frame 4 32 32 BS.empty sp800Fixed
-  (m2, [h]) <- case planDerive defaultRules m1 st sp800CounterMech baseH
+  (m2, [h]) <- case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams frame [kid]) of
     KeyEffect pw fx -> do
       res <- answer m1 fx
@@ -1205,7 +1205,7 @@ caseTlsKdfPlans = do
       kdf = encodeTlsKdfParams 4 "key expansion" tlsKdfSeed64 BS.empty
   -- Each row plans with its frame.
   mapM_ (\(mech, frame, n) ->
-    case planDerive defaultRules m1 st mech baseH
+    case planDerive m1 st mech baseH
         (encodeDeriveParams frame [kid n]) of
       KeyEffect _ (FxDerive _ _ _ _ _ total) ->
         assertEqual ("total " ++ show mech) n total
@@ -1217,7 +1217,7 @@ caseTlsKdfPlans = do
     , (tlsKdfGenMech, encodeTlsKdfParams 0 "key expansion" tlsKdfSeed64 BS.empty, 32)
     ]
   -- A wrong-row frame refuses typed.
-  case planDerive defaultRules m1 st tlsKdfMasterMech baseH
+  case planDerive m1 st tlsKdfMasterMech baseH
       (encodeDeriveParams kdf [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
@@ -1228,12 +1228,12 @@ caseTlsKdfPlans = do
         , (AttrKeyType, ValULong ckkGenericSecret)
         , (AttrToken, ValBool False)
         ]
-  case planDerive defaultRules m1 st tlsKdfMasterMech baseH
+  case planDerive m1 st tlsKdfMasterMech baseH
       (encodeDeriveParams master [noLen]) of
     KeyEffect (PwDerive _ lens) _ -> assertEqual "no-length width" [48] lens
     other -> assertFailure ("missing length must plan, got: " ++ show other)
   -- Output past the ceiling refuses typed.
-  case planDerive defaultRules m1 st tlsKdfFreeMech baseH
+  case planDerive m1 st tlsKdfFreeMech baseH
       (encodeDeriveParams kdf [kid (fromIntegral (maxTlsKdfOutput + 1))]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "ceiling code" CKR_KEY_SIZE_RANGE code
@@ -1258,7 +1258,7 @@ caseRealTlsKdfVector = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         ]
       derive mech frame n = do
-        (m', [h]) <- case planDerive defaultRules m1 st mech baseH
+        (m', [h]) <- case planDerive m1 st mech baseH
             (encodeDeriveParams frame [kid n]) of
           KeyEffect pw fx -> do
             res <- answer m1 fx
@@ -1316,7 +1316,7 @@ caseIkePlans = do
       fExt = encodeIkeParams 4 0 0 auxN ikeSeed32 BS.empty 0
   -- Each row plans with its frame; the two-key rows bind fxKey2.
   mapM_ (\(mech, frame, n, needsAux) ->
-    case planDerive defaultRules m2 st mech baseH
+    case planDerive m2 st mech baseH
         (encodeDeriveParams frame [kid n]) of
       KeyEffect _ (FxDerive _ _ mAux _ _ total) -> do
         assertEqual ("total " ++ show mech) n total
@@ -1328,25 +1328,25 @@ caseIkePlans = do
     , (ikeExtMech, fExt, 32, True)
     ]
   -- A wrong-row frame refuses typed.
-  case planDerive defaultRules m2 st ike1Mech baseH
+  case planDerive m2 st ike1Mech baseH
       (encodeDeriveParams fPlus [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- The reserved PRF code denies with the spec-exact code.
-  case planDerive defaultRules m2 st ikePrfMech baseH
+  case planDerive m2 st ikePrfMech baseH
       (encodeDeriveParams (encodeIkeParams 0 1 0 0 ikeNi ikeNr 0) [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "prf code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("prf 0 must deny, got: " ++ show other)
   -- An unknown aux handle denies typed.
-  case planDerive defaultRules m2 st ike1Mech baseH
+  case planDerive m2 st ike1Mech baseH
       (encodeDeriveParams (encodeIkeParams 4 0 7 999999 ikeNi ikeNr 0) [kid 32]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "aux code" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("bad aux must deny, got: " ++ show other)
   -- Output past the ceiling refuses typed.
-  case planDerive defaultRules m2 st ikePlusMech baseH
+  case planDerive m2 st ikePlusMech baseH
       (encodeDeriveParams fPlus [kid (fromIntegral (maxIkeOutput + 1))]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "ceiling code" CKR_KEY_SIZE_RANGE code
@@ -1378,7 +1378,7 @@ caseRealIkeVector = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         ]
       derive mech frame n = do
-        (m', [h]) <- case planDerive defaultRules m2 st mech baseH
+        (m', [h]) <- case planDerive m2 st mech baseH
             (encodeDeriveParams frame [kid n]) of
           KeyEffect pw fx -> do
             res <- answer m2 fx
@@ -1439,13 +1439,13 @@ caseSsl3DerivePlans = do
       fk = encodeSsl3KeyMatParams 16 16 16 ssl3Cr ssl3Sr
   -- Master rows plan the fixed 48-byte output.
   mapM_ (\mech ->
-    case planDerive defaultRules m1 st mech baseH
+    case planDerive m1 st mech baseH
         (encodeDeriveParams fm [ssl3MasterKid]) of
       KeyEffect (PwDerive _ [48]) (FxDerive _ _ _ _ _ 48) -> pure ()
       other -> assertFailure ("master must plan, got: " ++ show other))
     [ssl3MasterMech, ssl3MasterDhMech]
   -- The keymat row plans its key/IV shape with the block total.
-  case planDerive defaultRules m1 st ssl3KeyMatMech baseH
+  case planDerive m1 st ssl3KeyMatMech baseH
       (encodeDeriveParams fk [keyMatKid]) of
     KeyEffect (PwDeriveIv _ [16, 16, 16, 16] (16, 16)) (FxDerive _ _ _ _ _ 96) ->
       pure ()
@@ -1459,13 +1459,13 @@ caseSsl3DerivePlans = do
     , (AttrSensitive, ValBool False)
     , (AttrExtractable, ValBool True)
     ] (BS.pack [0 .. 15])
-  case planDerive defaultRules m2 st ssl3MasterMech aesH
+  case planDerive m2 st ssl3MasterMech aesH
       (encodeDeriveParams fm [ssl3MasterKid]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "base code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("AES base must deny, got: " ++ show other)
   -- A template length other than the write key length refuses.
-  case planDerive defaultRules m1 st ssl3KeyMatMech baseH
+  case planDerive m1 st ssl3KeyMatMech baseH
       (encodeDeriveParams fk [keyMatKid ++ [(AttrValueLen, ValULong 20)]]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "vlen code" CKR_TEMPLATE_INCONSISTENT code
@@ -1479,13 +1479,13 @@ caseSsl3DerivePlans = do
         , (AttrExtractable, ValBool True)
         , (AttrToken, ValBool False)
         ]
-  case planDerive defaultRules m1 st ssl3KeyMatMech baseH
+  case planDerive m1 st ssl3KeyMatMech baseH
       (encodeDeriveParams fk [conflict]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "conflict code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("conflict must deny, got: " ++ show other)
   -- A malformed frame refuses typed.
-  case planDerive defaultRules m1 st ssl3MasterMech baseH
+  case planDerive m1 st ssl3MasterMech baseH
       (encodeDeriveParams (BS.take 10 fm) [ssl3MasterKid]) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "shape code" CKR_ARGUMENTS_BAD code
@@ -1514,7 +1514,7 @@ caseRealSsl3Vector = withRealEnv $ \env -> do
     ] (BS.pack [0 .. 31])
   let fm = encodeSsl3MasterParams ssl3Cr ssl3Sr
       deriveOne mech base tmpl = do
-        (_m', mat) <- case planDerive defaultRules m2 st mech base
+        (_m', mat) <- case planDerive m2 st mech base
             (encodeDeriveParams fm [tmpl]) of
           KeyEffect pw fx -> do
             res <- answer m2 fx
@@ -1545,7 +1545,7 @@ caseRealSsl3Vector = withRealEnv $ \env -> do
     , (AttrExtractable, ValBool True)
     ] (hex "faf3f20343e53bd6b6d81b3642a2f78a64e1b5837aace5b9ce41e8e14ff1140d3908bac02e5afe34652644a90dbb5f59")
   let fk = encodeSsl3KeyMatParams 16 16 16 ssl3Cr ssl3Sr
-  (mats, (ivc, ivs)) <- case planDerive defaultRules m3 st ssl3KeyMatMech msH
+  (mats, (ivc, ivs)) <- case planDerive m3 st ssl3KeyMatMech msH
       (encodeDeriveParams fk [keyMatKid]) of
     KeyEffect pw fx -> do
       res <- answer m3 fx
@@ -1590,7 +1590,7 @@ caseSp800MultiPlans = do
   -- Primary plus one additional template plans two keys
   -- with the summed total and both lengths (every key starts a
   -- new PRF output).
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams counter [kid 16, kid 16]) of
     KeyEffect (PwDerive _ lens) (FxDerive mech _ _ _ info total) -> do
       assertEqual "mech" sp800CounterMech mech
@@ -1599,7 +1599,7 @@ caseSp800MultiPlans = do
       assertEqual "total" 32 total
     other -> assertFailure ("multi must plan: " ++ show other)
   -- Over the fan-out the frame refuses typed.
-  case planDerive defaultRules m1 st sp800CounterMech baseH
+  case planDerive m1 st sp800CounterMech baseH
       (encodeDeriveParams counter (replicate 17 (kid 16))) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "fanout code" CKR_ARGUMENTS_BAD code

@@ -59,6 +59,7 @@ import qualified Data.ByteString as BS
 import Data.Word (Word64)
 
 import Haskoki.Bytes (takeU64be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Experimental.Generated (mustExperimentalId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -155,8 +156,4 @@ kmacRecipes =
 
 -- | Resolve a mechanism id to its KMAC recipe, if covered.
 kmacRecipeFor :: MechanismId -> Maybe KmacRecipe
-kmacRecipeFor mid =
-  case [ r | r <- kmacRecipes
-           , MechanismId (mustExperimentalId (krName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+kmacRecipeFor = recipeLookup mustExperimentalId krName kmacRecipes

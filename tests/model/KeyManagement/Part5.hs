@@ -114,7 +114,7 @@ caseRealEcKeygen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -148,7 +148,7 @@ caseRealRsaKeygen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -213,7 +213,7 @@ caseRealX942Paramgen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, h) <- case planGenerateKey defaultRules m0 st x9_42DhParameterGenMech BS.empty (x942ParamsTmpl 1024 160) of
+  (m1, h) <- case planGenerateKey m0 st x9_42DhParameterGenMech BS.empty (x942ParamsTmpl 1024 160) of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 1
@@ -243,7 +243,7 @@ caseRealDhPkcsParamgen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, h) <- case planGenerateKey defaultRules m0 st dhPkcsParameterGenMech BS.empty (dhPkcsParamsTmpl 1024 160) of
+  (m1, h) <- case planGenerateKey m0 st dhPkcsParameterGenMech BS.empty (dhPkcsParamsTmpl 1024 160) of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 1
@@ -271,7 +271,7 @@ caseRealDsaParamgen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, h) <- case planGenerateKey defaultRules m0 st dsaParameterGenMech BS.empty (dsaParamsTmpl 1024) of
+  (m1, h) <- case planGenerateKey m0 st dsaParameterGenMech BS.empty (dsaParamsTmpl 1024) of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 1
@@ -302,7 +302,7 @@ caseDsaParamgenRefusesUsage = do
   st <- getSession m0
   -- Domain parameters are not keys: a usage flag in the template
   -- refuses inconsistent, like create (#114 follow-up).
-  case planGenerateKey defaultRules m0 st dsaParameterGenMech BS.empty
+  case planGenerateKey m0 st dsaParameterGenMech BS.empty
       ((AttrSign, ValBool True) : dsaParamsTmpl 1024) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "usage params code" CKR_TEMPLATE_INCONSISTENT code
@@ -314,7 +314,7 @@ caseKeygenRefusesValue :: IO ()
 caseKeygenRefusesValue = do
   m0 <- seedModel
   st <- getSession m0
-  case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty
+  case planGenerateKey m0 st aesKeyGenMech BS.empty
       ((AttrValue, ValBytes (BS.replicate 16 0x51)) : aesTmpl 16) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "value keygen code" CKR_TEMPLATE_INCONSISTENT code
@@ -325,7 +325,7 @@ caseRealDsaKeygen = withRealEnv $ \env -> do
   m0 <- seedModel
   st <- getSession m0
   let answer = answerReal env
-  (m1, ph) <- case planGenerateKey defaultRules m0 st dsaParameterGenMech BS.empty (dsaParamsTmpl 1024) of
+  (m1, ph) <- case planGenerateKey m0 st dsaParameterGenMech BS.empty (dsaParamsTmpl 1024) of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 1
@@ -347,7 +347,7 @@ caseRealDsaKeygen = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         , (AttrVerify, ValBool True)
         ]
-  (m2, pubH, privH) <- case planGenerateKeyPair defaultRules m1 st dsaKeyPairGenMech pubT dsaPrivTmpl of
+  (m2, pubH, privH) <- case planGenerateKeyPair m1 st dsaKeyPairGenMech pubT dsaPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 2
@@ -406,7 +406,7 @@ caseRealDhKeygen = withRealEnv $ \env -> do
         , (AttrToken, ValBool False)
         , (AttrDerive, ValBool True)
         ]
-      mint m n = case planGenerateKeyPair defaultRules m st dhKeyPairGenMech pubT dhPrivTmpl of
+      mint m n = case planGenerateKeyPair m st dhKeyPairGenMech pubT dhPrivTmpl of
         KeyEffect pw fx -> do
           res <- answer m fx
           c <- finishCommit m st pw res n
@@ -477,7 +477,7 @@ caseRealEcKeygen384 = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       (pubT, privT) = ecTmpls "P-384"
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech pubT privT of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech pubT privT of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -510,7 +510,7 @@ caseRealEcKeygen521 = withRealEnv $ \env -> do
   st <- getSession m0
   let answer = answerReal env
       (pubT, privT) = ecTmpls "P-521"
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech pubT privT of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st ecKeyPairGenMech pubT privT of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -551,7 +551,7 @@ caseRealAesKem = withRealEnv $ \env -> do
     ] "not-a-real-kem-key"
   -- AES keygen: real via the native DRBG surface; one
   -- object lands carrying 32 fresh bytes.
-  case planGenerateKey defaultRules m1 st aesKeyGenMech BS.empty (aesTmpl 32) of
+  case planGenerateKey m1 st aesKeyGenMech BS.empty (aesTmpl 32) of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -802,7 +802,7 @@ caseKemKeygenParamSet = withSynth $ \answer -> do
   let setT tmpl v = (AttrParameterSet, ValULong v) :
         filter ((/= AttrParameterSet) . fst) tmpl
       noAlg tmpl = filter ((/= AttrKemAlg) . fst) tmpl
-      gen pubT privT = planGenerateKeyPair defaultRules m0 st
+      gen pubT privT = planGenerateKeyPair m0 st
         mlKemKeyPairGenMech pubT privT
   -- CKA_PARAMETER_SET selects the set (1/2/3 -> 512/768/1024);
   -- the minted halves carry both the numeric tag and the CKP id.

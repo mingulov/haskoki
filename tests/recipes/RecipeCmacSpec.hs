@@ -15,7 +15,7 @@ these tests pin the recipe and its three consumers:
   'CKR_MECHANISM_PARAM_INVALID');
 * the driver maps every covered (mechanism, params, key length)
   triple to its cipher spec plus truncation ('cmacSpecFor') and
-  executes the SP 800-38B composition over the backend ECB route;
+  executes the SP 800-38B composition over the backend CBC route;
 * engines execute the pinned KATs (RoutingE2ESpec RFC 4494 vectors
   on the real backend, SyntheticSpec constructions).
 -}
@@ -228,22 +228,22 @@ caseDriverMap = do
       aesG = MechanismId ckm_AES_CMAC_GENERAL
       d3 = MechanismId ckm_DES3_CMAC
       d3G = MechanismId ckm_DES3_CMAC_GENERAL
-  assertEqual "aes-128" (Just (C_AES128_ECB, Nothing)) (cmacSpecFor aes BS.empty 16)
-  assertEqual "aes-192" (Just (C_AES192_ECB, Nothing)) (cmacSpecFor aes BS.empty 24)
-  assertEqual "aes-256" (Just (C_AES256_ECB, Nothing)) (cmacSpecFor aes BS.empty 32)
+  assertEqual "aes-128" (Just (C_AES128_CBC, Nothing)) (cmacSpecFor aes BS.empty 16)
+  assertEqual "aes-192" (Just (C_AES192_CBC, Nothing)) (cmacSpecFor aes BS.empty 24)
+  assertEqual "aes-256" (Just (C_AES256_CBC, Nothing)) (cmacSpecFor aes BS.empty 32)
   assertEqual "aes bad length" Nothing (cmacSpecFor aes BS.empty 15)
   assertEqual "aes bad params" Nothing (cmacSpecFor aes "x" 16)
   assertEqual "aes general trunc"
-    (Just (C_AES256_ECB, Just 8)) (cmacSpecFor aesG (encodeMacGeneral 8) 32)
+    (Just (C_AES256_CBC, Just 8)) (cmacSpecFor aesG (encodeMacGeneral 8) 32)
   assertEqual "aes general full"
-    (Just (C_AES128_ECB, Just 16)) (cmacSpecFor aesG (encodeMacGeneral 16) 16)
+    (Just (C_AES128_CBC, Just 16)) (cmacSpecFor aesG (encodeMacGeneral 16) 16)
   assertEqual "aes general over block" Nothing (cmacSpecFor aesG (encodeMacGeneral 17) 16)
   assertEqual "aes general zero" Nothing (cmacSpecFor aesG (encodeMacGeneral 0) 16)
-  assertEqual "des3 two-key" (Just (C_DES3_ECB, Nothing)) (cmacSpecFor d3 BS.empty 16)
-  assertEqual "des3 three-key" (Just (C_DES3_ECB, Nothing)) (cmacSpecFor d3 BS.empty 24)
+  assertEqual "des3 two-key" (Just (C_DES3_CBC, Nothing)) (cmacSpecFor d3 BS.empty 16)
+  assertEqual "des3 three-key" (Just (C_DES3_CBC, Nothing)) (cmacSpecFor d3 BS.empty 24)
   assertEqual "des3 bad length" Nothing (cmacSpecFor d3 BS.empty 32)
   assertEqual "des3 general trunc"
-    (Just (C_DES3_ECB, Just 8)) (cmacSpecFor d3G (encodeMacGeneral 8) 24)
+    (Just (C_DES3_CBC, Just 8)) (cmacSpecFor d3G (encodeMacGeneral 8) 24)
   assertEqual "des3 general over block" Nothing (cmacSpecFor d3G (encodeMacGeneral 9) 24)
   assertEqual "non-CMAC uncovered" Nothing
     (cmacSpecFor (MechanismId ckm_SHA256_HMAC) BS.empty 32)

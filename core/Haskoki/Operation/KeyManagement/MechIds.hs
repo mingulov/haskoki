@@ -7,8 +7,6 @@ module Haskoki.Operation.KeyManagement.MechIds
   , blake2b512KeyGenMech
   , chacha20KeyGenMech
   , genericSecretKeyGenMech
-  , genericSecretKeygenMinBytes
-  , genericSecretKeygenMaxBytes
   , desKeyGenMech
   , des2KeyGenMech
   , castKeyGenMech
@@ -118,15 +116,6 @@ chacha20KeyGenMech = MechanismId ckm_CHACHA20_KEY_GEN
 -- | @CKM_GENERIC_SECRET_KEY_GEN@ (generated id, resolved by name).
 genericSecretKeyGenMech :: MechanismId
 genericSecretKeyGenMech = MechanismId ckm_GENERIC_SECRET_KEY_GEN
-
--- | Generic-secret keygen floor: a zero-length secret carries no key
--- material, so the planner refuses it as inconsistent.
-genericSecretKeygenMinBytes :: Int
-genericSecretKeygenMinBytes = 1
-
--- | Generic-secret keygen ceiling.
-genericSecretKeygenMaxBytes :: Int
-genericSecretKeygenMaxBytes = 1024
 
 -- | @CKM_DES_KEY_GEN@ (generated id, resolved by name).
 desKeyGenMech :: MechanismId

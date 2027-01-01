@@ -52,6 +52,8 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 
 import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Recipe.Digest (digestWidth, rsaHashCode, rsaHashOfCode)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -70,46 +72,13 @@ rsaPssCodec = ParameterCodec "pss-params" 1
 rsaPssCodecFor :: RsaPssRecipe -> ParameterCodec
 rsaPssCodecFor _ = rsaPssCodec
 
--- | Digest stems onto wire codes (the codebase convention; unknown
--- stems never encode).
-pssDigestCode :: Text -> Maybe Int
-pssDigestCode stem
-  | stem == "MD5" = Just 1
-  | stem == "SHA_1" = Just 2
-  | stem == "SHA224" = Just 3
-  | stem == "SHA256" = Just 4
-  | stem == "SHA384" = Just 5
-  | stem == "SHA512" = Just 6
-  | stem == "SHA3_224" = Just 7
-  | stem == "SHA3_256" = Just 8
-  | stem == "SHA3_384" = Just 9
-  | stem == "SHA3_512" = Just 10
-  | stem == "RIPEMD160" = Just 11
-  | otherwise = Nothing
-
--- | Wire codes back onto digest stems.
-pssCodeDigest :: Int -> Maybe Text
-pssCodeDigest code
-  | code == 1 = Just "MD5"
-  | code == 2 = Just "SHA_1"
-  | code == 3 = Just "SHA224"
-  | code == 4 = Just "SHA256"
-  | code == 5 = Just "SHA384"
-  | code == 6 = Just "SHA512"
-  | code == 7 = Just "SHA3_224"
-  | code == 8 = Just "SHA3_256"
-  | code == 9 = Just "SHA3_384"
-  | code == 10 = Just "SHA3_512"
-  | code == 11 = Just "RIPEMD160"
-  | otherwise = Nothing
-
 -- | Encode PSS parameters (unknown stems encode as code 0, which
 -- never validates: encoding is total, validation is strict).
 encodePssParams :: Text -> Text -> Int -> ByteString
 encodePssParams digest mgf salt =
   u64be (code digest) <> u64be (code mgf) <> u64be salt
   where
-    code stem = case pssDigestCode stem of
+    code stem = case rsaHashCode stem of
       Just c -> c
       Nothing -> 0
 
@@ -122,8 +91,8 @@ decodePssParams bs = do
   c1 <- exactU64be w1
   c2 <- exactU64be w2
   salt <- exactU64be w3
-  d <- pssCodeDigest c1
-  m <- pssCodeDigest c2
+  d <- rsaHashOfCode c1
+  m <- rsaHashOfCode c2
   pure (d, m, salt)
 
 -- | Whether the salt fits a key with a modulus of this many bits:
@@ -132,7 +101,7 @@ decodePssParams bs = do
 -- are the business of 'rsaPssParamsValid'.
 rsaPssSaltFits :: Int -> ByteString -> Bool
 rsaPssSaltFits modBits params = case decodePssParams params of
-  Just (d, _, salt) | Just hLen <- lookup d pssDigestLens ->
+  Just (d, _, salt) | Just hLen <- digestWidth d ->
     salt <= (modBits + 6) `div` 8 - 2 - hLen
   _ -> True
 
@@ -164,11 +133,7 @@ rsaPssRecipes =
 
 -- | Resolve a mechanism id to its PSS recipe, if covered.
 rsaPssRecipeFor :: MechanismId -> Maybe RsaPssRecipe
-rsaPssRecipeFor mid =
-  case [ r | r <- rsaPssRecipes
-           , MechanismId (mustGeneratedId (rpName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+rsaPssRecipeFor = recipeLookup mustGeneratedId rpName rsaPssRecipes
 
 -- | The exact input width of the raw row (@CKM_RSA_PKCS_PSS@ signs a
 -- caller-computed digest of the parameter's hash). 'Nothing' for the
@@ -180,12 +145,4 @@ rsaPssRawInputLen mech params = do
     Just _ -> Nothing
     Nothing -> do
       (hashStem, _, _) <- decodePssParams params
-      lookup hashStem pssDigestLens
-
--- | Output length of each digest that the parameters can name.
-pssDigestLens :: [(Text, Int)]
-pssDigestLens =
-  [ ("MD5", 16), ("SHA_1", 20), ("SHA224", 28), ("SHA256", 32)
-  , ("SHA384", 48), ("SHA512", 64), ("SHA3_224", 28)
-  , ("SHA3_256", 32), ("SHA3_384", 48), ("SHA3_512", 64)
-  , ("RIPEMD160", 20) ]
+      digestWidth hashStem

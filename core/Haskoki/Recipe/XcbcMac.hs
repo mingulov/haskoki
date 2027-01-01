@@ -5,7 +5,7 @@ Two header mechanisms share the empty parameter shape
 the _96 row its first 12 bytes. Keys are 128-bit AES only;
 192\/256-bit keys are refused. The driver composes the RFC
 3566 subkey schedule plus CBC-MAC chaining over the backend
-AES-128-ECB route.
+AES-128-CBC route.
 
 This module owns the group's canonical codecs, parameter
 validation, key-length and truncation rules, and mechanism
@@ -21,7 +21,7 @@ Consumers:
   params, key length) triples to the backend cipher spec plus
   truncation; RecipeXcbcMacSpec pins the mapping against this table;
 * the driver executes the RFC 3566 composition over the backend
-  ECB route (real AES on the real backend, test constructions
+  CBC route (real AES on the real backend, test constructions
   on synthetic) - pinned by RoutingE2ESpec KATs and
   SyntheticSpec constructions.
 -}
@@ -41,6 +41,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Recipe.Hmac (hmacPlainCodec)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -83,8 +84,4 @@ xcbcRecipes =
 
 -- | Resolve a mechanism id to its XCBC-MAC recipe, if covered.
 xcbcRecipeFor :: MechanismId -> Maybe XcbcRecipe
-xcbcRecipeFor mid =
-  case [ r | r <- xcbcRecipes
-           , MechanismId (mustGeneratedId (xcbName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+xcbcRecipeFor = recipeLookup mustGeneratedId xcbName xcbcRecipes

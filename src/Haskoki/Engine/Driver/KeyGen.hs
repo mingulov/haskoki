@@ -7,8 +7,7 @@ the pair encoding. Used by the 'runEffect' keygen arms.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.KeyGen
-  ( symKeygenLabels
-  , toParityPair
+  ( toParityPair
   , toPrefixedPair
   , toKeyPair
   , mlKemAlg
@@ -31,79 +30,7 @@ import Haskoki.Engine.Driver.Common (keyBytesOf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.Kem (KemAlg (..))
-import Haskoki.Operation.KeyManagement
-  ( aesXtsKeyGenMech
-  , ariaKeyGenMech
-  , blake2b160KeyGenMech
-  , blake2b256KeyGenMech
-  , blake2b384KeyGenMech
-  , blowfishKeyGenMech
-  , camelliaKeyGenMech
-  , cast128KeyGenMech
-  , cast3KeyGenMech
-  , castKeyGenMech
-  , des2KeyGenMech
-  , desKeyGenMech
-  , encodeKeyPair
-  , hkdfKeyGenMech
-  , ideaKeyGenMech
-  , poly1305KeyGenMech
-  , rc2KeyGenMech
-  , rc4KeyGenMech
-  , seedKeyGenMech
-  , sha1KeyGenMech
-  , sha224KeyGenMech
-  , sha256KeyGenMech
-  , sha384KeyGenMech
-  , sha3_224KeyGenMech
-  , sha3_256KeyGenMech
-  , sha3_384KeyGenMech
-  , sha3_512KeyGenMech
-  , sha512_224KeyGenMech
-  , sha512_256KeyGenMech
-  , sha512KeyGenMech
-  )
-import Haskoki.Registry (MechanismId (..))
-
--- | Keygen answers: the framed private half plus the optional public
--- half. A backend reference (rather than owned material) cannot
--- cross to the object store and fails loudly.
---
--- | Sweep keygens onto backend 'GenSym' labels (slice 11a): the
--- planner admits lengths, the label only selects the backend's
--- domain separation and bound mirror.
-symKeygenLabels :: [(MechanismId, String)]
-symKeygenLabels =
-  [ (desKeyGenMech, "DES")
-  , (des2KeyGenMech, "DES2")
-  , (castKeyGenMech, "CAST")
-  , (cast3KeyGenMech, "CAST3")
-  , (cast128KeyGenMech, "CAST128")
-  , (rc2KeyGenMech, "RC2")
-  , (rc4KeyGenMech, "RC4")
-  , (ideaKeyGenMech, "IDEA")
-  , (blowfishKeyGenMech, "BLOWFISH")
-  , (seedKeyGenMech, "SEED")
-  , (ariaKeyGenMech, "ARIA")
-  , (camelliaKeyGenMech, "CAMELLIA")
-  , (poly1305KeyGenMech, "POLY1305")
-  , (aesXtsKeyGenMech, "AES-XTS")
-  , (hkdfKeyGenMech, "HKDF")
-  , (sha1KeyGenMech, "SHA-1-HMAC")
-  , (sha224KeyGenMech, "SHA224-HMAC")
-  , (sha256KeyGenMech, "SHA256-HMAC")
-  , (sha384KeyGenMech, "SHA384-HMAC")
-  , (sha512KeyGenMech, "SHA512-HMAC")
-  , (sha512_224KeyGenMech, "SHA512-224-HMAC")
-  , (sha512_256KeyGenMech, "SHA512-256-HMAC")
-  , (sha3_224KeyGenMech, "SHA3-224-HMAC")
-  , (sha3_256KeyGenMech, "SHA3-256-HMAC")
-  , (sha3_384KeyGenMech, "SHA3-384-HMAC")
-  , (sha3_512KeyGenMech, "SHA3-512-HMAC")
-  , (blake2b160KeyGenMech, "BLAKE2B-160-HMAC")
-  , (blake2b256KeyGenMech, "BLAKE2B-256-HMAC")
-  , (blake2b384KeyGenMech, "BLAKE2B-384-HMAC")
-  ]
+import Haskoki.Operation.KeyManagement (encodeKeyPair)
 
 -- | Parity keygen answers: the backend mints random bytes and the
 -- driver sets odd DES parity on the private half (FIPS 46-3),
@@ -132,6 +59,9 @@ toPrefixedPair prefix (EngineOk (priv, mPub)) = toKeyPair (EngineOk (prefixMat p
     prefixMat other = other
 toPrefixedPair _ (EngineFail err) = GotCryptoError (toCryptoError err)
 
+-- | Keygen answers: the framed private half plus the optional public
+-- half. A backend reference (rather than owned material) cannot
+-- cross to the object store and fails loudly.
 toKeyPair :: EngineResult (KeyMaterial, Maybe KeyMaterial) -> CryptoResult
 toKeyPair (EngineOk (priv, mPub)) = case (keyBytesOf priv, traverse keyBytesOf mPub) of
   (Just p, Just q) -> GotBytes (encodeKeyPair p q)

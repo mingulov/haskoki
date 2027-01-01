@@ -44,7 +44,7 @@ import Data.Word (Word64)
 
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
-import Haskoki.Recipe.RsaOaep (oaepCodeDigest, oaepDigestCode, oaepDigestWidth)
+import Haskoki.Recipe.Digest (digestWidth, rsaHashCode, rsaHashOfCode)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -81,7 +81,7 @@ encodeWrapCompRsaParams digest mgf label aesBits =
     <> u64be (BS.length label) <> label
     <> u64be aesBits
   where
-    code stem = case oaepDigestCode stem of
+    code stem = case rsaHashCode stem of
       Just c -> c
       Nothing -> 0
 
@@ -95,8 +95,8 @@ decodeWrapCompRsaParams bs = do
   c1 <- exactU64be w0
   c2 <- exactU64be w1
   sLen <- exactU64be w2
-  d <- oaepCodeDigest c1
-  m <- oaepCodeDigest c2
+  d <- rsaHashOfCode c1
+  m <- rsaHashOfCode c2
   let (label, r3) = BS.splitAt sLen r2
   if BS.length label /= sLen
     then Nothing
@@ -143,7 +143,7 @@ wrapCompRsaKeyOk _ kty = kty == mustKeyTypeId "CKK_RSA"
 -- under the OAEP input bound over the main hash width
 -- (mLen <= k - 2*hLen - 2).
 wrapCompRsaKekFits :: Int -> Text -> Int -> Bool
-wrapCompRsaKekFits k digest aesBytes = case oaepDigestWidth digest of
+wrapCompRsaKekFits k digest aesBytes = case digestWidth digest of
   Just h -> aesBytes <= k - 2 * h - 2
   Nothing -> False
 

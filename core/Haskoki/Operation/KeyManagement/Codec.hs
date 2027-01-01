@@ -34,8 +34,7 @@ import Haskoki.Bytes (foldBE, pkcs7Pad, pkcs7Unpad, takeU32be, u16be, u32be, u64
 -- ML-DSA parameter-set id (@CKP_ML_DSA_44\/65\/87@ = 1\/2\/3),
 -- or the SLH-DSA parameter-set id (@CKP_SLH_DSA_*@ = 1..12).
 data GenArgs
-  = GenAes !Int
-  | GenEc !ByteString
+  = GenEc !ByteString
   | GenRsa !Int !Integer
   | GenMlKem !Int
   | GenBytes !Int
@@ -53,8 +52,8 @@ data GenArgs
   | GenPbe !Int
   deriving (Eq, Show)
 
--- | Frame generation arguments: @tag:u8 ...@ with tag 0 AES
--- (@len:u8@), 1 EC (curve bytes), 2 RSA (@bits:u64be exp:u64be@),
+-- | Frame generation arguments: @tag:u8 ...@ with tag
+-- 1 EC (curve bytes), 2 RSA (@bits:u64be exp:u64be@),
 -- 3 ML-KEM (@alg:u16be@), 4 opaque secret bytes (@len:u8@), 5 DSA
 -- parameter sizes (@L:u16be N:u16be@), 6 DSA keypair domain
 -- parameters (@len:u32be DER@), 7 Edwards keypair curve name
@@ -69,7 +68,6 @@ data GenArgs
 -- key (@len:u8@: fixed 16\/24 widths).
 encodeGenArgs :: GenArgs -> ByteString
 encodeGenArgs args = case args of
-  GenAes n -> BS.singleton 0 <> BS.singleton (fromIntegral n)
   GenEc curve -> BS.singleton 1 <> curve
   GenRsa bits e -> BS.singleton 2 <> u64be (fromIntegral bits) <> u64be (fromIntegral e)
   GenMlKem alg -> BS.singleton 3 <> u16be alg
@@ -94,9 +92,6 @@ encodeGenArgs args = case args of
 -- and trailing bytes all fail.
 decodeGenArgs :: ByteString -> Maybe GenArgs
 decodeGenArgs bs = case BS.uncons bs of
-  Just (0, rest) -> case BS.unpack rest of
-    [n] -> Just (GenAes (fromIntegral n))
-    _ -> Nothing
   Just (1, curve)
     | not (BS.null curve) -> Just (GenEc curve)
     | otherwise -> Nothing

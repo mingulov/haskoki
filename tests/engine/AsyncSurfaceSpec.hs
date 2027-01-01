@@ -558,20 +558,24 @@ caseAsyncPublicCompletion envLock = do
       pokeArray (castPtr result) (replicate 40 (0xa5 :: Word8))
       startPublicDigest ctx h bound 32
       c <- stdAsyncView inst h
+      let sid = stdSessionId h
       if liveError
-        then modifyIORef' (siAsyncBindings inst) (Map.adjust
-          (\b -> b { sabFunction = JobSign }) (stdSessionId h, JobDigest))
+        -- File the digest job under the sign selector: the job refuses
+        -- the wrong function while it is live.
+        then modifyIORef' (siAsyncBindings inst) $
+          Map.mapKeys (\_ -> (sid, JobSign)) . Map.map (\b -> b { sabFunction = JobSign })
         else do
           invalidateSession (siEnv inst) (stdSessionId h)
           expectAsync "countdown before stale drive" CKR_PENDING (haskokiStdAsyncComplete ctx h name result)
-      expectAsync "terminal worker refusal" (if liveError then CKR_ARGUMENTS_BAD else CKR_GENERAL_ERROR)
-        (haskokiStdAsyncComplete ctx h name result)
+      expectAsync "terminal worker refusal" (if liveError then CKR_ARGUMENTS_BAD else CKR_GENERAL_ERROR) $
+        withAsyncName (if liveError then "C_Sign" else "C_Digest") $ \selector ->
+          haskokiStdAsyncComplete ctx h selector result
       peekByteOff result 8 >>= assertEqual "error returns bound address" bound
       forM_ [0, 16, 24, 32] $ \offset ->
         readField result offset >>= assertEqual "error leaves other fields" 0xa5a5a5a5a5a5a5a5
       assertCanaryBuf "error payload unchanged" bound 32
       liveCount c >>= assertZero "live_handles" "error reconciles/cancels handle"
-      assertNoBinding inst h
+      assertEqual "no binding left" 0 . Map.size =<< readIORef (siAsyncBindings inst)
       tableStats (siAsyncTable inst) >>= assertEqual "error tombstone" (0, 1, 1)
 
   -- Deliberately corrupt only the adapter's private sink capacity. Ordinary

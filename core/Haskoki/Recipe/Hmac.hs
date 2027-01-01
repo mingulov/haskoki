@@ -58,6 +58,8 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Bytes (exactW64le, w64le)
+import Haskoki.Recipe.Digest (DigestRecipe (..), digestRecipes, digestStem)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -113,38 +115,13 @@ hmacParamsValid r params
 -- form (the BLAKE2B-160\/256\/384 tags are native
 -- nn-parameterized HMAC, never truncated HMAC-BLAKE2b-512).
 hmacRecipes :: [HmacRecipe]
-hmacRecipes = concatMap expand stems
+hmacRecipes = concatMap expand digestRecipes
   where
-    expand :: (MechanismName, Int, MechanismName) -> [HmacRecipe]
-    expand (stem, width, keyType) =
-      [ HmacRecipe ("CKM_" <> stem <> "_HMAC") width False keyType
-      , HmacRecipe ("CKM_" <> stem <> "_HMAC_GENERAL") width True keyType
-      ]
-    stems :: [(MechanismName, Int, MechanismName)]
-    stems =
-      [ ("BLAKE2B_512", 64, "CKK_BLAKE2B_512_HMAC")
-      , ("BLAKE2B_160", 20, "CKK_BLAKE2B_160_HMAC")
-      , ("BLAKE2B_256", 32, "CKK_BLAKE2B_256_HMAC")
-      , ("BLAKE2B_384", 48, "CKK_BLAKE2B_384_HMAC")
-      , ("SHA224", 28, "CKK_SHA224_HMAC")
-      , ("SHA256", 32, "CKK_SHA256_HMAC")
-      , ("SHA384", 48, "CKK_SHA384_HMAC")
-      , ("SHA512", 64, "CKK_SHA512_HMAC")
-      , ("SHA512_224", 28, "CKK_SHA512_224_HMAC")
-      , ("SHA512_256", 32, "CKK_SHA512_256_HMAC")
-      , ("SHA3_224", 28, "CKK_SHA3_224_HMAC")
-      , ("SHA3_256", 32, "CKK_SHA3_256_HMAC")
-      , ("SHA3_384", 48, "CKK_SHA3_384_HMAC")
-      , ("SHA3_512", 64, "CKK_SHA3_512_HMAC")
-      , ("SHA_1", 20, "CKK_SHA_1_HMAC")
-      , ("MD5", 16, "CKK_MD5_HMAC")
-      , ("RIPEMD160", 20, "CKK_RIPEMD160_HMAC")
-      ]
+    expand r =
+      [ HmacRecipe ("CKM_" <> digestStem r <> suffix) (drOutLen r) general
+          ("CKK_" <> digestStem r <> "_HMAC")
+      | (suffix, general) <- [("_HMAC", False), ("_HMAC_GENERAL", True)] ]
 
 -- | Resolve a mechanism id to its HMAC recipe, if covered.
 hmacRecipeFor :: MechanismId -> Maybe HmacRecipe
-hmacRecipeFor mid =
-  case [ r | r <- hmacRecipes
-           , MechanismId (mustGeneratedId (hrName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+hmacRecipeFor = recipeLookup mustGeneratedId hrName hmacRecipes

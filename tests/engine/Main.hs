@@ -13,7 +13,6 @@ import qualified DetachedEngineSpec
 import qualified DriverGoldenSpec
 import qualified StdAcquireSpec
 import qualified InitDiagnosticSpec
-import qualified LeaseWedgeDenseSpec
 import qualified LeaseWedgeSpec
 import qualified NativeParamsSpec
 import qualified NotificationsEngineSpec
@@ -58,7 +57,6 @@ main = do
     , StdAcquireSpec.spec envLock
     , InitDiagnosticSpec.spec
     , LeaseWedgeSpec.spec
-    , LeaseWedgeDenseSpec.spec
     , NativeParamsSpec.spec
     , NotificationsEngineSpec.spec envLock
     , CertificateEngineSpec.spec envLock

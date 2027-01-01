@@ -25,6 +25,7 @@ module Haskoki.Operation.KeyManagement.Currency
   ) where
 
 import Control.Monad (guard)
+import Data.Bifunctor (first)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Maybe (isNothing)
@@ -63,7 +64,7 @@ import Haskoki.Recipe.Pbe (pbeDesParity)
 import Haskoki.Recipe.RsaX509 (x509Tail)
 import Haskoki.Request (FunctionId (..), OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (Rules)
-import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitObjects, admitPrivate, admitWritable)
+import Haskoki.Session (AdmitDeny, SessionLogin (LoginSO), admitCode, admitObjects, admitPrivate, admitWritable)
 import Haskoki.Types
   ( ExternalHandle (..)
   , ReturnCode (..)
@@ -97,40 +98,48 @@ workFunction work = case work of
   PwDeriveIv {} -> F_DeriveKey
   PwDerivePub {} -> F_DeriveKey
 
--- | Whether any pending object requests @CKA_TRUSTED=true@. Shared
--- by the submit-time gate ('admitPending') and the completion-time
--- gate ('finishWork'): only the security officer may create or
--- complete such objects (both refuse non-SO sessions with
--- 'CKR_ATTRIBUTE_READ_ONLY' and an empty delta).
+-- | Whether any pending object requests @CKA_TRUSTED=true@.
 pendingWantsTrusted :: PendingWork -> Bool
 pendingWantsTrusted pw = any isTrusted (pendingObjects pw)
   where
     isTrusted po =
       Map.lookup AttrTrusted (poAttrs po) == Just (ValBool True)
 
--- | Writability over the objects a key plan will create: read-only
--- sessions admit session objects and deny token objects
--- (PKCS #11 Base v3.0 section 5.7.1-5.7.3, via 'admitWritable').
--- A write-protected token denies them from any session.
--- Length queries and wrap paths create nothing and always admit.
-admitPending :: Model -> SessionState -> PendingWork -> Either KeyDeny ()
-admitPending model st pw
+-- | Whether a session may run this work: asked before the engine runs,
+-- and the only place that asks, for every call that makes keys. The
+-- session answers first (an expired PIN, private objects without a user,
+-- token objects from a read-only session), the token and the room for the
+-- new objects last. Queries and wrapping make no object and always pass
+-- but for the PIN.
+admitPending :: Rules -> Model -> SessionState -> PendingWork -> Either KeyDeny ()
+admitPending rules model st pw
   | pinExpired model st = Left (KeyDeny CKR_PIN_EXPIRED "the user PIN must be changed first")
-  | otherwise = case admitPrivate (ssLogin st) wantsPrivate of
-    Left deny -> Left (KeyDeny (admitCode deny)
-      "only the normal user may create private objects")
-    Right () -> case admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (pendingWantsToken pw) of
-      Left deny -> Left (KeyDeny (admitCode deny)
-        "cannot create token objects here: read-only session or write-protected token")
-      Right ()
-        | wantsTrusted
-        , ssLogin st /= LoginSO -> Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-            "only the security officer may create TRUSTED=true objects")
-        | otherwise -> Right ()
-  where
-    wantsPrivate = any isPrivate (pendingObjects pw)
-    isPrivate po = mergedIsPrivate (poAttrs po)
-    wantsTrusted = pendingWantsTrusted pw
+  | otherwise = do
+      denied "only the normal user may create private objects"
+        (admitPrivate (ssLogin st) (any (mergedIsPrivate . poAttrs) (pendingObjects pw)))
+      denied "cannot create token objects here: read-only session or write-protected token"
+        (admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (pendingWantsToken pw))
+      admitNewObjects rules model st pw
+
+-- | What may change while the engine works, or between the calls of an
+-- asynchronous job, so it is asked again before the objects are
+-- published: the right to make trusted objects, the token's write
+-- protection and the room that other processes leave.
+admitNewObjects :: Rules -> Model -> SessionState -> PendingWork -> Either KeyDeny ()
+admitNewObjects rules model st pw
+  | pendingWantsTrusted pw
+  , ssLogin st /= LoginSO = Left (KeyDeny CKR_ATTRIBUTE_READ_ONLY
+      "only the security officer may create TRUSTED=true objects")
+  | null new = Right ()
+  | otherwise = do
+      denied "the token is write-protected"
+        (admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw))
+      denied "no room for the new objects"
+        (admitObjects (liveRules model rules) (Map.size (mObjects model)) (length new))
+  where new = pendingObjects pw
+
+denied :: String -> Either AdmitDeny () -> Either KeyDeny ()
+denied reason = first (\deny -> KeyDeny (admitCode deny) reason)
 
 -- | Whether any pending object would live on the token.
 pendingWantsToken :: PendingWork -> Bool
@@ -207,7 +216,6 @@ keyPairCompatible (PwGeneratePair _ _) (FxGenerateKey _ _ input) =
     _ -> False
 keyPairCompatible (PwGenerateKey _) (FxGenerateKey _ _ input) =
   case decodeGenArgs input of
-    Just (GenAes _) -> True
     Just (GenBytes _) -> True
     Just (GenParityBytes _) -> True
     Just (GenTlsPremaster _ _) -> True
@@ -245,14 +253,6 @@ keyPairCompatible _ _ = False
 -- below sees what other processes committed while crypto ran.
 finishWork :: Rules -> Model -> SessionState -> PendingWork -> CryptoResult -> PlanResult
 finishWork rules model st pw res
-  -- Completion-time SO-only TRUSTED gate (T-C03f round 2): the
-  -- submit-time check in 'admitPending' covers sync dispatch, but
-  -- async completions and detached replays publish through this
-  -- finisher - refuse before any shape dispatch, with an empty
-  -- delta (no partial publication).
-  | pendingWantsTrusted pw
-  , ssLogin st /= LoginSO = rejectOf (KeyDeny CKR_ATTRIBUTE_READ_ONLY
-      "only the security officer may complete TRUSTED=true objects")
   | Left deny <- admitted = rejectOf deny
   | otherwise = case (pw, res) of
   (PwGeneratePair pub priv, GotBytes bs) -> case decodeKeyPair bs of
@@ -445,21 +445,7 @@ finishWork rules model st pw res
       , any (maybe False (/= ValBytes BS.empty) . Map.lookup AttrCheckValue . poAttrs) (pendingObjects pw) =
           Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
             "CKA_CHECK_VALUE is not the one of the generated key")
-      -- The token may have become write-protected while a job ran.
-      | Left deny <- admitWritable (tokenProtected model (ssSlot st)) False (pendingWantsToken pw) =
-          Left (KeyDeny (admitCode deny) "the token is write-protected")
-      -- The store may have filled while crypto ran (another
-      -- process committed under the same bound): re-admit the
-      -- pending count against the fresh completion snapshot,
-      -- like the planners, so the second publisher refuses
-      -- instead of locking the store out of its own config.
-      -- Operations that publish no objects (wrapping) skip the
-      -- recheck: there is nothing to admit.
-      | not (null (pendingObjects pw))
-      , Left deny <- admitObjects (liveRules model rules)
-          (Map.size (mObjects model)) (length (pendingObjects pw)) =
-          Left (KeyDeny (admitCode deny) ("admission denied: " ++ show deny))
-      | otherwise = Right ()
+      | otherwise = admitNewObjects rules model st pw
     publish :: PendingObject -> PendingObject -> PlanResult
     publish pub priv = case publishPending model st [pub, priv] of
       Left deny -> rejectOf deny

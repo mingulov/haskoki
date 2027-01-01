@@ -16,17 +16,20 @@ import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
+import Haskoki.Registry.KeySizes (fips186Sizes, rsaModulusOk)
 import Haskoki.Attribute
   ( AttributeType (..)
   , AttributeValue (..)
   )
 import Haskoki.Der
   (curveTable, dhParamsDer, dhParamsDerQ, dsaParamsDer, edwardsNameOfOid, edwardsOidOfParams, montgomeryNameOfOid, montgomeryOidOfParams, namesCurve)
-import Haskoki.Model (liveRules, Model (..), SessionState (..))
+import Haskoki.Model (Model (..), SessionState (..))
+import Haskoki.Object.NewKey (Origin (..), stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
 import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
+import Haskoki.Registry.SymKeygen
 import Haskoki.Operation.KeyManagement.Template
 import Haskoki.Operation.KeyManagement.Types
 import Haskoki.Recipe.Kdf (decodePbkd2Params, maxPbkd2Iters)
@@ -35,8 +38,6 @@ import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry (MechanismId (..), curatedRegistry, lookupBehavior)
 import Haskoki.Registry.Types (Descriptor (..), Operation (..), RoutePolicy (..))
 import Haskoki.Registry.Generated (ckm_ML_KEM_KEY_PAIR_GEN)
-import Haskoki.Rules (Rules)
-import Haskoki.Session (admitCode, admitObjects)
 import Haskoki.Types (ReturnCode (..))
 
 
@@ -62,8 +63,8 @@ withPair st mech wantKey pubT privT argsOf =
         Right (args, pubA', privA') ->
           Right
             ( PwGeneratePair
-                (pendingFromAttrs st (stampGenerated ckoPublicKey mech pubA'))
-                (pendingFromAttrs st (stampGenerated ckoPrivateKey mech privA'))
+                (pendingFromAttrs st (stampKey (Generated mech) pubA'))
+                (pendingFromAttrs st (stampKey (Generated mech) privA'))
             , FxGenerateKey mech BS.empty (encodeGenArgs args)
             )
 
@@ -337,7 +338,7 @@ rsaBitsOf
   -> Either KeyDeny Int
 rsaBitsOf pubA privA = case Map.lookup AttrModulusBits pubA of
   Just (ValULong bits)
-    | bits >= 1024 && bits <= 4096 && even bits -> case Map.lookup AttrModulusBits privA of
+    | rsaModulusOk bits -> case Map.lookup AttrModulusBits privA of
         Nothing -> Right (fromIntegral bits)
         Just (ValULong bits')
           | bits' == bits -> Right (fromIntegral bits)
@@ -368,43 +369,55 @@ dsaDomainOf
   :: Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
 dsaDomainOf pubA privA = do
-  checkSizeBit AttrPrimeBits [1024, 2048, 3072] pubA
-  checkSizeBit AttrPrimeBits [1024, 2048, 3072] privA
-  checkSizeBit AttrSubprimeBits [160, 224, 256] pubA
-  checkSizeBit AttrSubprimeBits [160, 224, 256] privA
-  p <- component AttrPrime pubA privA
-  q <- component AttrSubprime pubA privA
-  g <- component AttrBase pubA privA
-  pure (dsaParamsDer p q g)
+  sizeHints "DSA" (map fst fips186Sizes) pubA privA
+  dsaParamsDer
+    <$> domainPart "DSA" AttrPrime pubA privA
+    <*> domainPart "DSA" AttrSubprime pubA privA
+    <*> domainPart "DSA" AttrBase pubA privA
+
+-- | The sizes that a pair of templates names besides the domain itself
+-- must be sizes that the token serves.
+sizeHints
+  :: String -> [Int] -> Map AttributeType AttributeValue
+  -> Map AttributeType AttributeValue -> Either KeyDeny ()
+sizeHints label primes pubA privA = sequence_
+  [ served t sizes attrs
+  | (t, sizes) <- [(AttrPrimeBits, primes), (AttrSubprimeBits, map snd fips186Sizes)]
+  , attrs <- [pubA, privA] ]
   where
-    checkSizeBit t served attrs = case Map.lookup t attrs of
+    served t sizes attrs = case Map.lookup t attrs of
       Nothing -> Right ()
       Just (ValULong n)
-        | n `elem` served -> Right ()
+        | n `elem` map fromIntegral sizes -> Right ()
         | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DSA size out of range: " ++ show t ++ "=" ++ show n))
+            (label ++ " size out of range: " ++ show t ++ "=" ++ show n))
       Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        ("DSA size attribute is malformed: " ++ show t))
-    component t pub priv = case Map.lookup t pub of
-      Just (ValBytes bs)
-        | BS.null bs -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DSA domain parameter is empty: " ++ show t))
-        | BS.length bs > bound t -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DSA domain parameter oversized: " ++ show t))
-        | otherwise -> case Map.lookup t priv of
-            Nothing -> Right bs
-            Just (ValBytes bs')
-              | bs' == bs -> Right bs
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                  "keypair templates disagree on DSA domain parameters")
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "private DSA domain parameter is malformed")
-      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        ("DSA domain parameter is malformed: " ++ show t))
-      Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-        "DSA keypair templates must carry p, q and g")
-    bound AttrSubprime = 64
-    bound _ = 512
+        (label ++ " size attribute is malformed: " ++ show t))
+
+-- | One number of the domain: the public template must name it, the
+-- private one may repeat it. At most 4096 bits, 512 for a subprime.
+domainPart
+  :: String -> AttributeType -> Map AttributeType AttributeValue
+  -> Map AttributeType AttributeValue -> Either KeyDeny ByteString
+domainPart label t pub priv = case Map.lookup t pub of
+  Just (ValBytes bs)
+    | BS.null bs -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+        (label ++ " domain parameter is empty: " ++ show t))
+    | BS.length bs > (if t == AttrSubprime then 64 else 512) ->
+        Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
+          (label ++ " domain parameter oversized: " ++ show t))
+    | otherwise -> case Map.lookup t priv of
+        Nothing -> Right bs
+        Just (ValBytes bs')
+          | bs' == bs -> Right bs
+          | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+              ("keypair templates disagree on " ++ label ++ " domain parameters"))
+        Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+          ("private " ++ label ++ " domain parameter is malformed"))
+  Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+    (label ++ " domain parameter is malformed: " ++ show t))
+  Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+    (label ++ " keypair templates must carry the domain parameters"))
 
 -- | Take @CKA_VALUE_BITS@ out of a DH private template: it steers
 -- generation and no object stores it (reads derive it from the
@@ -449,18 +462,15 @@ dhDomainOf
   -> Map AttributeType AttributeValue -> Map AttributeType AttributeValue
   -> Either KeyDeny ByteString
 dhDomainOf wantQ pubA privA = do
-  checkSizeBit AttrPrimeBits [1024, 2048, 3072, 4096] pubA
-  checkSizeBit AttrPrimeBits [1024, 2048, 3072, 4096] privA
-  checkSizeBit AttrSubprimeBits [160, 224, 256] pubA
-  checkSizeBit AttrSubprimeBits [160, 224, 256] privA
-  p <- component AttrPrime pubA privA
-  g <- component AttrBase pubA privA
+  sizeHints "DH" (4096 : map fst fips186Sizes) pubA privA
+  p <- domainPart "DH" AttrPrime pubA privA
+  g <- domainPart "DH" AttrBase pubA privA
   case dhStructural p g of
     Just msg -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID msg)
     Nothing -> pure ()
   case (wantQ, Map.lookup AttrSubprime pubA) of
     (True, _) -> do
-      q <- component AttrSubprime pubA privA
+      q <- domainPart "DH" AttrSubprime pubA privA
       case dhSubprime p q of
         Just msg -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID msg)
         Nothing -> pure (dhParamsDerQ p g q)
@@ -497,34 +507,6 @@ dhDomainOf wantQ pubA privA = do
       | BS.null (sig q) || sig q == BS.singleton 1 || not (ltBE q p) =
           Just "X9.42 subprime outside 1 < q < p"
       | otherwise = Nothing
-    checkSizeBit t served attrs = case Map.lookup t attrs of
-      Nothing -> Right ()
-      Just (ValULong n)
-        | n `elem` served -> Right ()
-        | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DH size out of range: " ++ show t ++ "=" ++ show n))
-      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        ("DH size attribute is malformed: " ++ show t))
-    component t pub priv = case Map.lookup t pub of
-      Just (ValBytes bs)
-        | BS.null bs -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DH domain parameter is empty: " ++ show t))
-        | BS.length bs > bound t -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-            ("DH domain parameter oversized: " ++ show t))
-        | otherwise -> case Map.lookup t priv of
-            Nothing -> Right bs
-            Just (ValBytes bs')
-              | bs' == bs -> Right bs
-              | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-                  "keypair templates disagree on DH domain parameters")
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "private DH domain parameter is malformed")
-      Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-        ("DH domain parameter is malformed: " ++ show t))
-      Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-        "DH keypair templates must carry the domain parameters")
-    bound AttrSubprime = 64
-    bound _ = 512
 
 -- | Plan a TLS/SSL3 pre-master keygen: the 2-byte @CK_VERSION@
 -- parameter is required and its bytes lead the 48-byte generic
@@ -549,7 +531,7 @@ planTlsPremaster st mech params tmpl = case BS.unpack params of
     "TLS/SSL3 pre-master needs a 2-byte CK_VERSION")
   where
     effect attrs major minor =
-      ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
+      ( PwGenerateKey (pendingFromAttrs st (stampKey (Generated mech) attrs))
       , FxGenerateKey mech params (encodeGenArgs (GenTlsPremaster major minor))
       )
 
@@ -601,7 +583,7 @@ planPbkd2Gen st mech params tmpl = case decodePbkd2Params params of
       DomainLengths ds -> n `elem` map fromIntegral ds
       DomainRange lo hi -> n >= fromIntegral lo && n <= fromIntegral hi
     effect attrs n =
-      ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
+      ( PwGenerateKey (pendingFromAttrs st (stampKey (Generated mech) attrs))
       , FxGenerateKey mech params (encodeGenArgs (GenPbkd2 n))
       )
 
@@ -648,13 +630,38 @@ planPbeGen st mech params tmpl = case pbeRecipeFor mech of
       keyLen = pbeKeyLen (pbeKind r)
       effect attrs
         | pbeIvLen (pbeKind r) > 0 =
-            ( PwGenerateKeyIv (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs)) keyLen
+            ( PwGenerateKeyIv (pendingFromAttrs st (stampKey (Generated mech) attrs)) keyLen
             , FxGenerateKey mech params (encodeGenArgs (GenPbe keyLen))
             )
         | otherwise =
-            ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
+            ( PwGenerateKey (pendingFromAttrs st (stampKey (Generated mech) attrs))
             , FxGenerateKey mech params (encodeGenArgs (GenPbe keyLen))
             )
+
+-- | Plan one symmetric keygen of 'symKeygens'. A generic secret of a
+-- wrong length refuses with @CKR_KEY_SIZE_RANGE@, a key whose type fixes
+-- its lengths with @CKR_ATTRIBUTE_VALUE_INVALID@.
+planSymKeygen
+  :: SessionState -> SymKeygen -> [(AttributeType, AttributeValue)]
+  -> Either KeyDeny (PendingWork, CryptoEffect)
+planSymKeygen st row tmpl = do
+  attrs <- checkKeyTemplate ckoSecretKey (skKeyType row) tmpl
+  len <- case (Map.lookup AttrValueLen attrs, skLens row) of
+    (Just (ValULong n), lens)
+      | n <= 65535, lenOk lens (fromIntegral n) -> Right (fromIntegral n)
+      | otherwise -> Left (KeyDeny
+          (if skKeyType row == ckkGenericSecret then CKR_KEY_SIZE_RANGE else CKR_ATTRIBUTE_VALUE_INVALID)
+          (skLabel row ++ " length must be " ++ lenDesc lens ++ ": " ++ show n))
+    (Just _, _) -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
+      (skLabel row ++ " value length is malformed"))
+    (Nothing, KeygenFixed d) -> Right d
+    (Nothing, KeygenOneOf (Just d) _) -> Right d
+    (Nothing, _) -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
+      (skLabel row ++ " keygen needs CKA_VALUE_LEN"))
+  Right
+    ( PwGenerateKey (pendingFromAttrs st (stampKey (Generated (skMech row)) attrs))
+    , FxGenerateKey (skMech row) BS.empty
+        (encodeGenArgs ((if skParity row then GenParityBytes else GenBytes) len)) )
 
 -- | Plan key-pair generation: both templates validate fully before
 -- any effect plans, so a bad template yields zero objects. ML-KEM,
@@ -663,17 +670,13 @@ planPbeGen st mech params tmpl = case pbeRecipeFor mech of
 -- 'Haskoki.Operation.Derive'): mechanism, templates, then the
 -- bound check just before the effect.
 planGenerateKeyPair
-  :: Rules -> Model -> SessionState -> MechanismId
+  :: Model -> SessionState -> MechanismId
   -> [(AttributeType, AttributeValue)] -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planGenerateKeyPair rules model st mech pubT privT =
+planGenerateKeyPair model st mech pubT privT =
   case validated of
     Left deny -> KeyDenied deny
-    Right (pw, fx) ->
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 2 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () -> KeyEffect pw fx
+    Right (pw, fx) -> KeyEffect pw fx
   where
     validated
       | mech == MechanismId ckm_ML_KEM_KEY_PAIR_GEN =
@@ -750,17 +753,13 @@ planGenerateKeyPair rules model st mech pubT privT =
 -- pending object. Admission gates last (parse-first): mechanism,
 -- template, then the bound check just before the effect.
 planGenerateKey
-  :: Rules -> Model -> SessionState -> MechanismId -> ByteString
+  :: Model -> SessionState -> MechanismId -> ByteString
   -> [(AttributeType, AttributeValue)]
   -> KeyPlan
-planGenerateKey rules model st mech params tmpl =
+planGenerateKey model st mech params tmpl =
   case validated of
     Left deny -> KeyDenied deny
-    Right (pw, fx) ->
-      case admitObjects (liveRules model rules) (Map.size (mObjects model)) 1 of
-        Left deny -> KeyDenied (KeyDeny (admitCode deny)
-          ("admission denied: " ++ show deny))
-        Right () -> KeyEffect pw fx
+    Right (pw, fx) -> KeyEffect pw fx
   where
     makesKey = case lookupBehavior curatedRegistry mech of
       Just d -> any ((== OpGenerateKey) . routeOperation) (descRoutes d)
@@ -856,100 +855,7 @@ planGenerateKey rules model st mech params tmpl =
               ( PwGenerateKey (pendingFromAttrs st attrs)
               , FxGenerateKey mech BS.empty (encodeGenArgs (GenDsaParams l n))
               )
-      | mech == aesKeyGenMech = case checkKeyTemplate ckoSecretKey ckkAes tmpl of
-          Left deny -> Left deny
-          Right attrs -> case Map.lookup AttrValueLen attrs of
-            Just (ValULong n)
-              | n `elem` [16, 24, 32] -> Right
-                  ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-                  , FxGenerateKey mech BS.empty (encodeGenArgs (GenAes (fromIntegral n)))
-                  )
-              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-                  ("AES length must be 16, 24 or 32 bytes: " ++ show n))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "AES value length is malformed")
-            Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "AES keygen needs CKA_VALUE_LEN")
-      | mech == des3KeyGenMech = case checkKeyTemplate ckoSecretKey ckkDes3 tmpl of
-          Left deny -> Left deny
-          Right attrs -> case Map.lookup AttrValueLen attrs of
-            Just (ValULong n)
-              | n `elem` [16, 24] -> Right
-                  ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-                  , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
-                  )
-              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-                  ("DES3 length must be 16 or 24 bytes: " ++ show n))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "DES3 value length is malformed")
-            -- A missing length mints three-key (24 bytes): the
-            -- mechanism's headline size (16 selects the two-key
-            -- variant explicitly). Fixed-size keygen defaults where
-            -- the size is natural; AES keeps its required length.
-            Nothing -> Right
-              ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-              , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes 24))
-              )
-      | mech == hotpKeyGenMech = case checkKeyTemplate ckoSecretKey ckkHotp tmpl of
-          Left deny -> Left deny
-          Right attrs -> case Map.lookup AttrValueLen attrs of
-            Just (ValULong n)
-              | n >= fromIntegral hotpKeygenMinBytes && n <= fromIntegral hotpKeygenMaxBytes -> Right
-                  ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-                  , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
-                  )
-              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-                  ("HOTP length must be " ++ show hotpKeygenMinBytes ++ " to "
-                    ++ show hotpKeygenMaxBytes ++ " bytes: " ++ show n))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "HOTP value length is malformed")
-            Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "HOTP keygen needs CKA_VALUE_LEN")
-      -- BLAKE2B-512 HMAC keys mint at the digest width only: the
-      -- per-width keygen split (160\/256\/384\/512) exists to fix
-      -- the size, so any other length is inconsistent and a
-      -- missing length is incomplete (the HOTP explicit-length
-      -- precedent, not the DES3 default).
-      -- Table-driven sweep (slice 11a): one arm serves every
-      -- fixed, discrete and ranged symmetric keygen (HMAC keygens
-      -- take a VALUE_LEN-sized key per the standard, so the old
-      -- exact-64 BLAKE2B-512 arm moved into the table).
-      | Just (label, kt, lens, parity) <- lookup mech keygenSweepSpecs =
-          planSweepKeygen st mech label kt lens parity tmpl
-      -- ChaCha20 keys mint at 256 bits only: the single-width
-      -- keygen fixes the size, so any other length is
-      -- inconsistent and a missing length is incomplete (the
-      -- HOTP explicit-length precedent, not the DES3 default).
-      | mech == chacha20KeyGenMech = case checkKeyTemplate ckoSecretKey ckkChacha20 tmpl of
-          Left deny -> Left deny
-          Right attrs -> case Map.lookup AttrValueLen attrs of
-            Just (ValULong n)
-              | n == 32 -> Right
-                  ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-                  , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes 32))
-                  )
-              | otherwise -> Left (KeyDeny CKR_ATTRIBUTE_VALUE_INVALID
-                  ("ChaCha20 length must be 32 bytes: " ++ show n))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "ChaCha20 value length is malformed")
-            Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "ChaCha20 keygen needs CKA_VALUE_LEN")
-      | mech == genericSecretKeyGenMech =
-          case checkKeyTemplate ckoSecretKey ckkGenericSecret tmpl of
-          Left deny -> Left deny
-          Right attrs -> case Map.lookup AttrValueLen attrs of
-            Just (ValULong n)
-              | n >= fromIntegral genericSecretKeygenMinBytes && n <= fromIntegral genericSecretKeygenMaxBytes -> Right
-                  ( PwGenerateKey (pendingFromAttrs st (stampGenerated ckoSecretKey mech attrs))
-                  , FxGenerateKey mech BS.empty (encodeGenArgs (GenBytes (fromIntegral n)))
-                  )
-              | otherwise -> Left (KeyDeny CKR_KEY_SIZE_RANGE
-                  ("generic-secret length must be " ++ show genericSecretKeygenMinBytes ++ " to "
-                    ++ show genericSecretKeygenMaxBytes ++ " bytes: " ++ show n))
-            Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
-              "generic-secret value length is malformed")
-            Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-              "generic-secret keygen needs CKA_VALUE_LEN")
+      | Just row <- symKeygenFor mech = planSymKeygen st row tmpl
       | otherwise =
           Left (KeyDeny CKR_MECHANISM_INVALID
             ("not a key mechanism: " ++ show mech))
@@ -972,16 +878,16 @@ fips186ParamSizes
   :: String -> Bool -> Map AttributeType AttributeValue -> Either KeyDeny (Int, Int)
 fips186ParamSizes label requireSub attrs = case Map.lookup AttrPrimeBits attrs of
   Just (ValULong l)
-    | l == 1024 || l == 2048 || l == 3072 -> case Map.lookup AttrSubprimeBits attrs of
+    | Just dflt <- lookup (fromIntegral l) (reverse fips186Sizes) -> case Map.lookup AttrSubprimeBits attrs of
         Nothing
           | requireSub -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
               (label ++ " parameter generation needs CKA_SUBPRIME_BITS"))
-          | otherwise -> Right (fromIntegral l, dflt (fromIntegral l))
+          | otherwise -> Right (fromIntegral l, dflt)
         Just (ValULong n)
-          | (fromIntegral l, fromIntegral n) `elem` served ->
+          | (fromIntegral l, fromIntegral n) `elem` fips186Sizes ->
               Right (fromIntegral l, fromIntegral n)
           | otherwise -> Left (KeyDeny
-              (if n `elem` map (fromIntegral . snd) served
+              (if n `elem` map (fromIntegral . snd) fips186Sizes
                 then CKR_TEMPLATE_INCONSISTENT else CKR_ATTRIBUTE_VALUE_INVALID)
               (label ++ " (L, N) pair out of range: " ++ show (l, n)))
         Just _ -> Left (KeyDeny CKR_TEMPLATE_INCONSISTENT
@@ -992,13 +898,6 @@ fips186ParamSizes label requireSub attrs = case Map.lookup AttrPrimeBits attrs o
     (label ++ " prime bits are malformed"))
   Nothing -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
     (label ++ " parameter generation needs CKA_PRIME_BITS"))
-  where
-    served :: [(Int, Int)]
-    served = [(1024, 160), (2048, 224), (2048, 256), (3072, 256)]
-    dflt :: Int -> Int
-    dflt 1024 = 160
-    dflt 2048 = 256
-    dflt _ = 256
 
 dsaParamSizes :: Map AttributeType AttributeValue -> Either KeyDeny (Int, Int)
 dsaParamSizes = fips186ParamSizes "DSA" False

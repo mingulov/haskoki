@@ -12,7 +12,7 @@ import Data.Maybe (isJust)
 import qualified Data.Text as T
 
 import Haskoki.Engine.Backend (SigSpec (..))
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Dsa
   ( DsaRecipe (..)
@@ -37,7 +37,7 @@ dsaSpecFor mech params = do
   enc <- dsaEncodingOf params
   alg <- case rdDigestStem r of
     Nothing -> pure Nothing
-    Just stem -> Just <$> rsaDigest stem
+    Just stem -> Just <$> digestOfStem stem
   pure (SigDSA (T.unpack enc) alg)
 
 -- | A DSA mechanism regardless of parameter validity (drives the

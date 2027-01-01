@@ -41,6 +41,7 @@ import Data.Word (Word64, Word8)
 
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU16be, u16be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -97,11 +98,7 @@ tlsKeyMatRecipes =
 
 -- | Resolve a mechanism id to its key-material recipe, if covered.
 tlsKeyMatRecipeFor :: MechanismId -> Maybe TlsKeyMatRecipe
-tlsKeyMatRecipeFor mid =
-  case [ r | r <- tlsKeyMatRecipes
-           , MechanismId (mustGeneratedId (tkmName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+tlsKeyMatRecipeFor = recipeLookup mustGeneratedId tkmName tlsKeyMatRecipes
 
 
 -- | Encode the canonical frame: @prf:u8 mac:u16be key:u16be

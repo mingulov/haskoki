@@ -69,7 +69,7 @@ caseDhValueBits = withRealEnv $ \env -> do
       priv = [ (AttrClass, ValULong ckoPrivateKey), (AttrKeyType, ValULong ckkDh)
              , (AttrToken, ValBool False), (AttrPrivate, ValBool False)
              , (AttrSensitive, ValBool False), (AttrExtractable, ValBool True) ]
-      plan p s = planGenerateKeyPair defaultRules m0 st dhKeyPairGenMech p s
+      plan p s = planGenerateKeyPair m0 st dhKeyPairGenMech p s
       refused label code p s = case plan p s of
         KeyDenied (KeyDeny c _) -> assertEqual label code c
         other -> assertFailure (label ++ ": " ++ show other)

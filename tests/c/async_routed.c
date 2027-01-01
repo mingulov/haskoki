@@ -75,6 +75,7 @@ void check(const char *entry, const char *leg, int good) {  ++assertions;
 
 const char *rv_name(CK_RV code) {  switch (code) {
   case CKR_OK: return "CKR_OK";
+  case CKR_HOST_MEMORY: return "CKR_HOST_MEMORY";
   case CKR_PENDING: return "CKR_PENDING";
   case CKR_CRYPTOKI_NOT_INITIALIZED: return "CKR_CRYPTOKI_NOT_INITIALIZED";
   case CKR_ARGUMENTS_BAD: return "CKR_ARGUMENTS_BAD";
@@ -402,6 +403,9 @@ static void restart_read(int delivered_id) {
     check("restart", "never-issued-id-distinct", id != UNKNOWN_ID);
     refuse_join(target, digest_name, UNKNOWN_ID, fresh.bytes, 32,
                 CKR_SAVED_STATE_INVALID, &fresh, "restart-never-issued-id");
+    /* The writer left a second job attached: it got no id. */
+    refuse_join(target, digest_name, id + 1, fresh.bytes, 32,
+                CKR_SAVED_STATE_INVALID, &fresh, "restart-attached-not-saved");
     if (delivered_id) {
       refuse_join(target, digest_name, id, fresh.bytes, 32,
                   CKR_ARGUMENTS_BAD, &fresh, "restart-delivered-id");
@@ -501,6 +505,7 @@ static const struct async_phase memory_phases[] = {
   {memory_no_store},
   {cancellations},
   {session_churn},
+  {job_table_full},
   {concurrent_completers},
   {race_submit_phase},
   {selector_pages},

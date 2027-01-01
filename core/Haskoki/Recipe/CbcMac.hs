@@ -23,7 +23,7 @@ Consumers:
 * 'Haskoki.Engine.Driver.cbcmacSpecFor' maps covered (mechanism,
   params, key length) triples to the backend cipher spec plus
   truncation; RecipeCbcMacSpec pins the mapping against this table;
-* the driver executes CBC-MAC chaining over the backend ECB route
+* the driver executes CBC-MAC chaining over the backend CBC route
   (real ciphers on the real backend, test constructions on
   synthetic) - pinned by RoutingE2ESpec KATs and SyntheticSpec
   constructions.
@@ -47,6 +47,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec, hmacPlainCodec)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -115,8 +116,4 @@ cbcmacRecipes =
 
 -- | Resolve a mechanism id to its CBC-MAC recipe, if covered.
 cbcmacRecipeFor :: MechanismId -> Maybe CbcMacRecipe
-cbcmacRecipeFor mid =
-  case [ r | r <- cbcmacRecipes
-           , MechanismId (mustGeneratedId (cbmName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+cbcmacRecipeFor = recipeLookup mustGeneratedId cbmName cbcmacRecipes

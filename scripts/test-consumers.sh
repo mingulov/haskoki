@@ -22,6 +22,11 @@
 #                       full-byte agreement, size-query liveness, an
 #                       independent sha256("abc") oracle, cross-worker
 #                       distinctness, and session conservation
+#   dual_routed, recover_routed
+#                       the dual operations and sign/verify-recover on
+#                       every interface version
+#   async_multitoken    detached digests of two tokens across processes:
+#                       resume, competing joiners, cancel and reinit
 #   consumer_blank_token  a client that sets up its own token with
 #                       C_InitToken and C_InitPIN
 #   consumer_processes  several processes on one SQLite store: objects,
@@ -35,10 +40,9 @@
 #                       key derivation
 #   consumer_rts_race   concurrent first-call race against the built
 #                       module: 8 barrier-released threads make their
-#                       first native call (haskoki_async_open) at once,
-#                       in each of 20 fresh processes; every call must
-#                       return a context, and a post-init fork child
-#                       must refuse the native surface
+#                       first call (C_Initialize, or haskoki_rts_ensure before it) at once,
+#                       in each of 20 fresh processes; one C_Initialize
+#                       must win, and a post-init fork child must refuse
 #   rts_midfork_probe   deterministic mid-init fork probe against the
 #                       built module: interposed hs_init_ghc parks the
 #                       winning thread inside init while a mid-init
@@ -102,12 +106,15 @@ fi
 
 [ -f tests/c/message_routed.c ] || fail "message consumer missing"
 [ -f tests/c/async_routed.c ] || fail "async consumer missing"
+[ -f tests/c/async_multitoken.c ] || fail "multitoken consumer missing"
 [ -f tests/c/notifications_routed.c ] || fail "notifications consumer missing"
+[ -f tests/c/dual_routed.c ] || fail "dual consumer missing"
+[ -f tests/c/recover_routed.c ] || fail "recover consumer missing"
 [ -f tests/c/consumer_certificates.c ] || fail "certificates consumer missing"
 [ -f tests/c/consumer_notifications_poll.c ] || fail "notifications polling consumer missing"
 [ -f tests/c/consumer_multithread.c ] || fail "multithread consumer missing"
 SCEN_LIST=$(
-  for scen in tests/c/consumer_*.c tests/c/message_routed.c tests/c/async_routed.c tests/c/notifications_routed.c tests/c/consumer_certificates.c; do
+  for scen in tests/c/consumer_*.c tests/c/message_routed.c tests/c/async_routed.c tests/c/notifications_routed.c tests/c/consumer_certificates.c tests/c/dual_routed.c tests/c/recover_routed.c tests/c/async_multitoken.c; do
     [ -f "$scen" ] && printf '%s\n' "$scen"
   done | LC_ALL=C sort -u
 )
@@ -144,6 +151,12 @@ else
     || fail "async consumer must occur exactly once"
   [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/notifications_routed.c')" -eq 1 ] \
     || fail "notifications consumer must occur exactly once"
+  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/async_multitoken.c')" -eq 1 ] \
+    || fail "multitoken consumer must occur exactly once"
+  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/dual_routed.c')" -eq 1 ] \
+    || fail "dual consumer must occur exactly once"
+  [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/recover_routed.c')" -eq 1 ] \
+    || fail "recover consumer must occur exactly once"
   [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/consumer_certificates.c')" -eq 1 ] \
     || fail "certificates consumer must occur exactly once"
   [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx 'tests/c/consumer_notifications_poll.c')" -eq 1 ] \
@@ -202,11 +215,47 @@ run_scenario() {
     return 0
   fi
   echo "scenario compiled: $BIN (headers: spec/vendor)"
-  ec=0; "$BIN" "$SO" || ec=$?
-  echo "child exit: $base $ec"
+  case "$base" in
+    dual_routed|recover_routed)
+      for v in 2.40 3.0 3.1 3.2; do
+        run_binary "$base $v" "$BIN" "$SO" --version "$v" --legs all
+      done ;;
+    async_multitoken) run_multitoken "$BIN" ;;
+    *) run_binary "$base" "$BIN" "$SO" ;;
+  esac
+}
+
+# One process per mode, each with its own store: A detaches one digest
+# per token and exits, B resumes them, C races two joiners across a fork,
+# D cancels and reinitializes.
+run_multitoken() {
+  mt=$(mktemp -d "$TMPD/multitoken.XXXXXX") || fail "mktemp failed"
+  mkdir "$mt/ab" "$mt/c" "$mt/d" || fail "mktemp failed"
+  run_binary "async_multitoken A" "$1" A "$SO" "$mt/ab" > "$mt/a.out" 2>&1
+  cat "$mt/a.out"
+  grep -q '^child exit: async_multitoken A 0$' "$mt/a.out" \
+    || FAILURES="$FAILURES async_multitoken(A)"
+  ids=$(sed -n 's/^PID0=\([0-9]*\) PID1=\([0-9]*\)$/\1 \2/p' "$mt/a.out")
+  if [ -n "$ids" ]; then
+    # shellcheck disable=SC2086
+    run_binary "async_multitoken B" "$1" B "$SO" "$mt/ab" $ids
+  else
+    echo "FAIL: async_multitoken A reported no job ids"
+    FAILURES="$FAILURES async_multitoken(ids)"
+  fi
+  run_binary "async_multitoken C" "$1" C "$SO" "$mt/c"
+  run_binary "async_multitoken D" "$1" D "$SO" "$mt/d"
+  rm -rf "$mt"
+}
+
+run_binary() {
+  # $1 = name, rest = command
+  name=$1; shift
+  ec=0; "$@" || ec=$?
+  echo "child exit: $name $ec"
   if [ "$ec" -ne 0 ]; then
-    echo "FAIL: $base reported failures"
-    FAILURES="$FAILURES $base(exit $ec)"
+    echo "FAIL: $name reported failures"
+    FAILURES="$FAILURES $name(exit $ec)"
   fi
 }
 

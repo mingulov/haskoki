@@ -36,13 +36,13 @@ import Haskoki.Operation.KeyManagement
   , keyBytesOf
   , mechAllowed
   )
+import Haskoki.Operation.Derive.Framing (prfHashLen)
 import Haskoki.Recipe.Ecdh
   ( xdhSecretWidth
   )
 import Haskoki.Recipe.Ecdsa (ecdsaCurveOfDer)
 import Haskoki.Recipe.Kdf
   ( kdfCodeDigest
-  , kdfDigestWidth
   )
 import Haskoki.Recipe.Ike
   ( IkeKind (..)
@@ -260,20 +260,15 @@ ikeCeiling :: IkeKind -> Word8 -> Maybe Int
 ikeCeiling kind prf = case kind of
   Ike2PrfPlus -> blockCeiling
   Ike1Extended -> Just maxIkeOutput
-  IkePrf -> digestWidth
-  Ike1Prf -> digestWidth
+  IkePrf -> prfWidth
+  Ike1Prf -> prfWidth
   where
-    digestWidth = do
-      stem <- kdfCodeDigest (fromIntegral prf)
-      kdfDigestWidth stem
+    prfWidth = prfHashLen prf
     -- prf+ runs a single-byte counter: 255 blocks of the hash
     -- width. The flat cap over-admits small hashes (SHA-256
     -- tops out at 8160, not 16320); the backend refuses past
     -- the counter capacity, so the planner must too.
-    blockCeiling = do
-      stem <- kdfCodeDigest (fromIntegral prf)
-      hLen <- kdfDigestWidth stem
-      pure (255 * hLen)
+    blockCeiling = (255 *) <$> prfWidth
 
 -- | Base/peer curve agreement: a mismatch denies only when BOTH
 -- sides scan as DER EC keys on different curves. Unscannable sides

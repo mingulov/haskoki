@@ -10,10 +10,6 @@
  *     and SHA-512 (FIPS "abc" bytes), multipart update/final flows,
  *     and init/update/final edge codes, on a real session in both
  *     topologies
- *   - the SAME bytes via the routed haskoki_crypto_* trampolines
- *     (Haskell engine path; prototypes redeclared locally, never from
- *     provider headers) and a byte cross-check between both paths
- *     (direct topology only; the shim has no vendor trampolines)
  *   - REAL session and object flows: create/get/
  *     copy/find/destroy incl. visibility, the find cursor, and edge
  *     codes
@@ -26,8 +22,8 @@
  * Topology: HASKOKI_CONSUMER_TOPOLOGY=proxy selects proxy-mode
  * expectations for handle-carrying calls (CKR_SESSION_HANDLE_INVALID
  * from shim-side session validation - the backend never sees these
- * calls) and skips the routed-trampoline section. Lines prefixed
- * "crypto:"/"routed:" carry topology-specific assertions; all other
+ * calls). Lines prefixed
+ * "crypto:" carry topology-specific assertions; all other
  * check lines carry topology-independent assertions over forwarded
  * calls, and the parity script diffs exactly those lines
  * direct-vs-proxied.
@@ -107,7 +103,6 @@ int main(int argc, char **argv) {
   CHECK(rv == CKR_OK, "C_Initialize ok");
 
   fx.f = f;
-  fx.handle = handle;
   fx.isProxy = isProxy;
   fx.wsess = 0;
   fx.sealedKey = 0;

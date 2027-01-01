@@ -55,7 +55,6 @@ module Haskoki.Recipe.Kdf
   , kdfShaWidth
   , kdfXofStem
   , kdfCodeDigest
-  , kdfDigestWidth
   , maxPbkd2Iters
   ) where
 
@@ -64,6 +63,8 @@ import qualified Data.ByteString as BS
 import Data.Text (Text)
 
 import Haskoki.Bytes (exactU64be, u64be)
+import Haskoki.Recipe.Digest (digestWidth)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -96,27 +97,6 @@ kdfCodecFor r
 -- small input refuse typed instead of hanging the engine).
 maxPbkd2Iters :: Int
 maxPbkd2Iters = 10000000
-
--- | Digest stems onto output widths in bytes. The domain is
--- exactly the 'kdfCodeDigest' range (pinned by RecipeKdfSpec):
--- HKDF defaults and ceilings derive from the PRF through this
--- table, never from a hardcoded hash.
-kdfDigestWidth :: Text -> Maybe Int
-kdfDigestWidth stem
-  | stem == "MD5" = Just 16
-  | stem == "SHA_1" = Just 20
-  | stem == "SHA224" = Just 28
-  | stem == "SHA256" = Just 32
-  | stem == "SHA384" = Just 48
-  | stem == "SHA512" = Just 64
-  | stem == "SHA512_224" = Just 28
-  | stem == "SHA512_256" = Just 32
-  | stem == "SHA3_224" = Just 28
-  | stem == "SHA3_256" = Just 32
-  | stem == "SHA3_384" = Just 48
-  | stem == "SHA3_512" = Just 64
-  | stem == "RIPEMD160" = Just 20
-  | otherwise = Nothing
 
 -- | Engine-local PRF codes over the fixed-width digests (the
 -- driver's HMAC selector; the driver additionally requires the
@@ -195,24 +175,7 @@ kdfXofStem r = case rkDigestStem r of
 -- 'Nothing' for PBKD2 (unbounded construction, shared ceiling)
 -- and the SHAKE XOF rows (width rides the template length).
 kdfShaWidth :: KdfRecipe -> Maybe Int
-kdfShaWidth r = case rkDigestStem r of
-  Just "BLAKE2B_512" -> Just 64
-  Just "BLAKE2B_160" -> Just 20
-  Just "BLAKE2B_256" -> Just 32
-  Just "BLAKE2B_384" -> Just 48
-  Just "MD5" -> Just 16
-  Just "SHA_1" -> Just 20
-  Just "SHA224" -> Just 28
-  Just "SHA256" -> Just 32
-  Just "SHA384" -> Just 48
-  Just "SHA512" -> Just 64
-  Just "SHA512_224" -> Just 28
-  Just "SHA512_256" -> Just 32
-  Just "SHA3_224" -> Just 28
-  Just "SHA3_256" -> Just 32
-  Just "SHA3_384" -> Just 48
-  Just "SHA3_512" -> Just 64
-  _ -> Nothing
+kdfShaWidth r = rkDigestStem r >>= digestWidth
 
 -- | All nineteen covered mechanisms (twelve SHA rows, four
 -- BLAKE2B rows, two SHAKE XOF rows, PBKD2).
@@ -241,8 +204,4 @@ kdfRecipes =
 
 -- | Resolve a mechanism id to its KDF recipe, if covered.
 kdfRecipeFor :: MechanismId -> Maybe KdfRecipe
-kdfRecipeFor mid =
-  case [ r | r <- kdfRecipes
-           , MechanismId (mustGeneratedId (rkName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+kdfRecipeFor = recipeLookup mustGeneratedId rkName kdfRecipes

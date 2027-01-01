@@ -25,7 +25,6 @@ module Haskoki.FFI.Standard.Sign
   , runKeyedInitParams
   ) where
 
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Word ( Word64, Word8)
 import Foreign.C.Types ( CULong (..))
@@ -33,7 +32,6 @@ import Foreign.Ptr ( Ptr, nullPtr)
 import Foreign.StablePtr
   ( StablePtr
   )
-import Foreign.Storable ( peek)
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.FFI.Decode ( decodeInputBytes)
@@ -151,20 +149,11 @@ haskokiStdSignInit ctx h mech pParams paramsLen key =
 haskokiStdSign
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdSign ctx h pData (CULong dataLen) pSig pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotSign
-      else do
-        eInput <- decodeInputBytes pData dataLen
-        case eInput of
-          Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
-          Right input -> withStdAsyncIdle inst sid $
-            if pSig == nullPtr then runCryptoQuery inst sid SlotSign F_Sign
-                input "sign" pLen
-            else do
-                CULong cap <- peek pLen
-                runStdSignBuffered inst sid input pSig pLen cap
+haskokiStdSign ctx h pData dataLen pSig pLen =
+  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) pData dataLen pSig pLen $ \inst sid input ->
+    withStdAsyncIdle inst sid . maybe
+      (runCryptoQuery inst sid SlotSign F_Sign input "sign" pLen)
+      (runStdSignBuffered inst sid input pSig pLen)
 
 -- | Sign multipart update.
 haskokiStdSignUpdate
@@ -183,17 +172,9 @@ haskokiStdSignUpdate ctx h pData (CULong dataLen) =
 haskokiStdSignFinal
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdSignFinal ctx h pSig pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotSign
-      else withStdAsyncIdle inst sid $
-        if pSig == nullPtr
-          then runCryptoQuery inst sid SlotSign F_SignFinal BS.empty
-            "sign" pLen
-          else do
-            CULong cap <- peek pLen
-            runCryptoBuffered inst sid SlotSign F_SignFinal BS.empty
-              "sign" pSig pLen cap
+  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) nullPtr 0 pSig pLen $ \inst sid input ->
+    withStdAsyncIdle inst sid
+      . cryptoOutput inst sid SlotSign F_SignFinal input "sign" pSig pLen
 
 -- | Initialize a verify operation over one key.
 haskokiStdVerifyInit
@@ -402,21 +383,9 @@ haskokiStdSignRecoverInit ctx h mech pParams paramsLen key =
 haskokiStdSignRecover
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdSignRecover ctx h pData (CULong dataLen) pSig pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotSign
-      else do
-        eInput <- decodeInputBytes pData dataLen
-        case eInput of
-          Left err -> refuseDecodeTerminate inst sid SlotSign CKR_DATA_LEN_RANGE err
-          Right input
-            | pSig == nullPtr -> runCryptoQuery inst sid SlotSign F_SignRecover
-                input "sign-recover" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoBuffered inst sid SlotSign F_SignRecover input "sign-recover"
-                  pSig pLen cap
+haskokiStdSignRecover ctx h pData dataLen pSig pLen =
+  outputCall ctx h [SlotSign] (inputFailure CKR_DATA_LEN_RANGE) pData dataLen pSig pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotSign F_SignRecover input "sign-recover" pSig pLen
 
 -- | Initialize a verify-recover operation over one key.
 haskokiStdVerifyRecoverInit
@@ -432,18 +401,6 @@ haskokiStdVerifyRecoverInit ctx h mech pParams paramsLen key =
 haskokiStdVerifyRecover
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8
   -> Ptr CULong -> IO CULong
-haskokiStdVerifyRecover ctx h pBlock (CULong blockLen) pData pLen =
-  withStdCtx ctx $ \inst -> withStdSession inst h $ \sid ->
-    if pLen == nullPtr
-      then refuseArgsTerminate inst sid SlotVerify
-      else do
-        eInput <- decodeInputBytes pBlock blockLen
-        case eInput of
-          Left err -> refuseDecodeTerminate inst sid SlotVerify CKR_SIGNATURE_LEN_RANGE err
-          Right input
-            | pData == nullPtr -> runCryptoQuery inst sid SlotVerify F_VerifyRecover
-                input "verify-recover" pLen
-            | otherwise -> do
-                CULong cap <- peek pLen
-                runCryptoBuffered inst sid SlotVerify F_VerifyRecover input "verify-recover"
-                  pData pLen cap
+haskokiStdVerifyRecover ctx h pBlock blockLen pData pLen =
+  outputCall ctx h [SlotVerify] (inputFailure CKR_SIGNATURE_LEN_RANGE) pBlock blockLen pData pLen $ \inst sid input ->
+    cryptoOutput inst sid SlotVerify F_VerifyRecover input "verify-recover" pData pLen

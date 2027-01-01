@@ -40086,7 +40086,7 @@ CKM_CAMELLIA_MAC|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_CAMELLIA_MAC|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_CAMELLIA_MAC|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_CAMELLIA_MAC|sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_CAMELLIA_MAC|sign|empty|present|GotBytes len=8 fnv=85e606a6257fae0e
 CKM_CAMELLIA_MAC|sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -40134,7 +40134,7 @@ CKM_CAMELLIA_MAC|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_CAMELLIA_MAC|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_CAMELLIA_MAC|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_CAMELLIA_MAC|msg-sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_CAMELLIA_MAC|msg-sign|empty|present|GotBytes len=8 fnv=85e606a6257fae0e
 CKM_CAMELLIA_MAC|msg-sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_CAMELLIA_MAC|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_CAMELLIA_MAC|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -41402,7 +41402,7 @@ CKM_ARIA_MAC|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_ARIA_MAC|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_ARIA_MAC|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_ARIA_MAC|sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_ARIA_MAC|sign|empty|present|GotBytes len=8 fnv=ad3ad87a9560cb8f
 CKM_ARIA_MAC|sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -41450,7 +41450,7 @@ CKM_ARIA_MAC|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_ARIA_MAC|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_ARIA_MAC|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_ARIA_MAC|msg-sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_ARIA_MAC|msg-sign|empty|present|GotBytes len=8 fnv=ad3ad87a9560cb8f
 CKM_ARIA_MAC|msg-sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_ARIA_MAC|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_ARIA_MAC|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -51051,7 +51051,7 @@ CKM_AES_MAC|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_MAC|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_AES_MAC|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_MAC|sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_AES_MAC|sign|empty|present|GotBytes len=8 fnv=a64ef8724f29207a
 CKM_AES_MAC|sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -51099,7 +51099,7 @@ CKM_AES_MAC|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_MAC|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_AES_MAC|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_MAC|msg-sign|empty|present|GotBytes len=8 fnv=8c9ad8b75c93d636
+CKM_AES_MAC|msg-sign|empty|present|GotBytes len=8 fnv=a64ef8724f29207a
 CKM_AES_MAC|msg-sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CBC-MAC needs raw symmetric key bytes"
 CKM_AES_MAC|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_MAC|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -52074,7 +52074,7 @@ CKM_AES_CMAC|cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_CMAC|cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_AES_CMAC|sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_CMAC|sign|empty|present|GotBytes len=16 fnv=2b451c6558675332
+CKM_AES_CMAC|sign|empty|present|GotBytes len=16 fnv=f218c95681f77386
 CKM_AES_CMAC|sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
@@ -52122,7 +52122,7 @@ CKM_AES_CMAC|msg-cipher-dec|malformed|present|CryptoUnsupported<=fx>
 CKM_AES_CMAC|msg-cipher-dec|malformed|present-der|CryptoUnsupported<=fx>
 CKM_AES_CMAC|msg-sign|empty|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|msg-sign|empty|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"
-CKM_AES_CMAC|msg-sign|empty|present|GotBytes len=16 fnv=2b451c6558675332
+CKM_AES_CMAC|msg-sign|empty|present|GotBytes len=16 fnv=f218c95681f77386
 CKM_AES_CMAC|msg-sign|empty|present-der|GotCryptoError CryptoBadKey "driver" "CMAC needs raw symmetric key bytes"
 CKM_AES_CMAC|msg-sign|malformed|nokey|GotCryptoError CryptoBadKey "driver" "effect binds no key"
 CKM_AES_CMAC|msg-sign|malformed|missing|GotCryptoError CryptoBadKey "driver" "unknown key object: ObjectId {unObjectId = 7}"

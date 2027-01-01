@@ -1,23 +1,22 @@
 /* tests/c/rts_midfork_probe.c - deterministic mid-init fork probe.
  *
- * The unlocked native exports reach haskoki_rts_ensure without any
- * lock. The thread that wins the boot-PID swap starts the RTS with
- * hs_init_ghc while losers in the boot process wait for that start
- * to finish; a process forked mid-init must refuse instead of
- * waiting on a winner thread that does not exist in the child.
+ * The thread that wins the boot-PID swap in haskoki_rts_ensure starts
+ * the RTS with hs_init_ghc while losers in the boot process wait for
+ * that start to finish; a process forked mid-init must refuse instead
+ * of waiting on a winner thread that does not exist in the child.
  *
  * Deterministic interposition: this executable exports its own
  * hs_init_ghc (linked -rdynamic; scripts/test-consumers.sh builds
  * this probe the way it builds rts_caps_probe, with the RTS
  * include dir). The dlopen'd module's undefined hs_init_ghc binds
  * to it, so the winner thread parks inside "init" until the probe
- * releases it. While parked, the probe forks the mid-init child
- * and checks it refuses every surface promptly:
- * haskoki_c_entry_ok 0, haskoki_rts_ensure -1,
- * haskoki_async_open NULL, C_Initialize CKR_GENERAL_ERROR.
- * A loser thread started while parked must still be waiting (it
- * must not enter Haskell early); after release both contexts must
- * be live, and a post-init fork child must refuse the same way.
+ * releases it. While parked (the winner is in C_Initialize), the
+ * probe forks the mid-init child and checks it refuses promptly:
+ * haskoki_c_entry_ok 0, haskoki_rts_ensure -1, C_Initialize
+ * CKR_GENERAL_ERROR. A loser thread that calls haskoki_rts_ensure
+ * while parked must still be waiting (it must not go on to Haskell
+ * early); after release the winner's C_Initialize and the loser
+ * succeed, and a post-init fork child must refuse the same way.
  *
  * Every wait is bounded: a 60s self-alarm covers the whole parent
  * run (the joins, the reaps, and the release spin), each forked
@@ -43,21 +42,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* Local opaque handles (consumer-independence: no provider headers
- * beyond dlsym names; cf. tests/c/async_attached.c). Rts.h is the
- * toolchain header for the interposed init signature; pkcs11.h is
- * the pinned interface family. */
-typedef void *(*open_fn)(void);
-typedef void (*close_fn)(void **);
+/* Rts.h is the toolchain header for the interposed init signature;
+ * pkcs11.h is the pinned interface family. */
 typedef int (*int_fn)(void);
 typedef void (*init_fn)(int *, char ***, RtsConfig);
 
 static void *g_h;
-static open_fn g_open;
-static close_fn g_close;
 static int_fn g_entry_ok;
 static int_fn g_ensure;
-static CK_C_GetFunctionList g_get_list;
+static CK_FUNCTION_LIST_PTR g_fl;
 static atomic_int g_in_init;
 static atomic_int g_release;
 static atomic_int g_loser_done;
@@ -113,18 +106,18 @@ void hs_init_ghc(int *argc, char **argv[], RtsConfig conf) {
   real(argc, argv, conf);
 }
 
-static void *r_winner;
-static void *r_loser;
+static CK_RV r_winner;
+static int r_loser;
 
 static void *winner(void *arg) {
   (void)arg;
-  r_winner = g_open();
+  r_winner = g_fl->C_Initialize(NULL_PTR);
   return NULL;
 }
 
 static void *loser(void *arg) {
   (void)arg;
-  r_loser = g_open();
+  r_loser = g_ensure();
   atomic_store(&g_loser_done, 1);
   return NULL;
 }
@@ -132,10 +125,8 @@ static void *loser(void *arg) {
 /* One fork child (mid- or post-init): refuse every surface. Runs
  * under a 10s self-alarm; silent except for the refusal lines. */
 static int child_checks(const char *tag) {
-  void *r;
   int e;
   int ok = 1;
-  CK_FUNCTION_LIST_PTR fl = NULL_PTR;
   CK_RV rv;
   alarm(10);
   e = g_entry_ok();
@@ -148,20 +139,10 @@ static int child_checks(const char *tag) {
   if (e != -1) {
     ok = 0;
   }
-  r = g_open();
-  printf("%s child: async_open=%p\n", tag, r);
-  if (r != NULL) {
+  rv = g_fl->C_Initialize(NULL_PTR);
+  printf("%s child: C_Initialize=0x%lx\n", tag, (unsigned long)rv);
+  if (rv != CKR_GENERAL_ERROR) {
     ok = 0;
-  }
-  if (g_get_list(&fl) != CKR_OK || fl == NULL_PTR) {
-    printf("%s child: function list unavailable\n", tag);
-    ok = 0;
-  } else {
-    rv = fl->C_Initialize(NULL_PTR);
-    printf("%s child: C_Initialize=0x%lx\n", tag, (unsigned long)rv);
-    if (rv != CKR_GENERAL_ERROR) {
-      ok = 0;
-    }
   }
   fflush(stdout);
   return ok ? 0 : 1;
@@ -202,6 +183,7 @@ int main(int argc, char **argv) {
   int i;
   int fails = 0;
   int parent_ok;
+  CK_C_GetFunctionList get_list;
 
   if (argc != 2) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
@@ -215,13 +197,11 @@ int main(int argc, char **argv) {
     unlink(g_cfg_path);
     return 2;
   }
-  g_open = (open_fn)dlsym(g_h, "haskoki_async_open");
-  g_close = (close_fn)dlsym(g_h, "haskoki_async_close");
   g_entry_ok = (int_fn)dlsym(g_h, "haskoki_c_entry_ok");
   g_ensure = (int_fn)dlsym(g_h, "haskoki_rts_ensure");
-  g_get_list = (CK_C_GetFunctionList)dlsym(g_h, "C_GetFunctionList");
-  if (g_open == NULL || g_close == NULL || g_entry_ok == NULL ||
-      g_ensure == NULL || g_get_list == NULL) {
+  get_list = (CK_C_GetFunctionList)dlsym(g_h, "C_GetFunctionList");
+  if (g_entry_ok == NULL || g_ensure == NULL || get_list == NULL ||
+      get_list(&g_fl) != CKR_OK || g_fl == NULL_PTR) {
     printf("dlsym failed: %s\n", dlerror());
     unlink(g_cfg_path);
     return 2;
@@ -266,16 +246,15 @@ int main(int argc, char **argv) {
   atomic_store(&g_release, 1);
   pthread_join(w, NULL);
   pthread_join(l, NULL);
-  printf("winner=%p loser=%p\n", r_winner, r_loser);
-  if (r_winner == NULL || r_loser == NULL) {
+  printf("winner C_Initialize=0x%lx loser rts_ensure=%d\n",
+         (unsigned long)r_winner, r_loser);
+  if (r_winner != CKR_OK || r_loser != 0) {
     fails++;
   }
   fails += fork_and_check("post-init");
-  if (r_winner != NULL) {
-    g_close(&r_winner);
-  }
-  if (r_loser != NULL) {
-    g_close(&r_loser);
+  if (r_winner == CKR_OK && g_fl->C_Finalize(NULL_PTR) != CKR_OK) {
+    printf("FAIL: C_Finalize in the parent\n");
+    fails++;
   }
   unlink(g_cfg_path);
   printf("%s (fails=%d)\n", fails ? "FAIL" : "PASS", fails);

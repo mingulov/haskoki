@@ -76,6 +76,7 @@ import System.Posix.Files
   , statusChangeTimeHiRes
   )
 
+import Haskoki.Registry.KeySizes (rsaMaxBits, rsaMinBits, rsaModulusOk)
 import Haskoki.Attribute.Generated (attributeIdByName)
 import Haskoki.Der (primeCurveBits)
 import Haskoki.Registry.Experimental.Generated (experimentalIdByName)
@@ -444,13 +445,12 @@ mechanism :: String -> String -> Either String (String, Word64)
 mechanism key name = maybe (Left (key ++ ": unknown mechanism " ++ name))
   (Right . (,) name) (named generatedIdByName name <|> named experimentalIdByName name)
 
--- | An entry of @gen_rsa_sizes@: a size the module generates (even,
--- 1024 to 4096, the generation window of the planner and the
--- mechanism catalog).
+-- | An entry of @gen_rsa_sizes@: a size the module generates ('rsaModulusOk').
 genRsaSize :: String -> Either String (String, Int)
 genRsaSize entry = case number entry of
-  Just n | n >= 1024 && n <= 4096 && even n -> Right (entry, n)
-  Just _ -> bad "not a supported generation size (even, 1024 to 4096)"
+  Just n | rsaModulusOk n -> Right (entry, n)
+  Just _ -> bad ("not a supported generation size (even, "
+    ++ show (rsaMinBits :: Int) ++ " to " ++ show (rsaMaxBits :: Int) ++ ")")
   Nothing -> bad "not a number"
   where
     bad :: Refuse

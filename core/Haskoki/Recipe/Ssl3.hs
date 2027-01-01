@@ -52,6 +52,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU16be, u16be)
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -120,11 +121,7 @@ ssl3Recipes =
 
 -- | Resolve a mechanism id to its SSL3 recipe, if covered.
 ssl3RecipeFor :: MechanismId -> Maybe Ssl3Recipe
-ssl3RecipeFor mid =
-  case [ r | r <- ssl3Recipes
-           , MechanismId (mustGeneratedId (ssl3Name r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+ssl3RecipeFor = recipeLookup mustGeneratedId ssl3Name ssl3Recipes
 
 
 -- | Encode the master frame: @crLen:u16be cr srLen:u16be

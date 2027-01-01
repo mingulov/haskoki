@@ -326,7 +326,6 @@ caseFunnel = do
         , "src/Haskoki/Engine/Driver.hs"
         , "core/Haskoki/Operation/KeyManagement.hs"
         , "src/Haskoki/Runtime/Async.hs"
-        , "src/Haskoki/Runtime/Async/Close.hs"
         , "src/Haskoki/Runtime/Async/Completion.hs"
         , "src/Haskoki/Runtime/Async/Jobs.hs"
         , "src/Haskoki/Runtime/Async/Lease.hs"

@@ -40,11 +40,13 @@ import Haskoki.FFI.Encode
   , EncodeReport (..)
   , encodeLength
   , encodeWrites
+  , nativeToWrite
   )
 import Haskoki.Object (decodeHandle)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , ModelFault (..)
+  , NativeOutput (..)
   , PreparedCommit (..)
   , ResourceRelease (..)
   , StateDelta (..)
@@ -113,6 +115,7 @@ spec = testGroup "exact output planning"
   , testCase "encode: missing binding fails clean, full width lands" caseEncodeBad
   , testCase "encode: nested writeback lands at its path" caseEncodeNested
   , testCase "encode: length answers poke or reject null" caseEncodeLength
+  , testCase "native byte outputs round-trip to writes" caseNativeToWrite
   , testCase "A05: no callbacks while holding the model gate" caseGateNoCallbacks
   , testCase "A05: gate probe detects held gate" caseGateProbeDetects
   , testCase "A05: faulted publish skips delivery" caseGateFaultSkipsDelivery
@@ -693,3 +696,12 @@ openSynthetic = do
     EngineOk be -> pure be
     EngineFail err ->
       assertFailure ("synthetic open failed: " ++ show err) >> undefined
+
+caseNativeToWrite :: IO ()
+caseNativeToWrite = do
+  let region = RegionBytes "d" (IntentBuffer 9)
+  assertEqual "bytes round-trip"
+    (Just (TypedWrite ["d"] region (PayloadBytes "bytes")))
+    (nativeToWrite (NativeOutput region "bytes"))
+  assertEqual "scalar refuses" Nothing
+    (nativeToWrite (NativeOutput (RegionScalar "s") "bytes"))

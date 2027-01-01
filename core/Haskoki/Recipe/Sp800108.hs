@@ -67,6 +67,7 @@ import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Bytes (takeU64be, u64be)
 import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacRecipeFor, hmacRecipes)
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -255,11 +256,7 @@ sp800Recipes =
 
 -- | Resolve a mechanism id to its SP 800-108 recipe, if covered.
 sp800RecipeFor :: MechanismId -> Maybe Sp800Recipe
-sp800RecipeFor mid =
-  case [ r | r <- sp800Recipes
-           , MechanismId (mustGeneratedId (rsName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+sp800RecipeFor = recipeLookup mustGeneratedId rsName sp800Recipes
 
 -- | A PRF mechanism id onto its frame code: the mechanism must
 -- resolve to a served HMAC row whose stem sits in the

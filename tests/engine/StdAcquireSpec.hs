@@ -86,7 +86,6 @@ import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
   , StorageKind (..)
-  , TraceCfg (..)
   , defaultConfig
   )
 import Haskoki.Runtime.Lifecycle (envTracer)
@@ -105,7 +104,7 @@ spec envLock = testGroup "Acquisition hooks"
   , testCase "std success counts balance" caseStdSuccess
   , testCase "std acquisition threads its tracer" caseStdTracerThreaded
   , testCase "std publish emits the kept cause" caseStdPublishEmitsCause
-  , testCase "std close drains the trace file" caseStdCloseDrainsTrace
+  , testCase "instance close drains the trace file" (caseInstanceCloseDrainsTrace envLock)
   , testCase "std async unwind releases the store" caseStdAsyncUnwind
   , testCase "std open dishonest config is NULL" (caseStdEnvDishonest envLock)
   , testCase "Instance open dishonest config is NULL" (caseInstanceEnvDishonest envLock)
@@ -261,11 +260,10 @@ caseStdPublishEmitsCause = do
         assertBool "names the ctor" ("CryptoFailed" `isInfixOf` line)
       other -> fail ("expected exactly one row, got: " ++ show (length other))
 
-caseStdCloseDrainsTrace :: IO ()
-caseStdCloseDrainsTrace = withPrivateDir $ \tmp -> do
+caseInstanceCloseDrainsTrace :: MVar () -> IO ()
+caseInstanceCloseDrainsTrace envLock = withPrivateDir $ \tmp -> do
   let path = tmp ++ "/trace.jsonl"
-      cfg = defaultConfig
-        { cfgTrace = (cfgTrace defaultConfig) { tcPath = path, tcEnabled = True } }
+      config = tmp ++ "/config.toml"
       rej = Rejection
         { rejCode = CKR_GENERAL_ERROR
         , rejOutputs = []
@@ -274,11 +272,15 @@ caseStdCloseDrainsTrace = withPrivateDir $ \tmp -> do
         , rejReasons = ["kept failure"]
         , rejCause = Just (CryptoCause F_Digest (CryptoFailed "boom"))
         }
-  sp <- openStdInstanceWith stdAcquisition cfg
-  assertBool "open succeeds" (not (isNull sp))
-  inst <- deRefStablePtr sp
-  _ <- publishRejectionE inst rej
-  haskokiStdClose sp
+  writeFile config $ unlines
+    ["schema_version = 1", "[trace]", "enabled = true", "path = " ++ show path]
+  withConfigEnv envLock (Just config) $
+    bracket haskokiInstanceOpen haskokiInstanceClose $ \cell -> do
+      assertBool "instance opens" (not (isNull cell))
+      bracket (haskokiStdOpen cell) haskokiStdClose $ \sp -> do
+        assertBool "open succeeds" (not (isNull sp))
+        inst <- deRefStablePtr sp
+        () <$ publishRejectionE inst rej
   exists <- doesFileExist path
   assertBool "trace file written on close" exists
   body <- readFile path

@@ -41,6 +41,7 @@ import Data.Text (Text)
 import Data.Word (Word8)
 
 import Haskoki.Bytes (takeU64be, u32be, u64be)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Experimental.Generated (mustExperimentalId)
 import Haskoki.Registry.Generated
   ( ckm_SHA224
@@ -128,7 +129,7 @@ sshKdfParamsValid _ bs = case decodeSshKdfParams bs of
 
 -- | The dense hash codes to their digest stems (code 0 is
 -- unmapped by construction); the driver resolves stems to
--- algorithms through 'rsaDigest'.
+-- algorithms through 'digestOfStem'.
 sshCodeDigest :: Word8 -> Maybe Text
 sshCodeDigest code = case code of
   1 -> Just "SHA_1"
@@ -209,8 +210,4 @@ sshRecipes =
 
 -- | Resolve a mechanism id to its SSH-KDF recipe, if covered.
 sshRecipeFor :: MechanismId -> Maybe SshRecipe
-sshRecipeFor mid =
-  case [ r | r <- sshRecipes
-           , MechanismId (mustExperimentalId (sshName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+sshRecipeFor = recipeLookup mustExperimentalId sshName sshRecipes

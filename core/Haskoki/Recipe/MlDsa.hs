@@ -102,6 +102,7 @@ import Haskoki.Operation.Prehash
   ( PrehashDigest (..)
   , prehashOfCkm
   )
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -262,11 +263,7 @@ mldsaRecipes =
 
 -- | Resolve a mechanism id to its ML-DSA recipe, if covered.
 mldsaRecipeFor :: MechanismId -> Maybe MldsaRecipe
-mldsaRecipeFor mid =
-  case [ r | r <- mldsaRecipes
-           , MechanismId (mustGeneratedId (rmlName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+mldsaRecipeFor = recipeLookup mustGeneratedId rmlName mldsaRecipes
 
 -- | The ML-DSA level for DER key bytes: the first
 -- 'Haskoki.Der.mldsaTable' OID found as a substring, table order

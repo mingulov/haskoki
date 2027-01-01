@@ -123,8 +123,6 @@ import Haskoki.Operation.KeyManagement
   , mldsaKeyPairGenMech
   , finishWork
   , genericSecretKeyGenMech
-  , genericSecretKeygenMaxBytes
-  , genericSecretKeygenMinBytes
   , keyBytesOf
   , keyPairCompatible
   , pendingFromAttrs
@@ -186,7 +184,7 @@ caseTlsPremasterKeygen = withSynth $ \answer -> do
       assertEqual "default length" 48 (BS.length mat2)
       assertEqual "default version prefix" (BS.pack [3, 1]) (BS.take 2 mat2)
     Nothing -> assertFailure "generated key lacks material"
-  case planGenerateKey defaultRules m2 st tlsPremasterKeyGenMech
+  case planGenerateKey m2 st tlsPremasterKeyGenMech
       (BS.pack [3, 3]) (premasterTmpl 16) of
     KeyDenied deny -> assertEqual "bad length code"
       CKR_TEMPLATE_INCONSISTENT (kdCode deny)
@@ -195,14 +193,14 @@ caseTlsPremasterKeygen = withSynth $ \answer -> do
   mapM_ (refuseParams m2 st tlsPremasterKeyGenMech)
     [BS.empty, BS.singleton 3, BS.pack [3, 3, 3]]
   -- A non-generic-secret key type refuses.
-  case planGenerateKey defaultRules m2 st tlsPremasterKeyGenMech
+  case planGenerateKey m2 st tlsPremasterKeyGenMech
       (BS.pack [3, 3]) (sweepTmpl ckkAes 48) of
     KeyDenied deny -> assertEqual "wrong type code"
       CKR_TEMPLATE_INCONSISTENT (kdCode deny)
     other -> assertFailure ("AES-typed pre-master must refuse: " ++ show other)
   where
     refuseParams m st mech params =
-      case planGenerateKey defaultRules m st mech params (premasterTmpl 48) of
+      case planGenerateKey m st mech params (premasterTmpl 48) of
         KeyDenied deny -> assertEqual ("params code " ++ show params)
           CKR_MECHANISM_PARAM_INVALID (kdCode deny)
         other -> assertFailure
@@ -221,7 +219,7 @@ caseSsl3PremasterKeygen = withSynth $ \answer -> do
       assertEqual "pre-master length" 48 (BS.length mat)
       assertEqual "version prefix" (BS.pack [3, 0]) (BS.take 2 mat)
     Nothing -> assertFailure "generated key lacks material"
-  case planGenerateKey defaultRules m1 st ssl3PremasterKeyGenMech
+  case planGenerateKey m1 st ssl3PremasterKeyGenMech
       BS.empty (premasterTmpl 48) of
     KeyDenied deny -> assertEqual "null params code"
       CKR_MECHANISM_PARAM_INVALID (kdCode deny)
@@ -258,21 +256,21 @@ casePbkd2Keygen = withSynth $ \answer -> do
   case keyBytesOf ostAes of
     Just matAes -> assertEqual "aes length" 32 (BS.length matAes)
     Nothing -> assertFailure "AES target lacks material"
-  case planGenerateKey defaultRules mAes st mech frame (aesTmpl 20) of
+  case planGenerateKey mAes st mech frame (aesTmpl 20) of
     KeyDenied deny -> assertEqual "aes-20 code"
       CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
     other -> assertFailure ("AES-20 must refuse: " ++ show other)
-  case planGenerateKey defaultRules mAes st mech frame (typedTmpl ckkDes3 24) of
+  case planGenerateKey mAes st mech frame (typedTmpl ckkDes3 24) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("DES3-24 must plan: " ++ show (voidFx other))
-  case planGenerateKey defaultRules mAes st mech frame (typedTmpl ckkAesXts 64) of
+  case planGenerateKey mAes st mech frame (typedTmpl ckkAesXts 64) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("XTS-64 must plan: " ++ show (voidFx other))
-  case planGenerateKey defaultRules mAes st mech frame (typedTmpl ckkSha256Hmac 32) of
+  case planGenerateKey mAes st mech frame (typedTmpl ckkSha256Hmac 32) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("HMAC target must plan: " ++ show (voidFx other))
   -- A missing length refuses; zero and over-ceiling refuse.
-  case planGenerateKey defaultRules m2 st mech frame
+  case planGenerateKey m2 st mech frame
       [a | a@(t, _) <- premasterTmpl 32, t /= AttrValueLen] of
     KeyDenied deny -> assertEqual "missing length code"
       CKR_TEMPLATE_INCOMPLETE (kdCode deny)
@@ -288,13 +286,13 @@ casePbkd2Keygen = withSynth $ \answer -> do
     ]
   where
     refuseLen m st mech frame n =
-      case planGenerateKey defaultRules m st mech frame (premasterTmpl n) of
+      case planGenerateKey m st mech frame (premasterTmpl n) of
         KeyDenied deny -> assertEqual ("length code " ++ show n)
           CKR_ATTRIBUTE_VALUE_INVALID (kdCode deny)
         other -> assertFailure
           ("length " ++ show n ++ " must refuse: " ++ show other)
     refuseParams m st mech params =
-      case planGenerateKey defaultRules m st mech params (premasterTmpl 32) of
+      case planGenerateKey m st mech params (premasterTmpl 32) of
         KeyDenied deny -> assertEqual ("params code " ++ show params)
           CKR_MECHANISM_PARAM_INVALID (kdCode deny)
         other -> assertFailure
@@ -315,7 +313,7 @@ caseAesKeygenEncapsulate :: IO ()
 caseAesKeygenEncapsulate = withSynth $ \_answer -> do
   m0 <- seedModel
   st <- getSession m0
-  case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty (aesTmpl 16 ++
+  case planGenerateKey m0 st aesKeyGenMech BS.empty (aesTmpl 16 ++
       [(AttrEncapsulate, ValBool True)]) of
     KeyDenied deny -> assertEqual "encapsulate code"
       CKR_TEMPLATE_INCONSISTENT (kdCode deny)
@@ -340,22 +338,21 @@ caseGenericSecretKeygen = withSynth $ \answer -> do
   -- Bounds: the 1..1024 window mints, edges refuse.
   (_, long) <- genKeyWith answer m1 st genericSecretKeyGenMech (genericTmpl 1024)
   assertBool "1024-byte secret mints" (long /= h)
-  let plan n = planGenerateKey defaultRules m1 st genericSecretKeyGenMech BS.empty (genericTmpl n)
-  case plan genericSecretKeygenMinBytes of
+  let plan n = planGenerateKey m1 st genericSecretKeyGenMech BS.empty (genericTmpl n)
+  case plan 1 of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("min length must plan: " ++ show (voidFx other))
-  case plan genericSecretKeygenMaxBytes of
+  case plan 1024 of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("max length must plan: " ++ show (voidFx other))
-  case plan (genericSecretKeygenMinBytes - 1) of
+  case plan 0 of
     KeyDenied deny -> assertEqual "zero length code" CKR_KEY_SIZE_RANGE (kdCode deny)
     other -> assertFailure ("zero length must refuse: " ++ show (voidFx other))
-  case plan (genericSecretKeygenMaxBytes + 1) of
+  case plan 1025 of
     KeyDenied deny -> assertEqual "over length code" CKR_KEY_SIZE_RANGE (kdCode deny)
     other -> assertFailure ("over length must refuse: " ++ show (voidFx other))
-  assertEqual "ceiling" 1024 genericSecretKeygenMaxBytes
   -- A contradictory key type refuses.
-  case planGenerateKey defaultRules m1 st genericSecretKeyGenMech BS.empty
+  case planGenerateKey m1 st genericSecretKeyGenMech BS.empty
       [ (AttrClass, ValULong ckoSecretKey)
       , (AttrKeyType, ValULong ckkAes)
       , (AttrValueLen, ValULong 16)
@@ -372,7 +369,7 @@ caseEcKeypair :: IO ()
 caseEcKeypair = withSynth $ \answer -> do
   m0 <- seedModel
   st <- getSession m0
-  case planGenerateKeyPair defaultRules m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
+  case planGenerateKeyPair m0 st ecKeyPairGenMech ecPubTmpl ecPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -395,7 +392,7 @@ caseMldsaKeypair :: IO ()
 caseMldsaKeypair = withSynth $ \answer -> do
   m0 <- seedModel
   st <- getSession m0
-  case planGenerateKeyPair defaultRules m0 st mldsaKeyPairGenMech mldsaPubTmpl mldsaPrivTmpl of
+  case planGenerateKeyPair m0 st mldsaKeyPairGenMech mldsaPubTmpl mldsaPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -422,7 +419,7 @@ caseMldsaSetPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf pubT privT =
-        case planGenerateKeyPair defaultRules m0 st mldsaKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m0 st mldsaKeyPairGenMech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -482,7 +479,7 @@ caseEcKeygenCurves = withSynth $ \answer -> do
   st <- getSession m0
   let gen m curve = do
         let (pubT, privT) = ecTmpls curve
-        case planGenerateKeyPair defaultRules m st ecKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m st ecKeyPairGenMech pubT privT of
           KeyEffect pw fx -> do
             res <- answer m fx
             c <- finishCommit m st pw res 2
@@ -514,7 +511,7 @@ caseRsaKeygen = do
       let answer m fx = runEffect env (resolverFromModel m) fx
       m0 <- seedModel
       st <- getSession m0
-      (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
+      (m1, pubH, privH) <- case planGenerateKeyPair m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
         KeyEffect pw fx -> do
           res <- answer m0 fx
           c <- finishCommit m0 st pw res 2
@@ -576,7 +573,7 @@ caseRsaModulusBits :: IO ()
 caseRsaModulusBits = withSynth $ \answer -> do
   m0 <- seedModel
   st <- getSession m0
-  (m1, pubH, privH) <- case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
+  (m1, pubH, privH) <- case planGenerateKeyPair m0 st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
     KeyEffect pw fx -> do
       res <- answer m0 fx
       c <- finishCommit m0 st pw res 2
@@ -622,7 +619,7 @@ caseRsaKeygenDistinct :: IO ()
 caseRsaKeygenDistinct = withSynth $ \answer -> do
   m0 <- seedModel
   st <- getSession m0
-  let gen m = case planGenerateKeyPair defaultRules m st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
+  let gen m = case planGenerateKeyPair m st rsaKeyPairGenMech rsaPubTmpl rsaPrivTmpl of
         KeyEffect pw fx -> do
           res <- answer m fx
           c <- finishCommit m st pw res 2
@@ -672,7 +669,7 @@ caseRsaKeygenBounds = do
         let tmpl = (AttrModulusBits, ValULong bits)
               : filter ((/= AttrModulusBits) . fst) rsaPubTmpl
             priv = filter ((/= AttrModulusBits) . fst) rsaPrivTmpl
-        in case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech tmpl priv of
+        in case planGenerateKeyPair m0 st rsaKeyPairGenMech tmpl priv of
           KeyEffect _ _ -> Right ()
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -686,7 +683,7 @@ caseRsaExponentPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf pubT privT =
-        case planGenerateKeyPair defaultRules m0 st rsaKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m0 st rsaKeyPairGenMech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -743,7 +740,7 @@ caseX942ParamSizesPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf tmpl =
-        case planGenerateKey defaultRules m0 st x9_42DhParameterGenMech BS.empty tmpl of
+        case planGenerateKey m0 st x9_42DhParameterGenMech BS.empty tmpl of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -780,7 +777,7 @@ caseDhPkcsParamSizesPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf tmpl =
-        case planGenerateKey defaultRules m0 st dhPkcsParameterGenMech BS.empty tmpl of
+        case planGenerateKey m0 st dhPkcsParameterGenMech BS.empty tmpl of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -815,7 +812,7 @@ caseEcExtraBitsPlanner :: IO ()
 caseEcExtraBitsPlanner = do
   m0 <- seedModel
   st <- getSession m0
-  let argsOf mech = case planGenerateKeyPair defaultRules m0 st mech ecPubTmpl ecPrivTmpl of
+  let argsOf mech = case planGenerateKeyPair m0 st mech ecPubTmpl ecPrivTmpl of
         KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
         KeyDenied (KeyDeny code _) -> Left code
         other -> error ("unexpected plan shape: " ++ show other)
@@ -829,7 +826,7 @@ caseDsaParamSizesPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf tmpl =
-        case planGenerateKey defaultRules m0 st dsaParameterGenMech BS.empty tmpl of
+        case planGenerateKey m0 st dsaParameterGenMech BS.empty tmpl of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -863,7 +860,7 @@ caseDsaDomainPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf pubT privT =
-        case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m0 st dsaKeyPairGenMech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -953,7 +950,7 @@ caseDsaCompatible = do
   assertBool "pair/RSA coherent"
     (keyPairCompatible (PwGeneratePair pub priv) (fx (GenRsa 2048 65537)))
   assertBool "pair/AES incoherent"
-    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenAes 16))))
+    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenBytes 16))))
 
 caseDsaStamp :: IO ()
 caseDsaStamp = do
@@ -1031,7 +1028,7 @@ caseDhDomainPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf mech pubT privT =
-        case planGenerateKeyPair defaultRules m0 st mech pubT privT of
+        case planGenerateKeyPair m0 st mech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -1231,7 +1228,7 @@ caseEdwardsPairPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf pubT privT =
-        case planGenerateKeyPair defaultRules m0 st edwardsKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m0 st edwardsKeyPairGenMech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -1287,7 +1284,7 @@ caseEdwardsCompatible = do
   assertBool "pair/RSA coherent"
     (keyPairCompatible (PwGeneratePair pub priv) (fx (GenRsa 2048 65537)))
   assertBool "pair/AES incoherent"
-    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenAes 16))))
+    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenBytes 16))))
 
 caseEdwardsStamp :: IO ()
 caseEdwardsStamp = do
@@ -1331,7 +1328,7 @@ caseMontgomeryPairPlanner = do
   m0 <- seedModel
   st <- getSession m0
   let argsOf pubT privT =
-        case planGenerateKeyPair defaultRules m0 st montgomeryKeyPairGenMech pubT privT of
+        case planGenerateKeyPair m0 st montgomeryKeyPairGenMech pubT privT of
           KeyEffect _ (FxGenerateKey _ _ input) -> Right (decodeGenArgs input)
           KeyDenied (KeyDeny code _) -> Left code
           other -> error ("unexpected plan shape: " ++ show other)
@@ -1389,7 +1386,7 @@ caseMontgomeryCompatible = do
   assertBool "pair/RSA coherent"
     (keyPairCompatible (PwGeneratePair pub priv) (fx (GenRsa 2048 65537)))
   assertBool "pair/AES incoherent"
-    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenAes 16))))
+    (not (keyPairCompatible (PwGeneratePair pub priv) (fx (GenBytes 16))))
 
 caseMontgomeryStamp :: IO ()
 caseMontgomeryStamp = do
@@ -1432,13 +1429,13 @@ caseKeygenUsageDefaults = do
       permitted po = [t | t <- usage, Map.lookup t (poAttrs po) == Just (ValBool True)]
   m0 <- seedModel
   st <- getSession m0
-  case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech minimal [] of
+  case planGenerateKeyPair m0 st dsaKeyPairGenMech minimal [] of
     KeyEffect (PwGeneratePair pub priv) _ -> do
       assertEqual "pub usage" [AttrVerify] (permitted pub)
       assertEqual "priv usage" [AttrSign] (permitted priv)
     other -> assertFailure ("minimal pair must plan: " ++ show other)
   -- Explicit values win, including FALSE.
-  case planGenerateKeyPair defaultRules m0 st dsaKeyPairGenMech minimal
+  case planGenerateKeyPair m0 st dsaKeyPairGenMech minimal
       [(AttrSign, ValBool False)] of
     KeyEffect (PwGeneratePair _ priv) _ -> assertEqual "explicit false kept"
       (Just (ValBool False)) (Map.lookup AttrSign (poAttrs priv))
@@ -1452,7 +1449,7 @@ caseKeygenUsageDefaults = do
     Left deny -> assertFailure ("params template must check: " ++ show deny)
   -- Flags the template rule forbids stay absent (AES secrets forbid
   -- the encapsulate pair).
-  case planGenerateKey defaultRules m0 st aesKeyGenMech BS.empty [(AttrValueLen, ValULong 16)] of
+  case planGenerateKey m0 st aesKeyGenMech BS.empty [(AttrValueLen, ValULong 16)] of
     KeyEffect (PwGenerateKey po) _ -> do
       assertEqual "aes usage"
         [AttrEncrypt, AttrDecrypt, AttrSign, AttrVerify, AttrWrap, AttrUnwrap]

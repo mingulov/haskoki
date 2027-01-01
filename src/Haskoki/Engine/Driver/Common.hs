@@ -1,9 +1,8 @@
 {- | Driver-wide shared workers: key resolution, the refusal
 shapes every family renders, raw-bytes extraction, the recipe
 digest and PQC level stems, pub-from-priv extraction, and the
-byte utilities shared across families (xor and the constant-time
-compare reach PBE, TLS, SSL3 and ByteOps; the block helpers are
-shared by the MAC families).
+byte utilities shared across families (xor, MAC tags and their
+compare).
 
 Below all 'Haskoki.Engine.Driver.*' family modules: families import
 this (and 'Haskoki.Engine.Driver.Result'); nothing here imports a
@@ -18,29 +17,26 @@ module Haskoki.Engine.Driver.Common
   , keyBytesOf
   , compSpec
   , runPubFromPriv
-  , rsaDigest
+  , digestOfStem
   , levelOfName
 
   , xorB
-  , padBlock
-  , chunksOf
-  , zeroPad
   , x963Kdf
-  , driverCtEq
+  , Tagger
+  , tagWithKeyBytes
   , macVerdict
   ) where
 
 import Data.Bits ((.|.), xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import Data.List (unsnoc)
 import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
   ( BackendEnv
   , BackendError (..)
   , CryptoBackend (..)
-  , DigestAlg (..)
+  , DigestAlg, digestOfStem
   , EcdhSpec (..)
   , EngineResult (..)
   , KeyMaterial (..)
@@ -51,28 +47,6 @@ import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoEffect, CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe, wceCofactor)
 import Haskoki.Types (ObjectId)
-
--- | Recipe digest stem onto the backend digest.
-rsaDigest :: T.Text -> Maybe DigestAlg
-rsaDigest stem
-  | stem == "BLAKE2B_512" = Just D_BLAKE2B512
-  | stem == "BLAKE2B_160" = Just D_BLAKE2B160
-  | stem == "BLAKE2B_256" = Just D_BLAKE2B256
-  | stem == "BLAKE2B_384" = Just D_BLAKE2B384
-  | stem == "MD5" = Just D_MD5
-  | stem == "RIPEMD160" = Just D_RIPEMD160
-  | stem == "SHA_1" = Just D_SHA1
-  | stem == "SHA224" = Just D_SHA224
-  | stem == "SHA256" = Just D_SHA256
-  | stem == "SHA384" = Just D_SHA384
-  | stem == "SHA512" = Just D_SHA512
-  | stem == "SHA512_224" = Just D_SHA512_224
-  | stem == "SHA512_256" = Just D_SHA512_256
-  | stem == "SHA3_224" = Just D_SHA3_224
-  | stem == "SHA3_256" = Just D_SHA3_256
-  | stem == "SHA3_384" = Just D_SHA3_384
-  | stem == "SHA3_512" = Just D_SHA3_512
-  | otherwise = Nothing
 
 -- | Engine level names onto backend algorithms.
 levelOfName :: T.Text -> Maybe PqcSigAlg
@@ -155,27 +129,23 @@ unsupported e = GotCryptoError (CryptoUnsupported "driver" (show e))
 xorB :: ByteString -> ByteString -> ByteString
 xorB = BS.packZipWith xor
 
--- | CMAC 10* padding of a short last block.
-padBlock :: Int -> ByteString -> ByteString
-padBlock blk lastB =
-  lastB <> BS.singleton 0x80 <> BS.replicate (blk - BS.length lastB - 1) 0
+-- | Makes the tag of a MAC.
+type Tagger = KeyMaterial -> ByteString -> IO (Either CryptoError ByteString)
 
--- | Split into full-or-final blocks.
-chunksOf :: Int -> ByteString -> [ByteString]
-chunksOf n bs
-  | BS.null bs = []
-  | otherwise = let (h, t) = BS.splitAt n bs in h : chunksOf n t
-
--- | Split into zero-padded full blocks (empty input yields one
--- zero block, so CBC-MAC over empty input is well-defined).
-zeroPad :: Int -> ByteString -> [ByteString]
-zeroPad n bs = case chunksOf n bs of
-  [] -> [BS.replicate n 0]
-  blks -> case unsnoc blks of
-    Just (pre, lst)
-      | BS.length lst == n -> blks
-      | otherwise -> pre ++ [lst <> BS.replicate (n - BS.length lst) 0]
-    Nothing -> [BS.replicate n 0]
+-- | A tagger for a secret key: the key bytes give what the tag needs, or
+-- refuse the key length or the parameters.
+tagWithKeyBytes
+  :: String -> (ByteString -> Maybe a)
+  -> (a -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)) -> Tagger
+tagWithKeyBytes name needs tag key input = case key of
+  KeyBytes kb -> case needs kb of
+    Just a -> tag a key input >>= \r -> pure $ case r of
+      EngineOk bytes -> Right bytes
+      EngineFail err -> Left (toCryptoError err)
+    Nothing -> refuse (CryptoFailed
+      ("driver: " ++ name ++ " (mechanism, key length, params) rejected by the recipe"))
+  _ -> refuse (CryptoBadKey "driver" (name ++ " needs raw symmetric key bytes"))
+  where refuse = pure . Left
 
 -- | Constant-time byte equality for driver-level MAC verification
 -- (mirrors the backend-local compares).

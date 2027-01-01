@@ -15,7 +15,6 @@ import Control.Monad (guard)
 import Haskoki.Engine.Backend
   ( BackendEnv
   , BackendError (..)
-  , CipherSpec (..)
   , CryptoBackend (..)
   , DigestAlg (..)
   , digestOutLen
@@ -23,8 +22,9 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   )
-import Haskoki.Engine.Driver.Cmac (cmacTag)
-import Haskoki.Engine.Driver.Common (rsaDigest)
+import Haskoki.Engine.Driver.BlockMac (cmacTag)
+import Haskoki.Engine.Driver.Cipher (cipherCtor)
+import Haskoki.Engine.Driver.Common (digestOfStem)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Kdf (kdfCodeDigest)
@@ -73,7 +73,7 @@ sp800ParamsFor mech params = do
     then Just (Sp800Cmac, 16)
     else do
       stem <- kdfCodeDigest (fromIntegral (spPrf p))
-      alg <- rsaDigest stem
+      alg <- digestOfStem stem
       (,) (Sp800Hmac alg) <$> digestOutLen alg
   pure (Sp800Exec (rsMode r) prf hashLen (spIv p) (spInput p))
 
@@ -122,8 +122,7 @@ sp800Expand env ex kb lens = case seMode ex of
     key = KeyBytes kb
     prf msg = case sePrf ex of
       Sp800Hmac alg -> macSign env (MacHMAC alg Nothing) key msg
-      Sp800Cmac -> case lookup (BS.length kb)
-          [(16, C_AES128_ECB), (24, C_AES192_ECB), (32, C_AES256_ECB)] of
+      Sp800Cmac -> case cipherCtor "CKM_AES_CBC" (BS.length kb) of
         Just spec -> cmacTag env spec key msg
         Nothing -> pure (EngineFail (BackendBadKey "sp800Expand"
           "AES-CMAC needs a 16, 24 or 32 byte key"))

@@ -103,45 +103,6 @@ static void settle_ms(long ms) {
     } \
   } while (0)
 
-/* Async-detached native surface (mirrors tests/c/async_attached.c;
- * the PKCS#11 CK_* types come from pkcs11.h here). */
-typedef struct async_data {
-  CK_ULONG ulVersion;
-  CK_BYTE_PTR pValue;
-  CK_ULONG ulValue;
-  CK_ULONG hObject;
-  CK_ULONG hAdditionalObject;
-} async_data_t;
-
-#define FN_SIGN 1UL
-#define FN_DIGEST 2UL
-
-typedef void *haskoki_async_ctx_t;
-typedef void *haskoki_async_job_t;
-typedef haskoki_async_ctx_t (*fn_open)(void);
-typedef void (*fn_close)(haskoki_async_ctx_t *pctx);
-typedef CK_RV (*fn_init)(haskoki_async_ctx_t ctx, CK_SESSION_HANDLE hSession,
-                         CK_MECHANISM_TYPE mech, CK_BYTE_PTR pParams,
-                         CK_ULONG ulParamsLen);
-typedef CK_RV (*fn_start)(haskoki_async_ctx_t ctx, CK_SESSION_HANDLE hSession,
-                          CK_ULONG func, CK_BYTE_PTR pData, CK_ULONG ulDataLen,
-                          CK_ULONG cap, CK_ULONG ticks,
-                          haskoki_async_job_t *pHandle);
-typedef CK_RV (*fn_poll)(haskoki_async_ctx_t ctx, haskoki_async_job_t job,
-                         CK_ULONG func);
-typedef CK_RV (*fn_complete)(haskoki_async_ctx_t ctx, haskoki_async_job_t job,
-                             CK_ULONG func, async_data_t *pResult);
-typedef CK_RV (*fn_cancel)(haskoki_async_ctx_t ctx, haskoki_async_job_t job);
-typedef void *haskoki_async_store_t;
-typedef haskoki_async_store_t (*fn_store_open)(const char *path);
-typedef void (*fn_store_close)(haskoki_async_store_t *pbox);
-typedef haskoki_async_ctx_t (*fn_open_on)(haskoki_async_store_t box);
-typedef CK_RV (*fn_get_id)(haskoki_async_ctx_t ctx, haskoki_async_job_t job,
-                           CK_ULONG func, CK_ULONG *pId);
-typedef CK_RV (*fn_join)(haskoki_async_ctx_t ctx, CK_ULONG id, CK_ULONG func,
-                         CK_SESSION_HANDLE hSession, CK_ULONG cap,
-                         haskoki_async_job_t *pHandle, CK_ULONG *pNeed);
-
 /* FIPS 180-4: SHA-256("abc"). */
 static const CK_BYTE kWant[32] = {
   0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde,
@@ -151,15 +112,15 @@ static const CK_BYTE kWant[32] = {
 
 static char g_cfg_path[256];
 
-static void write_config(void) {
-  static const char body[] = "schema_version = 1\n"
-                             "[storage]\n"
-                             "kind = \"memory\"\n"
-                             "[trace]\n"
-                             "enabled = false\n";
+/* `storage` is the body of the [storage] table. */
+static void write_config(const char *storage) {
+  char body[512];
+  int n = snprintf(body, sizeof(body),
+                   "schema_version = 1\n[storage]\n%s[trace]\nenabled = false\n",
+                   storage);
   char tmpl[] = "/tmp/haskoki-usdt-live-XXXXXX";
   int fd = mkstemp(tmpl);
-  size_t want = sizeof(body) - 1;
+  size_t want = (size_t)n;
   if (fd < 0) { perror("mkstemp"); exit(2); }
   if (write(fd, body, want) != (ssize_t)want) { perror("write"); exit(2); }
   close(fd);
@@ -1598,198 +1559,163 @@ static int phase_kem(void) {
   return 0;
 }
 
-/* ---- async legs (attached ctx, digest jobs) ---- */
+/* ---- async legs (async sessions, digest jobs) ---- */
 
-static fn_open pOpen;
-static fn_close pClose;
-static fn_init pInit;
-static fn_start pStart;
-static fn_poll pPoll;
-static fn_complete pComplete;
-static fn_cancel pCancel;
-static fn_store_open pStoreOpen;
-static fn_store_close pStoreClose;
-static fn_open_on pOpenOn;
-static fn_get_id pGetId;
-static fn_join pJoin;
+static CK_UTF8CHAR kDigestName[] = "C_Digest";
 
-static int async_resolve(void *h) {
-  pOpen = (fn_open)dlsym(h, "haskoki_async_open");
-  pClose = (fn_close)dlsym(h, "haskoki_async_close");
-  pInit = (fn_init)dlsym(h, "haskoki_async_digest_init");
-  pStart = (fn_start)dlsym(h, "haskoki_async_start");
-  pPoll = (fn_poll)dlsym(h, "haskoki_async_poll");
-  pComplete = (fn_complete)dlsym(h, "haskoki_async_complete");
-  pCancel = (fn_cancel)dlsym(h, "haskoki_async_cancel");
-  pStoreOpen = (fn_store_open)dlsym(h, "haskoki_async_store_open");
-  pStoreClose = (fn_store_close)dlsym(h, "haskoki_async_store_close");
-  pOpenOn = (fn_open_on)dlsym(h, "haskoki_async_open_on");
-  pGetId = (fn_get_id)dlsym(h, "haskoki_async_get_id");
-  pJoin = (fn_join)dlsym(h, "haskoki_async_join");
-  CHECKM(pOpen && pClose && pInit && pStart && pPoll && pComplete && pCancel
-         && pStoreOpen && pStoreClose && pOpenOn && pGetId && pJoin,
-         "async trampolines resolve");
+/* A digest job on a fresh async session, left pending; the output goes
+ * to `out` when a later call delivers it. */
+static int async_submit(CK_SESSION_HANDLE *s, CK_BYTE *out, CK_ULONG *len) {
+  CK_MECHANISM mech = {CKM_SHA256, NULL_PTR, 0};
+  CK_RV rv = T->C_OpenSession(0, CKF_SERIAL_SESSION | CKF_RW_SESSION |
+                              CKF_ASYNC_SESSION, NULL, NULL, s);
+  CHECKRV(rv, CKR_OK, "async session opens");
+  rv = T->C_DigestInit(*s, &mech);
+  CHECKRV(rv, CKR_OK, "async digest init");
+  *len = 32;
+  rv = T->C_Digest(*s, (CK_BYTE_PTR)"abc", 3, out, len);
+  CHECKRV(rv, CKR_PENDING, "async digest pending");
   return 0;
 }
 
+/* Poll until the job leaves the pending state. */
+static CK_RV async_finish(CK_SESSION_HANDLE s, CK_ASYNC_DATA *res) {
+  CK_RV rv = CKR_PENDING;
+  int i;
+  memset(res, 0, sizeof(*res));
+  for (i = 0; i < 100 && rv == CKR_PENDING; i++)
+    rv = tab32->C_AsyncComplete(s, kDigestName, res);
+  return rv;
+}
+
+static int delivered(const CK_ASYNC_DATA *res, const CK_BYTE *buf) {
+  return res->pValue == buf && res->ulValue == 32 &&
+         memcmp(buf, kWant, 32) == 0;
+}
+
 static int phase_async_deliver(void) {
-  haskoki_async_ctx_t ctx;
-  haskoki_async_job_t job = NULL;
+  CK_SESSION_HANDLE s = 0;
+  CK_BYTE buf[32];
+  CK_ULONG len;
+  CK_ASYNC_DATA res;
   CK_RV rv;
-  async_data_t res;
-  CK_BYTE buf[64];
   PHASE("async-deliver");
-  ctx = pOpen();
-  CHECKM(ctx != NULL, "async ctx opens");
-  rv = pInit(ctx, 1, CKM_SHA256, NULL, 0);
-  CHECKRV(rv, CKR_OK, "async digest init");
-  rv = pStart(ctx, 1, FN_DIGEST, (CK_BYTE_PTR)"abc", 3, 32, 1, &job);
-  CHECKRV(rv, CKR_PENDING, "async start pending");
-  CHECKM(job != NULL, "async job handle");
-  memset(&res, 0, sizeof(res));
-  res.pValue = buf;
-  res.ulValue = sizeof(buf);
-  rv = pPoll(ctx, job, FN_DIGEST);
-  CHECKRV(rv, CKR_OK, "async poll ready");
-  rv = pComplete(ctx, job, FN_DIGEST, &res);
+  if (async_submit(&s, buf, &len)) return 1;
+  rv = async_finish(s, &res);
   CHECKRV(rv, CKR_OK, "async complete delivers");
-  CHECKM(res.ulValue == 32 && memcmp(buf, kWant, 32) == 0,
-         "async KAT bytes exact");
-  pClose(&ctx);
-  CHECKM(ctx == NULL, "async ctx closes");
+  CHECKM(delivered(&res, buf), "async KAT bytes exact");
+  rv = T->C_CloseSession(s);
+  CHECKRV(rv, CKR_OK, "async session closes");
   return 0;
 }
 
 static int phase_async_cancel(void) {
-  haskoki_async_ctx_t ctx;
-  haskoki_async_job_t job = NULL;
+  CK_SESSION_HANDLE s = 0;
+  CK_BYTE buf[32];
+  CK_ULONG len;
+  CK_ASYNC_DATA res;
   CK_RV rv;
   PHASE("async-cancel");
-  ctx = pOpen();
-  CHECKM(ctx != NULL, "cancel ctx opens");
-  rv = pInit(ctx, 1, CKM_SHA256, NULL, 0);
-  CHECKRV(rv, CKR_OK, "cancel digest init");
-  rv = pStart(ctx, 1, FN_DIGEST, (CK_BYTE_PTR)"abc", 3, 32, 5, &job);
-  CHECKRV(rv, CKR_PENDING, "cancel job starts");
-  rv = pPoll(ctx, job, FN_DIGEST);
+  if (async_submit(&s, buf, &len)) return 1;
+  memset(&res, 0, sizeof(res));
+  rv = tab32->C_AsyncComplete(s, kDigestName, &res);
   CHECKRV(rv, CKR_PENDING, "cancel job still pending");
-  rv = pCancel(ctx, job);
+  rv = tab32->C_SessionCancel(s, CKF_DIGEST);
   CHECKRV(rv, CKR_OK, "cancel lands");
-  pClose(&ctx);
+  rv = T->C_CloseSession(s);
+  CHECKRV(rv, CKR_OK, "cancel session closes");
   return 0;
 }
 
 struct xthread_args {
-  haskoki_async_ctx_t ctx;
-  haskoki_async_job_t job;
-  async_data_t *res;
-  int rc;
+  CK_SESSION_HANDLE session;
+  CK_ASYNC_DATA *res;
+  CK_RV rv;
 };
 
 static void *xthread_worker(void *arg) {
   struct xthread_args *a = (struct xthread_args *)arg;
-  CK_RV rv = pPoll(a->ctx, a->job, FN_DIGEST);
-  if (rv != CKR_OK) {
-    fprintf(stderr, "FAIL: xthread poll ready: rv=0x%lx\n",
-            (unsigned long)rv);
-    a->rc = 1;
-    return NULL;
-  }
-  rv = pComplete(a->ctx, a->job, FN_DIGEST, a->res);
-  if (rv != CKR_OK) {
-    fprintf(stderr, "FAIL: xthread complete: rv=0x%lx\n",
-            (unsigned long)rv);
-    a->rc = 1;
-    return NULL;
-  }
-  a->rc = 0;
+  a->rv = async_finish(a->session, a->res);
   return NULL;
 }
 
 static int phase_async_xthread(void) {
-  haskoki_async_ctx_t ctx;
-  haskoki_async_job_t job = NULL;
+  CK_SESSION_HANDLE s = 0;
+  CK_BYTE buf[32];
+  CK_ULONG len;
+  CK_ASYNC_DATA res;
   CK_RV rv;
-  async_data_t res;
-  CK_BYTE buf[64];
   struct xthread_args args;
   pthread_t worker;
   PHASE("async-xthread");
-  ctx = pOpen();
-  CHECKM(ctx != NULL, "xthread ctx opens");
-  rv = pInit(ctx, 1, CKM_SHA256, NULL, 0);
-  CHECKRV(rv, CKR_OK, "xthread digest init");
-  rv = pStart(ctx, 1, FN_DIGEST, (CK_BYTE_PTR)"abc", 3, 32, 2, &job);
-  CHECKRV(rv, CKR_PENDING, "xthread job starts");
+  if (async_submit(&s, buf, &len)) return 1;
   memset(&res, 0, sizeof(res));
-  res.pValue = buf;
-  res.ulValue = sizeof(buf);
-  rv = pPoll(ctx, job, FN_DIGEST);
+  rv = tab32->C_AsyncComplete(s, kDigestName, &res);
   CHECKRV(rv, CKR_PENDING, "xthread main poll pending");
   PHASE("async-xthread-handoff");
-  args.ctx = ctx;
-  args.job = job;
+  args.session = s;
   args.res = &res;
-  args.rc = -1;
+  args.rv = CKR_GENERAL_ERROR;
   if (pthread_create(&worker, NULL, xthread_worker, &args) != 0)
     CHECKM(0, "worker spawns");
   if (pthread_join(worker, NULL) != 0)
     CHECKM(0, "worker joins");
-  CHECKM(args.rc == 0, "worker poll+complete delivered");
-  CHECKM(res.ulValue == 32 && memcmp(buf, kWant, 32) == 0,
-         "xthread KAT bytes exact");
-  pClose(&ctx);
+  CHECKRV(args.rv, CKR_OK, "worker completion delivers");
+  CHECKM(delivered(&res, buf), "xthread KAT bytes exact");
+  rv = T->C_CloseSession(s);
+  CHECKRV(rv, CKR_OK, "xthread session closes");
   return 0;
 }
 
 static int phase_async_detach(void) {
-  /* Detached handoff: start on ctx1, detach (get_id closes the
-   * source op with handoff + handed-off end), close ctx1, rejoin
-   * on ctx2 (fresh op: Accepted, Ready on claim win), poll and
-   * complete there (Delivered + end). */
-  haskoki_async_store_t store = NULL;
-  haskoki_async_ctx_t ctx1 = NULL, ctx2 = NULL;
-  haskoki_async_job_t job = NULL, job2 = NULL;
-  CK_ULONG pid = 0, need = 0;
+  /* Detached handoff: submit on one session, detach (GetID closes the
+   * source op with handoff + handed-off end), rejoin on another (fresh
+   * op: Accepted, Ready on claim win) and complete there. */
+  CK_SESSION_HANDLE s = 0, target = 0;
+  CK_BYTE old[32], buf[32];
+  CK_ULONG len, id = 0;
+  CK_ASYNC_DATA res;
   CK_RV rv;
-  async_data_t res;
-  CK_BYTE buf[64];
   PHASE("async-detach");
-  store = pStoreOpen(NULL);
-  CHECKM(store != NULL, "detach store opens");
-  ctx1 = pOpenOn(store);
-  CHECKM(ctx1 != NULL, "detach ctx1 opens");
-  rv = pInit(ctx1, 1, CKM_SHA256, NULL, 0);
-  CHECKRV(rv, CKR_OK, "detach digest init");
-  rv = pStart(ctx1, 1, FN_DIGEST, (CK_BYTE_PTR)"abc", 3, 32, 1, &job);
-  CHECKRV(rv, CKR_PENDING, "detach job starts");
-  CHECKM(job != NULL, "detach job handle");
-  rv = pGetId(ctx1, job, FN_DIGEST, &pid);
+  if (async_submit(&s, old, &len)) return 1;
+  rv = tab32->C_AsyncGetID(s, kDigestName, &id);
   CHECKRV(rv, CKR_OK, "detach get_id lands");
-  CHECKM(pid != 0, "detach persistent id minted");
-  pClose(&ctx1);
-  CHECKM(ctx1 == NULL, "detach ctx1 closes");
+  CHECKM(id != 0, "detach persistent id minted");
+  rv = T->C_CloseSession(s);
+  CHECKRV(rv, CKR_OK, "detach source closes");
   PHASE("async-rejoin");
-  ctx2 = pOpenOn(store);
-  CHECKM(ctx2 != NULL, "rejoin ctx2 opens");
-  rv = pInit(ctx2, 1, CKM_SHA256, NULL, 0);
-  CHECKRV(rv, CKR_OK, "rejoin digest init");
-  rv = pJoin(ctx2, pid, FN_DIGEST, 1, 32, &job2, &need);
-  CHECKRV(rv, CKR_PENDING, "rejoin join reports pending");
-  CHECKM(job2 != NULL, "rejoin job handle");
-  rv = pPoll(ctx2, job2, FN_DIGEST);
-  CHECKRV(rv, CKR_OK, "rejoin poll ready");
-  memset(&res, 0, sizeof(res));
-  res.pValue = buf;
-  res.ulValue = sizeof(buf);
-  rv = pComplete(ctx2, job2, FN_DIGEST, &res);
+  rv = T->C_OpenSession(0, CKF_SERIAL_SESSION | CKF_RW_SESSION |
+                        CKF_ASYNC_SESSION, NULL, NULL, &target);
+  CHECKRV(rv, CKR_OK, "rejoin session opens");
+  rv = tab32->C_AsyncJoin(target, kDigestName, id, buf, sizeof(buf));
+  CHECKRV(rv, CKR_OK, "rejoin join lands");
+  rv = async_finish(target, &res);
   CHECKRV(rv, CKR_OK, "rejoin complete delivers");
-  CHECKM(res.ulValue == 32 && memcmp(buf, kWant, 32) == 0,
-         "rejoin KAT bytes exact");
-  pClose(&ctx2);
-  CHECKM(ctx2 == NULL, "rejoin ctx2 closes");
-  pStoreClose(&store);
-  CHECKM(store == NULL, "detach store closes");
+  CHECKM(delivered(&res, buf), "rejoin KAT bytes exact");
+  rv = T->C_CloseSession(target);
+  CHECKRV(rv, CKR_OK, "rejoin session closes");
+  return 0;
+}
+
+/* The async legs run in a second initialization: detaching needs a
+ * store that keeps jobs. */
+static int async_legs(void) {
+  char dir[] = "/tmp/haskoki-usdt-store-XXXXXX";
+  char storage[256];
+  CK_RV rv;
+  if (!mkdtemp(dir)) CHECKM(0, "store directory");
+  snprintf(storage, sizeof(storage),
+           "kind = \"sqlite\"\npath = \"%s/jobs.db\"\n", dir);
+  write_config(storage);
+  rv = T->C_Initialize(NULL);
+  CHECKRV(rv, CKR_OK, "async C_Initialize");
+  if (phase_async_deliver()) return 1;
+  if (phase_async_cancel()) return 1;
+  if (phase_async_xthread()) return 1;
+  if (phase_async_detach()) return 1;
+  PHASE("done");
+  rv = T->C_Finalize(NULL);
+  CHECKRV(rv, CKR_OK, "async finalize");
   return 0;
 }
 
@@ -1804,7 +1730,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
     return 2;
   }
-  write_config();
+  write_config("kind = \"memory\"\n");
   handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
   if (!handle) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 2; }
   pGetList = (CK_C_GetFunctionList)dlsym(handle, "C_GetFunctionList");
@@ -1818,7 +1744,6 @@ int main(int argc, char **argv) {
   CHECKM(rv == CKR_OK && pIf != NULL_PTR, "GetInterface selects 3.2");
   tab32 = (CK_FUNCTION_LIST_3_2_PTR)pIf->pFunctionList;
   CHECKM(tab32 != NULL, "3.2 table fetched");
-  if (async_resolve(handle)) return 1;
 
   PHASE("init");
   rv = T->C_Initialize(NULL);
@@ -1874,11 +1799,7 @@ int main(int argc, char **argv) {
   rv = T->C_Finalize(NULL);
   CHECKRV(rv, CKR_OK, "finalize");
 
-  if (phase_async_deliver()) return 1;
-  if (phase_async_cancel()) return 1;
-  if (phase_async_xthread()) return 1;
-  if (phase_async_detach()) return 1;
+  if (async_legs()) return 1;
 
-  PHASE("done");
   return 0;
 }

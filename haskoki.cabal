@@ -151,6 +151,7 @@ library haskoki-core
     Haskoki.Object.Handles
     Haskoki.Object.StorageAttrs
     Haskoki.Object.PlanReject
+    Haskoki.Object.NewKey
     Haskoki.Object.PlanCerts
     Haskoki.Object.Profiles
     Haskoki.Object.Mechanisms
@@ -166,7 +167,6 @@ library haskoki-core
     Haskoki.Operation.Derive
     Haskoki.Operation.Derive.Framing
     Haskoki.Operation.Derive.Resolution
-    Haskoki.Operation.Derive.Stamping
     Haskoki.Operation.Kem
     Haskoki.Operation.KeyManagement
     Haskoki.Operation.KeyManagement.Codec
@@ -195,6 +195,8 @@ library haskoki-core
     Haskoki.Registry.Generated
     Haskoki.Registry.MechanismFlags
     Haskoki.Registry.KeyMatrix
+    Haskoki.Registry.KeySizes
+    Haskoki.Registry.SymKeygen
     Haskoki.Registry.TableBuilders
     Haskoki.Registry.Tables
     Haskoki.Registry.Types
@@ -214,6 +216,7 @@ library haskoki-core
     Haskoki.Recipe.TlsKeyMat
     Haskoki.Recipe.Kdf
     Haskoki.Recipe.Kmac
+    Haskoki.Recipe.Lookup
     Haskoki.Recipe.MuGen
     Haskoki.Recipe.SshKdf
     Haskoki.Recipe.RsaOaep
@@ -258,12 +261,10 @@ library haskoki-internal
     Haskoki.Engine.Computed
     Haskoki.Engine.Driver
     Haskoki.Engine.Driver.Aead
+    Haskoki.Engine.Driver.BlockMac
     Haskoki.Engine.Driver.ByteOps
-    Haskoki.Engine.Driver.CbcMac
     Haskoki.Engine.Driver.Cipher
-    Haskoki.Engine.Driver.Cmac
     Haskoki.Engine.Driver.Common
-    Haskoki.Engine.Driver.Des3Mac
     Haskoki.Engine.Driver.Dh
     Haskoki.Engine.Driver.Digest
     Haskoki.Engine.Driver.Dsa
@@ -284,12 +285,12 @@ library haskoki-internal
     Haskoki.Engine.Driver.Poly1305
     Haskoki.Engine.Driver.Result
     Haskoki.Engine.Driver.Rsa
+    Haskoki.Engine.Driver.Sign
     Haskoki.Engine.Driver.SlhDsa
     Haskoki.Engine.Driver.Sp800
     Haskoki.Engine.Driver.Ssl3
     Haskoki.Engine.Driver.Tls
     Haskoki.Engine.Driver.Wrap
-    Haskoki.Engine.Driver.Xcbc
     Haskoki.Engine.OpenSSL4
     Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.Ctl
@@ -463,12 +464,10 @@ foreign-library haskoki
     Haskoki.Engine.Computed
     Haskoki.Engine.Driver
     Haskoki.Engine.Driver.Aead
+    Haskoki.Engine.Driver.BlockMac
     Haskoki.Engine.Driver.ByteOps
-    Haskoki.Engine.Driver.CbcMac
     Haskoki.Engine.Driver.Cipher
-    Haskoki.Engine.Driver.Cmac
     Haskoki.Engine.Driver.Common
-    Haskoki.Engine.Driver.Des3Mac
     Haskoki.Engine.Driver.Dh
     Haskoki.Engine.Driver.Digest
     Haskoki.Engine.Driver.Dsa
@@ -489,12 +488,12 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Poly1305
     Haskoki.Engine.Driver.Result
     Haskoki.Engine.Driver.Rsa
+    Haskoki.Engine.Driver.Sign
     Haskoki.Engine.Driver.SlhDsa
     Haskoki.Engine.Driver.Sp800
     Haskoki.Engine.Driver.Ssl3
     Haskoki.Engine.Driver.Tls
     Haskoki.Engine.Driver.Wrap
-    Haskoki.Engine.Driver.Xcbc
     Haskoki.Engine.OpenSSL4
     Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.FFI.Async
@@ -925,7 +924,6 @@ test-suite haskoki-engine-tests
     InitDiagnostic.Fixtures
     InitDiagnostic.Paths
     InitDiagnostic.Processes
-    LeaseWedgeDenseSpec
     LazyWalk
     LeaseWedgeSpec
     NativeParamsSpec

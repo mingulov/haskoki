@@ -256,7 +256,7 @@ casePlan :: IO ()
 casePlan = do
   let m = mkBaseModel "secret" True
   -- Accepted: the master frame plus a VALUE_LEN template.
-  case planDerive defaultRules m testSession masterMech baseHandle
+  case planDerive m testSession masterMech baseHandle
       (encodeDeriveParams masterFrame [derivedTmpl 48]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" masterMech mech
@@ -266,7 +266,7 @@ casePlan = do
       assertEqual "total" 48 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Accepted: the free frame plus a VALUE_LEN template.
-  case planDerive defaultRules m testSession kdfMech baseHandle
+  case planDerive m testSession kdfMech baseHandle
       (encodeDeriveParams kdfFrame [derivedTmpl 32]) of
     KeyEffect _ (FxDerive mech (Just oid) Nothing params info total) -> do
       assertEqual "mech" kdfMech mech
@@ -277,15 +277,15 @@ casePlan = do
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
   expectDeny "junk params" CKR_ARGUMENTS_BAD
-    (planDerive defaultRules m testSession masterMech baseHandle
+    (planDerive m testSession masterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 48]))
   -- Output past the ceiling refuses typed.
   expectDeny "over ceiling" CKR_KEY_SIZE_RANGE
-    (planDerive defaultRules m testSession kdfMech baseHandle
+    (planDerive m testSession kdfMech baseHandle
       (encodeDeriveParams kdfFrame [derivedTmpl (maxTlsKdfOutput + 1)]))
   -- A non-derive-marked base refuses typed.
   expectDeny "sealed base" CKR_KEY_FUNCTION_NOT_PERMITTED
-    (planDerive defaultRules (mkBaseModel "secret" False) testSession masterMech baseHandle
+    (planDerive (mkBaseModel "secret" False) testSession masterMech baseHandle
       (encodeDeriveParams masterFrame [derivedTmpl 48]))
 
 caseDriverMap :: IO ()

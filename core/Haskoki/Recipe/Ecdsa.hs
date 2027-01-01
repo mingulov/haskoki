@@ -53,6 +53,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
 import Haskoki.Der (curveTable)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -121,8 +122,4 @@ ecdsaCurveOfDer der = case find hit curveTable of
 
 -- | Resolve a mechanism id to its ECDSA recipe, if covered.
 ecdsaRecipeFor :: MechanismId -> Maybe EcdsaRecipe
-ecdsaRecipeFor mid =
-  case [ r | r <- ecdsaRecipes
-           , MechanismId (mustGeneratedId (reName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+ecdsaRecipeFor = recipeLookup mustGeneratedId reName ecdsaRecipes

@@ -21,7 +21,7 @@ Consumers:
   params, key length) triples to the backend cipher spec plus
   truncation; RecipeCmacSpec pins the mapping against this table;
 * the driver executes the SP 800-38B composition over the backend
-  ECB route (real AES\/3DES on the real backend, test
+  CBC route (real AES\/3DES on the real backend, test
   constructions on synthetic) - pinned by RoutingE2ESpec KATs and
   SyntheticSpec constructions.
 -}
@@ -42,6 +42,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 
 import Haskoki.Recipe.Hmac (decodeMacGeneral, hmacGeneralCodec, hmacPlainCodec)
+import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
 
@@ -102,8 +103,4 @@ cmacRecipes =
 
 -- | Resolve a mechanism id to its CMAC recipe, if covered.
 cmacRecipeFor :: MechanismId -> Maybe CmacRecipe
-cmacRecipeFor mid =
-  case [ r | r <- cmacRecipes
-           , MechanismId (mustGeneratedId (rcName r)) == mid ] of
-    (r : _) -> Just r
-    [] -> Nothing
+cmacRecipeFor = recipeLookup mustGeneratedId rcName cmacRecipes
