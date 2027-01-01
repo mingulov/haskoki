@@ -572,7 +572,7 @@ static void encrypt_legs(MessageApi *a) {
   rv("C_EncryptMessage","while-open",a->C_EncryptMessage(f.session,iv,16,NULL,0,plain,16,o.bytes+1,&o.length),CKR_OPERATION_ACTIVE);
   untouched("C_EncryptMessage","while-open",&o,777);
   rv("C_MessageEncryptFinal","open-message",a->C_MessageEncryptFinal(f.session),CKR_OPERATION_ACTIVE);
-  rv("C_EncryptUpdate","message-mixing",a->C_EncryptUpdate(f.session,plain,0,o.bytes+1,&o.length),CKR_GENERAL_ERROR);
+  rv("C_EncryptUpdate","message-mixing",a->C_EncryptUpdate(f.session,plain,0,o.bytes+1,&o.length),CKR_OPERATION_NOT_INITIALIZED);
   untouched("C_EncryptUpdate","message-mixing",&o,777);
   reset_output(&o,733);
   rv("C_EncryptMessageNext","non-ending-query",a->C_EncryptMessageNext(f.session,NULL,0,plain,7,NULL,&o.length,0),CKR_OK);
@@ -621,7 +621,7 @@ static void encrypt_legs(MessageApi *a) {
   reset_output(&o,777);
   rv("C_EncryptMessage","malformed-recall",a->C_EncryptMessage(f.session,NULL,1,NULL,0,plain,16,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
   untouched("C_EncryptMessage","malformed-recall",&o,777);
-  rv("C_Encrypt","staged-message-mixing",a->C_Encrypt(f.session,plain,16,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
+  rv("C_Encrypt","staged-message-mixing",a->C_Encrypt(f.session,plain,16,o.bytes+1,&o.length),CKR_OPERATION_NOT_INITIALIZED);
   untouched("C_Encrypt","staged-message-mixing",&o,777);
   reset_output(&o,16);
   rv("C_EncryptMessage","recall-after-malformed",a->C_EncryptMessage(f.session,iv,16,NULL,0,plain,16,o.bytes+1,&o.length),CKR_OK);
@@ -716,7 +716,7 @@ static void decrypt_legs(MessageApi *a) {
   rv("C_DecryptMessage","while-open",a->C_DecryptMessage(f.session,iv,16,NULL,0,cipher,16,o.bytes+1,&o.length),CKR_OPERATION_ACTIVE);
   untouched("C_DecryptMessage","while-open",&o,777);
   rv("C_MessageDecryptFinal","open-message",a->C_MessageDecryptFinal(f.session),CKR_OPERATION_ACTIVE);
-  rv("C_DecryptUpdate","message-mixing",a->C_DecryptUpdate(f.session,cipher,0,o.bytes+1,&o.length),CKR_GENERAL_ERROR);
+  rv("C_DecryptUpdate","message-mixing",a->C_DecryptUpdate(f.session,cipher,0,o.bytes+1,&o.length),CKR_OPERATION_NOT_INITIALIZED);
   untouched("C_DecryptUpdate","message-mixing",&o,777);
   reset_output(&o,733);
   rv("C_DecryptMessageNext","non-ending-query",a->C_DecryptMessageNext(f.session,NULL,0,cipher,8,NULL,&o.length,0),CKR_OK);
@@ -761,7 +761,7 @@ static void decrypt_legs(MessageApi *a) {
   reset_output(&o,777);
   rv("C_DecryptMessage","malformed-recall",a->C_DecryptMessage(f.session,NULL,1,NULL,0,cipher,16,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
   untouched("C_DecryptMessage","malformed-recall",&o,777);
-  rv("C_Decrypt","staged-message-mixing",a->C_Decrypt(f.session,cipher,16,o.bytes+1,&o.length),CKR_ARGUMENTS_BAD);
+  rv("C_Decrypt","staged-message-mixing",a->C_Decrypt(f.session,cipher,16,o.bytes+1,&o.length),CKR_OPERATION_NOT_INITIALIZED);
   untouched("C_Decrypt","staged-message-mixing",&o,777);
   reset_output(&o,16);
   rv("C_DecryptMessage","recall-after-malformed",a->C_DecryptMessage(f.session,iv,16,NULL,0,cipher,16,o.bytes+1,&o.length),CKR_OK);
@@ -1061,11 +1061,11 @@ static void oversize_legs(MessageApi *a) {
   rv("C_MessageSignInit","direct-only-init",a->C_MessageSignInit(f.session,&hmac,f.mac),CKR_OK);
   rv("C_SignMessageBegin","direct-only-begin",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_SignMessageNext","direct-only-full-bound",a->C_SignMessageNext(f.session,NULL,0,large,limit,NULL,NULL),CKR_OK);
-  rv("C_SignMessageNext","direct-only-accumulation-overflow",a->C_SignMessageNext(f.session,NULL,0,textBytes,1,NULL,NULL),CKR_ARGUMENTS_BAD);
+  rv("C_SignMessageNext","direct-only-accumulation-overflow",a->C_SignMessageNext(f.session,NULL,0,textBytes,1,NULL,NULL),CKR_DATA_LEN_RANGE);
   rv("C_SignMessageBegin","direct-only-begin-after-abort",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_SignMessageNext","direct-only-part",a->C_SignMessageNext(f.session,NULL,0,textBytes,3,NULL,NULL),CKR_OK);
   rv("C_SignMessageNext","direct-only-session-before-bound",a->C_SignMessageNext(~0UL,NULL,0,textBytes,limit+1,NULL,NULL),CKR_SESSION_HANDLE_INVALID);
-  rv("C_SignMessageNext","direct-only-single-input-too-large",a->C_SignMessageNext(f.session,NULL,0,textBytes,limit+1,NULL,NULL),CKR_ARGUMENTS_BAD);
+  rv("C_SignMessageNext","direct-only-single-input-too-large",a->C_SignMessageNext(f.session,NULL,0,textBytes,limit+1,NULL,NULL),CKR_DATA_LEN_RANGE);
   /* The over-bound part aborted the message: only a fresh begin works. */
   rv("C_SignMessageNext","direct-only-no-part-after-abort",a->C_SignMessageNext(f.session,NULL,0,textBytes+3,5,NULL,NULL),CKR_OPERATION_NOT_INITIALIZED);
   rv("C_SignMessageBegin","direct-only-begin-after-oversize",a->C_SignMessageBegin(f.session,NULL,0),CKR_OK);
@@ -1078,7 +1078,7 @@ static void oversize_legs(MessageApi *a) {
   rv("C_MessageEncryptInit","direct-only-cipher-init",a->C_MessageEncryptInit(f.session,&cbc,f.aes),CKR_OK);
   rv("C_EncryptMessageBegin","direct-only-cipher-begin",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
   reset_output(&o,64);
-  rv("C_EncryptMessageNext","direct-only-cipher-oversize-end",a->C_EncryptMessageNext(f.session,NULL,0,large,limit+16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_ARGUMENTS_BAD);
+  rv("C_EncryptMessageNext","direct-only-cipher-oversize-end",a->C_EncryptMessageNext(f.session,NULL,0,large,limit+16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_DATA_LEN_RANGE);
   rv("C_EncryptMessageNext","direct-only-cipher-no-part-after-abort",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OPERATION_NOT_INITIALIZED);
   rv("C_EncryptMessageBegin","direct-only-cipher-begin-after-abort",a->C_EncryptMessageBegin(f.session,iv,16,NULL,0),CKR_OK);
   rv("C_EncryptMessageNext","direct-only-cipher-fresh-end",a->C_EncryptMessageNext(f.session,NULL,0,plain,16,o.bytes+1,&o.length,CKF_END_OF_MESSAGE),CKR_OK);
@@ -1092,7 +1092,7 @@ static void oversize_legs(MessageApi *a) {
   /* Over-bound refusals follow decode order: params, then part, then
    * witness. A part failure masks the witness; a params failure masks
    * both. Each aborts the message. */
-  rv("C_VerifyMessageNext","direct-only-part-before-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,limit+1,large,limit+1),CKR_ARGUMENTS_BAD);
+  rv("C_VerifyMessageNext","direct-only-part-before-witness",a->C_VerifyMessageNext(f.session,NULL,0,textBytes,limit+1,large,limit+1),CKR_DATA_LEN_RANGE);
   rv("C_VerifyMessageBegin","direct-only-verify-begin-after-order",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
   rv("C_VerifyMessageNext","direct-only-params-before-witness",a->C_VerifyMessageNext(f.session,large,limit+1,textBytes,8,large,limit+1),CKR_ARGUMENTS_BAD);
   rv("C_VerifyMessageBegin","direct-only-verify-begin-after-params",a->C_VerifyMessageBegin(f.session,NULL,0),CKR_OK);
@@ -1502,7 +1502,7 @@ static void sweep_legs(MessageApi *a) {
   sweepAbsent=0;
   {
     CK_SESSION_HANDLE s=0;
-    CK_OBJECT_HANDLE aes, des3, hmac20, poly, xts;
+    CK_OBJECT_HANDLE aes,aes128, des3, hmac20, poly, xts;
     CK_OBJECT_HANDLE rsaPub, rsaPriv, ecPub, ecPriv, edPub, edPriv, mlPub, mlPriv, slhPub, slhPriv;
     CK_OBJECT_CLASS pcls=CKO_PUBLIC_KEY, scls=CKO_PRIVATE_KEY;
     CK_KEY_TYPE rkt=CKK_RSA, ekt=CKK_EC, edkt=CKK_EC_EDWARDS;
@@ -1575,6 +1575,7 @@ static void sweep_legs(MessageApi *a) {
     rv("sweep","open",result,CKR_OK);
     if (result != CKR_OK) exit(1);
     aes=make_key(a,s,CKK_AES,aes256Bytes,32,CK_TRUE,CK_TRUE,CK_TRUE,CK_TRUE);
+    aes128=make_key(a,s,CKK_AES,aes256Bytes,16,CK_FALSE,CK_FALSE,CK_TRUE,CK_TRUE);
     des3=make_key(a,s,CKK_DES3,des3Bytes,24,CK_TRUE,CK_TRUE,CK_TRUE,CK_TRUE);
     hmac20=make_key(a,s,CKK_GENERIC_SECRET,macBytes,20,CK_FALSE,CK_FALSE,CK_TRUE,CK_TRUE);
     poly=make_key(a,s,CKK_POLY1305,poly32Bytes,32,CK_FALSE,CK_FALSE,CK_TRUE,CK_TRUE);
@@ -1609,7 +1610,7 @@ static void sweep_legs(MessageApi *a) {
     sweep_flags(a,CKM_AES_GMAC,"aes-gmac",0); /* message flags withdrawn: no message-API GMAC parameter shape */
     sweep_sign(a,s,"aes-gmac",&mGmac,aes,aes);
     sweep_flags(a,CKM_AES_XCBC_MAC,"aes-xcbc-mac",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
-    sweep_sign(a,s,"aes-xcbc-mac",&mXcbc,aes,aes);
+    sweep_sign(a,s,"aes-xcbc-mac",&mXcbc,aes128,aes128);
     sweep_flags(a,CKM_DES3_MAC,"des3-mac",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);
     sweep_sign(a,s,"des3-mac",&mDes3Mac,des3,des3);
     sweep_flags(a,CKM_POLY1305,"poly1305",CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY);

@@ -3,17 +3,16 @@ compatibility.
 
 'matrixKeyTypes' answers which @CKK_*@ key types may serve one
 @(mechanism, operation)@ pair. 'Just' lists the permitted types;
-'Nothing' means the pair is outside the reviewed matrix and keeps
-the legacy behavior (usage-flags permission only). Rows derive
-from the reviewed recipe tables, so a new recipe row is covered
-automatically and a mechanism with no recipe row stays
-unconstrained rather than silently misclassified.
+'Nothing' means that the matrix does not cover the operation. Rows
+derive from the recipe tables, and a test holds that every mechanism
+that signs, verifies, encrypts or decrypts has its rows.
 
 Coverage (classic Init path only): HMAC sign\/verify wants
 @CKK_GENERIC_SECRET@ or the row's per-digest @CKK_*_HMAC@ type
 (digest-precise: a SHA-512 HMAC key does not serve SHA-256 HMAC);
 RSA v1.5\/PSS sign\/verify, raw v1.5 encrypt\/decrypt and RSA-OAEP
 encrypt\/decrypt want @CKK_RSA@; ECDSA sign\/verify wants @CKK_EC@;
+DSA, EdDSA, ML-DSA and SLH-DSA want their own key type;
 block-cipher encrypt\/decrypt wants the recipe row's key type;
 CMAC sign\/verify wants @CKK_AES@ (@CKK_DES3@ or @CKK_DES2@ for the
 DES3 rows); 3DES-MAC sign\/verify wants the same two; CBC-MAC
@@ -43,13 +42,16 @@ import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaRecipes)
 import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipes)
 import Haskoki.Recipe.Cmac (CmacRecipe (..), cmacRecipes)
 import Haskoki.Recipe.Des3Mac (Des3MacRecipe (..), des3macRecipes)
+import Haskoki.Recipe.Dsa (DsaRecipe (..), dsaRecipes)
 import Haskoki.Recipe.Ecdsa (EcdsaRecipe (..), ecdsaRecipes)
+import Haskoki.Recipe.Eddsa (EddsaRecipe (..), eddsaRecipes)
 import Haskoki.Recipe.Gcm (GcmRecipe (..), gcmRecipes)
 import Haskoki.Recipe.Gmac (GmacRecipe (..), gmacRecipes)
 import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacRecipes)
 import Haskoki.Recipe.Kmac (KmacRecipe (..), kmacRecipes)
 import Haskoki.Recipe.Otp (OtpRecipe (..), hotpRecipes)
 import Haskoki.Recipe.Poly1305 (Poly1305Recipe (..), poly1305Recipes)
+import Haskoki.Recipe.PqcSign (PqcSignRecipe (..), mldsaRecipes, slhdsaRecipes)
 import Haskoki.Recipe.RsaOaep (RsaOaepRecipe (..), rsaOaepRecipes)
 import Haskoki.Recipe.RsaPkcs1 (RsaPkcs1Recipe (..), rsaPkcs1Recipes)
 import Haskoki.Recipe.RsaPss (RsaPssRecipe (..), rsaPssRecipes)
@@ -94,10 +96,7 @@ servedTypes = Set.fromList (matrixPairs ++ named ++ ecdhWrap)
     named =
       [ (op, mustKeyTypeId kt)
       | (ops, kts) <-
-          [ ( [OpSign, OpVerify]
-            , ["CKK_DSA", "CKK_EC_EDWARDS", "CKK_ML_DSA", "CKK_SLH_DSA"] )
-          , ([OpSignRecover, OpVerifyRecover], ["CKK_RSA"])
-          , ([OpWrap, OpUnwrap], ["CKK_AES", "CKK_RSA"])
+          [ ([OpWrap, OpUnwrap], ["CKK_AES", "CKK_RSA"])
           , ([OpEncapsulate, OpDecapsulate], ["CKK_ML_KEM"])
           ]
       , op <- ops
@@ -120,12 +119,22 @@ matrixTable = Map.fromList (concat
     | r <- ssl3Recipes, ssl3Kind r `elem` [Ssl3Md5Mac, Ssl3Sha1Mac], o <- [OpSign, OpVerify] ]
   , [ ((midOf (rrName r), o), [ckkRsa]) | r <- rsaPkcs1Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf "CKM_RSA_PKCS", o), [ckkRsa]) | o <- [OpEncrypt, OpDecrypt] ]
+  , [ ((midOf m, o), [ckkRsa])
+    | m <- ["CKM_RSA_PKCS", "CKM_RSA_X_509"], o <- [OpSignRecover, OpVerifyRecover] ]
   , [ ((midOf (rpName r), o), [ckkRsa]) | r <- rsaPssRecipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (roName r), o), [ckkRsa]) | r <- rsaOaepRecipes, o <- [OpEncrypt, OpDecrypt] ]
   , [ ((midOf (rxName r), o), [ckkRsa]) | r <- rsaX509Recipes, o <- [OpSign, OpVerify, OpEncrypt, OpDecrypt] ]
   , [ ((midOf (rx931Name r), o), [ckkRsa]) | r <- rsaX931Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (polyName r), o), [ckkPoly1305]) | r <- poly1305Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf (reName r), o), [ckkEc]) | r <- ecdsaRecipes, o <- [OpSign, OpVerify] ]
+  , [ ((midOf name, o), [mustKeyTypeId keyType])
+    | (keyType, names) <-
+        [ ("CKK_DSA", map rdName dsaRecipes)
+        , ("CKK_EC_EDWARDS", map redName eddsaRecipes)
+        , ("CKK_ML_DSA", map psName mldsaRecipes)
+        , ("CKK_SLH_DSA", map psName slhdsaRecipes)
+        ]
+    , name <- names, o <- [OpSign, OpVerify] ]
   , [ ((midOf (crName r), o), cipherKeyTypes (crKeyType r))
     | r <- cipherRecipes, o <- [OpEncrypt, OpDecrypt] ]
   , [ ((midOf (gcmName r), o), [ckkAes])

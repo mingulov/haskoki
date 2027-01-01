@@ -354,7 +354,7 @@ caseMessageOverflow = do
       huge = BS.replicate (maxBuffered + 1) 0
       (ops2, _, over) = planMessageNext ops1 st1 MsgEncrypt
         (MsgNextCipher BS.empty huge False)
-  assertEqual "oversize part" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "oversize part" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "outer survives overflow" [SlotEncrypt] (activeSlots ops2)
   assertEqual "message aborted" (Just MsgIdle) (innerOf (lookupMessage ops2 SlotEncrypt))
   let (_, _, b2) = planMessageBegin ops2 st1 MsgEncrypt beginA
@@ -544,9 +544,9 @@ caseClassicMessageMixing :: IO ()
 caseClassicMessageMixing = do
   let (opsM, _) =
         initMessageOperation MsgEncrypt testEnv emptySessionOps testSession encryptArgs
-      -- Classic update on a message slot: foreign operation.
+      -- Classic update on a message slot: no classic operation is active.
       (_, _, upd) = planCipherUpdate opsM testSession SlotEncrypt "part" Nothing
-  assertEqual "classic update on message slot" CKR_GENERAL_ERROR (soCode upd)
+  assertEqual "classic update on message slot" CKR_OPERATION_NOT_INITIALIZED (soCode upd)
   -- Message begin on a classic slot: message process uninitialized.
   let (opsC, _) = initOperation testEnv emptySessionOps testSession encryptArgs
       (_, _, bMsg) = planMessageBegin opsC testSession MsgEncrypt
@@ -561,7 +561,7 @@ caseClassicMessageMixing = do
             (runMessageEffect fx) (IntentBuffer 1)
       assertEqual "short buffer" CKR_BUFFER_TOO_SMALL (soCode short)
       let (ops4, classic) = retryStaged ops3 SlotEncrypt (IntentBuffer 64)
-      assertEqual "classic retry refused" CKR_ARGUMENTS_BAD (soCode classic)
+      assertEqual "classic retry refused" CKR_OPERATION_NOT_INITIALIZED (soCode classic)
       let (ops5, retry) = retryMessageStaged MsgEncrypt ops4 SlotEncrypt (IntentBuffer 64)
       assertEqual "message retry still ok" CKR_OK (soCode retry)
       assertEqual "slot kept" [SlotEncrypt] (activeSlots ops5)

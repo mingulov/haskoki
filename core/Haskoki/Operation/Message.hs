@@ -655,7 +655,7 @@ runCipherNext ops st fam dir params part end = case openMessage ops fam of
           mech = commonMech sc
           -- The length is checked before the parts are joined.
           joined = (,) <$> partParams mech storedPa params end
-            <*> growBuffer CKR_ARGUMENTS_BAD buf part
+            <*> growBuffer (messageTooLong fam) buf part
           whole pa buf' = do
             checkMsgCipherParams mech pa
             checkDataLen dir mech pa (bufferLength buf')
@@ -691,7 +691,7 @@ runSignatureNext ops st fam params part kind = case openMessage ops fam of
       let sc = msCommon ms'
           inner = MsgOpen (nextParams storedPa params) BS.empty
           joined = (,) <$> msgEffectParams (commonMech sc) (commonParams sc) storedPa params
-            <*> growBuffer CKR_ARGUMENTS_BAD buf part
+            <*> growBuffer (messageTooLong fam) buf part
       in case joined of
         Left d -> endDenied o s ms' d
         Right (pa, buf')

@@ -157,7 +157,7 @@ planDigestUpdate ops st part = case lookupSingle ops SlotDigest of
     runBuffered o s sc p what = case gateDataCall s sc of
       GateDeny d -> ( removeSingle SlotDigest o, s
                     , denyOutcomeR d (streamRelease sc))
-      GateOk s' sc' -> case appendBuffered sc' p of
+      GateOk s' sc' -> case appendBuffered CKR_ARGUMENTS_BAD sc' p of
         Left d -> ( removeSingle SlotDigest o, s'
                   , denyOutcomeR d (streamRelease sc'))
         Right sc'' ->
@@ -194,7 +194,7 @@ planDigestOneShot ops st _name input = case lookupSingle ops SlotDigest of
         | otherwise -> case gateDataCall s sc of
             GateDeny d ->
               (removeSingle SlotDigest o, s, denyOutcomeR d (streamRelease sc))
-            GateOk s' sc' -> case appendBuffered sc' bytes of
+            GateOk s' sc' -> case appendBuffered CKR_ARGUMENTS_BAD sc' bytes of
               Left d -> (removeSingle SlotDigest o, s', denyOutcomeR d (streamRelease sc'))
               Right sc'' ->
                 let sc0 = setBuffered BS.empty sc''

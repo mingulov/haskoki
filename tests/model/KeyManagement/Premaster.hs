@@ -14,6 +14,7 @@ module KeyManagement.Premaster
   , caseEcParamsDisagree
   ) where
 
+import Data.Maybe (isNothing)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Test.Tasty.HUnit
@@ -86,13 +87,14 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   )
-import Haskoki.Registry (MechanismId (..), Operation (..), curatedRegistry, mkCapabilities)
+import Haskoki.Registry (MechanismId (..), Operation (..), behaviorRoutes, curatedRegistry, mkCapabilities)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.Ike (encodeIkeParams)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams)
 import Haskoki.Recipe.WrapComp (encodeWrapCompEcdhParams)
 import Haskoki.Registry.Generated
   ( ckm_AES_CCM
+  , ckm_AES_XCBC_MAC
   , ckm_DES3_MAC
   , ckm_DES3_MAC_GENERAL
   , ckm_SHA256
@@ -404,7 +406,14 @@ caseInitKeyTypeMatrix = withSynth $ \answer -> do
     , (AttrEncrypt, ValBool True)
     ]
   (m2, genH) <- genKeyWith answer m1 st genericSecretKeyGenMech (genericTmpl 32)
-  (m3, des3H) <- genDes3Key answer m2 st (des3Tmpl 24)
+  (m3a, des3H) <- genDes3Key answer m2 st (des3Tmpl 24)
+  (m3, aes192H) <- genKeyWith answer m3a st aesKeyGenMech
+    [ (AttrClass, ValULong ckoSecretKey)
+    , (AttrKeyType, ValULong ckkAes)
+    , (AttrValueLen, ValULong 24)
+    , (AttrToken, ValBool False)
+    , (AttrSign, ValBool True)
+    ]
   let env = OpEnv
         { oeRegistry = curatedRegistry
         , oeCaps = mkCapabilities
@@ -412,6 +421,7 @@ caseInitKeyTypeMatrix = withSynth $ \answer -> do
             , (aesCbcMech, OpEncrypt)
             , (des3macMech, OpSign)
             , (des3macMech, OpVerify)
+            , (MechanismId ckm_AES_XCBC_MAC, OpSign)
             ]
         , oeModel = m3
         }
@@ -463,6 +473,18 @@ caseInitKeyTypeMatrix = withSynth $ \answer -> do
   assertEqual "3DES-MAC verify with DES3 key" CKR_OK (ioCode macVerifyDes3)
   let (_, macVerifyGen) = initOperation env emptySessionOps st (mkMacVerify genH)
   assertEqual "3DES-MAC verify with generic key" CKR_KEY_TYPE_INCONSISTENT (ioCode macVerifyGen)
+  -- AES-XCBC-MAC is for AES-128 only (RFC 3566).
+  let (_, xcbc) = initOperation env emptySessionOps st
+        (mkMacSign aes192H) { iaMech = MechanismId ckm_AES_XCBC_MAC }
+  assertEqual "XCBC-MAC with AES-192" CKR_KEY_SIZE_RANGE (ioCode xcbc)
+  -- Every mechanism names the keys that it takes, so none is accepted at
+  -- Init and refused later.
+  assertEqual "mechanisms without key types" []
+    [ (m, op)
+    | (m, op) <- behaviorRoutes curatedRegistry
+    , op `elem` [OpSign, OpVerify, OpSignRecover, OpVerifyRecover, OpEncrypt, OpDecrypt]
+    , isNothing (matrixKeyTypes m op)
+    ]
   -- Direct matrix pins.
   assertEqual "hmac row" (Just [ckkGenericSecret, mustKeyTypeId "CKK_SHA256_HMAC"])
     (matrixKeyTypes hmacSha256Mech OpSign)

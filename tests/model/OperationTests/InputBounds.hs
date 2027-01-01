@@ -175,8 +175,8 @@ casePreflightLengths = do
   -- and message entries reject an over-limit pair, the signature
   -- entry admits the empty pair.
   let sc0 = mkSlotCommon aesCbcMech OpEncrypt Nothing BS.empty AuthNone
-  case appendBuffered sc0 (BS.replicate (maxBuffered + 1) 0) of
-    Left d -> assertEqual "cipher entry code" CKR_ARGUMENTS_BAD (sdCode d)
+  case appendBuffered CKR_DATA_LEN_RANGE sc0 (BS.replicate (maxBuffered + 1) 0) of
+    Left d -> assertEqual "cipher entry code" CKR_DATA_LEN_RANGE (sdCode d)
     Right _ -> assertFailure "cipher entry admitted over-limit input"
   case bufferedOf <$> appendSignatureIn sc0 BS.empty of
     Right joined -> assertEqual "signature entry admits empty" BS.empty joined
@@ -194,14 +194,14 @@ casePreflightLengths = do
 caseAppendBufferedSlot :: IO ()
 caseAppendBufferedSlot = do
   let sc0 = mkSlotCommon aesCbcMech OpEncrypt Nothing BS.empty AuthNone
-  case appendBuffered sc0 (BS.singleton 0x42) of
+  case appendBuffered CKR_DATA_LEN_RANGE sc0 (BS.singleton 0x42) of
     Right sc1 ->
       assertEqual "admitted bytes stored" (BS.singleton 0x42) (bufferedOf sc1)
     Left d -> assertFailure ("admitted append rejected: " ++ show d)
   let full = setBuffered (BS.replicate maxBuffered 0x41) sc0
-  case appendBuffered full (BS.singleton 0x42) of
+  case appendBuffered CKR_DATA_LEN_RANGE full (BS.singleton 0x42) of
     Left d -> do
-      assertEqual "deny code" CKR_ARGUMENTS_BAD (sdCode d)
+      assertEqual "deny code" CKR_DATA_LEN_RANGE (sdCode d)
       assertEqual "deny reason"
         "multipart input exceeds the buffer bound" (sdReason d)
     Right _ -> assertFailure "over-limit append admitted"
@@ -215,15 +215,15 @@ casePreflightCipherUpdate = do
   let huge = BS.replicate (maxBuffered + 1) 0
       (ops0, _) = initOperation testEnv emptySessionOps testSession encryptArgs
       (ops1, _, over) = planCipherUpdate ops0 testSession SlotEncrypt huge Nothing
-  assertEqual "oversize update code" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "oversize update code" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "oversize update terminates" [] (activeSlots ops1)
   let (ops2, _, capped) = planCipherUpdate ops0 testSession SlotEncrypt huge
         (Just (IntentBuffer 0))
-  assertEqual "bound precedes the cap check" CKR_ARGUMENTS_BAD (soCode capped)
+  assertEqual "bound precedes the cap check" CKR_DATA_LEN_RANGE (soCode capped)
   assertEqual "capped oversize terminates" [] (activeSlots ops2)
   let (ops3, _) = initOperation testEnv emptySessionOps testSession decryptArgs
       (ops4, _, overD) = planCipherUpdate ops3 testSession SlotDecrypt huge Nothing
-  assertEqual "oversize decrypt code" CKR_ARGUMENTS_BAD (soCode overD)
+  assertEqual "oversize decrypt code" CKR_ENCRYPTED_DATA_LEN_RANGE (soCode overD)
   assertEqual "oversize decrypt terminates" [] (activeSlots ops4)
 
 -- | An exact-boundary cipher one-shot plans normally and stages
@@ -246,7 +246,7 @@ casePreflightCipherOneShot = do
   let (ops4, _) = initOperation testEnv emptySessionOps testSession encryptArgs
       (ops5, _, over) = planCipherOneShot ops4 testSession SlotEncrypt "ct"
         (BS.replicate (maxBuffered + 1) 0)
-  assertEqual "oversize one-shot code" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "oversize one-shot code" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "oversize one-shot terminates" [] (activeSlots ops5)
 
 -- | Non-HMAC sign updates buffer exactly to the bound; the next
@@ -298,7 +298,7 @@ casePreflightMessageNext = do
     (Just maxBuffered) (messageBuffered ops2 SlotEncrypt)
   let (ops3, st3, over) = planMessageNext ops2 st2 MsgEncrypt
         (MsgNextCipher BS.empty (BS.singleton 0x42) False)
-  assertEqual "past-bound message code" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "past-bound message code" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "outer survives overflow" [SlotEncrypt] (activeSlots ops3)
   assertEqual "message aborted" (Just 0) (messageBuffered ops3 SlotEncrypt)
   let (_, _, b2) = planMessageBegin ops3 st3 MsgEncrypt beginA

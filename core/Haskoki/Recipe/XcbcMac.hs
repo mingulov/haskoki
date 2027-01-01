@@ -34,6 +34,7 @@ module Haskoki.Recipe.XcbcMac
   , xcbcCodecFor
   , xcbcParamsValid
   , xcbcOutLen
+  , xcbcKeyLen
   ) where
 
 import Data.ByteString (ByteString)
@@ -63,6 +64,10 @@ xcbcCodecFor _ = xcbcCodec
 -- | MAC parameter validation: empty parameters only.
 xcbcParamsValid :: XcbcRecipe -> ByteString -> Bool
 xcbcParamsValid _ params = BS.null params
+
+-- | RFC 3566 defines the MAC for AES-128 only.
+xcbcKeyLen :: Int
+xcbcKeyLen = 16
 
 -- | Row output width in bytes (16 plain, 12 for _96).
 xcbcOutLen :: XcbcRecipe -> Int

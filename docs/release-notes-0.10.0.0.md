@@ -69,10 +69,15 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
-- **More than 16 MiB in one call** answers the length code of the function,
+- **More than 16 MiB** in one call, or in the parts of an operation that has to keep them
+  until the end (AES-GCM, CCM, messages), answers the length code of the function,
   `CKR_DATA_LEN_RANGE` or `CKR_ENCRYPTED_DATA_LEN_RANGE` (it was `CKR_ARGUMENTS_BAD`).
   `C_Digest` and `C_DigestUpdate` have no such code and stay as they were.
 - **`CKM_IKE_PRF_DERIVE`** refuses a length other than that of the PRF:
+  `CKR_KEY_SIZE_RANGE`.
+- **A key of the wrong type** for DSA, EdDSA, ML-DSA or SLH-DSA is refused when the
+  operation starts: `CKR_KEY_TYPE_INCONSISTENT`. 0.9 took it, and the signature then
+  failed with `CKR_FUNCTION_FAILED`. The XCBC MACs take AES keys of 128 bits only:
   `CKR_KEY_SIZE_RANGE`.
 - **Async calls** take the exact name of the function that started the job. A refused
   `C_AsyncJoin` answers `CKR_ARGUMENTS_BAD`, `CKR_SAVED_STATE_INVALID` or
@@ -105,6 +110,8 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - `C_EncryptMessage` and the calls like it without a parameter use the one of the init call.
   XTS and DES messages take the lengths that the classic calls take.
 - A part after a last part that did not fit goes on with the message.
+- `C_SignFinal` and the calls like it while a message operation runs answer
+  `CKR_OPERATION_NOT_INITIALIZED`. It was `CKR_GENERAL_ERROR`.
 - Copies of trust objects follow the same rules as new ones.
 - `report` of success over a refused mechanism does no work.
 - `config check` finds seeds that a read-only store cannot take; a store filled under a

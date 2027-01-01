@@ -1184,7 +1184,7 @@ casePreflightRestoredBuffer = do
   stFull <- restoreCipherBuffer (BS.replicate maxBuffered 0x41)
   let (opsF, _, over) = planCipherUpdate (ssOps stFull) stFull SlotEncrypt
         (BS.singleton 0x42) Nothing
-  assertEqual "past-bound restored code" CKR_ARGUMENTS_BAD (soCode over)
+  assertEqual "past-bound restored code" CKR_DATA_LEN_RANGE (soCode over)
   assertEqual "past-bound restored terminates" [] (activeSlots opsF)
   stRoom <- restoreCipherBuffer (BS.replicate (maxBuffered - 1) 0x41)
   let (_, _, u1) = planCipherUpdate (ssOps stRoom) stRoom SlotEncrypt

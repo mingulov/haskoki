@@ -74,7 +74,6 @@ module Haskoki.Operation
     -- * Buffer bound for the per-kind lifecycles
   , maxBuffered
   , growBuffer
-  , appendBufferedWith
   , appendBuffered
   ) where
 
@@ -83,7 +82,7 @@ import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
 import Haskoki.ByteBuffer (ByteBuffer, appendBytes, bufferLength)
 import Haskoki.Bytes (bitsOf)
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (catMaybes, isJust, isNothing)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Model (Model, ObjectState (..), SessionState (..))
@@ -103,7 +102,7 @@ import Haskoki.Recipe.Cmac (cmacParamsValid, cmacRecipeFor)
 import Haskoki.Recipe.Des3Mac (des3macParamsValid, des3macRecipeFor)
 import Haskoki.Recipe.Gmac (gmacParamsValid, gmacRecipeFor)
 import Haskoki.Recipe.MessageAead (isMessageAead)
-import Haskoki.Recipe.XcbcMac (xcbcParamsValid, xcbcRecipeFor)
+import Haskoki.Recipe.XcbcMac (xcbcKeyLen, xcbcParamsValid, xcbcRecipeFor)
 import Haskoki.Recipe.Digest (digestParamsValid)
 import Haskoki.Recipe.Ecdsa (ecdsaParamsValid, ecdsaRecipeFor)
 import Haskoki.Recipe.Dsa (dsaParamsValid, dsaRecipeFor)
@@ -634,10 +633,7 @@ checkKeyBinding env st args = case (opKeyed (iaOp args), iaKey args) of
       | not (eddsaParamsServed (iaMech args) (iaParams args) ost) ->
           Left (mkDeny CKR_MECHANISM_PARAM_INVALID
             "EdDSA parameters do not fit the form of the key's CKA_EC_PARAMS")
-      | not (cipherKeySizeServed (iaMech args) ost) ->
-          Left (mkDeny CKR_KEY_SIZE_RANGE
-            "key length is not served by this mechanism")
-      | not (kmacKeySizeServed (iaMech args) ost) ->
+      | not (keySizeServed (iaMech args) ost) ->
           Left (mkDeny CKR_KEY_SIZE_RANGE
             "key length is not served by this mechanism")
       | otherwise ->
@@ -709,21 +705,16 @@ eddsaParamsServed mech params ost = case eddsaRecipeFor mech of
       Just (ValBytes bs) -> Just bs
       _ -> Nothing
 
--- | Whether a block or stream cipher takes a key of this length;
--- refused here so the backend never meets one it cannot run.
-cipherKeySizeServed :: MechanismId -> ObjectState -> Bool
-cipherKeySizeServed mech ost =
-  case (cipherRecipeFor mech, Map.lookup AttrValue (osAttrs ost)) of
-    (Just r, Just (ValBytes v)) -> cipherKeyLenValid r (BS.length v)
-    _ -> True
-
--- | Whether KMAC takes a key of this length; refused here so the
--- backend never meets one it cannot run.
-kmacKeySizeServed :: MechanismId -> ObjectState -> Bool
-kmacKeySizeServed mech ost =
-  case (kmacRecipeFor mech, Map.lookup AttrValue (osAttrs ost)) of
-    (Just _, Just (ValBytes v)) -> kmacKeyLenValid (BS.length v)
-    _ -> True
+-- | Whether a cipher or a MAC takes a key of this length; refused here
+-- so the backend never meets one it cannot run.
+keySizeServed :: MechanismId -> ObjectState -> Bool
+keySizeServed mech ost = case Map.lookup AttrValue (osAttrs ost) of
+  Just (ValBytes v) -> all ($ BS.length v) $ catMaybes
+    [ cipherKeyLenValid <$> cipherRecipeFor mech
+    , kmacKeyLenValid <$ kmacRecipeFor mech
+    , (== xcbcKeyLen) <$ xcbcRecipeFor mech
+    ]
+  _ -> True
 
 -- | Allocate a single slot from validated init arguments.
 allocateSingle
@@ -897,8 +888,8 @@ retryStaged ops kind intent = case lookupSingle ops kind of
   Nothing -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
     "no operation is active in this slot"))
   Just active | isJust (activeMessage active) ->
-    (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
-      "message output needs the message retry; the classic retry would free the outer context"))
+    (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "the slot holds a message operation"))
   Just active ->
     let sc = commonOf active
     in case stagedOf sc of
@@ -935,8 +926,8 @@ maxBuffered = 16 * 1024 * 1024
 
 -- | Grow a multipart buffer by a part, unless the bytes together pass
 -- the buffer bound: then nothing is copied. The bound is one for all
--- operations; the refusal code is the caller's, as HMAC names data and
--- signature inputs with their own codes.
+-- operations; the refusal code is the caller's: the length code that
+-- PKCS#11 lists for the function, and the argument code for a digest.
 growBuffer :: ReturnCode -> ByteBuffer -> ByteString -> Either StepDeny ByteBuffer
 growBuffer rv buffer part
   | BS.length part > maxBuffered - bufferLength buffer =
@@ -944,9 +935,5 @@ growBuffer rv buffer part
   | otherwise = Right (appendBytes buffer part)
 
 -- | 'growBuffer' on a slot. Callers terminate the slot on denial.
-appendBufferedWith :: ReturnCode -> SlotCommon -> ByteString -> Either StepDeny SlotCommon
-appendBufferedWith rv sc part = flip setBuffer sc <$> growBuffer rv (bufferOf sc) part
-
--- | 'appendBufferedWith' the generic argument code.
-appendBuffered :: SlotCommon -> ByteString -> Either StepDeny SlotCommon
-appendBuffered = appendBufferedWith CKR_ARGUMENTS_BAD
+appendBuffered :: ReturnCode -> SlotCommon -> ByteString -> Either StepDeny SlotCommon
+appendBuffered rv sc part = flip setBuffer sc <$> growBuffer rv (bufferOf sc) part

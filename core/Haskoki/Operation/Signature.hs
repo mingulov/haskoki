@@ -87,7 +87,7 @@ import Haskoki.Operation
   , mkActiveSign
   , mkActiveVerify
   , signatureOf
-  , appendBufferedWith
+  , appendBuffered
   )
 import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Output (verdictPlan)
@@ -226,25 +226,14 @@ isGenericPrehashMech mech = pqcModeOf mech `elem` [Just PqcGeneric, Just PqcMu]
 -- | The active plain (non-recovery) operation in a sign/verify slot.
 withPlainSlot :: SessionOps -> SlotKind -> Either StepDeny SlotCommon
 withPlainSlot ops kind = case lookupSingle ops kind of
-  Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
-    "no signature operation is active in this slot")
-  Just active -> case kind of
-    SlotSign -> case activeSign active of
-      Just sc -> Right sc
-      Nothing -> case activeRecover active of
-        Just _ -> Left (mkDeny
-          CKR_OPERATION_NOT_INITIALIZED "recovery operation takes no multipart calls")
-        Nothing -> Left (mkDeny CKR_GENERAL_ERROR
-          "signature slot holds a foreign operation")
-    SlotVerify -> case activeVerify active of
-      Just sc -> Right sc
-      Nothing -> case activeRecover active of
-        Just _ -> Left (mkDeny
-          CKR_OPERATION_NOT_INITIALIZED "recovery operation takes no multipart calls")
-        Nothing -> Left (mkDeny CKR_GENERAL_ERROR
-          "signature slot holds a foreign operation")
-    _ -> Left (mkDeny CKR_GENERAL_ERROR
-      "signature slot holds a foreign operation")
+  Just active | Just sc <- plain active -> Right sc
+  _ -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
+    "no plain signature operation is active in this slot")
+  where
+    plain
+      | kind == SlotSign = activeSign
+      | kind == SlotVerify = activeVerify
+      | otherwise = const Nothing
 
 -- | The active verify operation that gets its signature with the last
 -- data call (C_VerifyInit).
@@ -283,7 +272,7 @@ withRecoverSlot ops kind role = case lookupSingle ops kind of
 -- | Buffer data to sign or verify. Too much of it refuses with the data
 -- length code, which names what is wrong (#96).
 appendSignatureIn :: SlotCommon -> ByteString -> Either StepDeny SlotCommon
-appendSignatureIn = appendBufferedWith CKR_DATA_LEN_RANGE
+appendSignatureIn = appendBuffered CKR_DATA_LEN_RANGE
 
 -- | Whether the slot streams a MAC on this update: an HMAC or KMAC
 -- mechanism over an empty buffer. A restored buffered prefix keeps
@@ -928,7 +917,7 @@ planVerifyRecoverOneShot ops st _name sig =
         | otherwise -> case gateDataCall st sc of
             GateDeny d ->
               (removeSingle SlotVerify ops, st, denyOutcome d)
-            GateOk st' sc' -> case appendBufferedWith CKR_SIGNATURE_LEN_RANGE sc' sig of
+            GateOk st' sc' -> case appendBuffered CKR_SIGNATURE_LEN_RANGE sc' sig of
               Left d -> (removeSingle SlotVerify ops, st', denyOutcome d)
               Right sc'' ->
                 ( insertOp

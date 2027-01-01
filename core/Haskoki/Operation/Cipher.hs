@@ -127,8 +127,8 @@ withCipherSlot ops kind = do
       | dir' == dir -> Right (dir, sc, spec)
       | otherwise -> Left (mkDeny CKR_GENERAL_ERROR
           "cipher slot holds the wrong direction")
-    Nothing -> Left (mkDeny CKR_GENERAL_ERROR
-      "cipher slot holds a foreign operation")
+    Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
+      "the slot holds a message operation")
 
 -- | The effect input for an encrypt step: padded bytes, or the raw
 -- buffer when unpadded (which must already be block-aligned; the
@@ -305,12 +305,12 @@ advanceCtrChain img blocks = do
   next <- ctrNextImage img blocks
   pure (if ctrDataConsumesLast img blocks then exhaustedCtrImage else next)
 
--- | The directional length code the CTR guards serve: data-len on
--- encrypt legs, encrypted-data-len on decrypt legs — the same code
--- the one-shot driver guard serves through 'badParamCode'.
-ctrLengthCode :: CipherDir -> ReturnCode
-ctrLengthCode DirEncrypt = CKR_DATA_LEN_RANGE
-ctrLengthCode DirDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
+-- | The length code of a direction: data-len on encrypt legs,
+-- encrypted-data-len on decrypt legs — the same code the one-shot
+-- driver guard serves through 'badParamCode'.
+cipherLengthCode :: CipherDir -> ReturnCode
+cipherLengthCode DirEncrypt = CKR_DATA_LEN_RANGE
+cipherLengthCode DirDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
 
 -- | The parameters for a cipher final's effect: the running chain,
 -- except an exhausted slot finishes with the init image — the marker
@@ -362,10 +362,10 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
       | ctrSlotExhausted sc, not (BS.null part) ->
           ( removeSingle kind ops
           , st
-          , denyOutcome (mkDeny (ctrLengthCode dir)
+          , denyOutcome (mkDeny (cipherLengthCode dir)
               "ctr counter exhausted: no counter value left for further input")
           )
-      | otherwise -> case appendBuffered sc part of
+      | otherwise -> case appendBuffered (cipherLengthCode dir) sc part of
       Left d -> (removeSingle kind ops, st, denyOutcome d)
       Right grown ->
         let (streamable, _) =
@@ -469,7 +469,7 @@ planCipherOneShot ops st kind _name input = case withCipherSlot ops kind of
             DirDecrypt -> runOneShot ops st' kind dir sc' spec input input
   where
     runOneShot o s k d sc' spec raw effectInput =
-      case appendBuffered sc' raw of
+      case appendBuffered (cipherLengthCode d) sc' raw of
         Left deny -> (removeSingle k o, s, denyOutcome deny)
         Right sc'' ->
           ( insertOp (mkActiveCipher d (setDualLink Nothing sc'') spec) o
