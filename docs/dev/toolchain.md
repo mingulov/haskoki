@@ -52,11 +52,11 @@ with empty build directories (`dist-newstyle`, `dist-bundle`).
 
 You need GHC and Cabal of the versions in the Dockerfile (with
 [ghcup](https://www.haskell.org/ghcup/), or from the distribution where it has
-them), a C compiler and the libgmp headers, and OpenSSL and SQLite built the
+them), a C compiler, the libgmp headers and `<sys/sdt.h>`, and OpenSSL and SQLite built the
 way the Dockerfile builds them. On Ubuntu 26.04, from the repository root:
 
 ```sh
-sudo apt-get install build-essential libgmp-dev unzip
+sudo apt-get install build-essential libgmp-dev systemtap-sdt-dev unzip
 v() { sed -n "s/^ARG $1=//p" Dockerfile; }
 src=$PWD; tmp=$(mktemp -d); cd "$tmp"
 

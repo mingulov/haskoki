@@ -113,8 +113,9 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
 - **A sensitive or unextractable base key** derives with `CKM_EXTRACT_KEY_FROM_KEY`, XOR,
   concatenation and `CKM_IKE1_EXTENDED_DERIVE` as any other key, also a shorter key and of any
   type. 0.9 refused this. The new key is sensitive or unextractable too, as the standard says.
-  A cut key has at least 8 bytes, or `CKR_KEY_SIZE_RANGE`: a shorter one is found by trying
-  all values, and with it a part of the base key.
+  A cut key of less than 8 bytes gets `CKR_KEY_SIZE_RANGE`. This stops only the simplest way
+  to read the base key: with these mechanisms, whoever may derive from a key can find its
+  value. Set `CKA_DERIVE` to false on a key that must not give its bytes.
 - **`C_MessageEncryptInit` and `C_MessageDecryptInit`** with AES-GCM, AES-CCM and
   ChaCha20-Poly1305 need no parameter, as in the standard; it comes with each message. They
   answered `CKR_MECHANISM_INVALID`. NSS now uses the message functions.

@@ -333,7 +333,9 @@ data ByteOpsProtection = ByteOpsProtection
   , bopShortest :: !Int
     -- ^ The shortest key that may be made: of a protected source 8 bytes,
     -- or all of a shorter source. Fewer bytes are found by trying them
-    -- all, and with them that part of the source.
+    -- all, and with them that part of the source. It stops only this
+    -- simplest way: known bytes count too, so a concatenation with 7 of
+    -- them still tells one byte. The standard allows such a derivation.
   } deriving (Eq, Show)
 
 -- | Combine validated byte-operation source protection: the base
