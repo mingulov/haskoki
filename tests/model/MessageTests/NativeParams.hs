@@ -102,6 +102,7 @@ import Haskoki.Operation.Message
   , planMessageOneShot
   )
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
+import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.PqcSign
   ( Hedge (..)
   , encodeSignContext
@@ -228,13 +229,13 @@ prehashRowLegs tag generic mech initPa input = do
   -- while the outer context survives).
   let (opsR, _) = initMessageOperation MsgSign prehashMsgEnv emptySessionOps testSession sArgs
       (_, _, r1) = planMessageOneShot opsR testSession MsgSign "sig" (MsgOneShotSign "junk" input)
-  assertEqual (tag ++ ": one-shot params refused") CKR_ARGUMENTS_BAD (soCode r1)
+  assertEqual (tag ++ ": one-shot params refused") CKR_MECHANISM_PARAM_INVALID (soCode r1)
   unless generic $ do
     let (_, _, r2) = planMessageBegin opsR testSession MsgSign (MsgBegin "junk" BS.empty)
-    assertEqual (tag ++ ": begin params refused") CKR_ARGUMENTS_BAD (soCode r2)
+    assertEqual (tag ++ ": begin params refused") CKR_MECHANISM_PARAM_INVALID (soCode r2)
     let (opsR2, stR2, _) = planMessageBegin opsR testSession MsgSign (MsgBegin BS.empty BS.empty)
         (opsR3, _, r3) = planMessageNext opsR2 stR2 MsgSign (MsgNextSign "junk" partA True)
-    assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode r3)
+    assertEqual (tag ++ ": next params refused") CKR_MECHANISM_PARAM_INVALID (soCode r3)
     assertEqual (tag ++ ": refused next keeps the slot") [SlotSign] (activeSlots opsR3)
   -- The generic rows are single-part only: a multipart begin
   -- refuses the shape code on both families, with or without a
@@ -264,7 +265,7 @@ prehashRowLegs tag generic mech initPa input = do
       checkStagedRetry label fid badFrame goodFrame opsS = do
         case planCall defaultRules (stagedModel opsS) (retryReq fid badFrame) of
           Reject r -> do
-            assertEqual (label ++ " params refused") CKR_ARGUMENTS_BAD (rejCode r)
+            assertEqual (label ++ " params refused") CKR_MECHANISM_PARAM_INVALID (rejCode r)
             assertEqual (label ++ " refusal carries no delta") (StateDelta []) (rejDelta r)
           other -> assertFailure (label ++ " expected refusal, got " ++ show other)
         case planCall defaultRules (stagedModel opsS) (retryReq fid goodFrame) of
@@ -411,7 +412,7 @@ runToyAeadDecrypt fx = case fx of
 
 caseToyAeadEndToEnd :: IO ()
 caseToyAeadEndToEnd = do
-  let nonce = BS.pack [1 .. 12]
+  let nonce = BS.pack [1 .. 16] -- the mechanism is AES-CBC
       aad = "header-bytes"
       (opsE, _) =
         initMessageOperation MsgEncrypt testEnv emptySessionOps testSession encryptArgs
@@ -471,7 +472,7 @@ caseToyAeadEndToEnd = do
       assertBool "tag differs under changed aad"
         (toyAeadTag nonce aad ctBytes /= toyAeadTag nonce "forged-header" ctBytes)
       assertBool "tag differs under changed nonce"
-        (toyAeadTag nonce aad ctBytes /= toyAeadTag (BS.pack [9 .. 20]) aad ctBytes)
+        (toyAeadTag nonce aad ctBytes /= toyAeadTag (BS.pack [9 .. 24]) aad ctBytes)
     other -> assertFailure ("expected one effect, got " ++ show other)
 
 frameRight :: Either MsgParamError ByteString -> IO ByteString
@@ -775,7 +776,7 @@ caseRsaPkcsMessage = do
 -- ---------------------------------------------------------------------------
 
 -- | A nonempty per-message parameter block on the raw RSA rows
--- (v1.5 and X.509 take none) refuses 'CKR_ARGUMENTS_BAD' at plan
+-- (v1.5 and X.509 take none) refuses 'CKR_MECHANISM_PARAM_INVALID' at plan
 -- time instead of reaching the driver as 'CKR_GENERAL_ERROR'; the
 -- refused call keeps the outer context. Control: the empty-parameter
 -- one-shot plans unchanged.
@@ -789,7 +790,7 @@ caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", 
       assertEqual (tag ++ ": init ok") CKR_OK (ioCode i0)
       let (ops1, _, bad) = planMessageOneShot ops0 testSession MsgEncrypt "ct"
             (MsgOneShotCipher "per-message" BS.empty "hello")
-      assertEqual (tag ++ ": params refused") CKR_ARGUMENTS_BAD (soCode bad)
+      assertEqual (tag ++ ": params refused") CKR_MECHANISM_PARAM_INVALID (soCode bad)
       assertEqual (tag ++ ": no effect") [] (soEffects bad)
       assertEqual (tag ++ ": outer survives") [SlotEncrypt] (activeSlots ops1)
       let (_, _, ok) = planMessageOneShot ops1 testSession MsgEncrypt "ct"
@@ -798,7 +799,7 @@ caseSingleRsaMsgParams = mapM_ leg [("rsa-pkcs", MechanismId 0x1), ("rsa-x509", 
 
 -- | A nonempty per-message parameter block on the parameterless
 -- sign and verify message rows (raw v1.5, hash-bound v1.5, X.509,
--- X9.31) refuses 'CKR_ARGUMENTS_BAD' at plan time on the one-shot
+-- X9.31) refuses 'CKR_MECHANISM_PARAM_INVALID' at plan time on the one-shot
 -- and next paths instead of reaching the driver as
 -- 'CKR_GENERAL_ERROR'; the outer context survives the refusal.
 -- Controls: the empty-parameter one-shot plans, and a row that
@@ -815,7 +816,7 @@ caseSingleRsaSignMsgParams = do
   let (opsH, iH) = initMessageOperation MsgSign testEnv emptySessionOps testSession signArgs
   assertEqual "hmac init ok" CKR_OK (ioCode iH)
   let (_, _, okH) = planMessageOneShot opsH testSession MsgSign "sig"
-        (MsgOneShotSign "per-message" "hello")
+        (MsgOneShotSign (encodeMacGeneral 32) "hello")
   assertEqual "hmac per-message params unchanged" CKR_OK (soCode okH)
   where
     leg (tag, mech) = do
@@ -828,25 +829,25 @@ caseSingleRsaSignMsgParams = do
       assertEqual (tag ++ ": verify init ok") CKR_OK (ioCode iV0)
       let (ops1, _, bad) = planMessageOneShot ops0 testSession MsgSign "sig"
             (MsgOneShotSign "per-message" "hello")
-      assertEqual (tag ++ ": sign params refused") CKR_ARGUMENTS_BAD (soCode bad)
+      assertEqual (tag ++ ": sign params refused") CKR_MECHANISM_PARAM_INVALID (soCode bad)
       assertEqual (tag ++ ": sign no effect") [] (soEffects bad)
       assertEqual (tag ++ ": sign outer survives") [SlotSign] (activeSlots ops1)
       let (opsV1, _, badV) = planMessageOneShot opsV0 testSession MsgVerify "vrf"
             (MsgOneShotVerify "per-message" "hello" "witness")
-      assertEqual (tag ++ ": verify params refused") CKR_ARGUMENTS_BAD (soCode badV)
+      assertEqual (tag ++ ": verify params refused") CKR_MECHANISM_PARAM_INVALID (soCode badV)
       assertEqual (tag ++ ": verify no effect") [] (soEffects badV)
       assertEqual (tag ++ ": verify outer survives") [SlotVerify] (activeSlots opsV1)
       -- Next path: an open message refuses the block too.
       let (ops2, st2, b) = planMessageBegin ops1 testSession MsgSign (MsgBegin BS.empty BS.empty)
       assertEqual (tag ++ ": begin ok") CKR_OK (soCode b)
       let (_, _, badN) = planMessageNext ops2 st2 MsgSign (MsgNextSign "per-message" "hello" True)
-      assertEqual (tag ++ ": next params refused") CKR_ARGUMENTS_BAD (soCode badN)
+      assertEqual (tag ++ ": next params refused") CKR_MECHANISM_PARAM_INVALID (soCode badN)
       assertEqual (tag ++ ": next no effect") [] (soEffects badN)
       let (opsV2, stV2, bV) = planMessageBegin opsV1 testSession MsgVerify (MsgBegin BS.empty BS.empty)
       assertEqual (tag ++ ": verify begin ok") CKR_OK (soCode bV)
       let (_, _, badVN) = planMessageNext opsV2 stV2 MsgVerify
             (MsgNextVerify "per-message" "hello" (Just "witness"))
-      assertEqual (tag ++ ": verify next params refused") CKR_ARGUMENTS_BAD (soCode badVN)
+      assertEqual (tag ++ ": verify next params refused") CKR_MECHANISM_PARAM_INVALID (soCode badVN)
       -- Control: empty-parameter one-shots plan. Raw X9.31 takes a
       -- digest only.
       let input
@@ -908,7 +909,7 @@ casePrehashOneShotNoGrantSpend = do
   assertEqual "sign slot pending" (Just AuthPending) (slotAuth ops0 SlotSign)
   let (ops1, st1, bad) = planMessageOneShot ops0 granted MsgSign "sig"
         (MsgOneShotSign "junk" "hello")
-  assertEqual "sign doomed call" CKR_ARGUMENTS_BAD (soCode bad)
+  assertEqual "sign doomed call" CKR_MECHANISM_PARAM_INVALID (soCode bad)
   assertEqual "sign grant kept" LoginContextUser (ssLogin st1)
   assertEqual "sign slot still pending" (Just AuthPending) (slotAuth ops1 SlotSign)
   let (_, st2, ok) = planMessageOneShot ops1 st1 MsgSign "sig"
@@ -920,7 +921,7 @@ casePrehashOneShotNoGrantSpend = do
   assertEqual "verify init ok" CKR_OK (ioCode iV)
   let (opsV1, stV1, badV) = planMessageOneShot opsV0 granted MsgVerify "vrf"
         (MsgOneShotVerify "junk" "hello" "witness")
-  assertEqual "verify doomed call" CKR_ARGUMENTS_BAD (soCode badV)
+  assertEqual "verify doomed call" CKR_MECHANISM_PARAM_INVALID (soCode badV)
   assertEqual "verify grant kept" LoginContextUser (ssLogin stV1)
   assertEqual "verify slot still pending" (Just AuthPending) (slotAuth opsV1 SlotVerify)
   let (_, stV2, okV) = planMessageOneShot opsV1 stV1 MsgVerify "vrf"

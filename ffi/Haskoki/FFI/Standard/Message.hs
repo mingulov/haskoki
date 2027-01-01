@@ -31,7 +31,7 @@ module Haskoki.FFI.Standard.Message
   , withAeadParams
   ) where
 
-import Control.Monad ( when)
+import Control.Monad ( mfilter, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Unsafe as BSU
@@ -58,6 +58,7 @@ import Haskoki.FFI.Decode ( decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.Encode
   ( encodeLength
   )
+import Haskoki.FFI.NativeParams (normalizeMechParams)
 import Haskoki.FFI.MessageParams
   ( decodeMessageInitFrame
   , decodeMessageBeginFrame
@@ -244,16 +245,32 @@ messageBytes inst sid fam func frame pOut pLen mode
       cap <- fromIntegral <$> peek pLen
       runMessageBuffered inst sid fam func frame pOut pLen cap mode
 
--- | The AEAD mechanism of the active message operation, if it has one.
-messageAeadMech :: StdInstance -> SessionId -> MsgFamily -> IO (Maybe MechanismId)
-messageAeadMech inst sid fam = do
+-- | The mechanism of the active message operation.
+messageMech :: StdInstance -> SessionId -> MsgFamily -> IO (Maybe MechanismId)
+messageMech inst sid fam = do
   m <- snapshotModel (siEnv inst)
   pure $ do
     st <- lookupSession m sid
     msg <- lookupMessage (ssOps st) (msgFamilyKind fam)
-    let mech = commonMech (msCommon msg)
-    if msFamily msg == fam && isMessageAead mech then Just mech else Nothing
+    if msFamily msg == fam then Just (commonMech (msCommon msg)) else Nothing
 
+messageAeadMech :: StdInstance -> SessionId -> MsgFamily -> IO (Maybe MechanismId)
+messageAeadMech inst sid fam = mfilter isMessageAead <$> messageMech inst sid fam
+
+-- | The parameter of a message that is not AEAD, in the form that Init
+-- makes of the same C structure. One that cannot be read stays as it is,
+-- for the decoder or the recipe to refuse.
+withParameter :: StdInstance -> SessionId -> MsgFamily -> Ptr Word8 -> CULong -> (Ptr Word8 -> Word64 -> IO a) -> IO a
+withParameter inst sid fam p pn use = do
+  mech <- messageMech inst sid fam
+  raw <- decodeInputBytes p n
+  case (mech, raw) of
+    (Just mid, Right bytes) | not (BS.null bytes) -> do
+      image <- normalizeMechParams mid p n bytes
+      let given = if BS.null image then BS.singleton 0 else image
+      BSU.unsafeUseAsCStringLen given (\(q, len) -> use (castPtr q) (fromIntegral len))
+    _ -> use p n
+  where n = fromIntegral pn
 
 -- | The material of the open message operation's key, if it has
 -- material to count on.
@@ -330,7 +347,8 @@ messageBegin inst sid fam func p pn a an = do
   mAead <- messageAeadMech inst sid fam
   case mAead of
     Nothing -> do
-      frame <- decodeMessageBeginFrame fam p (fromIntegral pn) a (fromIntegral an)
+      frame <- withParameter inst sid fam p pn $ \q qn ->
+        decodeMessageBeginFrame fam q qn a (fromIntegral an)
       either (const (pure ckrArgsBad)) run frame
     Just mech -> decodeInputBytes a (fromIntegral an) >>= \eAad -> case eAad of
       Left _ -> pure ckrArgsBad
@@ -382,7 +400,8 @@ messageOneShot inst sid fam func p pn a an d dn out len = withinMessageLimit fam
   mAead <- messageAeadMech inst sid fam
   case mAead of
     Nothing -> do
-      frame <- decodeMessageCipherFrame fam p (fromIntegral pn) a (fromIntegral an) d (fromIntegral dn)
+      frame <- withParameter inst sid fam p pn $ \q qn ->
+        decodeMessageCipherFrame fam q qn a (fromIntegral an) d (fromIntegral dn)
       case frame of
         Left _ -> pure ckrArgsBad
         Right input -> messageBytes inst sid fam func input out len EncodeTerminal
@@ -463,7 +482,8 @@ messageNext inst sid fam func p pn d dn out len flags
           | pn > fromIntegral maxInputBytes ->
               abortRefusedMessage OversizeParams inst sid fam
           | otherwise -> do
-              frame <- decodeMessageCipherNextFrame fam p (fromIntegral pn) d (fromIntegral dn) end
+              frame <- withParameter inst sid fam p pn $ \q qn ->
+                decodeMessageCipherNextFrame fam q qn d (fromIntegral dn) end
               case frame of
                 Left _ -> abortRefusedMessage MalformedNext inst sid fam
                 Right input -> messageBytes inst sid fam func input out len mode
@@ -669,7 +689,8 @@ foreign export ccall "haskoki_std_message_sign" haskokiStdMessageSign
 haskokiStdMessageSign :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdMessageSign ctx h p pn d dn out len =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> withinMessageLimit MsgSign dn $ do
-    frame <- decodeMessageSignFrame p (fromIntegral pn) d (fromIntegral dn)
+    frame <- withParameter inst sid MsgSign p pn $ \q qn ->
+      decodeMessageSignFrame q qn d (fromIntegral dn)
     case frame of
       Left _ -> pure ckrArgsBad
       Right input -> messageBytes inst sid MsgSign F_SignMessage input out len EncodeTerminal
@@ -679,7 +700,8 @@ foreign export ccall "haskoki_std_message_sign_begin" haskokiStdMessageSignBegin
 haskokiStdMessageSignBegin :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageSignBegin ctx h p pn =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageBeginFrame MsgSign p (fromIntegral pn) nullPtr 0
+    frame <- withParameter inst sid MsgSign p pn $ \q qn ->
+      decodeMessageBeginFrame MsgSign q qn nullPtr 0
     case frame of
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
@@ -696,7 +718,8 @@ haskokiStdMessageSignNext ctx h p pn d dn out len =
     if pn > fromIntegral maxInputBytes then abortRefusedMessage OversizeParams inst sid MsgSign
     else if dn > fromIntegral maxInputBytes then abortRefusedMessage OversizePart inst sid MsgSign
     else do
-      frame <- decodeMessageSignNextFrame p (fromIntegral pn) d (fromIntegral dn) (len /= nullPtr)
+      frame <- withParameter inst sid MsgSign p pn $ \q qn ->
+        decodeMessageSignNextFrame q qn d (fromIntegral dn) (len /= nullPtr)
       case frame of
         Left _ -> abortRefusedMessage MalformedNext inst sid MsgSign
         Right input
@@ -730,7 +753,8 @@ foreign export ccall "haskoki_std_message_verify" haskokiStdMessageVerify
 haskokiStdMessageVerify :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerify ctx h p pn d dn out wn =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> withinMessageLimit MsgVerify dn $ do
-    frame <- decodeMessageVerifyFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
+    frame <- withParameter inst sid MsgVerify p pn $ \q qn ->
+      decodeMessageVerifyFrame q qn d (fromIntegral dn) out (fromIntegral wn)
     case frame of
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst (Request Pkcs11_3_2 F_VerifyMessage (Just sid) Nothing input [RegionBytes "message-verify" (IntentBuffer 0)])
@@ -740,7 +764,8 @@ foreign export ccall "haskoki_std_message_verify_begin" haskokiStdMessageVerifyB
 haskokiStdMessageVerifyBegin :: StablePtr StdInstance -> CULong -> Ptr Word8 -> CULong -> IO CULong
 haskokiStdMessageVerifyBegin ctx h p pn =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
-    frame <- decodeMessageBeginFrame MsgVerify p (fromIntegral pn) nullPtr 0
+    frame <- withParameter inst sid MsgVerify p pn $ \q qn ->
+      decodeMessageBeginFrame MsgVerify q qn nullPtr 0
     case frame of
       Left _ -> pure ckrArgsBad
       Right input -> runCryptoSilent inst
@@ -758,7 +783,8 @@ haskokiStdMessageVerifyNext ctx h p pn d dn out wn =
     else if dn > fromIntegral maxInputBytes then abortRefusedMessage OversizePart inst sid MsgVerify
     else if wn > fromIntegral maxInputBytes then abortRefusedMessage OversizeWitness inst sid MsgVerify
     else do
-      frame <- decodeMessageVerifyNextFrame p (fromIntegral pn) d (fromIntegral dn) out (fromIntegral wn)
+      frame <- withParameter inst sid MsgVerify p pn $ \q qn ->
+        decodeMessageVerifyNextFrame q qn d (fromIntegral dn) out (fromIntegral wn)
       case frame of
         Left _ -> abortRefusedMessage MalformedNext inst sid MsgVerify
         -- A part carrying the candidate signature is the final part:

@@ -115,6 +115,10 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
   larger buffer belongs to the call that made it.
 - `C_EncryptMessage` and the calls like it without a parameter use the one of the init call.
   XTS and DES messages take the lengths that the classic calls take.
+- A parameter that comes with a message follows the rule of the init call: the same
+  structures, and `CKR_MECHANISM_PARAM_INVALID` for a wrong one. 0.9 answered
+  `CKR_GENERAL_ERROR` or `CKR_ARGUMENTS_BAD`, and refused the structures of CTR, GMAC, PSS
+  and OAEP.
 - `C_Initialize` on a new empty store and `C_AsyncGetID` wait up to a minute for another
   process that writes, as all other calls do. They gave up after 5 seconds.
 - A part after a last part that did not fit goes on with the message.

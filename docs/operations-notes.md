@@ -1085,11 +1085,10 @@ elsewhere) retires the revision pending jobs pinned: their next drive
 or finish fails instead of delivering into a re-contexted session or
 restoring the login the submission saw.
 
-GetID takes an exact function name and a scalar id output; successful
-detach revokes the old output address. Every single-function spelling
-of the sign, digest, and key-generation families is recognized and
-selects its family (so `C_DigestUpdate` addresses a pending `C_Digest`,
-while `C_Sign` does not); any other name is a bad argument. Join identifies the persistent
+GetID takes the exact name of the function that started the job
+(`C_Digest`, not `C_DigestUpdate`) and a scalar id output; any other
+name is a bad argument. Successful detach revokes the old output
+address. Join identifies the persistent
 id and target session/function, accepts byte capacity **by value**, and
 returns `CKR_OK` only after installing the new output binding. There is
 no need output and no successful length-query form. Null/zero and

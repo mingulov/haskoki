@@ -48,6 +48,7 @@ module Haskoki.Operation
   , InitArgs (..)
   , OpEnv (..)
   , InitOutcome (..)
+  , paramsServed
   , initOperation
   , initMessageOperation
   , grantAdmitsPending
@@ -111,8 +112,7 @@ import Haskoki.Recipe.Gcm (gcmParamsValid, gcmRecipeFor)
 import Haskoki.Recipe.Chacha20 (chachaParamsValid, chachaRecipeFor)
 import Haskoki.Recipe.Hmac (hmacParamsValid, hmacRecipeFor)
 import Haskoki.Recipe.Kmac
-  ( KmacRecipe
-  , kmacKeyLenValid
+  ( kmacKeyLenValid
   , kmacParamsKey
   , kmacParamsValid
   , kmacRecipeFor
@@ -385,153 +385,60 @@ isRc4Mech m = case cipherRecipeFor m of
   Just r -> crName r == rc4Name
   Nothing -> False
 
--- | Mechanism-parameter check (recipe-backed mechanisms):
--- operations whose recipe constrains mechanism parameters enforce
--- here. Digest inits take empty parameters only
--- ('Haskoki.Recipe.Digest.digestParamsValid'); HMAC inits enforce
--- per-mechanism parameters (plain: empty or the full tag length;
--- GENERAL: in-range tag length) via 'hmacRecipeFor'; cipher inits enforce
--- per-mechanism IV geometry (CBC: one block; ECB: empty only) via
--- 'cipherRecipeFor'; RSA v1.5 inits take empty parameters only via
--- 'rsaPkcs1RecipeFor'; RSA-PSS inits enforce the salted binding via
--- 'rsaPssRecipeFor'; RSA-OAEP inits enforce the labeled params via
--- 'rsaOaepRecipeFor'; RSA-X.509 inits take empty parameters only via
--- 'rsaX509RecipeFor'; ECDSA inits enforce the encoding selection
--- via 'ecdsaRecipeFor'; DSA inits enforce the encoding selection
--- via 'dsaRecipeFor'; CMAC inits enforce the plain/GENERAL
--- shape via 'cmacRecipeFor'; AEAD inits enforce the caller IV and
--- approved tag width via 'gcmRecipeFor'; CCM inits refuse
--- out-of-range nonces and tag widths (section 2.20.2 pins
--- 'CKR_MECHANISM_PARAM_INVALID' for bad CCM parameters at init);
--- later slices extend this to KDF recipes.
--- Every refusal here judges only the mechanism parameter
--- (@pMechanism->pParameter@: NULL, wrong length or malformed), so
--- each one is 'CKR_MECHANISM_PARAM_INVALID' - PKCS#11 v3.1 section
--- 5.1.6: "Invalid parameters were supplied to the mechanism
--- specified to the cryptographic operation". 'CKR_ARGUMENTS_BAD'
--- (the generic function-argument code) stays with the faults that
--- are not the mechanism parameter: a NULL @pMechanism@ or a NULL
--- @pParameter@ with a nonzero length (C shim), the cipher and
--- recover shapes ('checkShape'), and the key shape
--- ('checkKeyBinding').
--- Runs after shape checks (which govern specs) and before key
--- binding.
--- | KMAC init parameters: a valid frame whose params-carried
--- handle equals the init key handle (the reconciled key-selection
--- rule; the recipe cannot judge it, the frame carries only one of
--- the two handles).
-kmacInitParamsValid :: KmacRecipe -> InitArgs -> Bool
-kmacInitParamsValid r args =
-  kmacParamsValid r (iaParams args) && case (kmacParamsKey (iaParams args), iaKey args) of
-    (Just p, Just kp) -> p == fromIntegral (unExternalHandle (kpHandle kp))
-    _ -> False
+-- | Whether the mechanism takes these parameters. The recipe of a
+-- mechanism owns its rule; this is the one list of recipes, for Init and
+-- for the parameters that come with a message.
+paramsServed :: MechanismId -> ByteString -> Bool
+paramsServed mech params = all ($ params) $ catMaybes
+  [ hmacParamsValid <$> hmacRecipeFor mech
+  , kmacParamsValid <$> kmacRecipeFor mech
+  , ssl3ParamsValid <$> ssl3MacRecipe
+  , cipherParamsValid <$> cipherRecipeFor mech
+  , rsaPkcs1ParamsValid <$> rsaPkcs1RecipeFor mech
+  , rsaPssParamsValid <$> rsaPssRecipeFor mech
+  , rsaOaepParamsValid <$> rsaOaepRecipeFor mech
+  , rsaX509ParamsValid <$> rsaX509RecipeFor mech
+  , rsaX931ParamsValid <$> rsaX931RecipeFor mech
+  , poly1305ParamsValid <$> poly1305RecipeFor mech
+  , ecdsaParamsValid <$> ecdsaRecipeFor mech
+  , dsaParamsValid <$> dsaRecipeFor mech
+  , eddsaParamsValid <$> eddsaRecipeFor mech
+  , pqcSignParamsValid <$> pqcSignRecipeFor mech
+  , cmacParamsValid <$> cmacRecipeFor mech
+  , des3macParamsValid <$> des3macRecipeFor mech
+  , cbcmacParamsValid <$> cbcmacRecipeFor mech
+  , xcbcParamsValid <$> xcbcRecipeFor mech
+  , gmacParamsValid <$> gmacRecipeFor mech
+  , hotpParamsValid <$> hotpRecipeFor mech
+  , gcmParamsValid <$> gcmRecipeFor mech
+  , ccmParamsValid <$> ccmRecipeFor mech
+  , chachaParamsValid <$> chachaRecipeFor mech
+  ]
+  where
+    ssl3MacRecipe = case ssl3RecipeFor mech of
+      Just r | ssl3Kind r == Ssl3Md5Mac || ssl3Kind r == Ssl3Sha1Mac -> Just r
+      _ -> Nothing
 
+-- | The parameters of an Init. Every refusal judges only
+-- @pMechanism->pParameter@, so each is 'CKR_MECHANISM_PARAM_INVALID';
+-- the faults of other arguments have their codes elsewhere. Runs after the
+-- shape checks and before the key binding.
 checkMechParams :: InitArgs -> Either StepDeny ()
 checkMechParams args
-  | iaOp args == OpDigest
-  , Just r <- muRecipeFor (iaMech args)
-  , not (muParamsValid r (iaParams args)) =
+  | iaOp args == OpDigest =
+      if maybe digestParamsValid muParamsValid (muRecipeFor mech) params then Right () else refused
+  | not (paramsServed mech params) = refused
+  -- A KMAC frame names the key too, and only Init knows both handles.
+  | isJust (kmacRecipeFor mech)
+  , kmacParamsKey params /= (fromIntegral . unExternalHandle . kpHandle <$> iaKey args) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "mu parameters rejected by the recipe")
-  | iaOp args == OpDigest
-  , isNothing (muRecipeFor (iaMech args))
-  , not (digestParamsValid (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "digest operation takes empty mechanism parameters")
-  | Just r <- hmacRecipeFor (iaMech args)
-  , not (hmacParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "HMAC mechanism parameters rejected by the recipe")
-  | Just r <- kmacRecipeFor (iaMech args)
-  , not (kmacInitParamsValid r args) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "KMAC takes kmac-params/1 (tag length 1..256, customization) with the params handle equal to the init handle")
-  | Just r <- ssl3RecipeFor (iaMech args)
-  , ssl3Kind r == Ssl3Md5Mac || ssl3Kind r == Ssl3Sha1Mac
-  , not (ssl3ParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "SSL3 MAC mechanism parameters rejected by the recipe")
-  | Just r <- cipherRecipeFor (iaMech args)
-  , not (cipherParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "cipher mechanism parameters rejected by the recipe")
-  | Just r <- rsaPkcs1RecipeFor (iaMech args)
-  , not (rsaPkcs1ParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "RSA mechanism parameters rejected by the recipe")
-  | Just r <- rsaPssRecipeFor (iaMech args)
-  , not (rsaPssParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "RSA-PSS mechanism parameters rejected by the recipe")
-  | Just r <- rsaOaepRecipeFor (iaMech args)
-  , not (rsaOaepParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "RSA-OAEP mechanism parameters rejected by the recipe")
-  | Just r <- rsaX509RecipeFor (iaMech args)
-  , not (rsaX509ParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "RSA-X.509 mechanism parameters rejected by the recipe")
-  | Just r <- rsaX931RecipeFor (iaMech args)
-  , not (rsaX931ParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "RSA-X9.31 mechanism parameters rejected by the recipe")
-  | Just r <- poly1305RecipeFor (iaMech args)
-  , not (poly1305ParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "Poly1305 mechanism parameters rejected by the recipe")
-  | Just r <- ecdsaRecipeFor (iaMech args)
-  , not (ecdsaParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "ECDSA mechanism parameters rejected by the recipe")
-  | Just r <- dsaRecipeFor (iaMech args)
-  , not (dsaParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "DSA mechanism parameters rejected by the recipe")
-  | Just r <- eddsaRecipeFor (iaMech args)
-  , not (eddsaParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "EdDSA mechanism parameters rejected by the recipe")
-  | Just r <- pqcSignRecipeFor (iaMech args)
-  , not (pqcSignParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "ML-DSA or SLH-DSA mechanism parameters rejected by the recipe")
-  | Just r <- cmacRecipeFor (iaMech args)
-  , not (cmacParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "CMAC mechanism parameters rejected by the recipe")
-  | Just r <- des3macRecipeFor (iaMech args)
-  , not (des3macParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "3DES-MAC mechanism parameters rejected by the recipe")
-  | Just r <- cbcmacRecipeFor (iaMech args)
-  , not (cbcmacParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "CBC-MAC mechanism parameters rejected by the recipe")
-  | Just r <- xcbcRecipeFor (iaMech args)
-  , not (xcbcParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "XCBC-MAC mechanism parameters rejected by the recipe")
-  | Just r <- gmacRecipeFor (iaMech args)
-  , not (gmacParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "GMAC mechanism parameters rejected by the recipe")
-  | Just r <- hotpRecipeFor (iaMech args)
-  , not (hotpParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "HOTP mechanism parameters rejected by the recipe")
-  | Just r <- gcmRecipeFor (iaMech args)
-  , not (gcmParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "GCM mechanism parameters rejected by the recipe")
-  | Just r <- ccmRecipeFor (iaMech args)
-  , not (ccmParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "CCM mechanism parameters rejected by the recipe")
-  | Just r <- chachaRecipeFor (iaMech args)
-  , not (chachaParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "ChaCha20 mechanism parameters rejected by the recipe")
+        "the KMAC parameters name another key than the call")
   | otherwise = Right ()
+  where
+    mech = iaMech args
+    params = iaParams args
+    refused = Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+      "mechanism parameters rejected by the recipe")
 
 -- | Recovery shape check, preserving whatever the cipher check
 -- validated when no recovery shape is requested.

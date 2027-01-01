@@ -1202,10 +1202,26 @@ static void sweep_flags(MessageApi *a, CK_MECHANISM_TYPE mech, const char *label
   printf("sweep:flag/%s/3.%u flags=0x%lx expect=0x%lx\n",label,minor,(unsigned long)(info.flags & SWEEP_MSG_MASK),(unsigned long)want);
 }
 
+/* A message takes what Init takes, or CKR_MECHANISM_PARAM_INVALID: no
+ * mechanism takes three bytes. The operation goes on after the refusal. */
+static void sweep_parameter(MessageApi *a, CK_SESSION_HANDLE session, const char *label, CK_MECHANISM *m, int sign) {
+  static CK_BYTE out[65536]; /* an SLH-DSA signature is long */
+  CK_BYTE wrong[3]={1,2,3}, in[20]={0};
+  CK_ULONG n=sizeof(out), len=m->mechanism == CKM_RSA_X9_31 ? 20 : 16;
+  char leg[96];
+  snprintf(leg,sizeof(leg),"%s-wrong-parameter",label);
+  rv("sweep",leg,sign ? a->C_SignMessage(session,wrong,3,in,16,out,&n) : a->C_EncryptMessage(session,wrong,3,NULL,0,in,16,out,&n),CKR_MECHANISM_PARAM_INVALID);
+  if (m->mechanism == CKM_AES_GCM) return; /* another structure than at Init */
+  n=sizeof(out);
+  snprintf(leg,sizeof(leg),"%s-init-parameter",label);
+  rv("sweep",leg,sign ? a->C_SignMessage(session,m->pParameter,m->ulParameterLen,in,len,out,&n) : a->C_EncryptMessage(session,m->pParameter,m->ulParameterLen,NULL,0,in,16,out,&n),CKR_OK);
+}
+
 static void sweep_cipher(MessageApi *a, CK_SESSION_HANDLE session, const char *label, CK_MECHANISM *m, CK_OBJECT_HANDLE encKey, CK_OBJECT_HANDLE decKey) {
   char leg[96];
   snprintf(leg,sizeof(leg),"%s-encrypt-init",label);
   rv("sweep",leg,a->C_MessageEncryptInit(session,m,encKey),CKR_OK);
+  sweep_parameter(a,session,label,m,0);
   snprintf(leg,sizeof(leg),"%s-encrypt-final",label);
   rv("sweep",leg,a->C_MessageEncryptFinal(session),CKR_OK);
   snprintf(leg,sizeof(leg),"%s-decrypt-init",label);
@@ -1219,6 +1235,7 @@ static void sweep_sign(MessageApi *a, CK_SESSION_HANDLE session, const char *lab
   char leg[96];
   snprintf(leg,sizeof(leg),"%s-sign-init",label);
   rv("sweep",leg,a->C_MessageSignInit(session,m,signKey),CKR_OK);
+  sweep_parameter(a,session,label,m,1);
   snprintf(leg,sizeof(leg),"%s-sign-final",label);
   rv("sweep",leg,a->C_MessageSignFinal(session),CKR_OK);
   snprintf(leg,sizeof(leg),"%s-verify-init",label);

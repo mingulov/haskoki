@@ -93,6 +93,7 @@ import Haskoki.Operation
   , mkActiveMessage
   , resetToBuffered
   , growBuffer
+  , paramsServed
   )
 import Haskoki.Operation.Cipher (pkcs7Pad, pkcs7Unpad)
 import Haskoki.Operation.Signature
@@ -114,9 +115,7 @@ import Haskoki.Recipe.PqcSign
   , pqcSignRecipeFor
   )
 import Haskoki.Recipe.RsaOaep (rsaOaepRecipeFor)
-import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
-import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
-import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
+import Haskoki.Recipe.RsaX509 (rsaX509RecipeFor)
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Types (ReturnCode (..))
@@ -329,34 +328,16 @@ checkMsgAad fam mech aad = checkAad fam aad >> rowRule
       || isJust (rsaX509RecipeFor mech)
       || isJust (rsaOaepRecipeFor mech)
 
--- | Per-message parameter check: an AEAD message needs parameters
--- that its recipe accepts ('decodeAeadMessage'). The raw single-part RSA
--- rows (v1.5 and X.509) and the parameterless sign rows (hash-bound
--- v1.5, X.509, X9.31) take no per-message parameters at all and
--- refuse any nonempty block the same way. Every other mechanism
--- passes untouched (their rows keep today's behavior and codes).
+-- | The parameters that come with a message. An AEAD message needs them,
+-- in its own form ('decodeAeadMessage'). Every other mechanism takes the
+-- parameters of its Init, or none.
 checkMsgCipherParams :: MechanismId -> ByteString -> Either StepDeny ()
 checkMsgCipherParams mech params
-  | isMessageAead mech, isNothing (decodeAeadMessage mech params) =
+  | if isMessageAead mech
+      then isNothing (decodeAeadMessage mech params)
+      else not (BS.null params || paramsServed mech params) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "AEAD message parameters rejected by the recipe")
-  -- Single-part raw RSA rows take no parameters at all: refuse
-  -- here instead of failing in the driver after the gate.
-  | isRsaPkcsCipherMech mech, not (BS.null params) =
-      Left (mkDeny CKR_ARGUMENTS_BAD
-        "single-part cipher mechanism takes no per-message parameters")
-  | Just r <- rsaX509RecipeFor mech
-  , not (rsaX509ParamsValid r params) =
-      Left (mkDeny CKR_ARGUMENTS_BAD
-        "single-part cipher mechanism takes no per-message parameters")
-  | Just r <- rsaPkcs1RecipeFor mech
-  , not (rsaPkcs1ParamsValid r params) =
-      Left (mkDeny CKR_ARGUMENTS_BAD
-        "RSA v1.5 takes no per-message parameters")
-  | Just r <- rsaX931RecipeFor mech
-  , not (rsaX931ParamsValid r params) =
-      Left (mkDeny CKR_ARGUMENTS_BAD
-        "RSA X9.31 takes no per-message parameters")
+        "message parameters rejected by the recipe")
   | otherwise = Right ()
 
 -- | Check the parameters a message starts with. An AEAD message gets its
@@ -438,25 +419,24 @@ nextParams stored incoming
 isPrehashMech :: MechanismId -> Bool
 isPrehashMech = maybe False ((/= PqcPure) . psMode) . pqcSignRecipeFor
 
+-- | A message of a pre-hash row brings no parameters: its context rides the
+-- init.
+prehashParams :: MechanismId -> ByteString -> Either StepDeny ()
+prehashParams mech params
+  | isPrehashMech mech, not (BS.null params) =
+      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
+        "pre-hash rows take no per-message parameters")
+  | otherwise = Right ()
+
 -- | Resolve the effect parameters for one sign/verify message
 -- step. Pre-hash rows run on the validated init parameters
 -- exactly like the classic calls (the context, hedge, and
--- generic hash id ride the init): any per-message bytes refuse
--- 'CKR_ARGUMENTS_BAD' (pre-hash rows take no per-message
--- parameters; the native images are not canonical and would
--- fail in the driver). The stored block is ignored for
--- pre-hash rows ('planMessageBegin' refuses nonempty blocks,
--- so it is always empty). Every other row keeps the
--- 'nextParams' merge; a call that supplies no block at all runs on
--- the init parameters, and a merged nonempty block on a
--- parameterless row refuses 'CKR_ARGUMENTS_BAD' here (plan time,
--- before the gate on the one-shots) instead of surfacing from the
--- driver as 'CKR_GENERAL_ERROR'.
+-- generic hash id ride the init) and refuse any per-message bytes. Every
+-- other row keeps the 'nextParams' merge; a call that supplies no block at
+-- all runs on the init parameters.
 msgEffectParams :: MechanismId -> ByteString -> ByteString -> ByteString -> Either StepDeny ByteString
 msgEffectParams mech initPa stored incoming
-  | isPrehashMech mech, BS.null incoming = Right initPa
-  | isPrehashMech mech = Left (mkDeny CKR_ARGUMENTS_BAD
-      "pre-hash rows take no per-message parameters")
+  | isPrehashMech mech = initPa <$ prehashParams mech incoming
   | otherwise = effective <$ checkMsgCipherParams mech merged
   where
     merged = nextParams stored incoming
@@ -524,14 +504,9 @@ planMessageBegin ops st fam begin = case withMessageSlot ops fam of
           -- unless a later part supplies its own (the 'nextParams'
           -- override rule, #120). An AEAD message starts with its IV.
           | Left d <- opened -> (ops, st, denyOutcome d)
-          -- Pre-hash rows take no per-message parameters (their
-          -- context rides the init): refuse here so stored bytes
-          -- can never shadow the init parameters (see
-          -- 'msgEffectParams'). Inert for cipher families.
-          | isPrehashMech (commonMech (msCommon ms))
-          , not (BS.null (mbParams begin)) ->
-              (ops, st, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
-                "pre-hash rows take no per-message parameters"))
+          -- Refused here, so stored bytes never shadow the init parameters.
+          | Left d <- prehashParams (commonMech (msCommon ms)) (mbParams begin) ->
+              (ops, st, denyOutcome d)
           | Right (ms1, params) <- opened -> case gateMessage ops st ms1 of
               Left denied -> denied
               Right (o, s, ms') ->
@@ -1017,7 +992,7 @@ retryMessageStaged fam ops kind intent
 
 -- | A staged message retry pinned to the recall's per-message
 -- parameters. Pre-hash rows take no per-message parameters, so a
--- staged retry carrying any refuses 'CKR_ARGUMENTS_BAD' WITHOUT
+-- staged retry carrying any is refused WITHOUT
 -- consuming the staged output (a retry with empty parameters still
 -- drains it); every other recall retries through
 -- 'retryMessageStaged' exactly as before.
@@ -1026,12 +1001,10 @@ retryMessageStagedFor
   -> (SessionOps, StepOutcome)
 retryMessageStagedFor fam params ops kind intent
   | kind /= msgFamilyKind fam = retryMessageStaged fam ops kind intent
-  | not (BS.null params)
-  , Right ms <- withMessageSlot ops fam
+  | Right ms <- withMessageSlot ops fam
   , Just _ <- stagedOf (msCommon ms)
-  , isPrehashMech (commonMech (msCommon ms)) =
-      (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD
-        "pre-hash rows take no per-message parameters"))
+  , Left d <- prehashParams (commonMech (msCommon ms)) params =
+      (ops, denyOutcome d)
   | otherwise = retryMessageStaged fam ops kind intent
 
 -- | A staged message retry for a decoded next recall: the recall's
