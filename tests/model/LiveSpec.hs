@@ -338,7 +338,7 @@ caseAnswers = do
   replace path "mechanisms = [\"CKM_ECDSA\"]\nfail = [\"C_SignInit:3:CKR_DEVICE_ERROR\"]\nreport = [\"C_SignInit:4:CKR_OK\"]\n"
   watch <- newWatch path [0]
   _ <- checkFile watch
-  got <- mapM (countCall watch (Just 0) "C_SignInit") [Just 0x1041, Just 0x1042, Just 0x1042, Just 0x1042, Nothing]
+  got <- mapM (countCall watch (Just 0) "C_SignInit") [Just 0x1041, Just 0x1042, Just 0x1042, Just 0x1e, Nothing]
   removeFile path
   assertEqual "a call with another mechanism; fail wins, report replaces it"
     [Nothing, Just 0x70, Just 0x30, Just 0, Nothing] (map efFail got)
@@ -346,7 +346,7 @@ caseAnswers = do
     [False, True, False, True, False] (map efRefused got)
   assertEqual "and the trace says why"
     [ [], ["mechanisms without CKM_ECDSA_SHA1, call 2"], ["fail C_SignInit:3:CKR_DEVICE_ERROR, call 3"]
-    , ["mechanisms without CKM_ECDSA_SHA1, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ]
+    , ["mechanisms without CKM_KMAC128, call 4", "report C_SignInit:4:CKR_OK, call 4"], [] ]
     (map (map firedText . efFired) got)
   assertEqual "whole-list refusals carry no index; list entries do"
     [ [], [Nothing], [Just 0], [Nothing, Just 0], [] ]

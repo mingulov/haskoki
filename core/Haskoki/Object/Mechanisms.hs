@@ -5,7 +5,7 @@
 @CKA_SUPPORTED_PARAMETER_SETS@ (the actual per-operation
 sets: ML-DSA\/ML-KEM 1..3, SLH-DSA 1..12, empty elsewhere).
 They are read-only and never stored; each slot has its own.
-Find serves them only under the experimental opt-in (see
+Find serves them unless the experimental rows are off (see
 'planFindObjects'); the handles below resolve regardless,
 like the profile objects'.
 -}

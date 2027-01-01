@@ -71,7 +71,7 @@ import Haskoki.Object.PlanCerts
 -- ones in the same combined delta (discovery mints bindings; it
 -- never reuses a dead handle). The built-in profile objects come
 -- last, with their fixed handles, then the built-in mechanism
--- objects under the experimental opt-in. Sealed components never
+-- objects when the experimental rows are on. Sealed components never
 -- match: a template naming the value or any private component
 -- only matches unsealed objects, so find cannot serve as a
 -- guess-oracle against sealed material (sealed objects stay

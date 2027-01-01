@@ -195,6 +195,7 @@ library haskoki-core
     Haskoki.Registry.Experimental
     Haskoki.Registry.Experimental.Generated
     Haskoki.Registry.Generated
+    Haskoki.Registry.Names
     Haskoki.Registry.MechanismFlags
     Haskoki.Registry.KeyMatrix
     Haskoki.Registry.KeySizes

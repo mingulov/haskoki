@@ -4,7 +4,7 @@
  *
  * Consumed by cbits/standard_surface.c alongside the stable
  * mech_catalog.inc: include that file first (it defines struct
- * haskoki_mech_row). Rows serve only with the opt-in; the
+ * haskoki_mech_row). Served unless switched off; the
  * stable HASKOKI_MECH_COUNT never carries them.
  */
 #ifndef HASKOKI_MECH_CATALOG_EXPERIMENTAL_INC

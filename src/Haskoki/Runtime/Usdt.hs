@@ -62,6 +62,7 @@ module Haskoki.Runtime.Usdt
 import Data.Bits (shiftL, (.|.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.List (isInfixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
@@ -83,7 +84,7 @@ import Haskoki.Operation.State (SlotKind (..), activeMessage, commonKey,
   commonMech, commonOf, commonParams, lookupSingle, msCommon, stagedOf)
 import Haskoki.Recipe.RsaOaep (decodeOaepParams)
 import Haskoki.Recipe.RsaPss (decodePssParams)
-import Haskoki.Registry.Generated (generatedInventory)
+import Haskoki.Registry.Names (mechanismNameById)
 import Haskoki.Registry.Types (MechanismId (..))
 import Haskoki.Request (FunctionId (..))
 import Haskoki.ReturnCode.Generated (ReturnCode (..), returnCodeToRV)
@@ -213,8 +214,7 @@ functionCode = fromIntegral . fromEnum
 -- ---------------------------------------------------------------------------
 
 mechNameOf :: MechanismId -> Maybe String
-mechNameOf (MechanismId w) =
-  lookup w [(n, T.unpack t) | (n, t, _) <- generatedInventory]
+mechNameOf (MechanismId w) = T.unpack <$> mechanismNameById w
 
 -- | Hash code from the canonical mechanism name. Exact rules,
 -- ordered most-specific first; unknown hashes omit (0).
@@ -239,7 +239,7 @@ hashOfMechanism mid = case mechNameOf mid of
     | has "MD5" n -> 1
     | otherwise -> 0
   where
-    has s h = s `isInfixOf'` h
+    has s h = s `isInfixOf` h
 
 -- | Registry hash code for a validated PSS/OAEP digest stem.
 -- RIPEMD160 has no registry code and omits (0), like unknown stems.
@@ -278,21 +278,12 @@ paddingOfMechanism :: MechanismId -> Word32
 paddingOfMechanism mid = case mechNameOf mid of
   Nothing -> 0
   Just n
-    | "PSS" `isInfixOf'` n -> 1
-    | "OAEP" `isInfixOf'` n -> 2
-    | "RSA_PKCS" `isInfixOf'` n
-      && not ("X_509" `isInfixOf'` n)
-      && not ("X9_31" `isInfixOf'` n) -> 3
+    | "PSS" `isInfixOf` n -> 1
+    | "OAEP" `isInfixOf` n -> 2
+    | "RSA_PKCS" `isInfixOf` n
+      && not ("X_509" `isInfixOf` n)
+      && not ("X9_31" `isInfixOf` n) -> 3
     | otherwise -> 0
-
-isInfixOf' :: String -> String -> Bool
-isInfixOf' needle hay = any (needle `isPrefixOf'`) (tails' hay)
-  where
-    isPrefixOf' [] _ = True
-    isPrefixOf' _ [] = False
-    isPrefixOf' (x : xs) (y : ys) = x == y && isPrefixOf' xs ys
-    tails' [] = [[]]
-    tails' s@(_ : xs) = s : tails' xs
 
 attrULong :: Map AttributeType AttributeValue -> AttributeType
   -> Maybe Word64
@@ -467,19 +458,19 @@ isAgreementMech :: MechanismId -> Bool
 isAgreementMech mid = case mechNameOf mid of
   Nothing -> False
   Just n -> or
-    [ "ECDH" `isInfixOf'` n
-    , "DH_PKCS_DERIVE" `isInfixOf'` n
-    , "X9_42_DH" `isInfixOf'` n && "KEY_PAIR_GEN" `notInfixOf'` n
+    [ "ECDH" `isInfixOf` n
+    , "DH_PKCS_DERIVE" `isInfixOf` n
+    , "X9_42_DH" `isInfixOf` n && "KEY_PAIR_GEN" `notInfixOf'` n
     ]
   where
-    notInfixOf' a b = not (a `isInfixOf'` b)
+    notInfixOf' a b = not (a `isInfixOf` b)
 
 isDirectRsaWrap :: MechanismId -> Bool
 isDirectRsaWrap mid = case mechNameOf mid of
   Nothing -> False
-  Just n -> "RSA" `isInfixOf'` n
-    && not ("AES" `isInfixOf'` n)
-    && not ("KEM" `isInfixOf'` n)
+  Just n -> "RSA" `isInfixOf` n
+    && not ("AES" `isInfixOf` n)
+    && not ("KEM" `isInfixOf` n)
 
 -- | Definitive negative-verdict codes by raw CKR number. A signature
 -- of another length is a verdict too, although no crypto ran.

@@ -27,7 +27,7 @@ Writes (deterministic bytes, no timestamps):
   cbits/mech_catalog_experimental.inc
                                     the C discovery rows for the enabled
                                     mechanisms (id, key bounds, flags),
-                                    served only with the opt-in. The
+                                    served unless switched off. The
                                     stable mech_catalog.inc never
                                     carries these rows, so the stable
                                     HASKOKI_MECH_COUNT never moves.
@@ -276,7 +276,7 @@ def render_inc(rows):
         " *",
         " * Consumed by cbits/standard_surface.c alongside the stable",
         " * mech_catalog.inc: include that file first (it defines struct",
-        " * haskoki_mech_row). Rows serve only with the opt-in; the",
+        " * haskoki_mech_row). Served unless switched off; the",
         " * stable HASKOKI_MECH_COUNT never carries them.",
         " */",
         "#ifndef HASKOKI_MECH_CATALOG_EXPERIMENTAL_INC",

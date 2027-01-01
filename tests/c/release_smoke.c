@@ -16,12 +16,14 @@
  *
  * Served-count provenance (measured, never assumed): at the RSA-X.509
  * slice a minimal size-query probe against the release artifact
- * reports size-query n=329, full-list n=329, sha256-member=1;
+ * reports the same number for the size query and the full list,
+ * sha256-member=1;
  * the count is the support.real == "tested"
  * projection of spec/mechanisms.json (329 rows) frozen into
- * cbits/mech_catalog.inc (HASKOKI_MECH_COUNT 329) and
+ * cbits/mech_catalog.inc (HASKOKI_MECH_COUNT 329), plus the 6
+ * enabled rows of spec/experimental.json, and
  * independently pinned by tests/c/consumer_discovery.c (two XX
- * 329 rows" legs plus size-query and short-buffer legs).
+ * full-list legs plus size-query and short-buffer legs).
  *
  * Bundled into the release artifact with the pinned 2.40 headers
  * (self-contained: cc release_smoke.c -Iinclude -ldl) and also

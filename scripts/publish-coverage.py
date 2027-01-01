@@ -179,7 +179,7 @@ def render_experimental(exp):
     L.append("")
     L.append("Recorded in spec/experimental.json with per-row reasons; "
              "hidden from discovery and refused with "
-             "`CKR_MECHANISM_INVALID` with or without the opt-in:")
+             "`CKR_MECHANISM_INVALID` whatever the configuration says:")
     L.append("")
     L.append("| mechanism | id | reason |")
     L.append("|---|---|---|")

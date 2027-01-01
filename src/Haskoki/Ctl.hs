@@ -12,7 +12,7 @@ module Haskoki.Ctl
   ) where
 
 import qualified Data.ByteString.Char8 as BC8
-import Data.List (sort)
+import Data.List (sort, (\\))
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
@@ -25,9 +25,11 @@ import Haskoki.Ctl.Look (tokenReset, tokenShow)
 import Haskoki.Ctl.Store (storeCheck, storeMigrate, storeProblem, storeUnlock)
 import Haskoki.Ctl.Token (tokenNew)
 import Haskoki.Object (maxTemplateEntries)
-import Haskoki.Registry (MechanismId (..), behaviorIds, curatedRegistry)
-import Haskoki.Registry.Generated (generatedInventory)
+import Haskoki.Registry (MechanismId (..), behaviorIds)
+import Haskoki.Registry.Names (mechanismNameById, standardNames)
+import Haskoki.Rules (Rules (..))
 import Haskoki.Runtime.Catalog (effectiveCatalog)
+import Haskoki.Runtime.Lifecycle (rulesFromConfig)
 import Haskoki.Runtime.Config
 
 -- | What a CLI invocation reports (exit code + captured streams).
@@ -100,19 +102,6 @@ capabilities = Command
       (0, if null (givenAll "--json" args) then capabilitiesReport cfg else capabilitiesJson cfg, "")
   }
 
--- | Full-baseline mechanism names from the generated header
--- inventory (465 canonical; labels, not a conformance claim).
-baselineMechanisms :: [String]
-baselineMechanisms = sort [T.unpack name | (_, name, _) <- generatedInventory]
-
--- | Tested-behavior mechanism names from the curated registry.
-behaviorNames :: [String]
-behaviorNames = sort
-  [ T.unpack name
-  | (w, name, _) <- generatedInventory
-  , MechanismId w `elem` behaviorIds curatedRegistry
-  ]
-
 -- | What this binary serves and what the configuration sets.
 fields :: Config -> [(String, Json)]
 fields cfg =
@@ -126,11 +115,13 @@ fields cfg =
       , ("template_attributes", number maxTemplateEntries)
       , ("attribute_bytes", number maxAttributeBytes) ])
   , ("tokens", names [label | (label, _, _) <- Map.elems (effectiveCatalog cfg)])
-  , ("mechanisms", names behaviorNames)
-  , ("not_implemented", names (filter (`notElem` behaviorNames) baselineMechanisms))
+  , ("mechanisms", names served)
+  , ("not_implemented", names (sort (map T.unpack standardNames) \\ served))
   ]
   where
     storage = cfgStorage cfg
+    served = sort [ T.unpack name | MechanismId w <- behaviorIds (rulesRegistry (rulesFromConfig cfg))
+      , Just name <- [mechanismNameById w] ]
     names = JArr . map JStr
     number n = JNum (fromIntegral n)
 

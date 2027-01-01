@@ -470,8 +470,8 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
             if not (isDeriveMech mid)
               then pure (rvOf CKR_MECHANISM_INVALID)
               -- The derive path bypasses the registry, so the
-              -- intake gates experimental rows on the opt-in
-              -- itself (the Init path gets this from
+              -- intake checks itself if the experimental
+              -- rows are on (the Init path gets this from
               -- 'lookupBehavior').
               else if isExperimentalDeriveMech mid
                       && not (experimentalEnabled
@@ -584,7 +584,7 @@ isHkdf mid = mid `elem` [hkdfDeriveMech, hkdfDataMech]
 
 -- | The experimental opaque-derive rows with a served native
 -- intake (the multi-key, resumption, and SSH-KDF rows). The
--- intake gates these on the opt-in
+-- intake checks that these are on
 -- ('isExperimentalDeriveMech'); listing here is not serving.
 isIke2OpaqueDeriveMech :: MechanismId -> Bool
 isIke2OpaqueDeriveMech mid = case ike2RecipeFor mid of
@@ -595,8 +595,7 @@ isIke2OpaqueDeriveMech mid = case ike2RecipeFor mid of
 isSshOpaqueDeriveMech :: MechanismId -> Bool
 isSshOpaqueDeriveMech mid = isJust (sshRecipeFor mid)
 
--- | Whether an opaque-derive mechanism needs the experimental
--- opt-in: the derive path bypasses the registry (recipe arms
+-- | Whether an opaque-derive mechanism is an experimental one: the derive path bypasses the registry (recipe arms
 -- match directly), so the intake enforces the gate the Init
 -- path gets from 'lookupBehavior'.
 isExperimentalDeriveMech :: MechanismId -> Bool

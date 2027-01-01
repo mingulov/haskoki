@@ -31,7 +31,7 @@ At OASIS working pin `b5ecd251d63e` (2026-11-18): 16 mechanisms (6 enabled, 9 do
 
 ### Documented-only experimental mechanisms
 
-Recorded in spec/experimental.json with per-row reasons; hidden from discovery and refused with `CKR_MECHANISM_INVALID` with or without the opt-in:
+Recorded in spec/experimental.json with per-row reasons; hidden from discovery and refused with `CKR_MECHANISM_INVALID` whatever the configuration says:
 
 | mechanism | id | reason |
 |---|---|---|

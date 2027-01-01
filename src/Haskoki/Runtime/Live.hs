@@ -78,8 +78,7 @@ import System.Posix.Files
 import Haskoki.Registry.KeySizes (rsaMaxBits, rsaMinBits, rsaModulusOk)
 import Haskoki.Attribute.Generated (attributeIdByName)
 import Haskoki.Der (primeCurveBits)
-import Haskoki.Registry.Experimental.Generated (experimentalIdByName)
-import Haskoki.Registry.Generated (generatedIdByName, generatedInventory)
+import Haskoki.Registry.Names (mechanismIdByName, mechanismNameById)
 import Haskoki.ReturnCode.Generated (standardReturnCodes)
 import Haskoki.Runtime.Live.Functions
   ( liveFunctions
@@ -442,7 +441,7 @@ attrRule entry = case splitColon entry of
 
 mechanism :: String -> String -> Either String (String, Word64)
 mechanism key name = maybe (Left (key ++ ": unknown mechanism " ++ name))
-  (Right . (,) name) (named generatedIdByName name <|> named experimentalIdByName name)
+  (Right . (,) name) (named mechanismIdByName name)
 
 -- | An entry of @gen_rsa_sizes@: a size the module generates ('rsaModulusOk').
 genRsaSize :: String -> Either String (String, Int)
@@ -672,9 +671,8 @@ refusal :: Word64 -> Int -> String -> Int -> Int -> FiredRule
 refusal w n origin revision entryRevision =
   FiredRule "mechanisms" text selector Nothing n origin revision entryRevision
   where
-    selector = maybe ("0x" ++ showHex w "") T.unpack (mechanismName w)
+    selector = maybe ("0x" ++ showHex w "") T.unpack (mechanismNameById w)
     text = "without " ++ selector
-    mechanismName v = listToMaybe [name | (code, name, _) <- generatedInventory, code == v]
 
 -- | What to report for an attribute, and the rule as written.
 attributeAnswer :: LiveSettings -> Word64 -> Maybe (AttrAnswer, String)

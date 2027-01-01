@@ -75,14 +75,20 @@ caseCapabilities = do
   assertEqual "and two lists" 9 (length out)
   -- The catalogs derive from the registry: every tested behavior is
   -- served, and both together are the 465-mechanism baseline.
-  assertEqual "active count" 329 (length active)
+  assertEqual "active count, 6 of them of the 3.3 draft" 335 (length active)
   assertEqual "gap count" 136 (length gaps)
   assertBool "active/gaps disjoint" (null [n | n <- active, n `elem` gaps])
   mapM_ (\n -> assertBool ("serves " ++ n) (n `elem` active))
     [ "CKM_HOTP", "CKM_RSA_PKCS", "CKM_AES_GCM", "CKM_HOTP_KEY_GEN", "CKM_AES_KEY_GEN"
-    , "CKM_ML_KEM", "CKM_ML_KEM_KEY_PAIR_GEN" ]
+    , "CKM_ML_KEM", "CKM_ML_KEM_KEY_PAIR_GEN", "CKM_KMAC128", "CKM_HASKOKI_SSH_KDF" ]
   assertBool "gaps XMSS" ("CKM_XMSS" `elem` gaps)
   assertBool "no bare HMAC phantom" ("CKM_HMAC" `notElem` active ++ gaps)
+  withTempDir $ \dir -> do
+    let conf = dir </> "plain.toml"
+    writeFile conf "experimental_mechanisms = false\n"
+    plain <- lines . ceOut <$> runCtl ["capabilities", "--config", conf]
+    assertEqual "without the draft" 329 (length (reportLine "mechanisms:" plain))
+    assertEqual "the same gaps" gaps (reportLine "not_implemented:" plain)
   where
     reportLine prefix out =
       case [drop (length prefix) ln | ln <- out, prefix `isPrefixOf` ln] of
@@ -126,15 +132,21 @@ caseUnlockQueryRefused = do
     ("store-spelling: file: URI with query/fragment refused (bare paths only): " ++ q ++ "\n")
     (ceErr r)
 
+withTempDir :: (FilePath -> IO a) -> IO a
+withTempDir = bracket create removeDirectoryRecursive
+  where
+    create = do
+      tmp <- getTemporaryDirectory
+      u <- newUnique
+      let dir = tmp </> ("haskoki-ctl-" ++ show (hashUnique u))
+      createDirectory dir
+      pure dir
+
 -- | @config init@ writes a starter file that loads back to the
 -- defaults through the real loader.
 caseConfigInit :: IO ()
 caseConfigInit = do
-  bracket (do tmp <- getTemporaryDirectory
-              u <- newUnique
-              let dir = tmp </> ("haskoki-configinit-" ++ show (hashUnique u))
-              createDirectory dir
-              pure dir) removeDirectoryRecursive $ \dir -> do
+  withTempDir $ \dir -> do
     let outPath = dir </> "starter.toml"
     r <- runCtl ["config", "init", "--output", outPath]
     assertEqual "init exits 0" 0 (ceCode r)
