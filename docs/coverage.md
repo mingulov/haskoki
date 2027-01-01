@@ -16,7 +16,7 @@ The [client guide](clients.md#external-mu-stable-number-extension) explains how 
 
 ## Experimental mechanisms (proposed PKCS #11 3.3)
 
-At OASIS working pin `b5ecd251d63e` (2026-11-18): 16 mechanisms (6 enabled, 9 documented-only, 1 served stable-number extension counted above), 4 key types, 3 attributes, 48 parameter sets, 5 structures, 13 draft changes. Enabled rows serve only with `experimental_mechanisms = true`; otherwise they are hidden from discovery and refused with `CKR_MECHANISM_INVALID`. None of these names is covered by [what stays stable](stable-names.md).
+At OASIS working pin `b5ecd251d63e` (2026-11-18): 16 mechanisms (6 enabled, 9 documented-only, 1 served stable-number extension counted above), 4 key types, 3 attributes, 48 parameter sets, 5 structures, 13 draft changes. Enabled rows serve unless the configuration has `experimental_mechanisms = false`; then they are hidden from discovery and refused with `CKR_MECHANISM_INVALID`. None of these names is covered by [what stays stable](stable-names.md).
 
 ### Enabled experimental mechanisms
 

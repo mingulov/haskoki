@@ -55,8 +55,8 @@ defaultRules = Rules
 
 -- | Rules with the enabled experimental behavior: same bounds as
 -- 'defaultRules', the experimental registry plus its capability
--- pairs. Selected by @experimental_mechanisms = true@; tests and
--- hosts without configuration keep 'defaultRules'.
+-- pairs. A configuration has them unless it says
+-- @experimental_mechanisms = false@.
 experimentalRules :: Rules
 experimentalRules =
   defaultRules

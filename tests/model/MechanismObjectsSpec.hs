@@ -113,14 +113,14 @@ caseFindGate = do
   one <- doFind experimentalRules m
     [(AttrClass, ValULong ckoMechanism), (AttrMechanismType, ValULong ckm_ML_DSA)]
   assertEqual "one ml-dsa object" 1 (length one)
-  -- An empty template includes the objects only when gated on
-  -- (plus the profile objects, which are ungated).
-  allOn <- doFind experimentalRules m []
-  assertEqual "all includes the table"
-    (length mechanismTable + length (profileObjects m (SlotId 7))) (length allOn)
-  allOff <- doFind defaultRules m []
-  assertEqual "all excludes them"
-    (length (profileObjects m (SlotId 7))) (length allOff)
+  byType <- doFind experimentalRules m [(AttrMechanismType, ValULong ckm_ML_DSA)]
+  assertEqual "found by the type alone" one byType
+  -- A search that names neither the class nor a mechanism type does not
+  -- list hundreds of them: an application asks for its keys.
+  mapM_ (\(rules, tmpl') -> do
+      found <- doFind rules m tmpl'
+      assertEqual "only the profiles" (length (profileObjects m (SlotId 7))) (length found))
+    [(r, t) | r <- [experimentalRules, defaultRules], t <- [[], [(AttrToken, ValBool True)]]]
 
 caseHandles :: IO ()
 caseHandles = do

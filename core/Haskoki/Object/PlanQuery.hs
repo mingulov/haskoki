@@ -29,6 +29,7 @@ import Haskoki.Attribute
   , payloadSealed
   , sealedAttrs
   )
+import Haskoki.Attribute.Generated (mustClassId)
 import Haskoki.Der (derInt, dhSpkiFields, dsaSpkiFields, ecParamsNameOfOid, mldsaSpkiFields, mlkemSpkiFields, pkcs8KeyOctets, pqcExpandedKey, sec1Scalar, slhdsaSpkiFields, whole)
 import Haskoki.Model
   ( Model (..)
@@ -90,8 +91,12 @@ planFindObjects rules model st tmpl = case checkDuplicates tmpl of
           , matchesTemplate q ost
           ]
         (binds, stored) = assign (mNextHandle model) matches
+        -- Only for a search that names them: one that looks for keys
+        -- does not want hundreds of mechanisms.
         mechs
-          | experimentalEnabled (rulesRegistry rules) =
+          | experimentalEnabled (rulesRegistry rules)
+          , Map.lookup AttrClass q == Just (ValULong (mustClassId "CKO_MECHANISM"))
+              || Map.member AttrMechanismType q =
               [ NativeOutput (RegionHandle "object") (encodeHandle h)
               | (h, ost) <- mechanismObjects model (ssSlot st), matchesTemplate q ost ]
           | otherwise = []

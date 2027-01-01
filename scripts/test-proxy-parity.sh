@@ -317,9 +317,12 @@ DUAL_LEGS="${DUAL_LEGS:-route equiv neg}"
 RECOVER_LEGS="${RECOVER_LEGS:-route pkcs flags neg}"
 HASKOKI_PARITY_STORAGE="${HASKOKI_PARITY_STORAGE:-memory sqlite}"
 
-# Backend config for the daemon side (real-crypto engine, trace off).
+# Backend config for the daemon side (real-crypto engine, trace off). The
+# first phase of the drivers checks that nothing of the 3.3 draft shows
+# when it is switched off.
 cat > "$TMPD/backend.toml" <<'EOF'
 schema_version = 1
+experimental_mechanisms = false
 [storage]
 kind = "memory"
 [trace]

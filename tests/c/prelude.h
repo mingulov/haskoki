@@ -171,6 +171,14 @@ static inline void hsk_report(int *failures, const char *file, int line,
     (*failures)++;
 }
 
+/* How many mechanisms the token lists: 329 of the standard and, unless the
+ * configuration switches them off, 6 of the 3.3 draft (CKM_KMAC128 is one). */
+#define HSK_MECHS_MAX 335
+static inline CK_ULONG hsk_mech_count(CK_C_GetMechanismInfo info, CK_SLOT_ID slot) {
+  CK_MECHANISM_INFO mi;
+  return info(slot, 0x1eUL, &mi) == CKR_OK ? 335 : 329;
+}
+
 /* The experimental-mechanisms config body the two-phase consumers
  * snprintf; out must hold it (256 sufficed historically). */
 static inline void hsk_experimental_body(int on, char *out, size_t n) {

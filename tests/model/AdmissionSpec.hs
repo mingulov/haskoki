@@ -54,7 +54,7 @@ import Haskoki.Outcome
   , StateDelta (..)
   )
 import Haskoki.Request (FunctionId (..), Request (..))
-import Haskoki.Rules (Rules (..), defaultRules)
+import Haskoki.Rules (Rules (..), defaultRules, experimentalRules)
 import Haskoki.Runtime.Config (Config (..), Limits (..), defaultConfig)
 import Haskoki.Runtime.Lifecycle
   ( newEnv
@@ -104,7 +104,7 @@ spec = testGroup "admission bounds"
   , testCase "restore: over-cap objects refused atomically" caseRestoreObjectsBound
   , testCase "restore: live max-objects override admits over-base stores" caseRestoreObjectsBoundOverride
   , testCase "rulesFromConfig: small limits track enforcement" caseTracksConfig
-  , testCase "rulesFromConfig defaultConfig == defaultRules" caseDefaultEquality
+  , testCase "rulesFromConfig: the defaults, with and without the 3.3 draft" caseDefaultEquality
   , testCase "defaults mirror the [limits] section-3 values" caseDefaultPins
   , testCase "write protection: every call that changes the token refuses" caseProtectedRefuses
   , testCase "write protection: session objects, login and reads go on" caseProtectedAdmits
@@ -442,9 +442,10 @@ caseTracksConfig = do
   assertEqual "17th seat refused" (Left AdmitTokensFull) e2
 
 caseDefaultEquality :: IO ()
-caseDefaultEquality =
-  assertEqual "default config derives default rules"
-    defaultRules (rulesFromConfig defaultConfig)
+caseDefaultEquality = do
+  assertEqual "default config" experimentalRules (rulesFromConfig defaultConfig)
+  assertEqual "without the draft" defaultRules
+    (rulesFromConfig defaultConfig { cfgExperimentalMechanisms = False })
 
 caseDefaultPins :: IO ()
 caseDefaultPins = do

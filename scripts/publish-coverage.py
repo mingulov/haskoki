@@ -160,8 +160,8 @@ def render_experimental(exp):
              f"{len(exp.get('parameter_sets', []))} parameter sets, "
              f"{len(exp.get('structures', []))} structures, "
              f"{len(exp.get('draft_changes', []))} draft changes. "
-             "Enabled rows serve only with `experimental_mechanisms = true`; "
-             "otherwise they are hidden from discovery and refused with "
+             "Enabled rows serve unless the configuration has `experimental_mechanisms = false`; "
+             "then they are hidden from discovery and refused with "
              "`CKR_MECHANISM_INVALID`. None of these names is covered by "
              "[what stays stable](stable-names.md).")
     L.append("")

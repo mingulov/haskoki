@@ -1155,7 +1155,7 @@ static void malformed_legs(MessageApi *a) {
  * the HASKOKI_MECH_COUNT value (329), independently enforced by
  * scripts/check-mechanisms.py and the evidence invariants; the
  * literal keeps this consumer on the pinned headers only. */
-#define SWEEP_MECH_COUNT 329UL
+#define SWEEP_MECH_COUNT hsk_mech_count(a->C_GetMechanismInfo,tokenSlot)
 #define SWEEP_MSG_MASK (CKF_MESSAGE_ENCRYPT|CKF_MESSAGE_DECRYPT|CKF_MESSAGE_SIGN|CKF_MESSAGE_VERIFY)
 
 static unsigned sweepSwept, sweepAbsent;
@@ -1511,14 +1511,14 @@ static void sweep_legs(MessageApi *a) {
   CK_ULONG count=0;
   CK_RV result=a->C_GetMechanismList(tokenSlot,NULL,&count);
   rv("sweep","list-count",result,CKR_OK);
-  printf("sweep:list count=%lu expected=329\n",(unsigned long)count);
-  check("sweep","list-count-329",count == SWEEP_MECH_COUNT);
+  printf("sweep:list count=%lu expected=%lu\n",(unsigned long)count,(unsigned long)SWEEP_MECH_COUNT);
+  check("sweep","list-count",count == SWEEP_MECH_COUNT);
   {
     CK_MECHANISM_TYPE mechs[512];
     CK_ULONG n=512;
     result=a->C_GetMechanismList(tokenSlot,mechs,&n);
     rv("sweep","list-fetch",result,CKR_OK);
-    check("sweep","list-fetch-329",n == SWEEP_MECH_COUNT);
+    check("sweep","list-fetch-count",n == SWEEP_MECH_COUNT);
   }
   sweepSwept=0;
   sweepAbsent=0;

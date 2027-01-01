@@ -17,7 +17,7 @@ Answers every open report about 0.9. Detail in
 - `C_Sign` as an async job; saved digest jobs on every token of a SQLite store.
 - `token new --seed-token`, `seed-labels` of the GitHub action, the example `cert-select`.
 - `experimental_mechanisms`: KMAC, two IKEv2 derivations, the external mu producer, the SSH
-  KDF and mechanism objects, as proposed for PKCS#11 3.3.
+  KDF and mechanism objects, as proposed for PKCS#11 3.3. On by default.
 
 ### Changed
 

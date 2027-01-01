@@ -1,18 +1,19 @@
 /* Mechanism-object consumer (experimental D04): the read-only
  * CKO_MECHANISM discovery objects through the C surface.
  *
- * Phase 1 (default config, both topologies): no mechanism
- * objects are found. Phase 2 (direct only, after
- * re-initializing with experimental_mechanisms = true): one
- * object per listed mechanism, CKA_FLAGS mirroring
+ * Phase 1 (experimental_mechanisms = false, both topologies): no
+ * mechanism objects are found. Phase 2 (direct only, after
+ * re-initializing with a config that does not name the setting): one
+ * object per listed mechanism, and none for a search without a
+ * template, CKA_FLAGS mirroring
  * C_GetMechanismInfo, CKA_SUPPORTED_PARAMETER_SETS carrying
  * the actual per-operation sets in native order, and every
  * mutation refused.
  *
  * Scenario lines carry "crypto:" (excluded from the proxy parity
  * diff; asserted strictly per mode). Shared legs print retained
- * "ok:" lines, identical in both modes: the parity server runs the
- * default config, so proxy mode observes phase 1 only.
+ * "ok:" lines, identical in both modes: the parity server has the
+ * setting off too, so proxy mode observes phase 1 only.
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -73,16 +74,16 @@ static int read_attr(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE sess,
   return 1;
 }
 
-/* Phase 1: default config finds no mechanism objects. Retained. */
+/* Phase 1: switched off, there are no mechanism objects. Retained. */
 static void run_default_phase(CK_FUNCTION_LIST_3_2_PTR f,
                               CK_SESSION_HANDLE sess) {
   CK_OBJECT_HANDLE hs[8];
   CK_ULONG n = find_mech_objects(f, sess, (CK_MECHANISM_TYPE)(~0UL), hs, 8);
-  CHECK(n == 0, "default finds no mechanism objects (n=%lu)",
+  CHECK(n == 0, "switched off, no mechanism objects (n=%lu)",
         (unsigned long)n);
 }
 
-/* Phase 2 (direct only): the objects serve with the opt-in. */
+/* Phase 2 (direct only): the objects serve by default. */
 static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
                                    CK_SESSION_HANDLE sess) {
   CK_OBJECT_HANDLE hs[560];
@@ -98,6 +99,17 @@ static void run_experimental_phase(CK_FUNCTION_LIST_3_2_PTR f, CK_SLOT_ID slot,
          (unsigned long)ln);
   if (n == (CK_ULONG)(~0UL))
     return;
+  {
+    CK_OBJECT_HANDLE all[560];
+    CK_ULONG na = 0, j;
+    int seen = 0;
+    CHECKC(f->C_FindObjectsInit(sess, NULL_PTR, 0) == CKR_OK &&
+               f->C_FindObjects(sess, all, 560, &na) == CKR_OK &&
+               f->C_FindObjectsFinal(sess) == CKR_OK, "search without a template");
+    for (i = 0; i < na; i++)
+      for (j = 0; j < n; j++) seen += all[i] == hs[j];
+    CHECKC(seen == 0, "a search without a template has no mechanism objects (%d)", seen);
+  }
   /* Every object names a listed mechanism. */
   for (i = 0; i < n; i++) {
     CK_MECHANISM_TYPE got = 0;
@@ -242,12 +254,12 @@ int main(int argc, char **argv) {
   }
   legacy = m.legacy;
   tab32 = m.tab32;
-  /* Phase 1 (both topologies): default config. */
+  /* Phase 1 (both topologies): switched off. */
   run_default_phase(tab32, sess);
 
   if (!g_isProxy) {
-    /* Phase 2 (direct only): re-initialize opted in. */
-    hsk_control_body(1, NULL, body, sizeof(body));
+    /* Phase 2 (direct only): re-initialize with the default. */
+    snprintf(body, sizeof(body), "schema_version = 1\n");
     if (hsk_optin(__FILE__, __LINE__, &g_failures, &m, "mechobj", body,
                   strlen(body), g_cfg_path, sizeof(g_cfg_path), &slot,
                   &sess) != 0) {

@@ -141,10 +141,10 @@ on 3 June 2026.
 `CKM_ML_DSA_EXTERNAL_MU` (`0x403C`) is a stable-number extension: Haskoki
 signs and verifies a caller-supplied 64-byte μ in a single part with it,
 outside the 3.2 header. The [TC working text](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/doc/spec/ml_dsa.md#L364-L406)
-also describes `CKM_ML_DSA_EXTERNAL_MU_GEN`, which Haskoki does not provide.
+also describes `CKM_ML_DSA_EXTERNAL_MU_GEN`, one of the experimental mechanisms.
 
 [Experimental mechanisms](docs/clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33),
-proposed for PKCS #11 v3.3, serve only with `experimental_mechanisms = true`.
+proposed for PKCS #11 v3.3, are on; `experimental_mechanisms = false` switches them off.
 Both use existing entry points. Haskoki exposes no v3.3 function table.
 
 [Apache-2.0](LICENSE) | [Report a problem](https://github.com/mingulov/haskoki/issues/new?template=bug_report.md)

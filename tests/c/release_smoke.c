@@ -45,7 +45,7 @@
 #include <unistd.h>
 
 /* EXACT served mechanism count (provenance in the header above). */
-#define SMOKE_MECH_COUNT 329
+#define SMOKE_MECH_COUNT 335
 
 static int g_failures = 0;
 

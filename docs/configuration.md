@@ -22,7 +22,7 @@ the file, so a directory with the file and the store can be moved or mounted.
 |---|---|---|
 | `schema_version` | 1 | Version of this format; only 1 exists. |
 | `write_protected` | false | All tokens are write-protected: `CKF_WRITE_PROTECTED`, and changes to token objects, PINs or the token fail with `CKR_TOKEN_WRITE_PROTECTED`. |
-| `experimental_mechanisms` | false | Serve the enabled experimental mechanisms (proposed PKCS #11 v3.3, see the [client guide](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33)). Off hides them from discovery and refuses them with `CKR_MECHANISM_INVALID`. |
+| `experimental_mechanisms` | true | Serve the enabled experimental mechanisms (proposed PKCS #11 v3.3, see the [client guide](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33)). `false` hides them from discovery and refuses them with `CKR_MECHANISM_INVALID`. |
 | `pin_change_required` | false | After login only `C_SetPIN` works until the user PIN is changed, see [PIN states](live-control.md#limits-and-pin-states). |
 | `protected_auth` | false | The tokens have their own PIN pad: `CKF_PROTECTED_AUTHENTICATION_PATH`, and `C_Login` with a NULL PIN succeeds. |
 | `pin_tries` | 3 | Wrong PINs in a row before a PIN locks, up to 1000000; 0 never locks. |

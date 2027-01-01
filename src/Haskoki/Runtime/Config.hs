@@ -237,7 +237,7 @@ defaultConfig = Config
   , cfgTokens = TokensCfg []
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
-  , cfgExperimentalMechanisms = False
+  , cfgExperimentalMechanisms = True
   , cfgPinChangeRequired = False
   , cfgProtectedAuth = False
   , cfgPinTries = 3
@@ -481,7 +481,7 @@ build kvs = do
   when (schema /= configSchemaVersion) $
     Left (CfgInvalid ("schema_version must be " ++ show configSchemaVersion ++ ", not " ++ show schema))
   writeProtected <- getBool kvs ("", "write_protected") False
-  experimentalMechanisms <- getBool kvs ("", "experimental_mechanisms") False
+  experimentalMechanisms <- getBool kvs ("", "experimental_mechanisms") (cfgExperimentalMechanisms d)
   pinChange <- getBool kvs ("", "pin_change_required") False
   protectedAuth <- getBool kvs ("", "protected_auth") False
   pinTries <- getInt kvs ("", "pin_tries") (0, 1000000) 3

@@ -20,6 +20,7 @@ module Haskoki.Object.Mechanisms
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -38,7 +39,7 @@ import Haskoki.Types
 mechanismTable :: [(MechanismId, Word64, [Word64])]
 mechanismTable =
   [ (MechanismId mid, flags, mechanismSets (MechanismId mid))
-  | (mid, flags) <- stableMechanismFlags ++ experimentalMechanismFlags
+  | (mid, flags) <- sortOn fst (stableMechanismFlags ++ experimentalMechanismFlags)
   ]
 
 -- | The actual per-operation parameter sets served: the

@@ -88,7 +88,8 @@ one.
 
 ## Experimental mechanisms proposed for PKCS #11 v3.3
 
-With `experimental_mechanisms = true`, the enabled proposed rows serve:
+These mechanisms follow a working draft, so a number or a structure can still change.
+They are on by default; `experimental_mechanisms = false` switches them off:
 
 - `CKM_KMAC128` (`0x1E`) and `CKM_KMAC256` (`0x22`): single-part and multipart
   sign/verify over `CK_KMAC_PARAMS`. The params-carried key handle must equal
@@ -126,10 +127,11 @@ With `experimental_mechanisms = true`, the enabled proposed rows serve:
 - Read-only `CKO_MECHANISM` objects, one per served mechanism, carrying
   `CKA_MECHANISM_TYPE`, `CKA_FLAGS` (the `CK_MECHANISM_INFO.flags` mirror)
   and `CKA_SUPPORTED_PARAMETER_SETS` (the actual sets: ML-DSA/ML-KEM 1..3,
-  SLH-DSA 1..12, empty elsewhere). Find them by class or mechanism type;
+  SLH-DSA 1..12, empty elsewhere). Only a search that names their class or a
+  mechanism type finds them, so a search for all objects does not list them;
   creation, copy, set and destroy refuse.
 
-Without the opt-in every id above stays out of discovery and refuses with
+Switched off, every id above stays out of discovery and refuses with
 `CKR_MECHANISM_INVALID`, and no mechanism objects are found. Every other
 prospective id (SHAKE digest, composite, FrodoKEM) is undiscoverable and
 refused either way;
@@ -144,10 +146,10 @@ names each row and its reason. These names are not covered by
 part. The OASIS PKCS 11 TC [allocated `0x403C`](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/identifier_db/raw_ids.db#L530-L531)
 for this mechanism. The [working text for v3.3](https://github.com/oasis-tcs/pkcs11/blob/b5ecd251d63ec4bb6a73d9677c4099bcd03c18e6/working/doc/spec/ml_dsa.md#L364-L406)
 may change. The mechanism is outside the published v3.2 specification, and it
-is served by its stable number, not as an experiment: no opt-in is needed.
+is served by its stable number, not as an experiment: the switch does not change it.
 It takes the parameter of `CKM_ML_DSA` to pick the hedge, with an empty context,
 because the context is already in mu. The producer row
-`CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`) serves separately behind
+`CKM_ML_DSA_EXTERNAL_MU_GEN` (`0x403B`) is under
 `experimental_mechanisms` (see above).
 
 ## Profiles

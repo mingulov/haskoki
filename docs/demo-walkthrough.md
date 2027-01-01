@@ -170,7 +170,8 @@ it is not the full parity matrix.
 
 The [inventory](coverage.md) has 465 mechanisms: 329 behavior-tested,
 99 unsupported with reasons, 2 not applicable, and 35 planned. The native
-surface serves the 329 `support.real == "tested"` rows; a listed mechanism
+surface serves the 329 `support.real == "tested"` rows and, by default, 6 of the
+[3.3 draft](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33); a listed mechanism
 does not mean every parameter shape has been exercised through C.
 
 Classic multipart digest streams through backend contexts. Resource cleanup

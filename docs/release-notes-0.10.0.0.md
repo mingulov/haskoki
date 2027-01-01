@@ -67,11 +67,12 @@ also across threads, processes and restarts. See [clients](clients.md).
 
 ### Proposed for PKCS#11 3.3
 
-With `experimental_mechanisms = true` the token also has `CKM_KMAC128`, `CKM_KMAC256`,
+The token also has `CKM_KMAC128`, `CKM_KMAC256`,
 `CKM_IKE2_PRF_MULTI_KEY_DERIVE`, `CKM_IKE2_PRF_RESUME_DERIVE`,
 `CKM_ML_DSA_EXTERNAL_MU_GEN`, `CKM_HASKOKI_SSH_KDF` and read-only mechanism objects. They
-follow a working draft of OASIS of 2026-11-18 and can change. Without the setting nothing of
-this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33).
+follow a working draft of OASIS of 2026-11-18 and can change. They are on by default;
+`experimental_mechanisms = false` hides and refuses them. A search finds the mechanism objects
+only when it names their class or a mechanism type. See [clients](clients.md#experimental-mechanisms-proposed-for-pkcs-11-v33).
 
 ### Inside
 

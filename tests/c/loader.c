@@ -463,9 +463,10 @@ static int _case_ok(void) { return g_failures == g_case_failures_at_start; }
  * session-scoped call validates the handle first
  * (CKR_SESSION_HANDLE_INVALID). */
 #define DUMMY_SESSION 0UL
-/* Routed mechanism-catalog row count (pinned exactly here and in
+/* Mechanisms of the default configuration: 329 of the standard and 6 of the
+ * 3.3 draft (pinned exactly here and in
  * consumer_discovery; the generator is scripts/mech_catalog.py). */
-#define ROUTED_MECH_COUNT 329UL
+#define ROUTED_MECH_COUNT 335UL
 
 /* ---------- A05 mutex-callback fixtures ---------- */
 
