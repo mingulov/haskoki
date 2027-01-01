@@ -24,6 +24,9 @@ Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
   action put keys on the tokens that you name, other keys on each.
 - **Which rule was it?** A rule in the trace names the slot, the rule, its place in the
   list and the number of the call.
+- **Which calls came in?** `HASKOKI_CALLS=FILE` counts every call per function, return code
+  and mechanism, with a summary at each `C_Finalize`. `HASKOKI_CALL_LOG=FILE` writes a line
+  for each call, in order. See [the record of calls](call-record.md).
 - **Certificates to choose from.** The example `cert-select` in the bundle and the image
   makes a token with a current, an expired and an unpaired certificate.
 
@@ -66,6 +69,9 @@ this is visible. See [clients](clients.md#experimental-mechanisms-proposed-for-p
 - **HOTP:** `C_Sign` answers a `CK_OTP_SIGNATURE_INFO`, not only the digits.
 - **The `..._ENCRYPT_DATA` derivations** answer `CKR_DATA_LEN_RANGE` when the data is too
   short for the key (it was `CKR_KEY_SIZE_RANGE`).
+- **More than 16 MiB in one call** answers the length code of the function,
+  `CKR_DATA_LEN_RANGE` or `CKR_ENCRYPTED_DATA_LEN_RANGE` (it was `CKR_ARGUMENTS_BAD`).
+  `C_Digest` and `C_DigestUpdate` have no such code and stay as they were.
 - **`CKM_IKE_PRF_DERIVE`** refuses a length other than that of the PRF:
   `CKR_KEY_SIZE_RANGE`.
 - **Async calls** take the exact name of the function that started the job. A refused

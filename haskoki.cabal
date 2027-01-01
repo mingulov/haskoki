@@ -593,6 +593,7 @@ foreign-library haskoki
     cbits/function_tables.c
     cbits/control_entry.c
     cbits/exports.c
+    cbits/call_record.c
     cbits/abi_probe.c
     cbits/ossl4_ctx.c
     cbits/ossl4_cipher.c

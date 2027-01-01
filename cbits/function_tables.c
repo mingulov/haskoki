@@ -1,5 +1,5 @@
-/* cbits/function_tables.c - C_GetFunctionList, lifecycle and the original
- * slice; the served tables are in cbits/exports.c.
+/* cbits/function_tables.c - lifecycle and the original slice; the
+ * discovery functions and the served tables are in cbits/exports.c.
  *
  * Original scope: discovery (C_GetFunctionList, usable before C_Initialize
  * without entering Haskell), lifecycle (C_Initialize/C_Finalize via the
@@ -710,8 +710,6 @@ CK_RV on_GetInfo(CK_INFO_PTR pInfo) {
   return CKR_OK;
 }
 
-CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList);
-
 CK_RV on_GetSlotList(CK_BBOOL tokenPresent, CK_SLOT_ID_PTR pSlotList,
                              CK_ULONG_PTR pulCount) {
   if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;
@@ -842,19 +840,6 @@ CK_RV on_WaitForSlotEvent(CK_FLAGS f, CK_SLOT_ID_PTR p,
    * Haskell side owns instance synchronization); a waiter holding
    * the lock would serialize the module behind it. */
   return (CK_RV)haskoki_instance_wait_for_slot_event(f, p);
-}
-
-/* ---------- exported discovery ---------- */
-
-/* Exported discovery entry: the served table (cbits/exports.c) wraps the
- * implementations above for live control; no Haskell entry required,
- * callable before C_Initialize. */
-CK_RV C_GetFunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
-  if (ppFunctionList == NULL) {
-    return CKR_ARGUMENTS_BAD;
-  }
-  *ppFunctionList = (CK_FUNCTION_LIST_PTR)haskoki_served_list_240();
-  return *ppFunctionList == NULL ? CKR_GENERAL_ERROR : CKR_OK;
 }
 
 /* ---------- provider-internal API (consumed by cbits/exports.c) ---------- */

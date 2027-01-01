@@ -50,6 +50,7 @@
 #include "rv_served.inc"
 #include "abi_probe.h"
 #include "notify_guard.h"
+#include "call_record.h"
 
 /* Routed post-2.40 definitions (exact pinned prototypes). */
 extern CK_RV std_SessionCancel(CK_SESSION_HANDLE hSession, CK_FLAGS flags);
@@ -352,12 +353,22 @@ static CK_RV live_C_WaitForSlotEvent(CK_FLAGS flags, CK_SLOT_ID *pSlot,
   return live_report(&e, rv);
 }
 
+/* ---------- the record of calls ---------- */
+
+static CK_RV find_FunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList);
+static CK_RV find_InterfaceList(CK_INTERFACE_PTR pInterfacesList,
+                                CK_ULONG_PTR pulCount);
+static CK_RV find_Interface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVersion,
+                            CK_INTERFACE_PTR_PTR ppInterface, CK_FLAGS flags);
+
+#include "call_wrappers.inc"
+
 /* ---------- versioned table instances ---------- */
 
 /* C_GetInfo answers the version of the table that it is called through
  * (PKCS#11 v3.2 section 5.4.3). */
 static CK_RV info_of(CK_INFO_PTR info, unsigned char minor) {
-  CK_RV rv = live_C_GetInfo(info);
+  CK_RV rv = served_C_GetInfo(info);
   if (rv == CKR_OK) {
     info->cryptokiVersion.major = 3;
     info->cryptokiVersion.minor = minor;
@@ -370,7 +381,7 @@ static CK_RV info_32(CK_INFO_PTR info) { return info_of(info, HASKOKI_ABI_320_MI
 
 static CK_FUNCTION_LIST g_list_240 = {
   .version = {HASKOKI_ABI_240_MAJOR, HASKOKI_ABI_240_MINOR},
-  HASKOKI_SERVED_240(live_C_GetInfo)
+  HASKOKI_SERVED_240(served_C_GetInfo)
 };
 
 static CK_FUNCTION_LIST_3_0 g_list_30 = {
@@ -403,14 +414,18 @@ static CK_INTERFACE g_ifaces[HASKOKI_ABI_INTERFACE_COUNT] = {
   {(CK_UTF8CHAR_PTR)HASKOKI_ABI_INTERFACE_NAME, &g_list_30, 0},
 };
 
-void *haskoki_served_list_240(void) {
-  return &g_list_240;
+/* ---------- discovery, needs no C_Initialize ---------- */
+
+static CK_RV find_FunctionList(CK_FUNCTION_LIST_PTR_PTR ppFunctionList) {
+  if (ppFunctionList == NULL_PTR) {
+    return CKR_ARGUMENTS_BAD;
+  }
+  *ppFunctionList = &g_list_240;
+  return CKR_OK;
 }
 
-/* ---------- exported 3.x discovery ---------- */
-
-CK_RV C_GetInterfaceList(CK_INTERFACE_PTR pInterfacesList,
-                         CK_ULONG_PTR pulCount) {
+static CK_RV find_InterfaceList(CK_INTERFACE_PTR pInterfacesList,
+                                CK_ULONG_PTR pulCount) {
   if (pulCount == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
@@ -427,8 +442,8 @@ CK_RV C_GetInterfaceList(CK_INTERFACE_PTR pInterfacesList,
   return CKR_OK;
 }
 
-CK_RV C_GetInterface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVersion,
-                     CK_INTERFACE_PTR_PTR ppInterface, CK_FLAGS flags) {
+static CK_RV find_Interface(CK_UTF8CHAR_PTR pInterfaceName, CK_VERSION_PTR pVersion,
+                            CK_INTERFACE_PTR_PTR ppInterface, CK_FLAGS flags) {
   int i;
   if (ppInterface == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;

@@ -19,10 +19,10 @@ haskoki-0.10.0.0/bin/haskoki-ctl token new --dir /tmp/hsk --seed-keys
 printf 'hello' > /tmp/hsk/message.txt
 ```
 
-Haskoki builds its function tables when it starts, where p11scope cannot find
-them by itself: without a manifest it shows only `C_GetInterface`. Make the
-manifest once for each version of the module, without root.
-`p11scope-discover` is a separate download of the p11scope release:
+The function tables of Haskoki are data in the module file, where p11scope finds
+them. If it still shows only `C_GetInterface`, or with Haskoki older than 0.9, make a
+manifest once for each version of the module, without root. `p11scope-discover` is a
+separate download of the p11scope release:
 
 ```sh
 p11scope-discover --module "$HASKOKI_MODULE" -o /tmp/hsk/manifest.json
@@ -46,6 +46,7 @@ already running, use `sudo p11scope profile --pid <PID> --duration 60s`, with
 the same `--module` and `--manifest`.
 
 Read the completeness notes of a capture (`PARTIAL`, gaps) before drawing
-conclusions from a missing call. Haskoki in a container is observed from the
+conclusions from a missing call. Haskoki can write down the calls itself, to compare:
+see [the record of calls](call-record.md). Haskoki in a container is observed from the
 host in the same way; through `pkcs11-proxy-ng`, the calls you see in the
 daemon do not include the time spent in transport.

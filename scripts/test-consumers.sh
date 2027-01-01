@@ -38,6 +38,7 @@
 #                       the signal handlers of the host stay in place
 #   consumer_memory     the peak memory of a large digest and of a long
 #                       key derivation
+#   consumer_call_record  the counts and the log of all calls
 #   consumer_rts_race   concurrent first-call race against the built
 #                       module: 8 barrier-released threads make their
 #                       first call (C_Initialize, or haskoki_rts_ensure before it) at once,

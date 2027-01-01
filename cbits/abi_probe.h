@@ -41,10 +41,6 @@ int haskoki_str_eq_bounded(const char *s, const char *want, size_t max);
  * fork-child guard). Implemented by cbits/function_tables.c. */
 int haskoki_live_interval(void);
 
-/* The 2.40 list C_GetFunctionList serves (a CK_FUNCTION_LIST, opaque
- * here). */
-void *haskoki_served_list_240(void);
-
 /* Live control (cbits/exports.c). Start: called by C_Initialize with the
  * new serving instance; reads the control file, if one is configured, and
  * returns the code C_Initialize must fail with, or 0. Started: what

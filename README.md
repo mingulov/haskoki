@@ -111,7 +111,7 @@ PKCS#11 calls on Linux. It is optional and runs separately; an
 | Point a CI job at a ready token | [A test token in CI](docs/use-in-ci.md) |
 | Rely on names and formats | [What stays stable](docs/stable-names.md) |
 | Use it from a server that forks workers | [Pre-fork servers](docs/pre-fork.md) |
-| See which calls my client makes | [Observing with p11scope](docs/p11scope-trace.md) |
+| See which calls my client makes | [The record of calls](docs/call-record.md), or [p11scope](docs/p11scope-trace.md) from outside |
 | Load it in my own application | [Native reference](docs/demo-walkthrough.md) and [host requirements](SUPPORTED-HOSTS.md) |
 | See a hybrid key exchange (X25519 and ML-KEM) | [examples/hybrid-kex](examples/hybrid-kex/hybrid-kex.c) |
 | Investigate support or build the project | [Coverage](docs/coverage.md), [results](docs/release-results.md), [developer toolchain](docs/dev/toolchain.md) |

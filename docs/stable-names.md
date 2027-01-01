@@ -11,7 +11,7 @@ come; the ones here are not renamed, removed or given another meaning.
 - **Settings**: the keys of the [configuration file](configuration.md),
   including what the old ones listed there still do.
 - **Control file**: its keys and sections ([live control](live-control.md)).
-- **Variables**: `HASKOKI_CONFIG`, `HASKOKI_TRACE` (read by the module);
+- **Variables**: `HASKOKI_CONFIG`, `HASKOKI_TRACE`, `HASKOKI_CALLS`, `HASKOKI_CALL_LOG` (read by the module);
   `HASKOKI_MODULE`, `HASKOKI_USER_PIN`, `HASKOKI_SO_PIN` (written by
   `token new`).
 - **Places** where the configuration is looked for
