@@ -16,7 +16,8 @@
 # --build-arg UID=2000 --build-arg GID=2000.
 ARG BASE=almalinux:9
 
-# Static libcrypto; haskoki.cabal names the prefix.
+# Static libcrypto; haskoki.cabal names the prefix. enable-ec_nistp_64_gcc_128
+# makes P-384 and P-521 several times faster (off by default in OpenSSL).
 FROM ${BASE} AS openssl-build
 ARG OPENSSL_VERSION=4.1.1
 ARG OPENSSL_SHA256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
@@ -29,7 +30,8 @@ RUN url="https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_
  && tar xzf "openssl-${OPENSSL_VERSION}.tar.gz" \
  && cd "openssl-${OPENSSL_VERSION}" \
  && perl ./Configure --prefix=/opt/openssl --openssldir=/opt/openssl/ssl \
-      --libdir=lib no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)" \
+      --libdir=lib no-docs no-tests enable-ec_nistp_64_gcc_128 \
+      threads no-shared no-pinshared "linux-$(uname -m)" \
  && make -j"${JOBS:-$(nproc)}" \
  && make install_sw \
  && printf 'url %s\nsha256 %s\n' "$url" "$OPENSSL_SHA256" > /opt/openssl/source \

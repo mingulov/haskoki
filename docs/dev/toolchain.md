@@ -66,7 +66,8 @@ tar -xzf openssl-*.tar.gz
 (
   cd openssl-*/
   perl ./Configure --prefix=/opt/openssl --openssldir=/opt/openssl/ssl \
-    --libdir=lib no-docs no-tests threads no-shared no-pinshared "linux-$(uname -m)"
+    --libdir=lib no-docs no-tests enable-ec_nistp_64_gcc_128 \
+    threads no-shared no-pinshared "linux-$(uname -m)"
   make -j"$(nproc)"
   sudo make install_sw
 )
