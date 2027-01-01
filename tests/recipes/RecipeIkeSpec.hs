@@ -135,14 +135,18 @@ caseParams = do
   -- Refused shapes.
   assertBool "prf code range"
     (not (ikeParamsValid rPlus (encodeIkeParams 14 0 0 0 seed32 BS.empty 0)))
-  assertBool "prf+ aux refused"
-    (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 405 seed32 BS.empty 0)))
+  assertBool "prf+ with a seed key"
+    (ikeParamsValid rPlus (encodeIkeParams 4 0 0 405 seed32 BS.empty 0))
   assertBool "prf+ flags refused"
     (not (ikeParamsValid rPlus (encodeIkeParams 4 1 0 0 seed32 BS.empty 0)))
   assertBool "prf+ second blob refused"
     (not (ikeParamsValid rPlus (encodeIkeParams 4 0 0 0 seed32 ni 0)))
+  assertBool "prf rekey without the new key is for the planner"
+    (ikeParamsValid rPrf (encodeIkeParams 4 2 0 0 ni nr 0))
+  assertBool "prf rekey"
+    (ikeParamsValid rPrf (encodeIkeParams 4 2 0 405 ni nr 0))
   assertBool "prf flags range"
-    (not (ikeParamsValid rPrf (encodeIkeParams 4 2 0 0 ni nr 0)))
+    (not (ikeParamsValid rPrf (encodeIkeParams 4 4 0 0 ni nr 0)))
   assertBool "prf aux refused"
     (not (ikeParamsValid rPrf (encodeIkeParams 4 0 0 405 ni nr 0)))
   assertBool "ike1 aux required"
@@ -263,7 +267,7 @@ casePlan = do
       assertEqual "total" 48 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
-  expectDeny "junk params" CKR_ARGUMENTS_BAD
+  expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 32]))
   -- The prf+ ceiling is per-PRF (255 blocks of the hash width):
@@ -288,7 +292,7 @@ casePlan = do
     (planDerive m testSession plusMech baseHandle
       (encodeDeriveParams (encodeIkeParams 0 0 0 0 (BS.replicate 32 9) BS.empty 0) [derivedTmpl 32]))
   -- IKE1 without aux refuses typed.
-  expectDeny "ike1 no aux" CKR_ARGUMENTS_BAD
+  expectDeny "ike1 no aux" CKR_MECHANISM_PARAM_INVALID
     (planDerive mh testSession ike1Mech baseHandle
       (encodeDeriveParams (encodeIkeParams 4 0 7 0 (BS.replicate 16 1) (BS.replicate 16 2) 0) [derivedTmpl 32]))
   -- An unknown aux handle refuses typed.
@@ -320,25 +324,29 @@ caseNative = do
       nr = BS.replicate 16 2
   -- prf+: the PRF id plus the seed bytes.
   assertEqual "prf+ translates"
-    (encodeIkeParams 4 0 0 0 seed BS.empty 0)
-    (ikePrfPlusToCanonical ckm_SHA256_HMAC seed)
+    (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
+    (ikePrfPlusToCanonical ckm_SHA256_HMAC False 0 seed)
   assertEqual "prf+ bare digest marks code 0"
-    (encodeIkeParams 0 0 0 0 seed BS.empty 0)
-    (ikePrfPlusToCanonical ckm_SHA256 seed)
+    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
+    (ikePrfPlusToCanonical ckm_SHA256 False 0 seed)
   assertEqual "prf+ unmapped PRF marks code 0"
-    (encodeIkeParams 0 0 0 0 seed BS.empty 0)
-    (ikePrfPlusToCanonical ckm_AES_ECB seed)
-  -- ike-prf: flags ride, rekey refuses.
+    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
+    (ikePrfPlusToCanonical ckm_AES_ECB False 0 seed)
+  assertEqual "prf+ carries the seed key"
+    (Just (encodeIkeParams 4 0 0 77 BS.empty BS.empty 0))
+    (ikePrfPlusToCanonical ckm_SHA256_HMAC True 77 BS.empty)
+  -- ike-prf: flags ride, the new key only with rekey.
   assertEqual "prf translates"
-    (Just (encodeIkeParams 4 1 0 0 ni nr 0))
+    (encodeIkeParams 4 1 0 0 ni nr 0)
     (ikePrfToCanonical ckm_SHA256_HMAC True False ni nr 0)
-  assertEqual "prf rekey refuses" Nothing
+  assertEqual "prf rekey carries the new key"
+    (encodeIkeParams 4 2 0 77 ni nr 0)
     (ikePrfToCanonical ckm_SHA256_HMAC False True ni nr 77)
   assertEqual "prf without rekey ignores the handle"
-    (Just (encodeIkeParams 4 0 0 0 ni nr 0))
+    (encodeIkeParams 4 0 0 0 ni nr 0)
     (ikePrfToCanonical ckm_SHA256_HMAC False False ni nr 77)
   assertEqual "prf unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 ni nr 0))
+    (encodeIkeParams 0 0 0 0 ni nr 0)
     (ikePrfToCanonical ckm_AES_ECB False False ni nr 0)
   -- ike1: the keygxy handle rides; the previous-key handle counts
   -- only with its flag.

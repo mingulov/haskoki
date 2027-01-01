@@ -532,7 +532,7 @@ haskokiStdDeriveKey ctx h (CULong mech) pParams (CULong paramsLen)
       _ -> pure ckrGeneralError
     deriveBlobEx mid raw
       | isHkdf mid =
-          maybe (Left ckrArgsBad) (either (Left . rvOf) (\blob -> Right (blob, [], WbNone)))
+          maybe (Left (rvOf CKR_MECHANISM_PARAM_INVALID)) (either (Left . rvOf) (\blob -> Right (blob, [], WbNone)))
             <$> readStruct (hkdfStruct mid) pParams paramsLen
       | Just r <- sp800RecipeFor mid =
           readStruct (sp800Struct (rsMode r)) pParams paramsLen >>= \case

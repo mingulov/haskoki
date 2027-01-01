@@ -5,12 +5,12 @@ base key (generic-secret or HMAC-typed) plus per-row inputs:
 
 * @CKM_IKE2_PRF_PLUS_DERIVE@ (0x402e): prf+ iteration
   @T_i = PRF(K, T_{i-1} | seed | i)@ (RFC 4306 section 2.8),
-  seed bytes only (a seed key is refused: no oracle leg
-  carries one);
+  the material of an optional seed key goes before the seed
+  bytes;
 * @CKM_IKE_PRF_DERIVE@ (0x402f): the single shot
   @PRF(K, Ni | Nr)@, or @PRF(Ni | Nr, K)@ with data-as-key
-  (the rekey leg is refused: the only oracle leg is the
-  data-as-key+rekey combination rejection);
+  and @PRF(K, new key | Ni | Nr)@ for a rekey (the two
+  flags together are refused);
 * @CKM_IKE1_PRF_DERIVE@ (0x4030): the single shot
   @PRF(K, g^xy | CKY-I | CKY-R | n)@ with the g^xy aux key
   resolved from its params-carried handle, plus an optional
@@ -25,7 +25,7 @@ base key (generic-secret or HMAC-typed) plus per-row inputs:
 The canonical frame (@ike-params\/2@) is the PRF code byte
 (0 = unmapped selector, structurally valid so the planner
 can deny it with the spec code; 1..13 served), a flags byte
-(bit 0 = data-as-key, IKE-PRF only), the key-number byte
+(bit 0 = data-as-key, bit 1 = rekey, IKE-PRF only), the key-number byte
 (IKEv1-PRF only), the aux external handle (u64be, 0 =
 absent), and two length-prefixed blobs (seed \/ nonces \/
 cookies \/ extra, unused slots empty), and the previous-key
@@ -43,6 +43,8 @@ module Haskoki.Recipe.Ike
   , encodeIkeParams
   , decodeIkeParams
   , ikeParamsValid
+  , ikeFlagsClash
+  , ikeLacksNewKey
   , ikePrfCodeFor
   , ikeBaseKeyOk
   , hmacKeyTypes
@@ -131,10 +133,23 @@ ikeParamsValid r bs = case decodeIkeParams bs of
   Just (prf, flags, keynum, aux, _b1, b2, prev)
     | prf > 13 -> False
     | otherwise -> case ikKind r of
-        Ike2PrfPlus -> flags == 0 && keynum == 0 && aux == 0 && BS.null b2 && prev == 0
-        IkePrf -> flags <= 1 && keynum == 0 && aux == 0 && prev == 0
+        Ike2PrfPlus -> flags == 0 && keynum == 0 && BS.null b2 && prev == 0
+        -- A rekey without its key is a wrong handle, which the planner says.
+        IkePrf -> flags <= 2 && keynum == 0 && (flags == 2 || aux == 0) && prev == 0
         Ike1Prf -> flags == 0 && aux /= 0
         Ike1Extended -> flags == 0 && keynum == 0 && BS.null b2 && prev == 0
+
+-- | @bDataAsKey@ and @bRekey@ together: the standard names the code.
+ikeFlagsClash :: IkeRecipe -> ByteString -> Bool
+ikeFlagsClash r bs = ikKind r == IkePrf && case decodeIkeParams bs of
+  Just (_, 3, _, _, _, _, _) -> True
+  _ -> False
+
+-- | A rekey that names no new key.
+ikeLacksNewKey :: ByteString -> Bool
+ikeLacksNewKey bs = case decodeIkeParams bs of
+  Just (_, 2, _, 0, _, _, _) -> True
+  _ -> False
 
 -- | The PRF selector onto the code: @CKM_\<stem\>_HMAC@ over
 -- the served digest space (codes 1..13 via 'kdfCodeDigest').

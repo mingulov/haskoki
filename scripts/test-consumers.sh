@@ -43,6 +43,8 @@
 #                       the signal handlers of the host stay in place
 #   consumer_memory     the peak memory of a large digest and of a long
 #                       key derivation
+#   consumer_standard_rules  optional parts of derivations, ciphers and
+#                       key templates, and the codes of their refusals
 #   consumer_call_record  the counts and the log of all calls
 #   consumer_misuse  false addresses and wrong calls end in an error
 #   consumer_rts_race   concurrent first-call race against the built

@@ -904,7 +904,7 @@ caseCopyValueLenMismatch = do
 
 -- | CKA_MODIFIABLE end to end: creation carrying the flag admits
 -- (it once decoded as unknown), label modification on a modifiable
--- object admits, value modification refuses READ_ONLY, and an
+-- object and of its value admits, and an
 -- unmodifiable object refuses changes while admitting no-op writes.
 caseModifiableDataFlow :: IO ()
 caseModifiableDataFlow = do
@@ -917,7 +917,7 @@ caseModifiableDataFlow = do
     rvSet <- setViaC inst hRW hM (frameOf [(AttrLabel, ValBytes "b")])
     assertEqual "label set admits" (CULong 0) rvSet
     rvVal <- setViaC inst hRW hM (frameOf [(AttrValue, ValBytes "v2")])
-    assertEqual "value set refuses" (CULong 0x10) rvVal
+    assertEqual "value set admits" (CULong 0) rvVal
     (rvU, hU) <- createViaC inst hRW (frameOf unmodTmpl)
     assertEqual "unmodifiable create" (CULong 0) rvU
     rvSetU <- setViaC inst hRW hU (frameOf [(AttrLabel, ValBytes "c")])

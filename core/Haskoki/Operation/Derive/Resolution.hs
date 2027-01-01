@@ -59,20 +59,14 @@ auxAttrsOf :: Model -> Maybe ObjectId -> Maybe (Maybe (Map.Map AttributeType Att
 auxAttrsOf _ Nothing = Just Nothing
 auxAttrsOf model (Just oid) = Just . osAttrs <$> Map.lookup oid (mObjects model)
 
--- | How a derive family fills an omitted @CKA_VALUE_LEN@.
+-- | How a derive family fills an omitted @CKA_VALUE_LEN@. A target type
+-- with one defined length takes that in every family.
 data LenDefault
   = NoLenDefault
-    -- ^ the length is required (INCOMPLETE when absent)
-  | GenericLenDefault !Int
-    -- ^ generic-secret targets default to this width; typed
-    -- targets need a length
-  | SpecLenDefault !Int !Bool
-    -- ^ the PKCS#11 hash-KDF and concat\/XOR rule: an untyped
-    -- target defaults to this width, a typed target to its type's
-    -- single defined length, otherwise INCOMPLETE. The flag keeps
-    -- the byte-op rows' pinned default for an explicit generic
-    -- type (hash KDF: an explicit generic secret has no defined
-    -- length, so it stays INCOMPLETE)
+    -- ^ other targets need a length (INCOMPLETE when absent)
+  | NaturalLenDefault !Int
+    -- ^ a generic secret, named or not, or an HKDF key gets this
+    -- width
   | FixedLenDefault !Int
     -- ^ the mechanism has one natural output length, whatever the
     -- target type

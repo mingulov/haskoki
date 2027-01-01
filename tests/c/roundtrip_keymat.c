@@ -155,7 +155,7 @@ void roundtrip_keymat_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
           out10.pIVClient = kivc;
           out10.pIVServer = kivs;
           rv = f->C_DeriveKey(sess, &km, kbase, kdtmpl, 5, NULL);
-          CHECKC(rv == CKR_ARGUMENTS_BAD, "keymat export refused");
+          CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "keymat export refused");
           rv = f->C_DestroyObject(sess, kck);
           CHECKC(rv == CKR_OK, "tls10 client key destroyed");
           rv = f->C_DestroyObject(sess, ksk);

@@ -441,7 +441,7 @@ casePlanSha = do
     (planDerive m testSession sha1Mech baseHandle
       (encodeDeriveParams BS.empty [derivedTmpl 21]))
   -- Non-empty info denies (no parameters).
-  expectDeny "nonempty info" CKR_ARGUMENTS_BAD
+  expectDeny "nonempty info" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession sha256Mech baseHandle
       (encodeDeriveParams "x" [derivedTmpl 32]))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD
@@ -477,10 +477,10 @@ casePlanPbkd2 = do
     (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams blob [derivedTmpl (maxDerivedTotal + 1)]))
   -- Bad blobs deny at the frame.
-  expectDeny "bad prf" CKR_ARGUMENTS_BAD
+  expectDeny "bad prf" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams (encodePbkd2Params 99 1 "s" BS.empty) [derivedTmpl 32]))
-  expectDeny "zero iters" CKR_ARGUMENTS_BAD
+  expectDeny "zero iters" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession pbkd2Mech baseHandle
       (encodeDeriveParams (encodePbkd2Params prfSha256 0 "s" BS.empty) [derivedTmpl 32]))
   expectDeny "malformed blob" CKR_ARGUMENTS_BAD

@@ -449,7 +449,7 @@ spec = testGroup "native mechanism params"
         normalizeMechParams mid (castPtr p) 12 raw
       assertEqual "passthrough" raw out
   , testCase "id tables cover the recipe stems" $ do
-      assertEqual "ckm table size" 11 (length digestStemByCkm)
+      assertEqual "ckm table size" 13 (length digestStemByCkm)
       assertEqual "ckg table size" 9 (length mgfStemByCkg)
   , testCase "ecdh native struct chases shared and peer" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ECDH1_DERIVE")
@@ -460,13 +460,13 @@ spec = testGroup "native mechanism params"
       out <- BS.useAsCStringLen shared $ \(sp, slen) ->
         BS.useAsCStringLen peer $ \(pp, plen) ->
           allocaBytes (structSize ecdhStruct) $ \p -> do
-            pokeByteOff p 0 (CULong 0x01)
+            pokeByteOff p 0 (CULong 0x02)
             pokeByteOff p w (CULong (fromIntegral slen))
             pokeByteOff p (2 * w) (castPtr sp)
             pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
             pokeByteOff p (3 * w + pw) (castPtr pp)
             readStruct ecdhStruct p (fromIntegral (structSize ecdhStruct))
-      let want = encodeEcdhParams 0 shared peer
+      let want = encodeEcdhParams 2 shared peer
       assertEqual "canonical ecdh image" (Just want) out
       case (out, ecdhRecipeFor mid) of
         (Just canon, Just r) ->
@@ -735,10 +735,10 @@ spec = testGroup "native mechanism params"
       case dhPkcsToCanonical peer of
         Nothing -> fail "frame-shaped peer refused"
         Just canon ->
-          assertEqual "whole peer preserved" (Just (0, peer)) (decodeDhParams canon)
+          assertEqual "whole peer preserved" (Just (0, peer, BS.empty)) (decodeDhParams canon)
   , testCase "dh pkcs internal codec is idempotent" $ do
       let peer = BS.replicate 32 0x07
-      assertEqual "codec round-trip" (Just (0, peer))
+      assertEqual "codec round-trip" (Just (0, peer, BS.empty))
         (decodeDhParams (encodeDhParams 0 peer))
   , testCase "dh pkcs empty refuses, overlong maps recipe-refused" $ do
       let mid = MechanismId (mustGeneratedId "CKM_DH_PKCS_DERIVE")
@@ -753,7 +753,7 @@ spec = testGroup "native mechanism params"
           esc = BS.pack ([0,0,0,0,0,0,0,0,0,0,0,0,0,0,15,241] ++ replicate 4080 0 ++ [2])
       assertEqual "escape width" 4097 (BS.length esc)
       case decodeDhParams esc of
-        Just (0, peer) ->
+        Just (0, peer, _) ->
           assertBool "escape parses as peer 2"
             (BS.length peer == 4081 && BS.last peer == 2)
         _ -> fail "escape fixture does not parse canonically"
@@ -766,7 +766,7 @@ spec = testGroup "native mechanism params"
       case dhPkcsToCanonical peer of
         Nothing -> fail "4096-byte peer refused"
         Just canon ->
-          assertEqual "whole peer preserved" (Just (0, peer)) (decodeDhParams canon)
+          assertEqual "whole peer preserved" (Just (0, peer, BS.empty)) (decodeDhParams canon)
   , testCase "dh x942 native struct chases empty shared and peer" $ do
       let mid = MechanismId (mustGeneratedId "CKM_X9_42_DH_DERIVE")
           peer = BS.replicate 128 0x04
@@ -786,7 +786,7 @@ spec = testGroup "native mechanism params"
         (Just canon, Just r) ->
           assertEqual "recipe accepts" True (dhParamsValid r canon)
         _ -> fail "dh recipe or image missing"
-  , testCase "dh x942 non-null kdf refuses" $ do
+  , testCase "dh x942 kdf selector passes through" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
           peer = BS.replicate 128 0x04
@@ -798,8 +798,8 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
           pokeByteOff p (3 * w + pw) (castPtr pp)
           readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
-      assertEqual "refused" Nothing out
-  , testCase "dh x942 non-empty shared refuses" $ do
+      assertEqual "image" (Just (encodeDhParams 2 peer)) out
+  , testCase "dh x942 other info passes through" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
           shared = "shared-info" :: ByteString
@@ -813,7 +813,7 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
             pokeByteOff p (3 * w + pw) (castPtr pp)
             readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
-      assertEqual "refused" Nothing out
+      assertEqual "image" (Just (encodeDhParams 0 peer <> shared)) out
   , testCase "dh x942 null peer with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
@@ -1153,7 +1153,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
           readStruct ikePrfPlusStruct p (fromIntegral (structSize ikePrfPlusStruct))
-      lbl "seed-key" seedKey
+      assertEqual "seed-key" (Just (encodeIkeParams 4 0 0 9 seed BS.empty 0)) seedKey
       rekey <- BS.useAsCStringLen seed $ \(sp, slen) ->
         allocaBytes (structSize ikePrfStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
@@ -1165,7 +1165,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (4 * w + pw) (CULong (fromIntegral slen))
           pokeByteOff p (5 * w + pw) (CULong 7)
           readStruct ikePrfStruct p (fromIntegral (structSize ikePrfStruct))
-      lbl "rekey" rekey
+      assertEqual "rekey" (Just (encodeIkeParams 4 2 0 7 seed seed 0)) rekey
       prev <- BS.useAsCStringLen seed $ \(sp, slen) ->
         allocaBytes (structSize ike1PrfStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
@@ -1756,8 +1756,9 @@ spec = testGroup "native mechanism params"
       expect "key salt without a key" Nothing (call derive (1, 0) ckm_SHA256 4 noSalt noInfo)
       expect "unknown salt kind" Nothing (call derive (1, 0) ckm_SHA256 3 noSalt noInfo)
       expect "info without bytes" Nothing (call derive (0, 1) ckm_SHA256 1 noSalt (False, 2))
-      expect "key salt is not served" unserved (call derive (1, 0) ckm_SHA256 4 (False, 0, 5) noInfo)
-      expect "SHA-3 is not served" unserved (call derive (1, 1) ckm_SHA3_256 1 noSalt noInfo)
+      expect "key salt" (good 4 5 (BS.pack [0, 0, 0, 0, 0, 0, 0, 5]) BS.empty)
+        (call derive (1, 0) ckm_SHA256 4 (False, 0, 5) noInfo)
+      expect "SHA-3" (good 10 3 BS.empty BS.empty) (call derive (1, 1) ckm_SHA3_256 1 noSalt noInfo)
       expect "HKDF-DATA takes the hash only" unserved
         (call (MechanismId ckm_HKDF_DATA) (1, 1) ckm_SHA256_HMAC 1 noSalt noInfo)
   ]

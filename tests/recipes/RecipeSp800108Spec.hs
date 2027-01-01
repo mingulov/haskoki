@@ -153,10 +153,10 @@ caseParams = do
   assertEqual "every segment round-trips" (Just every)
     (decodeSp800Params (encodeSp800Params every))
   -- PRF codes are the kdfCodeDigest space (1..13) plus AES-CMAC
-  -- (14); 0 and 15+ refuse. Widths are one of 8/16/24/32 bits.
+  -- (14) and DES3-CMAC (15); 0 and 16+ refuse. Widths are one of 8/16/24/32 bits.
   let refuses label frame = assertEqual (label ++ " refuses") Nothing (decodeSp800Params frame)
   refuses "prf 0" (sp800Frame 0 32 32 BS.empty oracleFixed)
-  refuses "prf 15" (sp800Frame 15 32 32 BS.empty oracleFixed)
+  refuses "prf 16" (sp800Frame 16 32 32 BS.empty oracleFixed)
   mapM_ (\w -> assertEqual ("width " ++ show w) True
     (decodeSp800Params (sp800Frame 4 w w BS.empty oracleFixed) /= Nothing)) [8, 16, 24, 32]
   mapM_ (\w -> refuses ("width " ++ show w) (sp800Frame 4 w 32 BS.empty oracleFixed)) [7, 33, 64]
@@ -258,7 +258,7 @@ expectDeny label code plan = case plan of
 caseDriverMap :: IO ()
 caseDriverMap = do
   assertEqual "covered pair decodes"
-    (Just (Sp800Exec Sp800Counter (Sp800Hmac D_SHA256) 32 BS.empty
+    (Just (Sp800Exec Sp800Counter (PrfHmac D_SHA256) 32 BS.empty
       (sp800FrameInput 32 32 oracleFixed)))
     (sp800ParamsFor counterMech oracleFrame)
   assertEqual "junk refuses" Nothing (sp800ParamsFor counterMech "junk")

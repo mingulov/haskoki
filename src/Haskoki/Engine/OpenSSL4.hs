@@ -911,9 +911,9 @@ aeadFacts =
   [ ("AES-" ++ show (8 * n) ++ "-" ++ mode, (n, nonce, tags))
   | n <- aesKeyLens
   , (mode, nonce, tags) <-
-      [ ("GCM", (1, 128), [4, 8, 12, 13, 14, 15, 16])
+      [ ("GCM", (1, maxBound), [4, 8, 12, 13, 14, 15, 16])
       , ("CCM", (7, 13), [4, 6, 8, 10, 12, 14, 16]) ] ]
-  ++ [("ChaCha20-Poly1305", (32, (1, 128), [16]))]
+  ++ [("ChaCha20-Poly1305", (32, (12, 12), [16]))]
 
 -- | CCM has its own native entries.
 isCcm :: AeadSpec -> Bool

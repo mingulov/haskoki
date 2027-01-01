@@ -273,11 +273,11 @@ readAeadParams random reserve use mech p size
         widthOf n = 8 * n - fixedI
         lowFor n = (1 `shiftL` widthOf n) - 1 :: Integer
         allBitsFor n = (1 `shiftL` (8 * n)) - 1 :: Integer
-        -- The longest IV of any recipe has 256 bytes, the longest tag 16.
+        -- The longest tag of any recipe has 16 bytes.
         checked = do
           ivLen <- mIvLen
           tagLen <- mTagLen
-          guard (ivLen > 0 && ivLen <= 256 && tagLen <= 16)
+          guard (ivLen > 0 && ivLen <= maxInputBytes && tagLen <= 16)
           guard (dataLen <= maxInputBytes)
           mGen <- if not (auIv use && auEncrypts use) || gen == 0
             then Just Nothing

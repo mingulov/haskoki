@@ -95,19 +95,19 @@ kdfCodecFor r
   | rkPbkd2 r = kdfPbkd2Codec
   | otherwise = kdfPlainCodec
 
--- | Documented PBKD2 iteration ceiling (CPU guard: each iteration
--- is a full HMAC over the salt\/block, so unbounded counts from a
--- small input refuse typed instead of hanging the engine).
+-- | The most PBKD2 iterations, those of the longest RFC 6070 vector (each
+-- is a full HMAC over the salt/block, so an unbounded count from a
+-- small input is refused and does not hang the engine).
 maxPbkd2Iters :: Int
-maxPbkd2Iters = 10000000
+maxPbkd2Iters = 16777216
 
--- | The 'kdfCodeDigest' code of an HKDF hash: SHA-1 or a SHA-2 hash, named
+-- | The 'kdfCodeDigest' code of an HKDF hash, named
 -- by the hash or by its HMAC. Java 25 and GnuTLS pass the HMAC; the
 -- standard has the hash, and @CKM_HKDF_DATA@ takes only that.
 hkdfPrfCodeFor :: MechanismId -> Bool -> Maybe Word8
 hkdfPrfCodeFor (MechanismId prf) hashOnly = lookup prf
   [ (mustGeneratedId ("CKM_" <> stem <> suffix), fromIntegral code)
-  | code <- [2 .. 8], Just stem <- [kdfCodeDigest code]
+  | code <- [1 .. 13], Just stem <- [kdfCodeDigest code]
   , suffix <- "" : ["_HMAC" | not hashOnly]
   ]
 

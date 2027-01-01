@@ -198,6 +198,97 @@ static int aead_init(EVP_CIPHER_CTX *cctx, EVP_CIPHER *cipher, int enc,
                                            (int)taglen, check));
 }
 
+/* --- GCM with a long IV ---
+ * libcrypto takes an IV of at most 128 bytes, SP 800-38D any length. GCM
+ * hashes an IV other than 96 bits into its first counter block,
+ *   J0 = ((Y ^ last block) * H ^ length) * H,  Y over the blocks before,
+ * so for each long IV there is one of 16 bytes with the same J0:
+ *   short = Y ^ last block ^ (length ^ 128) * 1/H
+ * and the cipher does the same work with that. */
+
+typedef struct { uint64_t hi, lo; } gf128_t; /* the first bit is the top of hi */
+
+static gf128_t gf128_load(const unsigned char *in, size_t len)
+{
+    unsigned char b[16] = {0};
+    gf128_t x = {0, 0};
+    int i;
+
+    memcpy(b, in, len < 16 ? len : 16);
+    for (i = 0; i < 8; i++) {
+        x.hi = x.hi << 8 | b[i];
+        x.lo = x.lo << 8 | b[8 + i];
+    }
+    return x;
+}
+
+static gf128_t gf128_add(gf128_t a, gf128_t b)
+{
+    a.hi ^= b.hi;
+    a.lo ^= b.lo;
+    return a;
+}
+
+static gf128_t gf128_mul(gf128_t a, gf128_t b)
+{
+    gf128_t z = {0, 0};
+    int i;
+
+    for (i = 0; i < 128; i++) {
+        uint64_t take = 0 - ((i < 64 ? a.hi >> (63 - i) : a.lo >> (127 - i)) & 1);
+        uint64_t carry = 0 - (b.lo & 1);
+
+        z.hi ^= b.hi & take;
+        z.lo ^= b.lo & take;
+        b.lo = b.lo >> 1 | b.hi << 63;
+        b.hi = b.hi >> 1 ^ (carry & UINT64_C(0xe1) << 56);
+    }
+    return z;
+}
+
+static int gcm_short_iv(OSSL_LIB_CTX *ctx, const char *propq,
+                        const unsigned char *key, size_t keylen,
+                        const unsigned char *iv, size_t ivlen,
+                        unsigned char out[16])
+{
+    static const unsigned char zero[16];
+    char name[16];
+    unsigned char block[16];
+    EVP_CIPHER *ecb;
+    EVP_CIPHER_CTX *cctx = EVP_CIPHER_CTX_new();
+    gf128_t h, inverse = {UINT64_C(1) << 63, 0}, y = {0, 0}, lengths = {0, 0};
+    int i, n = 0, ok;
+
+    snprintf(name, sizeof name, "AES-%d-ECB", (int)keylen * 8);
+    ecb = EVP_CIPHER_fetch(ctx, name, propq);
+    ok = ecb != NULL && cctx != NULL &&
+        EVP_EncryptInit_ex2(cctx, ecb, key, NULL, NULL) &&
+        EVP_EncryptUpdate(cctx, block, &n, zero, 16) && n == 16;
+    EVP_CIPHER_CTX_free(cctx);
+    EVP_CIPHER_free(ecb);
+    if (!ok)
+        return 0;
+    h = gf128_load(block, 16);
+    for (; ivlen > 16; iv += 16, ivlen -= 16, lengths.lo += 128)
+        y = gf128_mul(gf128_add(y, gf128_load(iv, 16)), h);
+    y = gf128_add(y, gf128_load(iv, ivlen));
+    lengths.lo = (lengths.lo + ivlen * 8) ^ 128;
+    /* 1/H is H to the power of 2^128 - 2. */
+    for (i = 1; i < 128; i++) {
+        h = gf128_mul(h, h);
+        inverse = gf128_mul(inverse, h);
+    }
+    y = gf128_add(y, gf128_mul(lengths, inverse));
+    for (i = 0; i < 8; i++) {
+        out[i] = (unsigned char)(y.hi >> (56 - 8 * i));
+        out[8 + i] = (unsigned char)(y.lo >> (56 - 8 * i));
+    }
+    OPENSSL_cleanse(block, sizeof block);
+    OPENSSL_cleanse(&h, sizeof h);
+    OPENSSL_cleanse(&inverse, sizeof inverse);
+    return 1;
+}
+
 /* One whole message. Encrypting puts the tag behind the ciphertext;
  * decrypting checks tag and answers HSK_OSSL4_ERR_AUTHFAIL for a bad one. */
 static long aead_run(OSSL_LIB_CTX *ctx, const char *name, const char *propq,
@@ -211,7 +302,7 @@ static long aead_run(OSSL_LIB_CTX *ctx, const char *name, const char *propq,
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     EVP_CIPHER *cipher = NULL;
     EVP_CIPHER_CTX *cctx = NULL;
-    unsigned char *buf = NULL;
+    unsigned char *buf = NULL, short_iv[16];
     size_t cap = inlen + taglen;
     int skipped = 0, outl1 = 0, outl2 = 0;
     long rc = HSK_OSSL4_ERR_NATIVE;
@@ -225,6 +316,12 @@ static long aead_run(OSSL_LIB_CTX *ctx, const char *name, const char *propq,
     cctx = EVP_CIPHER_CTX_new();
     if (cipher == NULL || cctx == NULL)
         goto end;
+    if (ivlen > 128 && keylen == (size_t)EVP_CIPHER_get_key_length(cipher)) {
+        if (!gcm_short_iv(ctx, propq, key, keylen, iv, ivlen, short_iv))
+            goto end;
+        iv = short_iv;
+        ivlen = sizeof short_iv;
+    }
     if (keylen != (size_t)EVP_CIPHER_get_key_length(cipher) ||
         (ccm ? EVP_CIPHER_get_mode(cipher) != EVP_CIPH_CCM_MODE
              : EVP_CIPHER_get_mode(cipher) != EVP_CIPH_GCM_MODE &&
@@ -263,7 +360,7 @@ end:
 
 static int gcm_sizes(size_t ivlen, size_t taglen)
 {
-    return ivlen >= 1 && ivlen <= 128 && taglen >= 1 && taglen <= 16;
+    return ivlen >= 1 && taglen >= 1 && taglen <= 16;
 }
 
 /* SP 800-38C */

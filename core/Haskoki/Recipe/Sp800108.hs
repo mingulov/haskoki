@@ -54,11 +54,13 @@ module Haskoki.Recipe.Sp800108
   , maxSp800Total
   , maxSp800Fixed
   , sp800PrfCodeFor
-  , sp800CmacPrf
+  , Sp800Cmac (..)
+  , sp800CmacFor
   , sp800BaseKeyOk
   , sp800AnyBaseKeyOk
   ) where
 
+import Control.Applicative ((<|>))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word64, Word8)
@@ -152,9 +154,7 @@ encodeSp800Params (Sp800Params prf iv input) =
 decodeSp800Params :: ByteString -> Maybe Sp800Params
 decodeSp800Params bs = do
   (prf, r1) <- BS.uncons bs
-  if prf == sp800CmacPrf
-    then pure ()
-    else () <$ kdfCodeDigest (fromIntegral prf)
+  _ <- (() <$ sp800CmacFor prf) <|> (() <$ kdfCodeDigest (fromIntegral prf))
   (iv, r2) <- sized r1
   input <- segments r2
   if BS.length iv + sum [BS.length b | Sp800Bytes b <- input] > maxSp800Fixed
@@ -267,7 +267,7 @@ sp800RecipeFor = recipeLookup mustGeneratedId rsName sp800Recipes
 -- input, so GENERAL rows map too).
 sp800PrfCodeFor :: MechanismId -> Maybe Word8
 sp800PrfCodeFor mid
-  | mid == MechanismId (mustGeneratedId "CKM_AES_CMAC") = Just sp800CmacPrf
+  | (code : _) <- [c | (c, m) <- sp800Cmacs, mid == MechanismId (mustGeneratedId (scMac m))] = Just code
   | otherwise = do
     r <- hmacRecipeFor mid
     let n = hrName r
@@ -278,17 +278,29 @@ sp800PrfCodeFor mid
           _ -> Nothing
     foldr (\c acc -> case match c of Just k -> Just k; Nothing -> acc) Nothing [1 .. 13]
 
--- | The frame code of the AES-CMAC PRF (the HMAC PRFs carry their
--- 'kdfCodeDigest' codes).
-sp800CmacPrf :: Word8
-sp800CmacPrf = 14
+-- | A CMAC as the PRF. The HMAC PRFs carry their 'kdfCodeDigest' codes in
+-- the frame, these the codes behind them.
+data Sp800Cmac = Sp800Cmac
+  { scMac :: !MechanismName
+  , scCipher :: !MechanismName -- ^ the CBC row the MAC is made of
+  , scKeyTypes :: ![Word64]
+  , scWidth :: !Int -- ^ bytes of one output
+  } deriving (Eq, Show)
+
+sp800Cmacs :: [(Word8, Sp800Cmac)]
+sp800Cmacs =
+  [ (14, Sp800Cmac "CKM_AES_CMAC" "CKM_AES_CBC" [mustKeyTypeId "CKK_AES"] 16)
+  , (15, Sp800Cmac "CKM_DES3_CMAC" "CKM_DES3_CBC" (map mustKeyTypeId ["CKK_DES3", "CKK_DES2"]) 8) ]
+
+sp800CmacFor :: Word8 -> Maybe Sp800Cmac
+sp800CmacFor = (`lookup` sp800Cmacs)
 
 -- | Does the base key type fit the PRF? AES-CMAC takes an AES
 -- key; an HMAC PRF takes a generic secret or the key type of its
 -- own HMAC.
 sp800BaseKeyOk :: Word8 -> Word64 -> Bool
 sp800BaseKeyOk prf kty
-  | prf == sp800CmacPrf = kty == mustKeyTypeId "CKK_AES"
+  | Just m <- sp800CmacFor prf = kty `elem` scKeyTypes m
   | otherwise = kty == mustKeyTypeId "CKK_GENERIC_SECRET"
       || kty `elem`
            [ mustKeyTypeId (hrKeyType r)
@@ -298,4 +310,4 @@ sp800BaseKeyOk prf kty
 
 -- | A key type some served PRF takes (checked before the frame).
 sp800AnyBaseKeyOk :: Word64 -> Bool
-sp800AnyBaseKeyOk kty = any (`sp800BaseKeyOk` kty) (sp800CmacPrf : [1 .. 13])
+sp800AnyBaseKeyOk kty = any (`sp800BaseKeyOk` kty) (map fst sp800Cmacs ++ [1 .. 13])

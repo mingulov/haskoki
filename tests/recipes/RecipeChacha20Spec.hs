@@ -46,7 +46,6 @@ import Haskoki.Operation.Codec (cipherShapeFor)
 import Haskoki.Recipe.Chacha20
   ( Chacha20Recipe (..)
   , chachaCodecFor
-  , chachaMaxCounter
   , chachaParamsValid
   , chachaPolyCodec
   , chachaRecipeFor
@@ -157,6 +156,10 @@ casePolyParams = do
   assertBool "truncated refused"
     (not (chachaParamsValid poly (BS.take 20 (good 16 nonce12))))
 
+-- | The last block number beside a nonce of 12 bytes (RFC 8439).
+chachaMaxCounter :: Int
+chachaMaxCounter = 0xffffffff
+
 caseStreamParams :: IO ()
 caseStreamParams = do
   let stream = recipeOf "CKM_CHACHA20"
@@ -168,9 +171,11 @@ caseStreamParams = do
   -- Past the bound refuses.
   assertBool "counter bound+1 refused"
     (not (chachaParamsValid stream (good (chachaMaxCounter + 1) nonce12)))
-  -- Nonce is exactly the IETF 12.
-  assertBool "nonce 8 refused"
-    (not (chachaParamsValid stream (good 0 "12345678")))
+  -- The original nonce of 8 bytes goes with a counter of 64 bits.
+  assertBool "nonce 8 at a large counter"
+    (chachaParamsValid stream (good (chachaMaxCounter + 1) "12345678"))
+  assertBool "nonce 11 refused"
+    (not (chachaParamsValid stream (good 0 "12345678901")))
   assertBool "nonce empty refused"
     (not (chachaParamsValid stream (good 0 BS.empty)))
   -- The stream image is exact-length: trailing garbage refuses.
@@ -220,7 +225,7 @@ caseInitParams = do
   assertEqual "stream past-bound counter refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (mkArgs streamMech (encodeChachaStreamParams (chachaMaxCounter + 1) nonce12)))
   assertEqual "stream bad nonce refused" CKR_MECHANISM_PARAM_INVALID
-    (runInit (mkArgs streamMech (encodeChachaStreamParams 0 "12345678")))
+    (runInit (mkArgs streamMech (encodeChachaStreamParams 0 "12345678901")))
   assertEqual "stream garbage refused" CKR_MECHANISM_PARAM_INVALID
     (runInit (mkArgs streamMech "nope"))
   assertEqual "stream valid params pass to key resolution" CKR_KEY_HANDLE_INVALID
@@ -253,7 +258,7 @@ caseDriverStream = do
     (cipherSpecFor streamMech 32
       (encodeChachaStreamParams (chachaMaxCounter + 1) nonce12))
   assertEqual "stream rejects bad nonce" Nothing
-    (cipherSpecFor streamMech 32 (encodeChachaStreamParams 0 "12345678"))
+    (cipherSpecFor streamMech 32 (encodeChachaStreamParams 0 "12345678901"))
   assertEqual "non-stream uncovered" Nothing
     (cipherSpecFor (MechanismId ckm_SHA256) 32 p)
 
@@ -284,11 +289,11 @@ caseNative = do
     (chachaStreamToCanonical (BS.replicate 8 0xff) nonce12))
   assertBool "over-wide counter refuses" (isNothing
     (chachaStreamToCanonical (BS.replicate 9 0) nonce12))
-  -- Non-IETF widths translate and refuse downstream, never here.
-  case chachaStreamToCanonical ctr1 "12345678" of
-    Just img -> assertBool "64-bit nonce refused downstream"
-      (not (chachaParamsValid stream img))
-    Nothing -> assertFailure "non-IETF width refused at translation"
+  -- The original nonce is served; other widths translate and refuse
+  -- downstream, never here.
+  let accepts nonce = chachaParamsValid stream <$> chachaStreamToCanonical ctr1 nonce
+  assertEqual "64-bit nonce" (Just True) (accepts "12345678")
+  assertEqual "88-bit nonce" (Just False) (accepts "12345678901")
   -- The length of the poly nonce: bytes or bits.
   mapM_ (\(n, bytes) -> assertEqual ("poly nonce length " <> show n) bytes (chachaPolyNonceBytes n))
     [ (12, Just 12), (96, Just 12), (8, Just 8), (64, Just 8)

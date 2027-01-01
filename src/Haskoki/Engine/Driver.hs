@@ -205,6 +205,7 @@ import Haskoki.Engine.Backend
   , KemSpec (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , keyMaterialBytes
   , MacSpec (..)
   )
 import Haskoki.Engine.Driver.Aead
@@ -242,7 +243,7 @@ import Haskoki.Engine.Driver.Common
   , withKey
   )
 import Haskoki.Engine.Driver.Digest (digestAlgFor)
-import Haskoki.Engine.Driver.Dh (dhParamsFor, isDhMech, runDh)
+import Haskoki.Engine.Driver.Dh (dhKdfFor, dhParamsFor, isDhMech, runDh)
 import Haskoki.Engine.Driver.Dsa (dsaSpecFor)
 import Haskoki.Engine.Driver.Ecdh (ecdhKdfFor, ecdhParamsFor, isEcdhMech, runEcdh)
 import Haskoki.Engine.Driver.Ecdsa
@@ -727,14 +728,18 @@ runEffect env resolve fx = case fx of
         Just (alg, hashLen, mode, salt)
           | outLen < 1 || outLen > 255 * hashLen -> pure (GotCryptoError (CryptoFailed
               "driver: derive length out of range"))
-          | otherwise -> withKey resolve mkey $ \key -> case key of
+          | otherwise -> withKey resolve mkey $ \key -> withSalt salt $ \salt' -> case key of
               KeyBytes ikm
-                | mode == 0x01 -> toBytes <$> hkdfExtract env spec hashLen ikm salt
+                | mode == 0x01 -> toBytes <$> hkdfExtract env spec hashLen ikm salt'
                 | mode == 0x02 -> toBytes <$> hkdfExpand env spec key info outLen
-                | otherwise -> toBytes <$> hkdfExtractExpand env spec hashLen ikm salt info outLen
+                | otherwise -> toBytes <$> hkdfExtractExpand env spec hashLen ikm salt' info outLen
               _ -> pure (GotCryptoError (CryptoBadKey "driver"
                 "HKDF base key is not byte material"))
-          where spec = MacHMAC alg Nothing
+          where
+            spec = MacHMAC alg Nothing
+            withSalt salt' k = case mkey2 of
+              Nothing -> k salt'
+              Just _ -> withKey resolve mkey2 (k . keyMaterialBytes)
     | isEcdhMech mech
     , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
         "driver: ECDH derive takes no info string"))
@@ -746,7 +751,7 @@ runEffect env resolve fx = case fx of
     , not (BS.null info) -> pure (GotCryptoError (CryptoFailed
         "driver: DH derive takes no info string"))
     | Just (spec, peer) <- dhParamsFor mech params -> withKey resolve mkey $ \key ->
-        runDh env spec key peer outLen
+        runDh env spec (dhKdfFor params) key peer outLen
     | isDhMech mech -> pure (GotCryptoError (CryptoFailed
         "driver: DH mechanism parameters rejected by the recipe"))
     | mech == pubPrivMech

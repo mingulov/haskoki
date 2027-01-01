@@ -166,15 +166,15 @@ caseParams = do
   -- Unapproved widths refuse.
   mapM_ (\t -> assertBool ("tag refused " ++ show t)
     (not (gcmParamsValid gcm (good t iv12)))) [0, 1, 7, 11, 17, 32]
-  -- IV bounds: 1..128 bytes.
+  -- An IV has at least one byte.
   assertBool "iv 1 valid"
     (gcmParamsValid gcm (good 16 "x"))
   assertBool "iv 128 valid"
     (gcmParamsValid gcm (good 16 (BS.replicate 128 0)))
   assertBool "iv empty refused"
     (not (gcmParamsValid gcm (good 16 BS.empty)))
-  assertBool "iv 129 refused"
-    (not (gcmParamsValid gcm (good 16 (BS.replicate 129 0))))
+  assertBool "iv 129 valid"
+    (gcmParamsValid gcm (good 16 (BS.replicate 129 0)))
   -- AAD is free-form (including empty); garbage never validates.
   assertBool "empty aad valid"
     (gcmParamsValid gcm (encodeGcmParams iv12 BS.empty 16))

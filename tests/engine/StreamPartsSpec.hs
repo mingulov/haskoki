@@ -62,8 +62,8 @@ spec = testGroup "stream ciphers in parts"
   ]
 
 -- | Every served stream mode that can start at a block. The narrow
--- counter runs from its fifth last value to its last one, the ChaCha20
--- counter over the end of its first word.
+-- counter runs from its fifth last value to its last one, so does
+-- the ChaCha20 one, and the original over the end of its first word.
 rows :: [(String, MechanismName, Int, ByteString)]
 rows =
   [ ("AES-CTR 128", "CKM_AES_CTR", 16, encodeCtrParams 128 (BS.replicate 15 0xff <> "\xfb"))
@@ -77,7 +77,8 @@ rows =
   , ("DES-OFB64", "CKM_DES_OFB64", 8, BS.take 8 iv16)
   , ("DES-CFB64", "CKM_DES_CFB64", 8, BS.take 8 iv16)
   , ("DES-CFB8", "CKM_DES_CFB8", 8, BS.take 8 iv16)
-  , ("ChaCha20", "CKM_CHACHA20", 32, encodeChachaStreamParams 0xffffffff (BS.replicate 12 0xff))
+  , ("ChaCha20", "CKM_CHACHA20", 32, encodeChachaStreamParams 0xfffffffe (BS.replicate 12 0xff))
+  , ("ChaCha20 original", "CKM_CHACHA20", 32, encodeChachaStreamParams 0xffffffff (BS.replicate 8 0xff))
   ]
   where
     iv16 = BS.pack [0x20 .. 0x2f]

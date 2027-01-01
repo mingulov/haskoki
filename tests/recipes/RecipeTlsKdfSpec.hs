@@ -233,7 +233,7 @@ casePlan = do
       assertEqual "total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
-  expectDeny "junk params" CKR_ARGUMENTS_BAD
+  expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession masterMech baseHandle
       (encodeDeriveParams "junk" [derivedTmpl 48]))
   -- Output past the ceiling refuses typed.

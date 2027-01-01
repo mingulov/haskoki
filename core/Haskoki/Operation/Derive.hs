@@ -44,6 +44,7 @@ module Haskoki.Operation.Derive
   ) where
 
 
+import Data.Bits ((.&.))
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
@@ -51,6 +52,7 @@ import Data.Maybe (fromMaybe, maybeToList)
 import Data.Word (Word8)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), payloadSealed)
+import Haskoki.Bytes (takeU64be)
 import Haskoki.Model (Model (..), ObjectState (..), SessionState)
 import Haskoki.Object (Origin (..), stampKey, effectiveAttrs, effectiveExtractable, effectiveSensitive)
 import Haskoki.Operation.Derive.Framing
@@ -68,6 +70,7 @@ import Haskoki.Operation.KeyManagement
   , ckkEc
   , ckkEcMontgomery
   , ckkGenericSecret
+  , ckkHkdf
   , ckoData
   , ckoPrivateKey
   , ckoPublicKey
@@ -83,6 +86,7 @@ import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Recipe.Dh
   ( DhRecipe (..)
   , decodeDhParams
+  , dhKdf
   , dhParamsValid
   , dhRecipeFor
   , dhSecretWidth
@@ -96,7 +100,7 @@ import Haskoki.Recipe.EncryptData
 import Haskoki.Recipe.Ecdh
   ( EcdhRecipe (..)
   , decodeEcdhParams
-  , ecdhKdfStem
+  , ecdhKdf
   , ecdhParamsValid
   , ecdhRecipeFor
   , ecdhSecretWidth
@@ -110,7 +114,6 @@ import Haskoki.Recipe.Kdf
   )
 import Haskoki.Recipe.PubPriv
   ( pubPrivBaseKeyOk
-  , pubPrivBaseMatOk
   , pubPrivMapAttrs
   , pubPrivParamsValid
   , pubPrivRecipeFor
@@ -130,6 +133,8 @@ import Haskoki.Recipe.Ike
   ( IkeKind (..)
   , IkeRecipe (..)
   , decodeIkeParams
+  , ikeFlagsClash
+  , ikeLacksNewKey
   , ikeParamsValid
   , ikeRecipeFor
   )
@@ -224,17 +229,18 @@ planDerive
 planDerive model st mech baseH blob
   | mech == hkdfDataMech || mech == hkdfDeriveMech = onArguments $ \case
       (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
-        Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+        Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
           "malformed HKDF info segment")
-        Just (prf, mode, salt, info) -> case prfHashLen prf of
+        Just (prf, mode', saltField, info) -> case prfHashLen prf of
           Nothing -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
             "HKDF PRF has no servable hash length")
-          Just hashLen -> case resolveHkdfBase model st mech baseH hashLen mode salt of
+          Just hashLen -> case (,) <$> resolveHkdfBase model st mech baseH hashLen mode saltField
+              <*> resolveAuxKey hkdfBaseOk "HKDF salt" model st mech saltKey of
             Left deny -> KeyDenied deny
-            Right (ost, _) -> withHkdfLens mode hashLen tmpls $ \sized ->
+            Right ((ost, _), mSalt) -> withHkdfLens mode hashLen tmpls $ \sized ->
               let ceiling' = 255 * hashLen
                   why = "derived total exceeds the HKDF-Expand ceiling"
-                  fx = FxDerive mech (Just (osId ost)) Nothing
+                  fx = FxDerive mech (Just (osId ost)) mSalt
                     (BS.singleton prf <> BS.singleton mode <> salt) info
               in if mech == hkdfDataMech
                 -- A data object, which must name its length.
@@ -243,6 +249,10 @@ planDerive model st mech baseH blob
                 -- says only that CKA_VALUE_LEN "should be set".
                 else finish (osAttrs ost) Nothing sized ceiling' why fx (Just hashLen)
                   CKR_KEY_SIZE_RANGE
+            where
+              mode = mode' .&. 3
+              saltKey = if mode' == mode then 0 else maybe 0 (fromIntegral . fst) (takeU64be saltField)
+              salt = if mode' == mode then saltField else BS.empty
   | Just r <- pubPrivRecipeFor mech = onArguments $ \case
       -- The base resolves WITHOUT the derive-mark check (the
       -- only row allowed to ignore it); class, type and
@@ -250,7 +260,7 @@ planDerive model st mech baseH blob
       -- Init-matrix ordering, shared with the ECDH arm).
       (infoSeg, tmpls) -> case resolveBaseAnyMark model st mech baseH of
         Left deny -> KeyDenied deny
-        Right (ost, mat)
+        Right (ost, _)
           | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->
               -- Unified with the agreement arms (ECDH/DH refuse a
               -- non-private base the same way): section 5.18.5.
@@ -260,9 +270,7 @@ planDerive model st mech baseH blob
               Just (ValULong kty)
                 | not (pubPrivBaseKeyOk kty) -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                     "pub-from-priv base key type is not served")
-                | not (pubPrivBaseMatOk kty mat) -> KeyDenied (KeyDeny CKR_TEMPLATE_INCOMPLETE
-                    "EC base lacks an embedded public point")
-                | not (pubPrivParamsValid r infoSeg) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+                | not (pubPrivParamsValid r infoSeg) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                     "pub-from-priv takes empty parameters")
                 | otherwise -> case tmpls of
                     [tmpl] -> case checkKeyTemplateAny ckoPublicKey kty tmpl of
@@ -300,27 +308,13 @@ planDerive model st mech baseH blob
           | rhCofactor r && isMontgomery ost -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "cofactor derive is not served over Montgomery curves")
           | otherwise -> case decodeEcdhParams ecdhBlob of
-              Just (_, _, peer)
+              Just (kdf, _, peer)
                 | curvesDiffer mat peer -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                     "ECDH base/peer curve mismatch")
                 | xdhPeerMismatched ost mat peer -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                     "ECDH Montgomery peer length mismatch")
-                -- A KDF has no natural output width: it gives what
-                -- the templates ask for, and a target with no type
-                -- and no length takes the digest width.
-                | Just (kdf, _, _) <- decodeEcdhParams ecdhBlob
-                , Just w <- ecdhKdfStem kdf >>= digestWidth ->
-                    finishMerged (Right . stampKey (DerivedFrom [osAttrs ost])) tmpls
-                      maxDerivedTotal "derived total exceeds the derive ceiling"
-                      (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
-                      (SpecLenDefault w True)
-                      CKR_KEY_SIZE_RANGE
-                      Nothing
-                | otherwise -> finish (osAttrs ost) Nothing tmpls (ecdhSecretWidth mat)
-                    "derived total exceeds the ECDH secret width"
-                    (FxDerive mech (Just (osId ost)) Nothing ecdhBlob BS.empty)
-                    (Just (ecdhSecretWidth mat))
-                    CKR_KEY_SIZE_RANGE
+                | otherwise -> agreed ost tmpls ecdhBlob (snd <$> ecdhKdf kdf)
+                    (ecdhSecretWidth mat) "derived total exceeds the ECDH secret width"
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "ECDH mechanism parameters rejected by the recipe")
   | Just r <- dhRecipeFor mech = onBase $ \case
@@ -340,25 +334,22 @@ planDerive model st mech baseH blob
           | not (dhParamsValid r dhBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "DH mechanism parameters rejected by the recipe")
           | otherwise -> case decodeDhParams dhBlob of
-              Just _ -> finish (osAttrs ost) Nothing tmpls (dhSecretWidth mat)
-                "derived total exceeds the DH secret width"
-                (FxDerive mech (Just (osId ost)) Nothing dhBlob BS.empty)
-                (Just (dhSecretWidth mat))
-                CKR_KEY_SIZE_RANGE
+              Just (kdf, _, other) -> agreed ost tmpls dhBlob (snd <$> dhKdf kdf other)
+                (dhSecretWidth mat) "derived total exceeds the DH secret width"
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "DH mechanism parameters rejected by the recipe")
   | Just r <- kdfRecipeFor mech = onBase $ \case
         (info, tmpls, ost, _)
-          -- SHA-KDF rows derive from generic-secret bases only;
-          -- the key-type contradiction outranks parameter shape
-          -- (the Init-matrix ordering, shared with the ECDH arm).
+          -- A digest derives from "another secret key" of any type;
+          -- a wrong class outranks parameter shape (the Init-matrix
+          -- ordering, shared with the ECDH arm).
           | not (rkPbkd2 r)
-          , Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
+          , Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoSecretKey) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
-                "SHA-KDF base key is not a generic secret")
-          | rkPbkd2 r, not (kdfParamsValid r info) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+                "SHA-KDF base key is not a secret key")
+          | rkPbkd2 r, not (kdfParamsValid r info) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "PBKDF2 mechanism parameters rejected by the recipe")
-          | not (rkPbkd2 r), not (BS.null info) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (rkPbkd2 r), not (BS.null info) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "SHA key derivation takes empty info")
           | rkPbkd2 r -> finish (osAttrs ost) Nothing tmpls maxDerivedTotal
               "derived total exceeds the derive ceiling"
@@ -375,7 +366,7 @@ planDerive model st mech baseH blob
               Just w -> finishMerged (Right . stampKey (DerivedFrom [osAttrs ost])) tmpls w
                 "derived total exceeds the digest width"
                 (FxDerive mech (Just (osId ost)) Nothing BS.empty BS.empty)
-                (SpecLenDefault w False)
+                (NaturalLenDefault w)
                 CKR_KEY_SIZE_RANGE
                 Nothing
               -- SHAKE XOF rows: no fixed width - the output
@@ -399,7 +390,7 @@ planDerive model st mech baseH blob
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "TLS-PRF base key is not a generic secret")
-          | not (tlsPrfParamsValid r prfBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (tlsPrfParamsValid r prfBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "TLS-PRF mechanism parameters rejected by the recipe")
           | otherwise -> finish (osAttrs ost) Nothing tmpls maxTlsPrfOutput
               "derived total exceeds the TLS-PRF ceiling"
@@ -415,7 +406,7 @@ planDerive model st mech baseH blob
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "TLS-KDF base key is not a generic secret")
-          | not (tlsKdfParamsValid r kdfBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (tlsKdfParamsValid r kdfBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "TLS-KDF mechanism parameters rejected by the recipe")
           | otherwise -> finish (osAttrs ost) Nothing tmpls maxTlsKdfOutput
               "derived total exceeds the TLS-KDF ceiling"
@@ -433,7 +424,7 @@ planDerive model st mech baseH blob
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "key-material base key is not a generic secret")
-          | not (tlsKeyMatParamsValid r kmBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (tlsKeyMatParamsValid r kmBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "key-material mechanism parameters rejected by the recipe")
           | otherwise -> case decodeTlsKeyMatParams kmBlob of
               -- Unreachable post-validation; typed, never a crash.
@@ -453,7 +444,7 @@ planDerive model st mech baseH blob
             | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
                 KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                   "SSL3 master base key is not a generic secret")
-            | not (ssl3ParamsValid r mBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+            | not (ssl3ParamsValid r mBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "SSL3 master mechanism parameters rejected by the recipe")
             | otherwise -> finish (osAttrs ost) Nothing tmpls 48
                 "derived total exceeds the 48-byte SSL3 master width"
@@ -470,7 +461,7 @@ planDerive model st mech baseH blob
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkGenericSecret) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "SSL3 key-material base key is not a generic secret")
-          | not (ssl3ParamsValid r kmBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (ssl3ParamsValid r kmBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "SSL3 key-material mechanism parameters rejected by the recipe")
           | otherwise -> case decodeSsl3KeyMatParams kmBlob of
               -- Unreachable post-validation; typed, never a crash.
@@ -487,7 +478,11 @@ planDerive model st mech baseH blob
           | not (ikeBaseOk ost) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "IKE base key is not a generic secret or HMAC key")
-          | not (ikeParamsValid r ikeBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | ikeFlagsClash r ikeBlob -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+              "bDataAsKey and bRekey exclude each other")
+          | ikeLacksNewKey ikeBlob -> KeyDenied (KeyDeny CKR_KEY_HANDLE_INVALID
+              "bRekey needs hNewKey")
+          | not (ikeParamsValid r ikeBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "IKE mechanism parameters rejected by the recipe")
           | otherwise -> case decodeIkeParams ikeBlob of
               -- Unreachable post-validation; typed, never a crash.
@@ -692,7 +687,7 @@ planDerive model st mech baseH blob
           | not (byteOpsBaseOkState ost) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "byte-op base key is not a secret key")
-          | not (byteOpsParamsValid r boBlob) -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
+          | not (byteOpsParamsValid r boBlob) -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
               "byte-op mechanism parameters rejected by the recipe")
           | otherwise -> case decodeByteOpsParams boBlob of
               -- Unreachable post-validation; typed, never a crash.
@@ -841,9 +836,20 @@ planDerive model st mech baseH blob
       | otherwise = Right (stampKey (DerivedFrom [base])
           (Map.insert AttrSensitive (ValBool False)
             (Map.insert AttrExtractable (ValBool True) attrs)))
+    -- | The end of an agreement: up to the secret itself, or what the
+    -- templates ask of a key derivation function, which has no natural
+    -- output width (a target with no type and no length takes the
+    -- digest width).
+    agreed ost tmpls blob' kdfDigest secretWidth tooLong =
+      case kdfDigest >>= digestWidth of
+        Just w -> finish (osAttrs ost) Nothing tmpls maxDerivedTotal
+          "derived total exceeds the derive ceiling" fx (Just w) CKR_KEY_SIZE_RANGE
+        Nothing -> finish (osAttrs ost) Nothing tmpls secretWidth tooLong fx
+          (Just secretWidth) CKR_KEY_SIZE_RANGE
+      where fx = FxDerive mech (Just (osId ost)) Nothing blob' BS.empty
     finish baseAttrs mAuxAttrs tmpls ceilingN ceilingMsg fx defLen ceilingCode =
       finishMerged (Right . stampKey (DerivedFrom (baseAttrs : maybeToList mAuxAttrs))) tmpls ceilingN ceilingMsg fx
-        (maybe NoLenDefault GenericLenDefault defLen) ceilingCode Nothing
+        (maybe NoLenDefault NaturalLenDefault defLen) ceilingCode Nothing
     -- | 'finish' with a per-template merge over the validated
     -- attributes: source inheritance plus history for every
     -- family (the byte operations additionally refuse section 6.43
@@ -1001,13 +1007,10 @@ planDerive model st mech baseH blob
           | sealed && any (shorterThan n) tmpls =
               KeyDenied (KeyDeny CKR_TEMPLATE_INCONSISTENT
                 "sealed byte-op template length is below the natural width")
-          -- Concat\/XOR length rules (PKCS#11 v3.2 section 6.43): no
-          -- type and no length gives a generic secret of the
-          -- natural width; a typed target without a length takes
-          -- its type's single defined length or refuses INCOMPLETE.
+          -- Length rules (PKCS#11 v3.2 section 6.43): see 'checkOne'.
           | otherwise = finishMerged (byteOpsMerge mAuxAttrs) tmpls n
               "derived total exceeds the byte-op natural width"
-              fx (SpecLenDefault n True)
+              fx (NaturalLenDefault n)
               CKR_KEY_SIZE_RANGE
               (if sealed then Just n else Nothing)
         shorterThan n tmpl = case lookup AttrValueLen tmpl of
@@ -1092,13 +1095,9 @@ planDerive model st mech baseH blob
     -- template.
     stampLen attrs n =
       Right (Map.insert AttrValueLen (ValULong (fromIntegral n)) attrs, n)
-    -- | A derive template targets a generic secret when the key
-    -- type is absent (the mechanism default) or explicitly generic.
-    targetGeneric :: [(AttributeType, AttributeValue)] -> Bool
-    targetGeneric t = case lookup AttrKeyType t of
-      Nothing -> True
-      Just (ValULong k) -> k == ckkGenericSecret
-      Just _ -> False
+    targetOpen :: Map.Map AttributeType AttributeValue -> Bool
+    targetOpen attrs = Map.lookup AttrKeyType attrs
+      `elem` map (Just . ValULong) [ckkGenericSecret, ckkHkdf]
     -- | A resolved child key type on a sealed byte-op input: inside
     -- the allow-list only (fail closed on a missing or malformed
     -- entry; the template check leaves the type present).
@@ -1121,32 +1120,21 @@ planDerive model st mech baseH blob
       Right attrs
         | Left deny <- derivedObjectDomain attrs -> Left deny
         -- Constructions with a natural output width (ECDH: the
-        -- agreement secret; HKDF: the hash length, mechanism doc:
-        -- VALUE_LEN "should be set") default a missing length to
-        -- that width for generic-secret targets only (absent or
-        -- generic key type); an explicit typed target without a
-        -- length stays INCOMPLETE. The hash-KDF and concat\/XOR
-        -- rows follow their PKCS#11 rule ('SpecLenDefault'): a
-        -- typed target takes its type's single defined length
-        -- (DES 8, DES2 16, DES3 24) and a type without one (AES,
-        -- HMAC) stays INCOMPLETE. Open-ended PBKDF2, EXTRACT and
-        -- the other families keep INCOMPLETE. Every default is
-        -- stamped so readback matches an explicit template.
+        -- agreement secret; the digest derivations: the digest;
+        -- concatenation: both parts) give that width to a generic
+        -- secret or HKDF key. The standard wants an error there when the
+        -- template names a type (section 6.43.3), but NSS joins the
+        -- secrets of a hybrid TLS handshake as CKK_HKDF without a
+        -- length. In every family a type with one defined length
+        -- (DES 8, DES2 16, DES3 24) takes that, and the rest
+        -- (AES, HMAC) is INCOMPLETE. Every default is stamped so
+        -- readback matches an explicit template.
         | otherwise -> lengthOr attrs $ case defLen of
-          NoLenDefault -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-            "derived template needs CKA_VALUE_LEN")
-          GenericLenDefault n
-            | targetGeneric tmpl -> stampLen attrs n
-            | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-                "variable-length target needs CKA_VALUE_LEN")
           FixedLenDefault n -> stampLen attrs n
-          SpecLenDefault n genericToo
-            | typeAbsent || (genericToo && targetGeneric tmpl) -> stampLen attrs n
-            | Right (DomainLengths [d]) <- derivedObjectDomain attrs -> stampLen attrs d
+          NaturalLenDefault n | targetOpen attrs -> stampLen attrs n
+          _ | Right (DomainLengths [d]) <- derivedObjectDomain attrs -> stampLen attrs d
             | otherwise -> Left (KeyDeny CKR_TEMPLATE_INCOMPLETE
-                "target type has no single defined length; needs CKA_VALUE_LEN")
-            where
-              typeAbsent = lookup AttrKeyType tmpl == Nothing
+                "the derived key needs CKA_VALUE_LEN")
     -- | The extract stage alone gives one hash-long value: supply
     -- that length, refuse another one.
     withHkdfLens

@@ -30,7 +30,7 @@ module Haskoki.Recipe.Chacha20
   , chachaNextImage
   , chachaStreamParamsValid
   , chachaParamsValid
-  , chachaMaxCounter
+  , chachaBlocksLeft
   , chachaPolyTagLen
   , chachaNonceLen
   ) where
@@ -38,7 +38,7 @@ module Haskoki.Recipe.Chacha20
 import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Word (Word64, Word8)
+import Data.Word (Word8)
 
 import Haskoki.Bytes (exactU64be, u64be)
 import Haskoki.Registry.Generated (mustGeneratedId)
@@ -87,11 +87,9 @@ chachaPolyTagLen = 16
 chachaNonceLen :: Int
 chachaNonceLen = 12
 
--- | Maximum servable initial block counter (raw stream): the
--- full 32-bit space - the counter rides the IV natively, so no
--- framing bound applies.
-chachaMaxCounter :: Int
-chachaMaxCounter = 4294967295
+-- | The nonce of the original ChaCha20, which has a 64-bit counter.
+chachaOriginalNonceLen :: Int
+chachaOriginalNonceLen = 8
 
 -- | Encode AEAD parameters: tag length, nonce length, nonce, AAD.
 encodeChachaPolyParams :: ByteString -> ByteString -> Int -> ByteString
@@ -138,25 +136,33 @@ decodeChachaStreamParams bs = do
     then Nothing
     else Just (counter, r2)
 
--- | Encode the backend ChaCha20 IV framing: the 4-byte
--- little-endian initial block counter plus the 12-byte nonce
--- (the 16 bytes 'cipherIvLen' pins for 'C_CHACHA20', exactly the
--- IV layout @EVP_chacha20@ takes - CLI-probed against
--- RFC 8439 section 2.4.2).
+-- | Encode the backend ChaCha20 IV framing, the 16 bytes that
+-- @EVP_chacha20@ takes: the little-endian initial block counter, four
+-- bytes of it or eight, and the nonce (RFC 8439 section 2.4.2).
 encodeChachaIv :: Int -> ByteString -> ByteString
-encodeChachaIv counter nonce = encodeWord32LE counter <> nonce
+encodeChachaIv counter nonce
+  | BS.length nonce == chachaOriginalNonceLen =
+      encodeWord32LE counter <> encodeWord32LE (counter `shiftR` 32) <> nonce
+  | otherwise = encodeWord32LE counter <> nonce
 
--- | Advance a raw-stream image by whole 64-byte blocks. The counter
--- carries into the first nonce word, as libcrypto counts within one
--- call. 'Nothing' on a malformed image.
+-- | How many more blocks a raw-stream image has after its counter. The
+-- 32-bit counter of a 96-bit nonce ends at 256 GB; the other one is cut at
+-- 63 bits, which nobody reaches.
+chachaBlocksLeft :: ByteString -> Int
+chachaBlocksLeft bs = case decodeChachaStreamParams bs of
+  Just (counter, nonce)
+    | BS.length nonce == chachaNonceLen -> 0x100000000 - counter
+    | otherwise -> maxBound - counter
+  Nothing -> 0
+
+-- | Advance a raw-stream image by whole 64-byte blocks. 'Nothing' on a
+-- malformed image or past the last block.
 chachaNextImage :: ByteString -> Int -> Maybe ByteString
 chachaNextImage bs blocks = do
   (counter, nonce) <- decodeChachaStreamParams bs
-  let (w, rest) = BS.splitAt 4 nonce
-      high = BS.foldr (\b acc -> acc * 256 + fromIntegral b) 0 w :: Word64
-      next = high * 0x100000000 + fromIntegral counter + fromIntegral blocks
-  pure (encodeChachaStreamParams (fromIntegral (next .&. 0xffffffff))
-    (encodeWord32LE (fromIntegral (next `shiftR` 32)) <> rest))
+  if blocks < chachaBlocksLeft bs
+    then Just (encodeChachaStreamParams (counter + blocks) nonce)
+    else Nothing
 
 -- | Encode one 4-byte little-endian word.
 encodeWord32LE :: Int -> ByteString
@@ -166,13 +172,14 @@ encodeWord32LE n = BS.pack [byte s | s <- [0, 8, 16, 24]]
     byte s = fromIntegral ((n `shiftR` s) .&. 0xff)
 
 -- | Validate canonical raw-stream parameters: the image decodes
--- exactly, the counter is in bound, and the nonce is the IETF 12.
+-- exactly, the nonce is the IETF one or the original one, and the
+-- counter fits with it.
 chachaStreamParamsValid :: Chacha20Recipe -> ByteString -> Bool
 chachaStreamParamsValid _ bs = case decodeChachaStreamParams bs of
   Just (counter, nonce) ->
     counter >= 0
-      && counter <= chachaMaxCounter
-      && BS.length nonce == chachaNonceLen
+      && chachaBlocksLeft bs > 0
+      && BS.length nonce `elem` [chachaNonceLen, chachaOriginalNonceLen]
   Nothing -> False
 
 -- | Validate canonical parameters for either row.

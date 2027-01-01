@@ -598,9 +598,8 @@ caseDeriveKdfBadHandle = do
       assertEqual "destroyed base handle" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("destroyed handle must not plan: " ++ show other)
 
--- | SHA-KDF rows derive from generic-secret bases only: an AES
--- base refuses KEY_TYPE_INCONSISTENT (the oracle's
--- derive-wrong-key-type legs).
+-- | The digest derivations take "another secret key" of any type
+-- (PKCS#11 v3.2 section 6.20.5), but no other class.
 caseDeriveKdfWrongKeyType :: IO ()
 caseDeriveKdfWrongKeyType = withSynth $ \answer -> do
   m0 <- seedModel >>= loginUser
@@ -614,9 +613,8 @@ caseDeriveKdfWrongKeyType = withSynth $ \answer -> do
         ]
       mech = MechanismId ckm_SHA256_KEY_DERIVATION
   case planDerive m1 st mech baseH (encodeDeriveParams BS.empty [tmpl]) of
-    KeyDenied (KeyDeny code _) ->
-      assertEqual "AES base" CKR_KEY_TYPE_INCONSISTENT code
-    other -> assertFailure ("AES base must not plan: " ++ show other)
+    KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "AES base" 16 total
+    other -> assertFailure ("AES base must plan: " ++ show other)
 
 casePublishAtomic :: IO ()
 casePublishAtomic = do
@@ -1220,7 +1218,7 @@ caseTlsKdfPlans = do
   case planDerive m1 st tlsKdfMasterMech baseH
       (encodeDeriveParams kdf [kid 32]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
+      assertEqual "wrong-row code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- A missing length is the length of a master secret.
   let noLen =
@@ -1314,7 +1312,7 @@ caseIkePlans = do
   case planDerive m2 st ike1Mech baseH
       (encodeDeriveParams fPlus [kid 32]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
+      assertEqual "wrong-row code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- The reserved PRF code denies with the spec-exact code.
   case planDerive m2 st ikePrfMech baseH
@@ -1441,7 +1439,7 @@ caseSsl3DerivePlans = do
   case planDerive m1 st ssl3MasterMech baseH
       (encodeDeriveParams (BS.take 10 fm) [ssl3MasterKid]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "shape code" CKR_ARGUMENTS_BAD code
+      assertEqual "shape code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("bad shape must deny, got: " ++ show other)
 
 caseRealSsl3Vector :: IO ()

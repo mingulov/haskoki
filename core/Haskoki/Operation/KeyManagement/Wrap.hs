@@ -172,7 +172,7 @@ withEcCompWrappingKey model st usage label dMech r h = do
 
 -- | Resolve a wrap target: the handle resolves to a visible
 -- extractable object carrying stored material. A private key wraps
--- as PKCS#8.
+-- as PKCS#8; a public key does not wrap.
 withWrapTarget
   :: Model -> SessionState -> ExternalHandle
   -> Either KeyDeny ByteString
@@ -182,6 +182,8 @@ withWrapTarget model st h = case resolveHandle model h of
   Just ost
     | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
         "target not visible in this session")
+    | Map.lookup AttrClass (osAttrs ost) == Just (ValULong ckoPublicKey) ->
+        Left (KeyDeny CKR_KEY_NOT_WRAPPABLE "a public key is not wrapped")
     | Map.lookup AttrExtractable (effectiveAttrs (osAttrs ost))
         /= Just (ValBool True) ->
         Left (KeyDeny CKR_KEY_UNEXTRACTABLE "target is not extractable")

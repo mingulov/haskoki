@@ -2,11 +2,11 @@
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.Dh
-  ( dhParamsFor
+  ( dhKdfFor
+  , dhParamsFor
   , isDhMech
   , runDh
   ) where
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
 import Data.Maybe (isJust)
@@ -15,28 +15,37 @@ import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
   , DhSpec (..)
-  , EngineResult (..)
+  , DigestAlg
   , KeyMaterial (..)
   )
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Engine.Driver.Common (agreedBytes, digestOfStem)
+import Haskoki.Operation.Effect (CryptoResult)
 import Haskoki.Recipe.Dh
   ( decodeDhParams
+  , dhKdf
   , dhParamsValid
   , dhRecipeFor
   )
+import Haskoki.Recipe.Ecdh (KdfLayout)
 import Haskoki.Registry (MechanismId (..))
 
 
 -- | DH agreement parameters for one covered (mechanism, params)
 -- pair: the backend spec plus the peer public value. 'Nothing'
--- means uncovered (non-DH mechanism) or malformed parameters (a
--- KDF selector included - the recipe serves the null KDF only).
+-- means uncovered (non-DH mechanism) or malformed parameters.
 dhParamsFor :: MechanismId -> ByteString -> Maybe (DhSpec, ByteString)
 dhParamsFor mech params = do
   r <- dhRecipeFor mech
   guard (dhParamsValid r params)
-  (_, peer) <- decodeDhParams params
+  (_, peer, _) <- decodeDhParams params
   pure (DhPlain, peer)
+
+-- | The X9.42 function and its other info; 'Nothing' under the null KDF.
+dhKdfFor :: ByteString -> Maybe ((KdfLayout, DigestAlg), ByteString)
+dhKdfFor params = do
+  (kdf, _, other) <- decodeDhParams params
+  fn <- dhKdf kdf other >>= traverse digestOfStem
+  pure (fn, other)
 
 -- | A DH mechanism regardless of parameter validity (drives the
 -- parameter-refusal branch: malformed DH params are
@@ -44,19 +53,10 @@ dhParamsFor mech params = do
 isDhMech :: MechanismId -> Bool
 isDhMech mech = isJust (dhRecipeFor mech)
 
--- | Classic DH agreement: the backend proves the full secret,
--- truncation drops leading bytes (PKCS#11 v3.2 DH derive
--- "removes bytes from the leading end", matching ECDH).
-runDh :: CryptoBackend b => BackendEnv b -> DhSpec -> KeyMaterial -> ByteString -> Int -> IO CryptoResult
-runDh env spec key peer outLen
-  | outLen < 1 = pure (GotCryptoError (CryptoFailed
-      "driver: derive length out of range"))
-  | otherwise = do
-      r <- dhDerive env spec key (KeyDer peer)
-      pure $ case r of
-        EngineFail err -> GotCryptoError err
-        EngineOk secret
-          | BS.length secret < outLen -> GotCryptoError (CryptoFailed
-              "driver: derive length exceeds the agreement secret")
-          | otherwise -> GotBytes
-              (BS.drop (BS.length secret - outLen) secret)
+-- | Classic DH agreement: the backend proves the full secret, and
+-- 'agreedBytes' makes the output of it.
+runDh
+  :: CryptoBackend b
+  => BackendEnv b -> DhSpec -> Maybe ((KdfLayout, DigestAlg), ByteString) -> KeyMaterial
+  -> ByteString -> Int -> IO CryptoResult
+runDh env spec mKdf key peer = agreedBytes env mKdf (dhDerive env spec key (KeyDer peer))

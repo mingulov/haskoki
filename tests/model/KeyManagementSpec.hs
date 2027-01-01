@@ -127,7 +127,7 @@ spec = testGroup "Key management, KEM and wrapping"
   , testCase "Derive allowed list refuses before the family key type" caseDeriveAllowedBeforeTypePin
   , testCase "Usage defaults follow the class and key type" caseUsageDefaultsFollowKeyType
   , testCase "SHA-KDF derive refuses a destroyed base handle" caseDeriveKdfBadHandle
-  , testCase "SHA-KDF derive refuses a non-generic-secret base" caseDeriveKdfWrongKeyType
+  , testCase "SHA-KDF derive takes any secret key" caseDeriveKdfWrongKeyType
   , testCase "Shared publication is all-or-nothing" casePublishAtomic
   , testCase "Wrap padding pins PKCS#7 vectors" casePadMirror
   , testCase "Multi-key derive delivers N handles" caseDeriveMulti
@@ -138,7 +138,7 @@ spec = testGroup "Key management, KEM and wrapping"
       caseDeriveFinishRejectsOffDomainMaterial
   , testCase "Derive codec round-trips and rejects malformed frames" caseDeriveCodec
   , testCase "pub-from-priv RSA ignores CKA_DERIVE, maps attrs" casePubPrivRsa
-  , testCase "pub-from-priv EC serves embedded, refuses scalar-only" casePubPrivEc
+  , testCase "pub-from-priv EC serves embedded and scalar-only halves" casePubPrivEc
   , testCase "pub-from-priv EC stamps point and params from SPKI" casePubPrivEcSpkiStamp
   , testCase "pub-from-priv EC finds by read-back params through the FFI codec" casePubPrivEcFindByReadback
   , testCase "pub-from-priv EC copies EC_PARAMS from the base" casePubPrivEcParamsCopy

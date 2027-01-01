@@ -21,6 +21,7 @@ module Haskoki.Der.Classical
   , dhPublicDerQ
   , parseDhParams
   , dhSpkiFields
+  , x942CounterAt
   , dhPkcs8Fields
   , octetPkcs8Der
   , bareSpkiDer
@@ -60,9 +61,7 @@ module Haskoki.Der.Classical
   , rsaDerModulusBytes
   , spkiPoint
   , ecSpkiFields
-  , ecPkcs8HasPub
   , ecPkcs8Fields
-  , ecSec1HasPub
   , sec1Scalar
   ) where
 
@@ -72,7 +71,6 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.List (find)
-import Data.Maybe (isJust)
 
 import Haskoki.Der.Primitives
 
@@ -605,22 +603,6 @@ ecSpkiFields der = do
   guard (oid == oidEcPublicKey)
   pure (params, point)
 
--- | Whether EC PKCS#8 private material embeds its public point:
--- the SEC1 @ECPrivateKey@ carries @[1] publicKey@ (tag @0xA1@).
--- Import halves built by 'ecPrivateDer' (scalar-only) do not;
--- keygen halves ride raw SEC1 ('ecSec1HasPub'), not this
--- framing. Structural parse only - never curve math. 'False'
--- on any framing mismatch (garbage, truncation, non-EC
--- PKCS#8).
-ecPkcs8HasPub :: ByteString -> Bool
-ecPkcs8HasPub der = isJust $ do
-  body <- whole 0x30 der
-  [_ver, _alg, privOct] <- seqTop body
-  sec1 <- whole 0x04 privOct
-  sec1Body <- whole 0x30 sec1
-  parts <- seqTop sec1Body
-  guard (any isA1 parts)
-
 -- | EC parameters plus the private scalar from a PKCS#8. 'Nothing'
 -- on any framing, tag, or OID mismatch.
 ecPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString)
@@ -631,20 +613,6 @@ ecPkcs8Fields der = do
   scalar <- whole 0x04 oct >>= sec1Scalar
   pure (params, scalar)
 
--- | Whether raw-SEC1 EC private material embeds its public
--- point: @ECPrivateKey@ version 1, an OCTET scalar, and @[1]@
--- anywhere after. The keygen finisher stores this shape (the
--- live P-256 @CKA_VALUE@ is 121 bytes of it); scalar-only
--- SEC1 (version + scalar, no @[1]@) refuses. Structural
--- parse only - never curve math.
-ecSec1HasPub :: ByteString -> Bool
-ecSec1HasPub der = isJust $ do
-  parts <- whole 0x30 der >>= seqTop
-  (ver : oct : rest) <- pure parts
-  guard (ver == derSmallInt 1)
-  _ <- whole 0x04 oct
-  guard (any isA1 rest)
-
 -- | The private scalar of a raw SEC1 @ECPrivateKey@: version 1, then
 -- the scalar octets at the group order width.
 sec1Scalar :: ByteString -> Maybe ByteString
@@ -653,11 +621,6 @@ sec1Scalar der = do
   case parts of
     (ver : oct : _) | ver == derSmallInt 1 -> whole 0x04 oct
     _ -> Nothing
-
-isA1 :: ByteString -> Bool
-isA1 el = case BS.uncons el of
-  Just (0xA1, _) -> True
-  _ -> False
 
 -- | DSS-Parms from DER: a SEQUENCE of exactly three INTEGERs
 -- (p, q, g), values unsigned-stripped. 'Nothing' on any framing
@@ -706,6 +669,19 @@ dhSpkiFields der = spkiParts der >>= dhFields
 -- | P, G, Q and the private value of a DH PKCS#8.
 dhPkcs8Fields :: ByteString -> Maybe (ByteString, ByteString, Maybe ByteString, ByteString)
 dhPkcs8Fields der = pkcs8Parts der >>= dhFields
+
+-- | Where the four bytes of the counter stand in an X9.42 @OtherInfo@:
+-- @SEQUENCE { SEQUENCE { OBJECT IDENTIFIER, OCTET STRING (4) }, ... }@.
+x942CounterAt :: ByteString -> Maybe Int
+x942CounterAt der = do
+  body <- whole 0x30 der
+  keyInfo : _ <- seqTop body
+  [oid, counter] <- whole 0x30 keyInfo >>= seqTop
+  (0x06, _, _) <- tlv oid
+  digits <- whole 0x04 counter
+  guard (BS.length digits == 4)
+  -- The counter ends the first element, which starts the body.
+  Just (BS.length der - BS.length body + BS.length keyInfo - 4)
 
 dhFields :: ([ByteString], ByteString) -> Maybe (ByteString, ByteString, Maybe ByteString, ByteString)
 dhFields (algorithm, key) = do

@@ -35,7 +35,6 @@ module Haskoki.Recipe.Gmac
   , gmacCodecFor
   , gmacParamsValid
   , gmacTagLens
-  , gmacIvMax
   ) where
 
 import Data.ByteString (ByteString)
@@ -66,10 +65,6 @@ gmacCodecFor _ = gmacCodec
 gmacTagLens :: [Int]
 gmacTagLens = gcmTagLens
 
--- | Maximum caller IV in bytes (matches the GCM route).
-gmacIvMax :: Int
-gmacIvMax = 128
-
 -- | Validate canonical parameters: the image decodes, the tag
 -- width is approved, and the IV is caller-supplied in range.
 gmacParamsValid :: GmacRecipe -> ByteString -> Bool
@@ -77,7 +72,6 @@ gmacParamsValid _ bs = case decodeGcmParams bs of
   Just (iv, _, tagLen) ->
     tagLen `elem` gmacTagLens
       && BS.length iv >= 1
-      && BS.length iv <= gmacIvMax
   Nothing -> False
 
 -- | The covered mechanism.

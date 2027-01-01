@@ -976,8 +976,8 @@ static void hmac_length_parameter(void) {
   }
 }
 
-/* CKM_AES_GCM and CKM_AES_GMAC take a long IV, up to the 128 bytes of
- * libcrypto. */
+/* CKM_AES_GCM and CKM_AES_GMAC take a long IV, also over the 128 bytes that
+ * libcrypto has as its limit. */
 static void gcm_iv(void) {
   static const CK_BYTE value[16] = {3};
   CK_OBJECT_HANDLE h = import_key(CKK_AES, value, sizeof(value));
@@ -986,12 +986,10 @@ static void gcm_iv(void) {
     CK_GCM_PARAMS p = {iv, n, n * 8, NULL, 0, 128};
     CK_MECHANISM enc = {CKM_AES_GCM, &p, sizeof(p)};
     CK_MECHANISM mac = {CKM_AES_GMAC, &p, sizeof(p)};
-    CK_RV want = n <= 128 ? CKR_OK : CKR_MECHANISM_PARAM_INVALID;
     CK_BYTE ct[32], pt[32];
     CK_ULONG cn = sizeof(ct), pn = sizeof(pt);
-    CHECK_RV(f->C_EncryptInit(s, &enc, h), want, "gcm iv: init");
-    CHECK_RV(f->C_SignInit(s, &mac, h), want, "gmac iv: init");
-    if (want != CKR_OK) break;
+    CHECK_RV(f->C_EncryptInit(s, &enc, h), CKR_OK, "gcm iv: init");
+    CHECK_RV(f->C_SignInit(s, &mac, h), CKR_OK, "gmac iv: init");
     CHECK_RV(f->C_Encrypt(s, (CK_BYTE_PTR) "msg", 3, ct, &cn), CKR_OK,
              "gcm iv: encrypt");
     CHECK_RV(f->C_DecryptInit(s, &enc, h), CKR_OK, "gcm iv: decrypt init");

@@ -96,7 +96,7 @@ import Haskoki.Output (OutputPlan (..), planOneShot)
 import Haskoki.Registry (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Recipe.Ccm (ccmRecipeFor, decodeCcmParams)
-import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaNextImage, chachaRecipeFor)
+import Haskoki.Recipe.Chacha20 (Chacha20Recipe (..), chachaBlocksLeft, chachaNextImage, chachaRecipeFor)
 import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, ctrDataConsumesLast, ctrNextImage, ctrRecipeFor, desOfbName, desStreamNames, ofbName, rc2RecipeFor, streamNames)
 import Haskoki.Types (Consumption (..), OpState (..))
 import Haskoki.Types (ReturnCode (..))
@@ -227,6 +227,7 @@ data StreamMode
   = StreamCtr | StreamChacha -- ^ the counter moves on
   | StreamOfb -- ^ the last block of key stream
   | StreamCfb -- ^ the last block of ciphertext
+  deriving (Eq)
 
 -- | The stream ciphers that can start again at a later position, with
 -- the width that such a position is a multiple of. An update runs from
@@ -309,25 +310,24 @@ effectParamsFor sc = case chainIvOf sc of
   where
     rc2BitsBytes = 8
 
--- | Slot-local CTR-exhaustion marker: stored as the chaining value
+-- | Slot-local counter-exhaustion marker (CTR, ChaCha20): stored as the chaining value
 -- once a multipart update consumes the last counter value. It is
 -- not a parameter image (13 bytes: 'decodeCtrParams' refuses it),
 -- not a CBC tail (16 bytes), not the ECB marker (empty), and never
--- a valid init image (24 bytes) — and it never reaches the driver:
+-- a valid init image (24 or 28 bytes) — and it never reaches the driver:
 -- exhausted slots refuse nonempty input before planning, and the
 -- final runs over no input with the init image ('finalParamsFor'). It
 -- serializes as an opaque chaining value, so save/restore preserves
 -- exhaustion verbatim.
-exhaustedCtrImage :: ByteString
-exhaustedCtrImage = BS.pack (map (toEnum . fromEnum) ("CTR-EXHAUSTED" :: String))
+exhaustedImage :: ByteString
+exhaustedImage = BS.pack (map (toEnum . fromEnum) ("CTR-EXHAUSTED" :: String))
 
--- | Whether a CTR slot consumed its last counter value: only a CTR
--- row carrying the exhaustion marker. Non-CTR rows never match,
+-- | Whether a slot consumed its last counter value: only a row with a
+-- counter that carries the exhaustion marker. Other rows never match,
 -- even if foreign bytes equaled the marker.
-ctrSlotExhausted :: SlotCommon -> Bool
-ctrSlotExhausted sc = case ctrRecipeFor (commonMech sc) of
-  Just _ -> chainIvOf sc == Just exhaustedCtrImage
-  Nothing -> False
+slotExhausted :: SlotCommon -> Bool
+slotExhausted sc = hasCounter && chainIvOf sc == Just exhaustedImage
+  where hasCounter = (fst <$> streamModeOf (commonMech sc)) `elem` map Just [StreamCtr, StreamChacha]
 
 -- | Advance one CTR chaining image by whole blocks consumed,
 -- marking exhaustion when the run ends at the counter maximum
@@ -336,7 +336,13 @@ ctrSlotExhausted sc = case ctrRecipeFor (commonMech sc) of
 advanceCtrChain :: ByteString -> Int -> Maybe ByteString
 advanceCtrChain img blocks = do
   next <- ctrNextImage img blocks
-  pure (if ctrDataConsumesLast img blocks then exhaustedCtrImage else next)
+  pure (if ctrDataConsumesLast img blocks then exhaustedImage else next)
+
+-- | The same for a ChaCha20 image.
+advanceChachaChain :: ByteString -> Int -> Maybe ByteString
+advanceChachaChain img blocks
+  | blocks == chachaBlocksLeft img = Just exhaustedImage
+  | otherwise = chachaNextImage img blocks
 
 -- | The length code of a direction: data-len on encrypt legs,
 -- encrypted-data-len on decrypt legs — the same code the one-shot
@@ -350,7 +356,7 @@ cipherLengthCode DirDecrypt = CKR_ENCRYPTED_DATA_LEN_RANGE
 -- is slot-local and no marker byte ever reaches the driver.
 finalParamsFor :: SlotCommon -> ByteString
 finalParamsFor sc
-  | ctrSlotExhausted sc = commonParams sc
+  | slotExhausted sc = commonParams sc
   | otherwise = effectParamsFor sc
 
 -- | Plan a cipher update: stream the releasable prefix through one
@@ -375,7 +381,7 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
   Left d -> (ops, st, denyOutcome d)
   Right (dir, sc, spec) -> case multipartRefusal ops kind sc of
     Just (ops', d) -> (ops', st, denyOutcome d)
-    -- A CTR slot that consumed its last counter value refuses
+    -- A slot that consumed its last counter value refuses
     -- further nonempty input with the directional length code (the
     -- same code the one-shot guard serves) and terminates — never
     -- a wrapped keystream. The refusal precedes length preflight
@@ -385,11 +391,11 @@ planCipherUpdate ops st kind part mIntent = case withCipherSlot ops kind of
     -- refusal terminates before the short-buffer and gate checks):
     -- an over-limit part rejects without a copy.
     Nothing
-      | ctrSlotExhausted sc, not (BS.null part) ->
+      | slotExhausted sc, not (BS.null part) ->
           ( removeSingle kind ops
           , st
           , denyOutcome (mkDeny (cipherLengthCode dir)
-              "ctr counter exhausted: no counter value left for further input")
+              "counter exhausted: no counter value left for further input")
           )
       | otherwise -> case appendBuffered (cipherLengthCode dir) sc part of
       Left d -> (removeSingle kind ops, st, denyOutcome d)
@@ -676,7 +682,7 @@ advanceStream (mode, width) dir sc raw
     lastOf n = BS.takeEnd n . BS.take whole
     next = case mode of
       StreamCtr -> advanceCtrChain params (whole `div` width)
-      StreamChacha -> chachaNextImage params (whole `div` width)
+      StreamChacha -> advanceChachaChain params (whole `div` width)
       StreamOfb -> Just (BS.packZipWith xor (lastOf width input) (lastOf width raw))
       -- The register holds the last bytes of ciphertext, also where
       -- the feedback is narrower than the register.

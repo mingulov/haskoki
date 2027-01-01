@@ -45,7 +45,6 @@ module Haskoki.Recipe.PubPriv
   , pubPrivCodecFor
   , pubPrivParamsValid
   , pubPrivBaseKeyOk
-  , pubPrivBaseMatOk
   , pubPrivMapAttrs
   ) where
 
@@ -57,7 +56,6 @@ import Data.Word (Word64)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..), stampHistory, stampKeyDefaults)
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
-import Haskoki.Der (ecPkcs8HasPub, ecSec1HasPub)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -94,17 +92,6 @@ pubPrivBaseKeyOk kty =
     || kty == mustKeyTypeId "CKK_EC"
     || kty == mustKeyTypeId "CKK_EC_MONTGOMERY"
     || kty == mustKeyTypeId "CKK_EC_EDWARDS"
-
--- | Material gate over a type-admitted base: EC halves must embed
--- their public point (either stored framing - raw SEC1 from
--- keygen or PKCS#8 from imports - with @[1]@; scalar-only
--- halves refuse, since y-recovery is Fp math); every other
--- served family passes (shape is the backend's to enforce,
--- per the ECDH unscannable-sides precedent).
-pubPrivBaseMatOk :: Word64 -> ByteString -> Bool
-pubPrivBaseMatOk kty mat
-  | kty == mustKeyTypeId "CKK_EC" = ecPkcs8HasPub mat || ecSec1HasPub mat
-  | otherwise = True
 
 -- | Reflection pairs (derived <- base).
 reflections :: [(AttributeType, AttributeType)]

@@ -437,22 +437,19 @@ int main(int argc, char **argv) {
       CK_BYTE tmp[20];
       CK_ULONG tmpLen = 0;
       rv = derive_one(sess, &m, hpwd, 20, &bad, tmp, sizeof(tmp), &tmpLen);
-      CHECK(rv == CKR_ARGUMENTS_BAD && bad == 0,
+      CHECK(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
             "PBKD2 derive with inline password refused");
     }
     p.pPassword = NULL_PTR;
     p.ulPasswordLen = 0;
-    /* An unmapped PRF fails the normalizer; the raw image then
-     * fails the planner's PBKD2 recipe check (CKR_ARGUMENTS_BAD -
-     * the planner's pre-existing code for this class; the
-     * keygen/derive code asymmetry is FINAL-16 scope, deferred). */
+    /* A PRF that is not served is a wrong parameter. */
     p.prf = CKP_PKCS5_PBKD2_HMAC_GOSTR3411;
     {
       CK_OBJECT_HANDLE bad = 0;
       CK_BYTE tmp[20];
       CK_ULONG tmpLen = 0;
       rv = derive_one(sess, &m, hpwd, 20, &bad, tmp, sizeof(tmp), &tmpLen);
-      CHECK(rv == CKR_ARGUMENTS_BAD && bad == 0,
+      CHECK(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
             "PBKD2 derive with GOST PRF refused typed");
     }
   }

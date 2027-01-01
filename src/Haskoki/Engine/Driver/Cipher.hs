@@ -24,6 +24,7 @@ import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Recipe.Chacha20
   ( Chacha20Recipe (..)
+  , chachaBlocksLeft
   , chachaKeyLen
   , chachaParamsValid
   , chachaRecipeFor
@@ -216,6 +217,10 @@ runCipher env dir mech key iv input = case key of
         , ctrDataOverflows iv (BS.length input) ->
             pure (GotCryptoError (CryptoBadParam "cipher"
               "CTR data past the counter maximum"))
+        | isChachaStreamMech mech
+        , (BS.length input + 63) `div` 64 > chachaBlocksLeft iv ->
+            pure (GotCryptoError (CryptoBadParam "cipher"
+              "ChaCha20 data past the last block"))
         | otherwise -> case dir of
             DirEncrypt -> toBytes <$> cipherEncrypt env spec key cb input
             DirDecrypt -> toBytes <$> cipherDecrypt env spec key cb input

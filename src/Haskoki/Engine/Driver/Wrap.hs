@@ -26,7 +26,7 @@ import Haskoki.Engine.Backend
   , RsaCipherParams (..)
   )
 import Haskoki.Engine.Driver.Cipher (runCipher)
-import Haskoki.Engine.Driver.Common (compSpec, digestOfStem, x963Kdf)
+import Haskoki.Engine.Driver.Common (compSpec, digestOfStem, hashKdf)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
 import Haskoki.Der (rsaDerModulusBytes)
@@ -49,7 +49,7 @@ import Haskoki.Recipe.WrapComp
   , wrapCompTransportLen
   , wrapCompTransportPrefix
   )
-import Haskoki.Recipe.Ecdh (ecdhKdfStem)
+import Haskoki.Recipe.Ecdh (ecdhKdf)
 import Haskoki.Recipe.WrapCompRsa
   ( WrapCompRsaRecipe
   , wrapCompRsaAesBytes
@@ -158,7 +158,7 @@ runEcdhCompUnwrap env r unwrapKey params blob = let wrapB = keyMaterialBytes unw
 
 -- | The AES key of an ECDH composition from the agreement secret:
 -- its FIRST bytes under the null KDF (not the derive truncation,
--- which drops leading bytes), else the X9.63 KDF output.
+-- which drops leading bytes), else the KDF output.
 compKek
   :: CryptoBackend b
   => BackendEnv b -> ByteString -> ByteString -> Int
@@ -166,8 +166,8 @@ compKek
 compKek env params secret n =
   case decodeWrapCompEcdhParams params of
     Just (kdf, shared, _)
-      | Just alg <- ecdhKdfStem kdf >>= digestOfStem -> do
-          k <- x963Kdf env alg secret shared n
+      | Just fn <- ecdhKdf kdf >>= traverse digestOfStem -> do
+          k <- hashKdf env fn secret shared n
           pure $ case k of
             EngineFail err -> Left (GotCryptoError err)
             EngineOk kek -> Right kek

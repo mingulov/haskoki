@@ -37,6 +37,7 @@ module Haskoki.Recipe.Digest
   , digestParamsValid
   , digestStem
   , digestWidth
+  , rsaHashes
   , rsaHashCode
   , rsaHashOfCode
   ) where
@@ -112,7 +113,8 @@ digestWidth = (`Map.lookup` widths)
 rsaHashes :: [(Text, Int)]
 rsaHashes = zip
   [ "MD5", "SHA_1", "SHA224", "SHA256", "SHA384", "SHA512"
-  , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512", "RIPEMD160" ] [1 ..]
+  , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512", "RIPEMD160"
+  , "SHA512_224", "SHA512_256" ] [1 ..]
 
 rsaHashCode :: Text -> Maybe Int
 rsaHashCode = (`lookup` rsaHashes)

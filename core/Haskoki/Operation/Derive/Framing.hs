@@ -27,7 +27,8 @@ import Haskoki.Recipe.Kdf
   ( kdfCodeDigest
   )
 import Haskoki.Recipe.Sp800108
-  ( sp800CmacPrf
+  ( Sp800Cmac (..)
+  , sp800CmacFor
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Registry.Generated (ckm_HKDF_DATA, ckm_HKDF_DERIVE, ckm_PUB_KEY_FROM_PRIV_KEY)
@@ -96,7 +97,7 @@ decodeDeriveParams bs = do
 -- | HKDF info segment: @prf:u8 mode:u8 saltLen:u32be salt
 -- context@. The PRF is an engine-local digest code
 -- ('kdfCodeDigest'); mode bit 0 selects extract, bit 1 selects
--- expand; decoding fails closed on an unknown PRF, an empty
+-- expand, bit 2 says that the salt is the handle of a key; decoding fails closed on an unknown PRF, an empty
 -- stage set, and on reserved bits.
 encodeHkdfInfo :: Word8 -> Word8 -> ByteString -> ByteString -> ByteString
 encodeHkdfInfo prf mode salt info =
@@ -116,7 +117,7 @@ decodeHkdfInfo bs = do
   case kdfCodeDigest (fromIntegral prf) of
     Nothing -> Nothing
     Just _ ->
-      if mode /= 0x01 && mode /= 0x02 && mode /= 0x03
+      if mode `notElem` [1, 2, 3, 5, 7] || (mode > 4 && saltN /= 8)
         then Nothing
         else takeN saltN r2 >>= \(salt, ctx) -> Just (prf, mode, salt, ctx)
   where
@@ -133,5 +134,5 @@ prfHashLen prf =
 -- | 'prfHashLen' with the CMAC code of SP 800-108.
 sp800HashLen :: Word8 -> Maybe Int
 sp800HashLen code
-  | code == sp800CmacPrf = Just 16
+  | Just m <- sp800CmacFor code = Just (scWidth m)
   | otherwise = prfHashLen code

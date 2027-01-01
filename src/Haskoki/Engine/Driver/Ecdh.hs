@@ -7,7 +7,6 @@ module Haskoki.Engine.Driver.Ecdh
   , isEcdhMech
   , runEcdh
   ) where
-import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
 import Data.Maybe (isJust)
@@ -17,15 +16,15 @@ import Haskoki.Engine.Backend
   , CryptoBackend (..)
   , DigestAlg
   , EcdhSpec (..)
-  , EngineResult (..)
   , KeyMaterial (..)
   )
-import Haskoki.Engine.Driver.Common (digestOfStem, x963Kdf)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
+import Haskoki.Engine.Driver.Common (agreedBytes, digestOfStem)
+import Haskoki.Operation.Effect (CryptoResult)
 import Haskoki.Recipe.Ecdh
   ( EcdhRecipe (..)
   , decodeEcdhParams
-  , ecdhKdfStem
+  , KdfLayout
+  , ecdhKdf
   , ecdhParamsValid
   , ecdhRecipeFor
   )
@@ -45,13 +44,13 @@ ecdhParamsFor mech params = do
   (_, _, peer) <- decodeEcdhParams params
   pure (if rhCofactor r then EcdhCofactor else EcdhPlain, peer)
 
--- | The X9.63 digest and shared info of covered parameters;
--- 'Nothing' under the null KDF.
-ecdhKdfFor :: ByteString -> Maybe (DigestAlg, ByteString)
+-- | The KDF and shared info of covered parameters; 'Nothing' under the
+-- null KDF.
+ecdhKdfFor :: ByteString -> Maybe ((KdfLayout, DigestAlg), ByteString)
 ecdhKdfFor params = do
   (kdf, shared, _) <- decodeEcdhParams params
-  alg <- ecdhKdfStem kdf >>= digestOfStem
-  pure (alg, shared)
+  fn <- ecdhKdf kdf >>= traverse digestOfStem
+  pure (fn, shared)
 
 -- | An ECDH mechanism regardless of parameter validity (drives the
 -- parameter-refusal branch: malformed ECDH params are
@@ -60,34 +59,11 @@ isEcdhMech :: MechanismId -> Bool
 isEcdhMech mech = isJust (ecdhRecipeFor mech)
 
 -- | ECDH agreement effects: the backend agrees the full raw
--- secret over (base key, peer public key). Under the null KDF the
--- driver truncates it to the planned length, and a planned length
--- past the secret is 'CryptoFailed' (the planner caps honestly, so
--- this fires only for hand-built effects); with a KDF the planned
--- length comes out of 'x963Kdf'. Backend key-shape refusals keep
--- their taxonomy.
+-- secret over (base key, peer public key), and 'agreedBytes' makes the
+-- output of it. Backend key-shape refusals keep their taxonomy.
 runEcdh
   :: CryptoBackend b
-  => BackendEnv b -> EcdhSpec -> Maybe (DigestAlg, ByteString) -> KeyMaterial
+  => BackendEnv b -> EcdhSpec -> Maybe ((KdfLayout, DigestAlg), ByteString) -> KeyMaterial
   -> ByteString -> Int -> IO CryptoResult
-runEcdh env spec mKdf key peer outLen
-  | outLen < 1 = pure (GotCryptoError (CryptoFailed
-      "driver: derive length out of range"))
-  | otherwise = do
-      r <- ecdhDerive env spec key (KeyDer peer)
-      case (r, mKdf) of
-        (EngineOk secret, Just (alg, shared)) -> do
-          k <- x963Kdf env alg secret shared outLen
-          pure $ case k of
-            EngineFail err -> GotCryptoError err
-            EngineOk out -> GotBytes out
-        _ -> pure $ case r of
-          EngineFail err -> GotCryptoError err
-          EngineOk secret
-            | BS.length secret < outLen -> GotCryptoError (CryptoFailed
-                "driver: derive length exceeds the agreement secret")
-            -- Truncation drops leading bytes (PKCS#11 v3.2 ECDH:
-            -- "removes bytes from the leading end"); full width
-            -- drops nothing.
-            | otherwise -> GotBytes
-                (BS.drop (BS.length secret - outLen) secret)
+runEcdh env spec mKdf key peer =
+  agreedBytes env mKdf (ecdhDerive env spec key (KeyDer peer))

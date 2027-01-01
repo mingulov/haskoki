@@ -127,7 +127,7 @@ caseByteOpsPlans = do
   case planDerive m2 st concatKeyMech baseH
       (encodeDeriveParams fBD [kid 16]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
+      assertEqual "wrong-row code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
   -- Output past the natural width refuses typed.
   case planDerive m2 st concatDataMech baseH
@@ -933,7 +933,7 @@ caseKeyMatPlans = do
   case planDerive m1 st keyMat10Mech baseH
       (encodeDeriveParams f12 [keyMatKid]) of
     KeyDenied (KeyDeny code _) ->
-      assertEqual "wrong-row code" CKR_ARGUMENTS_BAD code
+      assertEqual "wrong-row code" CKR_MECHANISM_PARAM_INVALID code
     other -> assertFailure ("wrong row must deny, got: " ++ show other)
 
 -- | Key-material protection over a base with no stored flags: the

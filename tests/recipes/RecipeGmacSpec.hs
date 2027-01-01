@@ -43,7 +43,6 @@ import Haskoki.Recipe.Gmac
   ( GmacRecipe (..)
   , gmacCodec
   , gmacCodecFor
-  , gmacIvMax
   , gmacParamsValid
   , gmacRecipeFor
   , gmacRecipes
@@ -138,8 +137,8 @@ caseParams = do
     [0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 17]
   assertBool "empty IV refused"
     (not (gmacParamsValid r (encodeGcmParams BS.empty BS.empty 16)))
-  assertBool "129-byte IV refused"
-    (not (gmacParamsValid r (encodeGcmParams (BS.replicate 129 1) BS.empty 16)))
+  assertBool "129-byte IV taken"
+    (gmacParamsValid r (encodeGcmParams (BS.replicate 129 1) BS.empty 16))
   assertBool "empty params refused" (not (gmacParamsValid r BS.empty))
   assertBool "truncated refused"
     (not (gmacParamsValid r (BS.take 10 (encodeGcmParams iv12 BS.empty 16))))
@@ -147,7 +146,6 @@ caseParams = do
 caseWidths :: IO ()
 caseWidths = do
   assertEqual "tag widths" [4, 8, 12, 13, 14, 15, 16] gmacTagLens
-  assertEqual "iv ceiling" 128 gmacIvMax
 
 -- ---------------------------------------------------------------------------
 -- Init path

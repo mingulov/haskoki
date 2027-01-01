@@ -44,6 +44,7 @@ module Haskoki.Der
   , parseDhParams
   , dhSpkiFields
   , dhPkcs8Fields
+  , x942CounterAt
   , octetPkcs8Der
   , bareSpkiDer
   , eddsaSpkiFields
@@ -103,8 +104,6 @@ module Haskoki.Der
   , rsaDerModulusBytes
   , spkiPoint
   , ecSpkiFields
-  , ecPkcs8HasPub
-  , ecSec1HasPub
   , sec1Scalar
   , pkcs8KeyOctets
   , pkcs8Bare

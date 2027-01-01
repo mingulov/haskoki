@@ -40,6 +40,7 @@ non-null ECDH KDF selector -- see mechanisms.json honesty notes.
 'Haskoki.Recipe.WrapComp'.)
 -}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TupleSections #-}
 module Haskoki.Recipe.Ecdh
   ( EcdhRecipe (..)
   , ecdhRecipes
@@ -49,7 +50,8 @@ module Haskoki.Recipe.Ecdh
   , encodeEcdhParams
   , decodeEcdhParams
   , ecdhParamsValid
-  , ecdhKdfStem
+  , KdfLayout (..)
+  , ecdhKdf
   , ecdhKdfServed
   , ecdhSecretWidth
   , ecdhSecretWidthMax
@@ -106,27 +108,43 @@ decodeEcdhParams bs = do
   (peer, rest) <- takeSized r2
   if BS.null rest then Just (kdf, shared, peer) else Nothing
 
--- | The digest of an X9.63 KDF selector. The selector in the
--- frame is the @CKD_*@ value (@CKD_SHA*_KDF@ and
--- @CKD_SHA3_*_KDF@); code 0 is @CKD_NULL@ and has no digest.
-ecdhKdfStem :: Int -> Maybe Text
-ecdhKdfStem code = lookup code
-  [ (0x02, "SHA_1"), (0x05, "SHA224"), (0x06, "SHA256")
-  , (0x07, "SHA384"), (0x08, "SHA512"), (0x0a, "SHA3_224")
-  , (0x0b, "SHA3_256"), (0x0c, "SHA3_384"), (0x0d, "SHA3_512")
-  ]
+-- | What a hash function over the agreed secret @Z@ takes as block @i@.
+data KdfLayout
+  = SecretFirst
+    -- ^ @Z || i || info@: ANSI X9.63 and the concatenation of X9.42
+  | CounterFirst
+    -- ^ @i || Z || info@: NIST SP 800-56A
+  | CounterInInfo !Int
+    -- ^ @Z || info@, with @i@ in the four bytes at this place of the
+    -- info: the ASN.1 form of X9.42
+  deriving (Eq, Show)
+
+-- | The layout and the digest of an ECDH KDF selector. The selector in
+-- the frame is the @CKD_*@ value (@CKD_SHA*_KDF@, @CKD_SHA3_*_KDF@, the
+-- same with @_SP800@, @CKD_BLAKE2B_*_KDF@); code 0 is @CKD_NULL@ and has
+-- none.
+ecdhKdf :: Int -> Maybe (KdfLayout, Text)
+ecdhKdf code = lookup code $
+  zip (0x02 : [0x05 .. 0x08] ++ [0x0a .. 0x0d]) (map (SecretFirst,) digests)
+    ++ zip [0x0e .. 0x16] (map (CounterFirst,) digests)
+    ++ zip [0x17 ..] (map (SecretFirst,)
+         ["BLAKE2B_160", "BLAKE2B_256", "BLAKE2B_384", "BLAKE2B_512"])
+  where
+    digests =
+      [ "SHA_1", "SHA224", "SHA256", "SHA384", "SHA512"
+      , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512" ]
 
 -- | Is this KDF selector served?
 ecdhKdfServed :: Int -> Bool
-ecdhKdfServed code = code == 0 || isJust (ecdhKdfStem code)
+ecdhKdfServed code = code == 0 || isJust (ecdhKdf code)
 
 -- | ECDH parameter validation: a served KDF selector with a
--- non-empty peer key. Shared data goes into the X9.63 KDF; under
--- the null KDF it is accepted and ignored. Every other selector is
--- refused.
+-- non-empty peer key. Shared data goes into the KDF, so the null
+-- KDF takes none. Every other selector is refused.
 ecdhParamsValid :: EcdhRecipe -> ByteString -> Bool
 ecdhParamsValid _ params = case decodeEcdhParams params of
-  Just (kdf, _, peer) -> ecdhKdfServed kdf && not (BS.null peer)
+  Just (kdf, shared, peer) ->
+    ecdhKdfServed kdf && not (BS.null peer) && (kdf /= 0 || BS.null shared)
   _ -> False
 
 -- | Coordinate width in bytes for a covered curve name

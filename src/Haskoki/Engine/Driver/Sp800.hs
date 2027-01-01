@@ -38,7 +38,8 @@ import Haskoki.Recipe.Sp800108
   , maxSp800Total
   , sp800Blocks
   , sp800LengthFits
-  , sp800CmacPrf
+  , Sp800Cmac (..)
+  , sp800CmacFor
   , sp800ParamsValid
   , sp800RecipeFor
   )
@@ -46,7 +47,7 @@ import Haskoki.Registry (MechanismId (..))
 
 
 -- | The PRF of one expansion.
-data Sp800Prf = Sp800Hmac !DigestAlg | Sp800Cmac
+data Sp800Prf = PrfHmac !DigestAlg | PrfCmac !Sp800Cmac
   deriving (Eq, Show)
 
 -- | SP 800-108 execution tuple: the mode, the PRF plus
@@ -68,12 +69,12 @@ sp800ParamsFor mech params = do
   r <- sp800RecipeFor mech
   guard (sp800ParamsValid r params)
   p <- decodeSp800Params params
-  (prf, hashLen) <- if spPrf p == sp800CmacPrf
-    then Just (Sp800Cmac, 16)
-    else do
+  (prf, hashLen) <- case sp800CmacFor (spPrf p) of
+    Just m -> Just (PrfCmac m, scWidth m)
+    Nothing -> do
       stem <- kdfCodeDigest (fromIntegral (spPrf p))
       alg <- digestOfStem stem
-      (,) (Sp800Hmac alg) <$> digestOutLen alg
+      (,) (PrfHmac alg) <$> digestOutLen alg
   pure (Sp800Exec (rsMode r) prf hashLen (spIv p) (spInput p))
 
 -- | An SP 800-108 mechanism (drives the parameter-refusal
@@ -118,11 +119,11 @@ sp800Expand env ex kb lens = case seMode ex of
   where
     key = KeyBytes kb
     prf msg = case sePrf ex of
-      Sp800Hmac alg -> macSign env (MacHMAC alg Nothing) key msg
-      Sp800Cmac -> case cipherCtor "CKM_AES_CBC" (BS.length kb) of
+      PrfHmac alg -> macSign env (MacHMAC alg Nothing) key msg
+      PrfCmac m -> case cipherCtor (scCipher m) (BS.length kb) of
         Just spec -> cmacTag env spec key msg
         Nothing -> pure (EngineFail (CryptoBadKey "sp800Expand"
-          "AES-CMAC needs a 16, 24 or 32 byte key"))
+          "the key has a wrong length for this CMAC"))
     h = seHashLen ex
     blocks = sum (map (sp800Blocks h) lens)
     fixedPart seg = case seg of

@@ -26,14 +26,11 @@ defaults at the planner.
 {-# LANGUAGE OverloadedStrings #-}
 module RecipePubPrivSpec (spec) where
 
-import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
-import HexBytes (hex)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Der (ecPkcs8HasPub, ecPrivateDer, ecSec1HasPub)
 import Haskoki.Operation.KeyManagement
   ( ckkDh
   , ckkDsa
@@ -48,7 +45,6 @@ import Haskoki.Operation.KeyManagement
 import Haskoki.Recipe.PubPriv
   ( PubPrivRecipe (..)
   , pubPrivBaseKeyOk
-  , pubPrivBaseMatOk
   , pubPrivCodecFor
   , pubPrivMapAttrs
   , pubPrivParamsValid
@@ -65,35 +61,7 @@ spec = testGroup "pub-from-priv recipe"
   , testCase "base scope serves four families, refuses the rest" caseScope
   , testCase "attribute map reflects, copies, forces" caseMap
   , testCase "map output key set is exactly the modeled table" caseMapShape
-  , testCase "EC halves need the embedded point" caseEmbeddedPub
-  , testCase "material gate by type" caseMatGate
   ]
-
--- | Provider P-256 PKCS#8 (pinned openssl CLI output, public
--- half embedded as SEC1 [1]).
-providerP256 :: BS.ByteString
-providerP256 = hex
-  "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420\
-  \ea3851e04e9fa14c421e7669f374493c50ea6f3d5ae5c7d57a31812bd779e8fca144\
-  \034200040146e4dc41f540fedb82ff563b9c49f92fd69f1f7e2bf4c498287c54b8c70\
-  \f2ec528757041bab6c0d808840432f506a84c1d7271fbc068a05fbce16dfdc158d2"
-
--- | Scalar-only half from our own builder (import shape).
-scalarP256 :: BS.ByteString
-scalarP256 = ecPrivateDer (hex "06082a8648ce3d030107") (BS.replicate 32 0x51)
-
--- | Raw-SEC1 half in the live keygen shape (121 bytes: version,
--- scalar, @[0]@ params, @[1]@ point; scalar/point fixed-fill).
-sec1P256 :: BS.ByteString
-sec1P256 =
-  hex "30770201010420" <> BS.replicate 32 0x51
-    <> hex "a00a06082a8648ce3d030107a14403420004" <> BS.replicate 64 0x52
-
--- | Scalar-only raw SEC1 (no @[1]@): version, scalar, params.
-sec1ScalarP256 :: BS.ByteString
-sec1ScalarP256 =
-  hex "30310201010420" <> BS.replicate 32 0x51
-    <> hex "a00a06082a8648ce3d030107"
 
 caseRowLookup :: IO ()
 caseRowLookup = do
@@ -195,36 +163,3 @@ caseMapShape = do
     , AttrKeyGenMechanism
     ]
     (Map.keys got)
-
-caseEmbeddedPub :: IO ()
-caseEmbeddedPub = do
-  assertEqual "provider vector length" 138 (BS.length providerP256)
-  assertBool "provider half embeds" (ecPkcs8HasPub providerP256)
-  assertBool "scalar-only lacks" (not (ecPkcs8HasPub scalarP256))
-  assertBool "garbage lacks"
-    (not (ecPkcs8HasPub (BS.replicate 64 0xAA)))
-  assertBool "truncation lacks"
-    (not (ecPkcs8HasPub (BS.take 100 providerP256)))
-  assertEqual "sec1 vector length" 121 (BS.length sec1P256)
-  assertBool "sec1 half embeds" (ecSec1HasPub sec1P256)
-  assertBool "sec1 scalar-only lacks" (not (ecSec1HasPub sec1ScalarP256))
-  assertBool "sec1 garbage lacks"
-    (not (ecSec1HasPub (BS.replicate 64 0xAA)))
-  assertBool "sec1 truncation lacks"
-    (not (ecSec1HasPub (BS.take 100 sec1P256)))
-  assertBool "framings do not cross-match"
-    (not (ecPkcs8HasPub sec1P256) && not (ecSec1HasPub providerP256))
-
-caseMatGate :: IO ()
-caseMatGate = do
-  assertBool "EC embedded serves"
-    (pubPrivBaseMatOk ckkEc providerP256)
-  assertBool "EC scalar-only refuses"
-    (not (pubPrivBaseMatOk ckkEc scalarP256))
-  assertBool "EC sec1 embedded serves"
-    (pubPrivBaseMatOk ckkEc sec1P256)
-  assertBool "EC sec1 scalar-only refuses"
-    (not (pubPrivBaseMatOk ckkEc sec1ScalarP256))
-  mapM_ (\k -> assertBool ("passthrough: " ++ show k)
-    (pubPrivBaseMatOk k "opaque"))
-    [ckkRsa, ckkEcMontgomery, ckkEcEdwards]

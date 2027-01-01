@@ -9,6 +9,7 @@ this (and 'Haskoki.Engine.Driver.Result'); nothing here imports a
 family. 'Haskoki.Engine.Driver' re-exports 'KeyResolver' so existing
 imports keep working.
 -}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Engine.Driver.Common
   ( KeyResolver
@@ -24,7 +25,8 @@ module Haskoki.Engine.Driver.Common
   , levelOfName
 
   , xorB
-  , x963Kdf
+  , agreedBytes
+  , hashKdf
   , Tagger
   , tagWithKeyBytes
   , macVerdict
@@ -52,6 +54,7 @@ import Haskoki.Bytes (sameBytes, u32be)
 import Haskoki.Model (Model (..))
 import Haskoki.Operation.KeyManagement (keyBytesOf)
 import Haskoki.Operation.Effect (CryptoEffect, CryptoResult (..))
+import Haskoki.Recipe.Ecdh (KdfLayout (..))
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe, wceCofactor)
 import Haskoki.Types (ObjectId)
 
@@ -94,24 +97,47 @@ firstBytes n made = case made of
   EngineFail err -> GotCryptoError err
   EngineOk out -> GotBytes (BS.take n out)
 
--- | The ANSI X9.63 KDF: the first @n@ bytes of
--- @H(Z || 1 || info) || H(Z || 2 || info) || ...@ with a
--- four-byte counter.
-x963Kdf
+-- | The hash functions over an agreed secret: the first @n@ bytes of
+-- @H(block 1) || H(block 2) || ...@, where 'KdfLayout' says how the
+-- secret, the four-byte counter and the info make a block.
+hashKdf
   :: CryptoBackend b
-  => BackendEnv b -> DigestAlg -> ByteString -> ByteString -> Int
+  => BackendEnv b -> (KdfLayout, DigestAlg) -> ByteString -> ByteString -> Int
   -> IO (EngineResult ByteString)
-x963Kdf env alg z info n = go 1 0 []
+hashKdf env (layout, alg) z info n = go 1 0 []
   where
+    blockOf counter = case layout of
+      SecretFirst -> z <> counter <> info
+      CounterFirst -> counter <> z <> info
+      CounterInInfo at -> let (before, rest) = BS.splitAt at info
+        in z <> before <> counter <> BS.drop 4 rest
     go counter have blocks
       | have >= n = pure (EngineOk (BS.take n (BS.concat (reverse blocks))))
       | otherwise = do
-          r <- digestOneShot env alg (z <> u32be counter <> info)
+          r <- digestOneShot env alg (blockOf (u32be counter))
           case r of
             EngineOk block | not (BS.null block) ->
               go (counter + 1) (have + BS.length block) (block : blocks)
             EngineOk _ -> pure (EngineFail (CryptoInvalidState "driver" "empty KDF block"))
             EngineFail err -> pure (EngineFail err)
+
+-- | The output of a key agreement: what the KDF makes of the secret, or
+-- its last bytes (PKCS#11 v3.2, ECDH and DH: a shorter key "removes bytes
+-- from the leading end"). A length past the secret is 'CryptoFailed': the
+-- planner caps it, so only a hand-built effect gets here.
+agreedBytes
+  :: CryptoBackend b
+  => BackendEnv b -> Maybe ((KdfLayout, DigestAlg), ByteString)
+  -> IO (EngineResult ByteString) -> Int -> IO CryptoResult
+agreedBytes env mKdf agree outLen
+  | outLen < 1 = failed "derive length out of range"
+  | otherwise = agree >>= \case
+      EngineFail err -> pure (GotCryptoError err)
+      EngineOk secret
+        | Just (fn, info) <- mKdf -> firstBytes outLen <$> hashKdf env fn secret info outLen
+        | BS.length secret < outLen -> failed "derive length exceeds the agreement secret"
+        | otherwise -> pure (GotBytes (BS.drop (BS.length secret - outLen) secret))
+  where failed why = pure (GotCryptoError (CryptoFailed ("driver: " ++ why)))
 
 -- | The agreement spec for a composition row: cofactor from
 -- the row (COF over EC only; X over Montgomery is plain).

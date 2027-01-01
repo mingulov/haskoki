@@ -1007,7 +1007,7 @@ void roundtrip_import_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             badpm.ulParameterLen = sizeof(garbage);
             rv = f->C_DeriveKey(sess, &badpm, prfBase, ptmpl, 6, &pd3);
             if (!isProxy) {
-              CHECKC(rv == CKR_ARGUMENTS_BAD && pd3 == 0,
+              CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && pd3 == 0,
                      "TLS-PRF with garbage params refused typed");
             } else {
               /* Derive-path shape gate fails closed on the zero
@@ -1294,7 +1294,7 @@ void roundtrip_import_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             badkm.ulParameterLen = sizeof(garbage);
             rv = f->C_DeriveKey(sess, &badkm, tbase, ttmpl, 6, &td5);
             if (!isProxy) {
-              CHECKC(rv == CKR_ARGUMENTS_BAD,
+              CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
                      "TLS KDF with garbage params refused typed");
             } else {
               /* The shim sends the undersized image (65 < 72) as
@@ -1482,7 +1482,7 @@ void roundtrip_import_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             kbad.ulParameterLen = sizeof(garbage);
             rv = f->C_DeriveKey(sess, &kbad, kbase, kdtmpl, 6, &kd0b);
             if (!isProxy) {
-              CHECKC(rv == CKR_ARGUMENTS_BAD,
+              CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
                      "IKE with garbage params refused typed");
             } else {
               /* The shim sends the undersized image (65 < 72) as
@@ -1636,7 +1636,7 @@ void roundtrip_import_legs(struct rt_fixture *fx, CK_SESSION_HANDLE sess) {
             bm1.ulParameterLen = 8;
             rv = f->C_DeriveKey(sess, &bm1, bbase, bdtmpl, 6, &bd4);
             if (!isProxy) {
-              CHECKC(rv == CKR_ARGUMENTS_BAD,
+              CHECKC(rv == CKR_MECHANISM_PARAM_INVALID,
                      "concat-data with short params refused typed");
             } else {
               /* The shim sends the undersized image (8 < 16)

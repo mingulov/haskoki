@@ -108,7 +108,7 @@ import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong)
 import Foreign.Ptr (Ptr, nullPtr)
 
-import Haskoki.Bytes (foldBE)
+import Haskoki.Bytes (foldBE, w64be)
 import Haskoki.FFI.Memory (writable)
 import Haskoki.FFI.NativeTemplates (chaseAttrRecords)
 import Haskoki.FFI.Struct
@@ -117,7 +117,7 @@ import Haskoki.Recipe.ByteOps (ByteOpsKind (..), ByteOpsRecipe (..), byteOpsReci
 import Haskoki.Recipe.Ccm (ccmRecipeFor, encodeCcmParams)
 import Haskoki.Recipe.Chacha20
 import Haskoki.Recipe.Cipher (ctrRecipeFor, encodeCtrParams, encodeRc2CbcParams, rc2RecipeFor)
-import Haskoki.Recipe.Dh (DhRecipe (..), dhRecipeFor, encodeDhParams)
+import Haskoki.Recipe.Dh (DhRecipe (..), dhRecipeFor, encodeDhKdfParams, encodeDhParams)
 import Haskoki.Recipe.Ecdh (ecdhRecipeFor, encodeEcdhParams)
 import Haskoki.Recipe.Eddsa (eddsaRecipeFor, encodeEddsaParams)
 import Haskoki.Recipe.EncryptData (EncryptDataRecipe (..), encryptDataRecipeFor)
@@ -138,6 +138,7 @@ import Haskoki.Recipe.Otp
   )
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.PqcSign
+import Haskoki.Recipe.Digest (rsaHashes)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams, rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaPss (encodePssParams, rsaPssRecipeFor)
 import Haskoki.Recipe.Sp800108
@@ -257,14 +258,10 @@ wrapCompRsaStruct = canonical <$> word <*> pointed oaepFields
     canonical aesBits (digest, mgf, label) =
       encodeWrapCompRsaParams digest mgf label (fromIntegral aesBits)
 
--- | @CKM_*@ hash ids.
+-- | The @CKM_*@ ids of the hashes that OAEP and PSS take.
 digestStemByCkm :: Map Word64 Text
 digestStemByCkm = Map.fromList
-  [ (mustGeneratedId ("CKM_" <> stem), stem)
-  | stem <-
-      [ "MD5", "SHA_1", "SHA224", "SHA256", "SHA384", "SHA512"
-      , "SHA3_224", "SHA3_256", "SHA3_384", "SHA3_512", "RIPEMD160" ]
-  ]
+  [ (mustGeneratedId ("CKM_" <> stem), stem) | (stem, _) <- rsaHashes ]
 
 -- | @CKG_MGF1_*@ ids. The generated names have no @CKG_@ values.
 mgfStemByCkg :: Map Word64 Text
@@ -419,14 +416,10 @@ wrapCompEcdhStruct :: Struct ByteString
 wrapCompEcdhStruct = canonical <$> word <*> kdfSelector <*> blobLengthFirst
   where canonical aesBits kdf shared = encodeWrapCompEcdhParams kdf shared (fromIntegral aesBits)
 
--- | The layout of the ECDH struct. There is no KDF and no place for shared
--- data.
+-- | The layout of the ECDH struct.
 dhX942Struct :: Struct ByteString
-dhX942Struct = orRefuse (canonical <$> kdfSelector <*> blobLengthFirst <*> blobLengthFirst)
-  where
-    canonical kdf shared peer = do
-      guard (kdf == 0 && BS.null shared)
-      Just (encodeDhParams 0 peer)
+dhX942Struct = canonical <$> kdfSelector <*> blobLengthFirst <*> blobLengthFirst
+  where canonical kdf other peer = encodeDhKdfParams kdf peer other
 
 -- | PKCS #3 has no struct: the parameter is the value of the peer. It
 -- always wraps whole, also when it looks like a canonical image. A longer
@@ -589,9 +582,7 @@ keyMatSizes mac key iv export = do
 -- HKDF
 
 -- | A salt or an info string belongs to its stage; without the stage it is
--- ignored. A salt without its bytes or its key is a bad argument. A salt
--- that is a key, and a hash outside SHA-1 and SHA-2, are well formed but
--- not served.
+-- ignored. A salt without its bytes or its key is a bad parameter.
 hkdfStruct :: MechanismId -> Struct (Either ReturnCode ByteString)
 hkdfStruct mid = chased params $
   (,,,,) <$> flags2 <*> word <*> word <*> ((,,) <$> pointer <*> word <*> word) <*> ((,) <$> pointer <*> word)
@@ -607,9 +598,12 @@ hkdfStruct mid = chased params $
         salt <- mSalt
         info <- mInfo
         Just $ case hkdfPrfCodeFor (MechanismId prf) (mid == hkdfDataMech) of
-          Just code | not (extract && saltType == saltIsKey) ->
-            Right (encodeHkdfInfo code (bit extract 1 .|. bit expand 2) salt info)
+          Just code
+            | extract && saltType == saltIsKey ->
+                Right (encodeHkdfInfo code (stages .|. 4) (w64be saltKey) info)
+            | otherwise -> Right (encodeHkdfInfo code stages salt info)
           _ -> Left CKR_MECHANISM_PARAM_INVALID
+      where stages = bit extract 1 .|. bit expand 2
     stage on p len = if on then chaseBytes p len else pure (Just BS.empty)
     bit on b = if on then b else 0
     (saltIsNull, saltIsData, saltIsKey) = (1, 2, 4)
@@ -626,14 +620,10 @@ optionalKey present key
 
 ikePrfPlusStruct, ikePrfStruct, ike1PrfStruct, ike1ExtStruct, ike2MultiStruct, ike2ResumeStruct
   :: Struct ByteString
--- | A seed key is not served.
-ikePrfPlusStruct = orRefuse (canonical <$> word <*> flag <*> word <*> blob)
-  where
-    canonical prf hasSeedKey _seedKey seed =
-      ikePrfPlusToCanonical prf seed <$ guard (not hasSeedKey)
-ikePrfStruct = orRefuse
-  ((\prf (dataAsKey, rekey) -> ikePrfToCanonical prf dataAsKey rekey)
-    <$> word <*> flags2 <*> blob <*> blob <*> word)
+ikePrfPlusStruct = orRefuse
+  (ikePrfPlusToCanonical <$> word <*> flag <*> word <*> blob)
+ikePrfStruct = (\prf (dataAsKey, rekey) -> ikePrfToCanonical prf dataAsKey rekey)
+  <$> word <*> flags2 <*> blob <*> blob <*> word
 ike1PrfStruct = orRefuse
   (ike1PrfToCanonical <$> word <*> flag <*> word <*> word <*> blob <*> blob <*> byte)
 ike1ExtStruct = orRefuse (ike1ExtToCanonical <$> word <*> flag <*> word <*> blob)
@@ -644,14 +634,16 @@ ike2ResumeStruct = ike2ResumeToCanonical <$> word <*> blob <*> blob
 
 -- | A PRF without a code becomes code 0, which the recipe refuses with its
 -- own answer.
-ikePrfPlusToCanonical :: Word64 -> ByteString -> ByteString
-ikePrfPlusToCanonical prf seed = encodeIkeParams (ikePrf prf) 0 0 0 seed BS.empty 0
+ikePrfPlusToCanonical :: Word64 -> Bool -> Word64 -> ByteString -> Maybe ByteString
+ikePrfPlusToCanonical prf hasSeedKey seedKey seed = do
+  key <- optionalKey hasSeedKey seedKey
+  Just (encodeIkeParams (ikePrf prf) 0 0 key seed BS.empty 0)
 
--- | The rekey form takes a second key and is not served.
-ikePrfToCanonical :: Word64 -> Bool -> Bool -> ByteString -> ByteString -> Word64 -> Maybe ByteString
-ikePrfToCanonical prf dataAsKey rekey ni nr _newKey = do
-  guard (not rekey)
-  Just (encodeIkeParams (ikePrf prf) (if dataAsKey then 1 else 0) 0 0 ni nr 0)
+-- | Flag 1 is data-as-key, flag 2 rekey, which the new key goes with.
+ikePrfToCanonical :: Word64 -> Bool -> Bool -> ByteString -> ByteString -> Word64 -> ByteString
+ikePrfToCanonical prf dataAsKey rekey ni nr newKey =
+  encodeIkeParams (ikePrf prf) (fromIntegral (fromEnum dataAsKey + 2 * fromEnum rekey)) 0
+    (if rekey then newKey else 0) ni nr 0
 
 ike1PrfToCanonical
   :: Word64 -> Bool -> Word64 -> Word64 -> ByteString -> ByteString -> Word8 -> Maybe ByteString

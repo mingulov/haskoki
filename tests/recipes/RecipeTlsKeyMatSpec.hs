@@ -251,7 +251,7 @@ casePlan = do
       assertEqual "block total" 32 total
     other -> assertFailure ("expected effect, got " ++ show other)
   -- Malformed frames refuse typed.
-  expectDeny "junk params" CKR_ARGUMENTS_BAD
+  expectDeny "junk params" CKR_MECHANISM_PARAM_INVALID
     (planDerive m testSession tls12Mech baseHandle
       (encodeDeriveParams "junk" [keyMatTmpl]))
   -- A template length refuses: lengths come from params.

@@ -54,10 +54,6 @@ gcmRecipeFor (MechanismId m)
 gcmTagLens :: [Int]
 gcmTagLens = [4, 8, 12, 13, 14, 15, 16]
 
--- | Maximum caller IV in bytes: the limit of libcrypto.
-gcmIvMax :: Int
-gcmIvMax = 128
-
 -- | Encode GCM parameters: tag length, IV length, IV, AAD.
 encodeGcmParams :: ByteString -> ByteString -> Int -> ByteString
 encodeGcmParams iv aad tagLen =
@@ -83,5 +79,4 @@ gcmParamsValid _ bs = case decodeGcmParams bs of
   Just (iv, _, tagLen) ->
     tagLen `elem` gcmTagLens
       && BS.length iv >= 1
-      && BS.length iv <= gcmIvMax
   Nothing -> False

@@ -111,7 +111,7 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
       pdm.ulParameterLen = 1;
       pDerived = 0;
       rv = f->C_DeriveKey(wsess, &pdm, pPriv, pdtmpl, 3, &pDerived);
-      CHECKC(rv == CKR_ARGUMENTS_BAD && pDerived == 0,
+      CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && pDerived == 0,
              "pubpriv RSA params refused");
       pdm.pParameter = NULL_PTR;
       pdm.ulParameterLen = 0;
@@ -442,10 +442,13 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
       {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 PRF refused typed");
-        hkdf.prfHashMechanism = CKM_SHA3_256_HMAC;
+        CHECKC(rv == CKR_OK && bad != 0, "SHA-3 PRF served");
+        rv = f->C_DestroyObject(wsess, bad);
+        CHECKC(rv == CKR_OK, "SHA-3 key destroyed");
+        bad = 0;
+        hkdf.prfHashMechanism = CKM_AES_ECB;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "SHA-3 HMAC PRF refused");
+        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "a cipher as the PRF refused");
         CHECKC(bad == 0, "refused derive writes no handle");
       }
       /* Extract-only gives a key as long as the hash. */
@@ -464,24 +467,32 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
         CHECKC(rv == CKR_OK && get[0].ulValueLen == 32,
                "extract-only VALUE reads 32 bytes");
       }
-      /* Salt supplied as a key object is unserved. */
+      /* The salt can be a key; consumer_standard_rules compares the values. */
       hkdf.bExpand = CK_TRUE;
       hkdf.ulSaltType = CKF_HKDF_SALT_KEY;
-      hkdf.hSaltKey = sealedKey;
       {
-        CK_OBJECT_HANDLE bad = 0;
+        CK_OBJECT_HANDLE salted = 0, bad = 0;
+        hkdf.hSaltKey = hkdfBase;
+        rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &salted);
+        CHECKC(rv == CKR_OK && salted != 0, "salt-key served");
+        rv = f->C_DestroyObject(wsess, salted);
+        CHECKC(rv == CKR_OK, "salted key destroyed");
+        hkdf.hSaltKey = 0xdeadUL;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "salt-key refused typed");
+        /* The proxy has its own code for it, pkcs11-proxy-ng#93. */
+        CHECKC(rv == (isProxy ? CKR_OBJECT_HANDLE_INVALID : CKR_KEY_HANDLE_INVALID) &&
+                   bad == 0,
+               "unknown salt key refused");
       }
       hkdf.hSaltKey = 0;
-      /* Malformed calls stay ARGUMENTS_BAD. */
+      /* Malformed calls are PARAM_INVALID. */
       hkdf.ulSaltType = CKF_HKDF_SALT_NULL;
       hkdf.bExtract = CK_FALSE;
       hkdf.bExpand = CK_FALSE;
       {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_ARGUMENTS_BAD, "no stage selected refused");
+        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "no stage selected refused");
       }
       hkdf.bExpand = CK_TRUE;
       /* The stage that does not run takes nothing from its fields. The
@@ -518,7 +529,7 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
       {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
-        CHECKC(rv == CKR_ARGUMENTS_BAD, "unknown salt type refused");
+        CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "unknown salt type refused");
       }
       hkdf.ulSaltType = CKF_HKDF_SALT_DATA;
       hkdf.pSalt = NULL_PTR;
@@ -527,13 +538,13 @@ void roundtrip_derive_legs(struct rt_fixture *fx) {
         CK_OBJECT_HANDLE bad = 0;
         rv = f->C_DeriveKey(wsess, &dhkdf, hkdfBase, ktmpl, 5, &bad);
         /* The malformed call is refused in both topologies; the
-         * backend's ARGUMENTS_BAD now surfaces unchanged through
+         * backend's code surfaces unchanged through
          * the proxy (v0.2.0 refused shim-side with PARAM_INVALID). */
         if (!isProxy) {
-          CHECKC(rv == CKR_ARGUMENTS_BAD, "NULL salt with length refused");
+          CHECKC(rv == CKR_MECHANISM_PARAM_INVALID, "NULL salt with length refused");
         } else {
-          CHECKC(rv == CKR_ARGUMENTS_BAD && bad == 0,
-                 "proxied NULL salt refused with backend ARGS_BAD");
+          CHECKC(rv == CKR_MECHANISM_PARAM_INVALID && bad == 0,
+                 "proxied NULL salt refused with the backend code");
         }
       }
       /* 11g HKDF-DATA: the same KDF with data-object outputs. */

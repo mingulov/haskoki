@@ -192,20 +192,20 @@ caseParams = do
       good = encodeEcdhParams 0 BS.empty p256Pub
   assertEqual "roundtrip" (Just (0, BS.empty, p256Pub)) (decodeEcdhParams good)
   assertBool "null kdf valid" (ecdhParamsValid r good)
-  assertBool "shared data ignored, still valid"
-    (ecdhParamsValid r (encodeEcdhParams 0 "shared" p256Pub))
+  assertBool "shared data without a function refused"
+    (not (ecdhParamsValid r (encodeEcdhParams 0 "shared" p256Pub)))
   assertBool "cofactor row takes the same params"
     (ecdhParamsValid (recipeOf "CKM_ECDH1_COFACTOR_DERIVE") good)
-  -- The X9.63 selectors (CKD_SHA*_KDF) are served, with shared
-  -- info; every other selector is refused.
+  -- The functions of X9.63, SP 800-56A and BLAKE2b are served, with
+  -- shared info; those of X9.42 and unknown ones are refused.
   mapM_ (\k ->
     assertBool ("kdf served: " ++ show k)
       (ecdhParamsValid r (encodeEcdhParams k "shared" p256Pub))
-    ) [2, 5, 6, 7, 8, 10, 11, 12, 13]
+    ) ([2, 5, 6, 7, 8] ++ [10 .. 26])
   mapM_ (\k ->
     assertBool ("kdf refused: " ++ show k)
       (not (ecdhParamsValid r (encodeEcdhParams k BS.empty p256Pub)))
-    ) [1, 3, 4, 9, 14, 23, 0x7fffffff]
+    ) [1, 3, 4, 9, 27, 0x7fffffff]
   -- Framing faults refuse.
   assertBool "empty refused" (not (ecdhParamsValid r BS.empty))
   assertBool "truncated refused"
@@ -408,10 +408,8 @@ casePlan = do
         ecdhMech baseHandle (blob p256Pub [derivedTmplNoLen]) of
     KeyEffect _ (FxDerive _ _ _ _ _ total) -> assertEqual "opaque default total" 72 total
     other -> assertFailure ("expected defaulted effect, got " ++ show other)
-  -- Open-ended SHA-KDF generic secrets have no well-defined
-  -- length, so they keep INCOMPLETE without one. HKDF instead
-  -- defaults to the hash length: the mechanism doc says VALUE_LEN
-  -- "should be set" (non-mandatory), and callers omit it.
+  -- HKDF and the digest derivations default to the hash length:
+  -- callers omit the length.
   case planDerive gm0 testSession (MechanismId ckm_HKDF_DERIVE)
       baseHandle (encodeDeriveParams (encodeHkdfInfo 4 0x02 BS.empty "info") [derivedTmplNoLen]) of
     KeyEffect (PwDerive [po] [n]) (FxDerive _ _ _ _ _ total) -> do
@@ -433,7 +431,7 @@ casePlan = do
         (Map.lookup AttrValueLen (poAttrs po))
     other -> assertFailure ("hkdf512 must default the length, got " ++ show other)
   let gm = mkBaseModel ckkGenericSecret (BS.replicate 32 0x11) True
-  expectDeny "sha-kdf generic needs length" CKR_TEMPLATE_INCOMPLETE
+  expectLens "sha-kdf default width" [32]
     (planDerive gm testSession (MechanismId ckm_SHA256_KEY_DERIVATION)
       baseHandle (encodeDeriveParams BS.empty [derivedTmplNoLen]))
 

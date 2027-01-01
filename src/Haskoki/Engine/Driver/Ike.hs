@@ -18,6 +18,7 @@ module Haskoki.Engine.Driver.Ike
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Monad (guard)
+import Data.Foldable (fold)
 import Data.Maybe (fromMaybe)
 import Data.Word (Word8)
 
@@ -92,7 +93,8 @@ isIkeMech mech = case ikeRecipeFor mech of
 
 -- | The IKE rows needing an aux key: IKEv1-PRF takes the
 -- keygxy input (the planner resolves it onto 'fxKey2'); the
--- extended row takes it optionally, the others never.
+-- extended row and prf+ take one optionally, and the PRF row one
+-- to rekey (the planner sees to that).
 ikeNeedsAux :: IkeExec -> Bool
 ikeNeedsAux ex = ieKind ex == Ike1Prf
 
@@ -120,14 +122,15 @@ runIke env ex key mAux prev outLen = withSecret key $ \kb ->
         | outLen >= 1
         , Just h <- digestOutLen (ieAlg ex)
         , (outLen + h - 1) `div` h <= 255 ->
-            firstBytes outLen <$> ikePrfPlusExpand env (ieAlg ex) kb (ieBlob1 ex) outLen
+            firstBytes outLen <$>
+              ikePrfPlusExpand env (ieAlg ex) kb (fold auxB <> ieBlob1 ex) outLen
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE prf+ length out of range"))
       IkePrf
         | outLen >= 1, Just h <- digestOutLen (ieAlg ex), outLen <= h -> do
-            let (kk, msg) = if ieFlags ex == 1
-                  then (ieBlob1 ex <> ieBlob2 ex, kb)
-                  else (kb, ieBlob1 ex <> ieBlob2 ex)
+            let nonces = ieBlob1 ex <> ieBlob2 ex
+                (kk, msg) = if ieFlags ex == 1
+                  then (nonces, kb) else (kb, fold auxB <> nonces)
             firstBytes outLen <$> macSign env (MacHMAC (ieAlg ex) Nothing) (KeyBytes kk) msg
         | otherwise -> pure (GotCryptoError (CryptoFailed
             "driver: IKE PRF length out of range"))

@@ -558,8 +558,8 @@ casePubPrivEc = withSynth $ \answer -> do
         ]
       blob = encodeDeriveParams BS.empty [tmpl]
   -- The live keygen shape is raw SEC1; PKCS#8 with an embedded
-  -- half plans too. Scalar-only halves in either framing
-  -- refuse: y-recovery is Fp math.
+  -- half plans too, and so do halves with the scalar alone: the
+  -- engine computes the point.
   (m1, privH) <- plantKey m0 st privT pubPrivSec1P256
   case planDerive m1 st pubPrivMech privH blob of
     KeyEffect pw fx -> do
@@ -583,12 +583,12 @@ casePubPrivEc = withSynth $ \answer -> do
     other -> assertFailure ("pkcs8 embedded refused, got: " ++ show other)
   (m4, privH2) <- plantKey m3 st privT (ecPrivateDer oid (BS.replicate 32 0x51))
   case planDerive m4 st pubPrivMech privH2 blob of
-    KeyDenied d -> assertEqual "scalar code" CKR_TEMPLATE_INCOMPLETE (kdCode d)
-    other -> assertFailure ("scalar-only accepted, got: " ++ show other)
+    KeyEffect {} -> pure ()
+    other -> assertFailure ("scalar-only refused, got: " ++ show other)
   (m5, privH3) <- plantKey m4 st privT pubPrivSec1ScalarP256
   case planDerive m5 st pubPrivMech privH3 blob of
-    KeyDenied d -> assertEqual "sec1 scalar code" CKR_TEMPLATE_INCOMPLETE (kdCode d)
-    other -> assertFailure ("sec1 scalar-only accepted, got: " ++ show other)
+    KeyEffect {} -> pure ()
+    other -> assertFailure ("sec1 scalar-only refused, got: " ++ show other)
 
 -- | Derive the public key of a planted P-256 private key, the engine
 -- answering with its SPKI. The action gets the curve OID, the point,
@@ -752,7 +752,7 @@ casePubPrivRefusals = withSynth $ \_answer -> do
   assertEqual "class code" CKR_KEY_TYPE_INCONSISTENT c4
   -- Non-empty params refuse.
   c5 <- denyCode m5 rsaH (encodeDeriveParams "params" [rsaTmpl])
-  assertEqual "params code" CKR_ARGUMENTS_BAD c5
+  assertEqual "params code" CKR_MECHANISM_PARAM_INVALID c5
   -- Template count is exactly one.
   c6 <- denyCode m5 rsaH (encodeDeriveParams BS.empty [])
   assertEqual "zero templates code" CKR_ARGUMENTS_BAD c6

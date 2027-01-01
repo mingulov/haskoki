@@ -148,16 +148,19 @@ caseParams = do
   let pkcs = recipeOf "CKM_DH_PKCS_DERIVE"
       good = encodeDhParams 0 dhPeerB
   assertBool "null-KDF + peer valid" (dhParamsValid pkcs good)
-  assertEqual "roundtrip" (Just (0, dhPeerB)) (decodeDhParams good)
-  -- Every nonzero KDF selector refuses (deferred dimension).
+  assertEqual "roundtrip" (Just (0, dhPeerB, BS.empty)) (decodeDhParams good)
+  -- The structure of this mechanism is the peer alone.
   assertBool "kdf 1 refuses" (not (dhParamsValid pkcs (encodeDhParams 1 dhPeerB)))
   assertBool "kdf 6 refuses" (not (dhParamsValid pkcs (encodeDhParams 6 dhPeerB)))
   assertBool "empty peer refuses" (not (dhParamsValid pkcs (encodeDhParams 0 BS.empty)))
   assertBool "garbage refuses" (not (dhParamsValid pkcs "not-a-frame"))
-  -- X9.42 row: same shape, same null-KDF-only rule.
+  -- X9.42 has the null function and its own two.
   let x9 = recipeOf "CKM_X9_42_DH_DERIVE"
   assertBool "x942 null-KDF valid" (dhParamsValid x9 good)
-  assertBool "x942 kdf refuses" (not (dhParamsValid x9 (encodeDhParams 2 dhPeerB)))
+  assertEqual "x942 functions without other info" [4]
+    [k | k <- [1 .. 8], dhParamsValid x9 (encodeDhParams k dhPeerB)]
+  assertBool "x942 null-KDF with other info refuses"
+    (not (dhParamsValid x9 (good <> "other")))
 
 caseFraming :: IO ()
 caseFraming = do
@@ -166,7 +169,7 @@ caseFraming = do
     (decodeDhParams (BS.take (BS.length good - 1) good))
   assertEqual "short header refuses" Nothing
     (decodeDhParams (BS.take 10 good))
-  assertEqual "trailing refuses" Nothing
+  assertEqual "the rest is the other info" (Just (0, dhPeerB, "x"))
     (decodeDhParams (good <> "x"))
   -- Overrun length (peerLen past the buffer) refuses.
   let badLen = encodeDhParams 0 BS.empty
