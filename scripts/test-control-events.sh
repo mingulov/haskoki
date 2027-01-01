@@ -191,7 +191,8 @@ rules=[r for r in rows if r.get("disposition")=="rule"]
 assert len(rules)==1, rules
 r=rules[0]
 assert r["rule_kind"]=="output" and r["slot"]==0, r
-assert r["reason"]=="output C_Sign:flip, call 1", r' || fail "output row"
+# pkcs11-tool of OpenSC 0.27 asks for the length first.
+assert r["reason"] in ("output C_Sign:flip, call 1", "output C_Sign:flip, call 2"), r' || fail "output row"
   echo "output counts when it changed the bytes: ok"
   "$CTL126" live --dir "$WORK126/token" clear > /dev/null || fail "live clear"
   HASKOKI_TRACE="$TRACE126" HASKOKI_CONFIG="$WORK126/token/haskoki.toml" \
