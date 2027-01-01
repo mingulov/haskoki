@@ -9,7 +9,7 @@ and downstream choices, not a list of filed upstream bugs.
 Haskoki sets both p and q sizes explicitly rather than relying on the
 provider's q-size default. The defaults are 1024/160, 2048/256, and
 3072/256 bits; 2048/224 is honored when requested. See the DSA parameter
-handling in [ossl4_ctx.c](../cbits/ossl4_ctx.c).
+handling in [ossl4_ec.c](../cbits/ossl4_ec.c).
 
 The seed-dependent `CKM_DSA_PROBABILISTIC_PARAMETER_GEN`,
 `CKM_DSA_SHAWE_TAYLOR_PARAMETER_GEN`, and `CKM_DSA_FIPS_G_GEN` routes remain

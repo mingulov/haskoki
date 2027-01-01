@@ -177,7 +177,7 @@ assertStdEmpty inst = do
   assertEqual "zero bindings" 0 . Map.size =<< readIORef (siAsyncBindings inst)
   views <- readIORef (siAsyncViews inst)
   forM_ (Map.elems views) $ \view ->
-    liveCount view >>= assertZero "live_handles" "zero native handles"
+    liveCount view >>= assertZero "live_handles" "zero live jobs of a view"
 
 stdDigestCall :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 stdDigestCall ctx h pOut pLen = BS.useAsCStringLen "abc" $ \(pIn, nIn) ->

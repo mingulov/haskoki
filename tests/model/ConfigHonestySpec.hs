@@ -107,7 +107,7 @@ caseSchemaRefused =
 
 -- | ENFORCED: kind routes the store ('openStdStore': memory opens
 -- transient, sqlite opens the explicit path). Routing behavior is
--- pinned by FfiAsync.Open caseStdSuccess/caseStdBadSqlite; the
+-- pinned by FfiAsyncSpec caseStdSuccess/caseStdBadSqlite; the
 -- sqlite-requires-path half by ConfigSpec caseNoSilentShare.
 caseStorageKindBad :: IO ()
 caseStorageKindBad =

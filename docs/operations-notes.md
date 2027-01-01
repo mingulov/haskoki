@@ -1338,7 +1338,7 @@ xor-fold shape (`ctEq`); no uniform running-time guarantee is made
 for Haskell paths.
 Native code cleanses scoped native buffers,
 including HMAC scratch (sized `OPENSSL_clear_free` on returned
-buffers plus cipher-scratch cleansing in `cbits/ossl4_ctx.c`); no
+buffers plus cipher-scratch cleansing in `cbits/ossl4_*.c`); no
 general memory-zeroization promise is made, and SQLite blobs
 persist until deleted.
 

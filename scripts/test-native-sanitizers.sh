@@ -1,7 +1,7 @@
 #!/bin/sh
 # scripts/test-native-sanitizers.sh: targeted GCC ASan/UBSan qualification of
-# the ossl4 shim boundary. Compiles cbits/ossl4_ctx.c into the C harness
-# tests/c/ossl4_sanitize.c in two source configurations (hooks / prod),
+# the ossl4 shim boundary. Compiles cbits/ossl4_*.c into the C harness
+# tests/c/ossl4_sanitize*.c in two source configurations (hooks / prod),
 # instrumented: an instrumented harness, not the shipped object. libcrypto
 # and GHC are not instrumented. Unsupported instrumentation is an OPEN gate
 # (exit 3), never a pass.
@@ -25,6 +25,10 @@ if [ -e "$ART" ]; then
 fi
 mkdir -p "$ART/bin" "$ART/logs" || exit 1
 CC=${CC:-gcc}; OSSL=/opt/openssl
+SHIM="cbits/ossl4_ctx.c cbits/ossl4_cipher.c cbits/ossl4_ec.c cbits/ossl4_kex.c
+  cbits/ossl4_rsa.c cbits/ossl4_pq.c cbits/ossl4_testhooks.c"
+HARNESS="tests/c/ossl4_sanitize.c tests/c/ossl4_sanitize_alloc.c
+  tests/c/ossl4_sanitize_cases.c tests/c/ossl4_sanitize_hooks.c"
 COMMON="-std=c11 -Wall -Wextra -Werror -pthread -Icbits -I$OSSL/include"
 SAN="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all"
 PLAIN="-O1 -g"
@@ -87,8 +91,11 @@ write_receipt() {
     printf '  "image_id": "%s",\n  "compiler": "%s",\n' "$(json_str "$_img")" "$(json_str "$_cc")"
     printf '  "asan_runtime": "%s",\n' "$(json_str "$_rt")"
     printf '  "libcrypto": {"path": "%s", "sha256": "%s"},\n' "$(json_str "$LIBCRYPTO")" "$(sha_of "$LIBCRYPTO")"
-    printf '  "sources": {"cbits/ossl4_ctx.c": "%s", "cbits/ossl4_ctx.h": "%s", "tests/c/ossl4_sanitize.c": "%s", "scripts/test-native-sanitizers.sh": "%s"},\n' \
-      "$(sha_of cbits/ossl4_ctx.c)" "$(sha_of cbits/ossl4_ctx.h)" "$(sha_of tests/c/ossl4_sanitize.c)" "$(sha_of scripts/test-native-sanitizers.sh)"
+    printf '  "sources": {'
+    for _s in $SHIM cbits/ossl4_internal.h cbits/ossl4_ctx.h $HARNESS tests/c/ossl4_sanitize.h; do
+      printf '"%s": "%s", ' "$_s" "$(sha_of "$_s")"
+    done
+    printf '"scripts/test-native-sanitizers.sh": "%s"},\n' "$(sha_of scripts/test-native-sanitizers.sh)"
     printf '  "variants": [\n'
     _first=1
     for _v in "san-hooks|hooks|$SAN -DHSK_OSSL4_TEST_HOOKS" "san-prod|prod|$SAN" \
@@ -180,7 +187,7 @@ grep -q "detected memory leaks" "$ART/logs/probe-leak-run.log" || open_gate lsan
 # --- builds ------------------------------------------------------------------
 build() { # name flags
   # shellcheck disable=SC2086
-  $CC $COMMON $2 -o "$ART/bin/$1" cbits/ossl4_ctx.c tests/c/ossl4_sanitize.c "$LIBCRYPTO" -ldl \
+  $CC $COMMON $2 -o "$ART/bin/$1" $SHIM $HARNESS "$LIBCRYPTO" -ldl \
     > "$ART/logs/build-$1.log" 2>&1 || fail "build $1"
 }
 build san-hooks "$SAN -DHSK_OSSL4_TEST_HOOKS"

@@ -219,7 +219,7 @@ exits via `_exit`, parent unaffected) runs in every
 - No general memory-zeroization promise: Haskell-side key maps
   are dropped for collection on close, and native code cleanses
   scoped native buffers, including HMAC scratch (`OPENSSL_cleanse`
-  / `OPENSSL_clear_free` in `cbits/ossl4_ctx.c`). SQLite blobs
+  / `OPENSSL_clear_free` in `cbits/ossl4_*.c`). SQLite blobs
   persist until deleted.
 - GHC RTS lifecycle: the runtime starts once per process image on
   first need and is never stopped (`C_Finalize` closes every open

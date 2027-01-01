@@ -393,6 +393,12 @@ library haskoki-internal
   -- staged prefix there when building outside the rebuilt image).
   c-sources:
     cbits/ossl4_ctx.c
+    cbits/ossl4_cipher.c
+    cbits/ossl4_ec.c
+    cbits/ossl4_kex.c
+    cbits/ossl4_rsa.c
+    cbits/ossl4_pq.c
+    cbits/ossl4_testhooks.c
     cbits/notify_guard.c
     cbits/ctl_token.c
   include-dirs:
@@ -580,6 +586,12 @@ foreign-library haskoki
     cbits/exports.c
     cbits/abi_probe.c
     cbits/ossl4_ctx.c
+    cbits/ossl4_cipher.c
+    cbits/ossl4_ec.c
+    cbits/ossl4_kex.c
+    cbits/ossl4_rsa.c
+    cbits/ossl4_pq.c
+    cbits/ossl4_testhooks.c
     cbits/notify_guard.c
     cbits/standard_surface.c
     cbits/stdsurf_route_general.c

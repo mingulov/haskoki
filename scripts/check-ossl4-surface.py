@@ -5,7 +5,7 @@ Fails (exit 1) when:
 
 * src/Haskoki/Engine/Backend.hs imports Foreign.*, declares foreign
   imports, or enables ForeignFunctionInterface (pure types only);
-* cbits/ossl4_ctx.{h,c} or ffi/Haskoki/FFI/OpenSSL4/Raw.hs reference a
+* cbits/ossl4_*.{h,c} or ffi/Haskoki/FFI/OpenSSL4/Raw.hs reference a
   banned low-level symbol: ENGINE_*, *_meth_* constructors, RSA_sign,
   AES_encrypt, EC_KEY_*, OPENSSL_cleanup, OPENSSL_atexit, or the old
   EVP_DigestSign/VerifyInit ENGINE forms;
@@ -22,7 +22,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 BACKEND = REPO / "src/Haskoki/Engine/Backend.hs"
 RAW = REPO / "ffi/Haskoki/FFI/OpenSSL4/Raw.hs"
-SHIM = [REPO / "cbits/ossl4_ctx.h", REPO / "cbits/ossl4_ctx.c"]
+SHIM = sorted(REPO.glob("cbits/ossl4_*.[ch]"))
 
 # Banned code references (regexes over comment-stripped C / raw Haskell).
 BANNED_CODE = [

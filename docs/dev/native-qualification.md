@@ -1,7 +1,7 @@
 # Native shim qualification record
 
 Scope: ownership of native handles and buffers in the OpenSSL 4 C shim
-(`cbits/ossl4_ctx.c`, `cbits/ossl4_ctx.h`). This is a record of what was
+(`cbits/ossl4_*.c`, `cbits/ossl4_ctx.h`). This is a record of what was
 separated, what was exercised, and what the evidence does not cover. It is
 not a throughput claim; the only numbers in it carry their environment.
 
@@ -67,7 +67,7 @@ Destruction behavior:
 
 ## 4. Seams
 
-Test-only macros in `cbits/ossl4_ctx.c`, compiled to the plain call (or a
+Test-only macros in `cbits/ossl4_internal.h`, compiled to the plain call (or a
 no-op) in production:
 
 | Macro | Production expansion | Sites |
@@ -108,8 +108,8 @@ tail was left as the derive wrote it. The KAT and consumer suites
 
 ## 5. Sanitizer variants, receipt, limits
 
-`scripts/test-native-sanitizers.sh` builds `tests/c/ossl4_sanitize.c` with
-`cbits/ossl4_ctx.c` four ways: `san-hooks`, `san-prod`, `plain-hooks`,
+`scripts/test-native-sanitizers.sh` builds `tests/c/ossl4_sanitize*.c` with
+the `cbits/ossl4_*.c` sources four ways: `san-hooks`, `san-prod`, `plain-hooks`,
 `plain-prod` (ASan and UBSan with `-fno-sanitize-recover=all`, `-O1`; plain
 builds are the same flags without the sanitizers). It first probes for
 libcrypto, compile, run and LeakSanitizer. It then runs each variant's case
