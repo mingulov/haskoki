@@ -32,7 +32,7 @@ import Data.Word (Word64)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Pbkd2Params (..), kdfShaFor, kdfXofFor, pbkd2ParamsFor)
-import Haskoki.FFI.NativeParams (pbkd2Params2StructToCanonical)
+import Haskoki.FFI.NativeParams (pbkd2ToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -326,24 +326,24 @@ casePbkd2GenCodec = do
 casePbkd2Params2Struct :: IO ()
 casePbkd2Params2Struct = do
   mapM_ (\(ckp, stem) ->
-    case pbkd2Params2StructToCanonical 1 "salt" 4096 ckp BS.empty "password" of
+    case pbkd2ToCanonical 1 "salt" 4096 ckp BS.empty "password" of
       Nothing -> assertFailure ("unmapped CKP " ++ show ckp)
       Just frame -> assertEqual ("CKP " ++ show ckp)
         (Just (stem, 4096, "salt", "password")) (decodePbkd2Params frame)
     ) ckpShape
-  let badPrf prf = pbkd2Params2StructToCanonical 1 "s" 1 prf BS.empty "p"
+  let badPrf prf = pbkd2ToCanonical 1 "s" 1 prf BS.empty "p"
   mapM_ (\prf -> assertEqual ("prf refused: " ++ show prf) Nothing (badPrf prf))
     [0, 2, 9, 0xFF]
   let badSource src =
-        pbkd2Params2StructToCanonical src "s" 1 4 BS.empty "p"
+        pbkd2ToCanonical src "s" 1 4 BS.empty "p"
   mapM_ (\src -> assertEqual ("source refused: " ++ show src) Nothing (badSource src))
     [0, 2, 3]
   assertEqual "prfData refused" Nothing
-    (pbkd2Params2StructToCanonical 1 "s" 1 4 "x" "p")
+    (pbkd2ToCanonical 1 "s" 1 4 "x" "p")
   assertEqual "zero iters refused" Nothing
-    (pbkd2Params2StructToCanonical 1 "s" 0 4 BS.empty "p")
+    (pbkd2ToCanonical 1 "s" 0 4 BS.empty "p")
   assertEqual "over-ceiling iters refused" Nothing
-    (pbkd2Params2StructToCanonical 1 "s"
+    (pbkd2ToCanonical 1 "s"
       (fromIntegral (maxPbkd2Iters + 1)) 4 BS.empty "p")
 
 -- ---------------------------------------------------------------------------

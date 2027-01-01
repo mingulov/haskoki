@@ -18,9 +18,9 @@ import Haskoki.Model
 import Haskoki.Outcome
   ( DeltaOp (..)
   , PlanResult (..)
-  , PreparedCommit (..)
   , Rejection (..)
-  , StateDelta (..)
+  , refusal
+  , success
   )
 import Haskoki.Session
   ( AdmitDeny
@@ -50,45 +50,17 @@ planInitPin :: Model -> SessionState -> PlanResult
 planInitPin model st =
   let slot = ssSlot st
   in case lookupTokenAuth model slot of
-    Nothing -> Reject Rejection
-      { rejCode = CKR_TOKEN_NOT_PRESENT
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["no token in slot"]
-      , rejCause = Nothing
-      }
+    Nothing -> Reject (refusal CKR_TOKEN_NOT_PRESENT ["no token in slot"])
     Just auth
       | Left deny <- admitWritable (tokenProtected model slot) False True ->
           Reject (writeProtected deny)
-      | ssReadOnly st || ssLogin st /= LoginSO -> Reject Rejection
-          { rejCode = CKR_USER_NOT_LOGGED_IN
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["init-pin requires a read/write SO session"]
-          , rejCause = Nothing
-          }
+      | ssReadOnly st || ssLogin st /= LoginSO -> Reject (refusal CKR_USER_NOT_LOGGED_IN ["init-pin requires a read/write SO session"])
       | otherwise ->
           let auth' = auth { taUserAttempts = 0, taUserLocked = False }
               ops = [DeltaSetTokenAuth slot auth' | auth' /= auth]
-          in Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta ops
-            , pcPersist = []
-            , pcOutputs = []
-            , pcReleases = []
-            , pcReasons = ["user PIN initialized"]
-            }
+          in Immediate (success ops ["user PIN initialized"])
 
 -- | The refusal of a call that would change the token's PINs or the
 -- token itself while it is write-protected.
 writeProtected :: AdmitDeny -> Rejection
-writeProtected deny = Rejection
-  { rejCode = admitCode deny
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["the token is write-protected"]
-  , rejCause = Nothing
-  }
+writeProtected deny = refusal (admitCode deny) ["the token is write-protected"]

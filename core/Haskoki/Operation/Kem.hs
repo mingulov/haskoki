@@ -15,6 +15,7 @@ module Haskoki.Operation.Kem
   , kemCtLen
   , kemSsLen
   , kemAlgNum
+  , parameterSetName
   , kemAlgName
   , kemAlgFromName
   , mlKemMech
@@ -27,9 +28,11 @@ module Haskoki.Operation.Kem
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
+import Data.List (find)
 import qualified Data.Map.Strict as Map
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
+import Haskoki.Der.Pqc (mlkemTable)
 import Haskoki.Model (Model, ObjectState (..), SessionState)
 import Haskoki.Object (objectVisible, Origin (..), resolveHandle, stampKey)
 import Haskoki.Operation.Effect (CryptoEffect (..))
@@ -52,20 +55,18 @@ import Haskoki.Registry.Generated (ckm_ML_KEM, ckm_ML_KEM_KEY_PAIR_GEN)
 import Haskoki.Request (OutputIntent (..))
 import Haskoki.Types (ExternalHandle, ReturnCode (..))
 
--- | The ML-KEM parameter sets. Ciphertext lengths are the standard
--- 768\/1088\/1568 bytes; every shared secret is 32 bytes.
-data KemAlg
-  = KemMl512
-  | KemMl768
-  | KemMl1024
+-- | The ML-KEM parameter sets.
+data KemAlg = ML_KEM_512 | ML_KEM_768 | ML_KEM_1024
   deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | The name of a post-quantum parameter set, here, in the DER tables
+-- and at the provider: the constructor is spelled as the set.
+parameterSetName :: Show alg => alg -> String
+parameterSetName = map (\c -> if c == '_' then '-' else c) . show
 
 -- | Ciphertext length in bytes.
 kemCtLen :: KemAlg -> Int
-kemCtLen alg = case alg of
-  KemMl512 -> 768
-  KemMl768 -> 1088
-  KemMl1024 -> 1568
+kemCtLen alg = sum [ctW | (name, _, _, _, ctW, _) <- mlkemTable, name == kemAlgName alg]
 
 -- | Shared-secret length in bytes.
 kemSsLen :: KemAlg -> Int
@@ -74,24 +75,17 @@ kemSsLen _ = 32
 -- | The parameter-set number carried on key objects ('AttrKemAlg').
 kemAlgNum :: KemAlg -> Int
 kemAlgNum alg = case alg of
-  KemMl512 -> 512
-  KemMl768 -> 768
-  KemMl1024 -> 1024
+  ML_KEM_512 -> 512
+  ML_KEM_768 -> 768
+  ML_KEM_1024 -> 1024
 
 -- | The mechanism-parameter name carried on 'FxKemEncaps'.
 kemAlgName :: KemAlg -> ByteString
-kemAlgName alg = case alg of
-  KemMl512 -> "ML-KEM-512"
-  KemMl768 -> "ML-KEM-768"
-  KemMl1024 -> "ML-KEM-1024"
+kemAlgName = BC8.pack . parameterSetName
 
 -- | Parse a mechanism-parameter name back to its set.
 kemAlgFromName :: ByteString -> Maybe KemAlg
-kemAlgFromName bs = case BC8.unpack bs of
-  "ML-KEM-512" -> Just KemMl512
-  "ML-KEM-768" -> Just KemMl768
-  "ML-KEM-1024" -> Just KemMl1024
-  _ -> Nothing
+kemAlgFromName name = find ((== name) . kemAlgName) [minBound .. maxBound]
 
 -- | @CKM_ML_KEM@ (generated id, resolved by name).
 mlKemMech :: MechanismId
@@ -109,10 +103,10 @@ mlKemKeyPairGenMech = MechanismId ckm_ML_KEM_KEY_PAIR_GEN
 kemAlgOfKey :: Model -> ExternalHandle -> KemAlg
 kemAlgOfKey model h = case resolveHandle model h of
   Just ost -> case Map.lookup AttrKemAlg (osAttrs ost) of
-    Just (ValULong 512) -> KemMl512
-    Just (ValULong 1024) -> KemMl1024
-    _ -> KemMl768
-  Nothing -> KemMl768
+    Just (ValULong 512) -> ML_KEM_512
+    Just (ValULong 1024) -> ML_KEM_1024
+    _ -> ML_KEM_768
+  Nothing -> ML_KEM_768
 
 -- | Plan one encapsulation against a peer public key: the mechanism
 -- must be ML-KEM, the handle must resolve to a visible ML-KEM key

@@ -24,12 +24,10 @@ spec = testGroup "synthetic engine"
   , testCase "closed backend keeps guard order" caseClosedGuards
   , testCase "multipart digest equals one-shot" caseDigestMultipart
   , testCase "Streamed equals one-shot, all algorithms" caseDigestStreamAll
-  , testCase "digest snapshots are versioned and restorable" caseDigestSnapshot
   , testCase "mac roundtrip and tamper detection" caseMac
   , testCase "signatures verify by key identity" caseSign
   , testCase "cipher reversible with explicit length" caseCipher
   , testCase "keygen deterministic on seed and sequence" caseKeygen
-  , testCase "key registry lifecycle" caseRegistry
   , testCase "pairs verify across, key snapshots versioned" casePairs
   , testCase "rng streams: same seed plus schedule" caseRng
   , testCase "fixture identities pinned" caseFixtures
@@ -42,7 +40,6 @@ spec = testGroup "synthetic engine"
   , testCase "KEM generation and encaps roundtrip" caseKemRoundtrip
   , testCase "Digest widths per algorithm" caseDigestWidths
   , testCase "Multipart final honors the init alg" caseMultipartAlg
-  , testCase "Digest snapshot roundtrips the alg" caseSnapshotAlg
   , testCase "HMAC widths per algorithm" caseHmacWidths
   , testCase "HMAC truncation honored and bounded" caseHmacTrunc
   , testCase "Block-cipher specs roundtrip per geometry" caseCipherSpecs

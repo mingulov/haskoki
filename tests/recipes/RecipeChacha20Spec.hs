@@ -30,8 +30,8 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Engine.Backend (AeadSpec (..), CipherSpec (..))
 import Haskoki.Engine.Driver (aeadSpecFor, cipherSpecFor)
 import Haskoki.FFI.NativeParams
-  ( chachaPolyStructToCanonical
-  , chachaStreamStructToCanonical
+  ( chachaPolyNonceBytes
+  , chachaStreamToCanonical
   )
 import Haskoki.Model (emptyModel)
 import Haskoki.Operation
@@ -262,11 +262,9 @@ caseDriverStream = do
 caseNative :: IO ()
 caseNative = do
   let stream = recipeOf "CKM_CHACHA20"
-      poly = recipeOf "CKM_CHACHA20_POLY1305"
-      aad = BS.pack [0x02, 0x03]
       ctr1 = BS.pack [0x01, 0x00, 0x00, 0x00]
   -- Stream: (counter LE bytes, 32 bits, IETF nonce, 96 bits).
-  case chachaStreamStructToCanonical ctr1 32 nonce12 96 of
+  case chachaStreamToCanonical ctr1 nonce12 of
     Just img -> case decodeChachaStreamParams img of
       Just (c, n) -> do
         assertEqual "counter" 1 c
@@ -276,55 +274,27 @@ caseNative = do
     Nothing -> assertFailure "valid stream struct refused"
   -- The counter is little-endian (RFC 8439 state-word order):
   -- 34 12 00 00 is 0x1234, not 0x34120000.
-  case chachaStreamStructToCanonical (BS.pack [0x34, 0x12, 0x00, 0x00]) 32 nonce12 96
+  case chachaStreamToCanonical (BS.pack [0x34, 0x12, 0x00, 0x00]) nonce12
     >>= decodeChachaStreamParams of
     Just (c, _) -> assertEqual "LE counter" 0x1234 c
     Nothing -> assertFailure "LE counter undecodable"
   -- The 64-bit counter width translates (value 1 serves as the
   -- IETF counter 1); the 64-bit max overflows Int and refuses.
   assertBool "64-bit counter translates" (isJust
-    (chachaStreamStructToCanonical (BS.pack [0x01, 0, 0, 0, 0, 0, 0, 0]) 64 nonce12 96))
+    (chachaStreamToCanonical (BS.pack [0x01, 0, 0, 0, 0, 0, 0, 0]) nonce12))
   assertBool "counter overflow refuses" (isNothing
-    (chachaStreamStructToCanonical (BS.replicate 8 0xff) 64 nonce12 96))
+    (chachaStreamToCanonical (BS.replicate 8 0xff) nonce12))
   assertBool "over-wide counter refuses" (isNothing
-    (chachaStreamStructToCanonical (BS.replicate 9 0) 72 nonce12 96))
-  -- Width/bytes disagreement refuses (never a misread chase).
-  assertBool "counter bits mismatch refuses" (isNothing
-    (chachaStreamStructToCanonical ctr1 24 nonce12 96))
-  assertBool "nonce bits mismatch refuses" (isNothing
-    (chachaStreamStructToCanonical ctr1 32 nonce12 64))
+    (chachaStreamToCanonical (BS.replicate 9 0) nonce12))
   -- Non-IETF widths translate and refuse downstream, never here.
-  case chachaStreamStructToCanonical ctr1 32 "12345678" 64 of
+  case chachaStreamToCanonical ctr1 "12345678" of
     Just img -> assertBool "64-bit nonce refused downstream"
       (not (chachaParamsValid stream img))
     Nothing -> assertFailure "non-IETF width refused at translation"
-  -- Poly: (nonce, bit length, AAD, byte length) at the fixed tag.
-  assertEqual "96-bit nonce" (chachaPolyStructToCanonical nonce12 12 aad 2)
-    (chachaPolyStructToCanonical nonce12 96 aad 2)
-  assertEqual "64-bit nonce" (chachaPolyStructToCanonical "12345678" 8 aad 2)
-    (chachaPolyStructToCanonical "12345678" 64 aad 2)
-  mapM_ (\n -> assertBool ("other poly width refuses: " <> show n) (isNothing
-    (chachaPolyStructToCanonical (BS.replicate (fromIntegral n) 0) n aad 2)))
-    [0, 11, 13, 16]
-  case chachaPolyStructToCanonical nonce12 12 aad 2 of
-    Just img -> case decodeChachaPolyParams img of
-      Just (n, a, t) -> do
-        assertEqual "nonce" nonce12 n
-        assertEqual "aad" aad a
-        assertEqual "tag fixed 16" 16 t
-        assertBool "recipe accepts" (chachaParamsValid poly img)
-      Nothing -> assertFailure "translated poly image undecodable"
-    Nothing -> assertFailure "valid poly struct refused"
-  assertBool "poly nonceLen mismatch refuses" (isNothing
-    (chachaPolyStructToCanonical nonce12 11 aad 2))
-  assertBool "poly aadLen mismatch refuses" (isNothing
-    (chachaPolyStructToCanonical nonce12 12 aad 3))
-  case chachaPolyStructToCanonical "12345678" 8 aad 2 of
-    Just img -> assertBool "off-12 nonce refused downstream"
-      (not (chachaParamsValid poly img))
-    Nothing -> assertFailure "non-IETF width refused at translation"
-  assertBool "unrepresentable width refuses" (isNothing
-    (chachaStreamStructToCanonical ctr1 32 nonce12 (maxBound :: Word64)))
+  -- The length of the poly nonce: bytes or bits.
+  mapM_ (\(n, bytes) -> assertEqual ("poly nonce length " <> show n) bytes (chachaPolyNonceBytes n))
+    [ (12, Just 12), (96, Just 12), (8, Just 8), (64, Just 8)
+    , (0, Nothing), (11, Nothing), (13, Nothing), (16, Nothing), (maxBound, Nothing) ]
 
 caseCipherShape :: IO ()
 caseCipherShape = do

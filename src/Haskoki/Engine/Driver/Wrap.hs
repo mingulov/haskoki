@@ -21,11 +21,12 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , keyMaterialBytes
   , OaepParams (..)
   , RsaCipherParams (..)
   )
 import Haskoki.Engine.Driver.Cipher (runCipher)
-import Haskoki.Engine.Driver.Common (compSpec, keyBytesOf, digestOfStem, x963Kdf)
+import Haskoki.Engine.Driver.Common (compSpec, digestOfStem, x963Kdf)
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Operation.State (CipherDir (..))
@@ -86,10 +87,7 @@ isAesKwWrapMech mech =
 -- are curve-independent opaque halves, so the row's curve
 -- family is immaterial there); real keys always scan.
 runEcdhCompWrap :: CryptoBackend b => BackendEnv b -> WrapCompEcdhRecipe -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runEcdhCompWrap env r wrapKey params target = case keyBytesOf wrapKey of
-  Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
-    "composition wrapping key has no bytes"))
-  Just wrapB -> case wrapCompAesBytes params of
+runEcdhCompWrap env r wrapKey params target = let wrapB = keyMaterialBytes wrapKey in case wrapCompAesBytes params of
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: malformed wrap-composition parameters"))
     Just aesBytes ->
@@ -135,10 +133,7 @@ runEcdhCompWrap env r wrapKey params target = case keyBytesOf wrapKey of
 -- failures propagate as authentication faults (fail closed,
 -- never wrong plaintext).
 runEcdhCompUnwrap :: CryptoBackend b => BackendEnv b -> WrapCompEcdhRecipe -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runEcdhCompUnwrap env r unwrapKey params blob = case keyBytesOf unwrapKey of
-  Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
-    "composition unwrapping key has no bytes"))
-  Just wrapB -> case wrapCompAesBytes params of
+runEcdhCompUnwrap env r unwrapKey params blob = let wrapB = keyMaterialBytes unwrapKey in case wrapCompAesBytes params of
     Nothing -> pure (GotCryptoError (CryptoFailed
       "driver: malformed wrap-composition parameters"))
     Just aesBytes ->
@@ -191,11 +186,7 @@ compKek env params secret n =
 -- synthetic) pass through the recipe framing; a narrower seal
 -- would frame modulus-wide there.
 runRsaCompWrap :: CryptoBackend b => BackendEnv b -> WrapCompRsaRecipe -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runRsaCompWrap env _ wrapKey params target = case keyBytesOf wrapKey of
-  Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
-    "composition wrapping key has no bytes"))
-  Just wrapB ->
-    case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
+runRsaCompWrap env _ wrapKey params target = let wrapB = keyMaterialBytes wrapKey in case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
       (Just k, Just aesBytes, Just (d, m, label)) -> case (digestOfStem d, digestOfStem m) of
         (Just dh, Just mh) -> do
           g <- generateKey env (GenSym "AES" aesBytes)
@@ -228,11 +219,7 @@ runRsaCompWrap env _ wrapKey params target = case keyBytesOf wrapKey of
 -- authentication faults (fail closed, never wrong
 -- plaintext).
 runRsaCompUnwrap :: CryptoBackend b => BackendEnv b -> WrapCompRsaRecipe -> KeyMaterial -> ByteString -> ByteString -> IO CryptoResult
-runRsaCompUnwrap env _ unwrapKey params blob = case keyBytesOf unwrapKey of
-  Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
-    "composition unwrapping key has no bytes"))
-  Just wrapB ->
-    case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
+runRsaCompUnwrap env _ unwrapKey params blob = let wrapB = keyMaterialBytes unwrapKey in case (rsaDerModulusBytes wrapB, wrapCompRsaAesBytes params, wrapCompRsaOaep params) of
       (Just k, Just aesBytes, Just (d, m, label)) ->
         case wrapCompRsaSplitBlob k blob of
           Nothing -> pure (GotCryptoError (CryptoFailed

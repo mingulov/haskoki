@@ -59,7 +59,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KemSpec (..)
   , KeyMaterial (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   , PqcSigAlg (..)
   , SigSpec (..)
   )

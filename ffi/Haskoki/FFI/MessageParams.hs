@@ -44,11 +44,11 @@ import Data.Maybe (isJust)
 import Data.Word (Word8, Word64)
 import Foreign.C.Types (CULong (..))
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
-import Foreign.Storable (peekByteOff, sizeOf)
 
 import Haskoki.Bytes (foldBE, w64be)
 import Haskoki.FFI.Decode (DecodeError (..), decodeInputBytes, maxInputBytes)
 import Haskoki.FFI.NativeParams (chachaPolyNonceBytes, normalizeMechParams)
+import Haskoki.FFI.Struct (Struct, pointer, readStruct, structSize, word)
 import Haskoki.Operation (MsgFamily (..))
 import Haskoki.Operation.Codec (encodeInitInput, encodeMsgBegin, encodeMsgOneShot, encodeMsgNext)
 import Haskoki.Operation.Message (MsgBegin (..), MsgOneShot (..), MsgNext (..), familyAad)
@@ -122,7 +122,7 @@ decodeMessageInitFrame fam mech p n = bindMessage (copyMessageBytes p n) $ \raw 
   -- parameters and falls back to 'C_EncryptInit' only for
   -- CKR_MECHANISM_INVALID or CKR_FUNCTION_NOT_SUPPORTED.
   params <- if isMessageAead mid
-    then pure (if n == aeadStructSize mid then BS.empty else badAead)
+    then pure (if n == fromIntegral (structSize (aeadStruct mid)) then BS.empty else badAead)
     else normalizeMechParams mid p n raw
   pure (if isMessageAead mid && n == 0 then Left MsgInitBare
     else Right (encodeInitInput mid [msgFamilyOp fam] False params))
@@ -193,17 +193,31 @@ data AeadCall = AeadCall
 badAead :: ByteString
 badAead = BS.singleton 0
 
-wordSize, ptrSize :: Int
-wordSize = sizeOf (0 :: CULong)
-ptrSize = sizeOf (nullPtr :: Ptr Word8)
+-- | The fields of an AEAD message struct. 'Nothing' is a length that is
+-- no whole number of bytes, or no length of the mechanism.
+data AeadFields = AeadFields
+  { afIv :: !(Ptr Word8)
+  , afIvLen :: !(Maybe Word64)
+  , afFixedBits :: !Word64
+  , afGenerator :: !Word64
+  , afTag :: !(Ptr Word8)
+  , afTagLen :: !(Maybe Word64)
+  }
 
--- | The size of @CK_GCM_MESSAGE_PARAMS@, @CK_CCM_MESSAGE_PARAMS@ or
--- @CK_SALSA20_CHACHA20_POLY1305_MSG_PARAMS@.
-aeadStructSize :: MechanismId -> Word64
-aeadStructSize mech = fromIntegral $ case () of
-  _ | isJust (gcmRecipeFor mech) -> 4 * wordSize + 2 * ptrSize
-    | isJust (ccmRecipeFor mech) -> 5 * wordSize + 2 * ptrSize
-    | otherwise -> wordSize + 2 * ptrSize
+-- | @CK_GCM_MESSAGE_PARAMS@, @CK_CCM_MESSAGE_PARAMS@ or
+-- @CK_SALSA20_CHACHA20_POLY1305_MSG_PARAMS@. The data length comes with
+-- CCM only.
+aeadStruct :: MechanismId -> Struct (Word64, AeadFields)
+aeadStruct mech
+  | isJust (gcmRecipeFor mech) = (0,) <$> withTagLen (wholeBytes <$> word)
+  | isJust (ccmRecipeFor mech) = (,) <$> word <*> withTagLen (Just <$> word)
+  | otherwise = (\iv ivLen tag ->
+      (0, AeadFields iv (chachaPolyNonceBytes ivLen) 0 0 tag (Just (fromIntegral chachaPolyTagLen))))
+      <$> pointer <*> word <*> pointer
+  where
+    withTagLen tagLen =
+      AeadFields <$> pointer <*> (Just <$> word) <*> word <*> word <*> pointer <*> tagLen
+    wholeBytes bits = if bits `mod` 8 == 0 then Just (bits `div` 8) else Nothing
 
 -- | What a counter reservation is for: plain counting, or XOR with
 -- the caller's candidate basis (the first basis wins for the key;
@@ -223,36 +237,13 @@ readAeadParams
   -> Ptr Word8 -> Word64 -> IO (Maybe AeadCall)
 readAeadParams random reserve use mech p size
   | size == 0 && not (auIv use || auTag use) = pure (Just (refused BS.empty))
-  | size /= aeadStructSize mech = pure (Just (refused badAead))
-  | isJust (gcmRecipeFor mech) = do
-      iv <- ptrAt 0
-      ivLen <- wordAt ptrSize
-      fixed <- wordAt (ptrSize + wordSize)
-      gen <- wordAt (ptrSize + 2 * wordSize)
-      tag <- ptrAt (ptrSize + 3 * wordSize)
-      tagBits <- wordAt (2 * ptrSize + 3 * wordSize)
-      finish iv (Just ivLen) fixed gen tag (wholeBytes tagBits) 0
-  | isJust (ccmRecipeFor mech) = do
-      dataLen <- wordAt 0
-      iv <- ptrAt wordSize
-      ivLen <- wordAt (wordSize + ptrSize)
-      fixed <- wordAt (2 * wordSize + ptrSize)
-      gen <- wordAt (3 * wordSize + ptrSize)
-      tag <- ptrAt (4 * wordSize + ptrSize)
-      tagLen <- wordAt (4 * wordSize + 2 * ptrSize)
-      finish iv (Just ivLen) fixed gen tag (Just tagLen) dataLen
-  | otherwise = do
-      iv <- ptrAt 0
-      ivLen <- wordAt ptrSize
-      tag <- ptrAt (ptrSize + wordSize)
-      finish iv (chachaPolyNonceBytes ivLen) 0 0 tag
-        (Just (fromIntegral chachaPolyTagLen)) 0
+  | otherwise = readStruct (aeadStruct mech) p size >>=
+      maybe (pure (Just (refused badAead))) (uncurry finish)
   where
     refused image = AeadCall image nullPtr nullPtr 0 False
-    ptrAt = peekByteOff p :: Int -> IO (Ptr Word8)
-    wordAt off = (\(CULong w) -> fromIntegral w) <$> peekByteOff p off :: IO Word64
-    wholeBytes bits = if bits `mod` 8 == 0 then Just (bits `div` 8) else Nothing
-    finish iv mIvLen fixed gen tag mTagLen dataLen =
+    finish dataLen AeadFields
+      { afIv = iv, afIvLen = mIvLen, afFixedBits = fixed, afGenerator = gen
+      , afTag = tag, afTagLen = mTagLen } =
       case checked of
         Nothing -> pure (Just (refused badAead))
         Just (ivLen, tagLen, mGen) -> do

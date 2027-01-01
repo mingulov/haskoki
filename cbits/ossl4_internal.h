@@ -158,10 +158,8 @@ HSK_HIDDEN long hsk_ossl4_pkey_sign_out(EVP_PKEY_CTX *pctx,
 HSK_HIDDEN hsk_ossl4_md_t *hsk_ossl4_digest_init_core(hsk_ossl4_test_gate_t *g,
                                                       OSSL_LIB_CTX *ctx,
                                                       const char *mdname,
-                                                      const char *propq);
-HSK_HIDDEN hsk_ossl4_md_t *hsk_ossl4_digest_init_sized_core(
-    hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx, const char *mdname,
-    const char *propq, int outsize);
+                                                      const char *propq,
+                                                      int outsize);
 HSK_HIDDEN int hsk_ossl4_emit_keypair(EVP_PKEY *pkey, int pkcs8,
                                       unsigned char **priv_der,
                                       size_t *priv_len,

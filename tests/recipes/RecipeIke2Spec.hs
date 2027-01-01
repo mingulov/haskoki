@@ -23,7 +23,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Ike2Exec (..), ike2ParamsFor)
-import Haskoki.FFI.NativeParams (ike2MultiStructToCanonical, ike2ResumeStructToCanonical)
+import Haskoki.FFI.NativeParams (ike2MultiToCanonical, ike2ResumeToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -381,17 +381,17 @@ caseNative = do
   -- The PRF id, the plus flag, the handle array, and the nonces ride.
   assertEqual "multi translates"
     (Just (encodeIke2MultiParams 4 False [405, 406] ni nr))
-    (ike2MultiStructToCanonical ckm_SHA256_HMAC False [405, 406] ni nr)
+    (ike2MultiToCanonical ckm_SHA256_HMAC False [405, 406] ni nr)
   assertEqual "plus translates"
     (Just (encodeIke2MultiParams 4 True [405] ni nr))
-    (ike2MultiStructToCanonical ckm_SHA256_HMAC True [405] ni nr)
+    (ike2MultiToCanonical ckm_SHA256_HMAC True [405] ni nr)
   assertEqual "unmapped PRF marks code 0"
     (Just (encodeIke2MultiParams 0 False [405] ni nr))
-    (ike2MultiStructToCanonical ckm_AES_ECB False [405] ni nr)
+    (ike2MultiToCanonical ckm_AES_ECB False [405] ni nr)
   assertEqual "empty array refuses" Nothing
-    (ike2MultiStructToCanonical ckm_SHA256_HMAC False [] ni nr)
+    (ike2MultiToCanonical ckm_SHA256_HMAC False [] ni nr)
   assertEqual "zero handle refuses" Nothing
-    (ike2MultiStructToCanonical ckm_SHA256_HMAC False [405, 0] ni nr)
+    (ike2MultiToCanonical ckm_SHA256_HMAC False [405, 0] ni nr)
 
 resumeFrame :: BS.ByteString
 resumeFrame = encodeIke2ResumeParams 4 (BS.replicate 16 1) (BS.replicate 16 2)
@@ -482,8 +482,8 @@ caseResumeNative = do
   let ni = BS.replicate 16 1
       nr = BS.replicate 16 2
   assertEqual "resume translates"
-    (Just (encodeIke2ResumeParams 4 ni nr))
-    (ike2ResumeStructToCanonical ckm_SHA256_HMAC ni nr)
+    (encodeIke2ResumeParams 4 ni nr)
+    (ike2ResumeToCanonical ckm_SHA256_HMAC ni nr)
   assertEqual "unmapped PRF marks code 0"
-    (Just (encodeIke2ResumeParams 0 ni nr))
-    (ike2ResumeStructToCanonical ckm_AES_ECB ni nr)
+    (encodeIke2ResumeParams 0 ni nr)
+    (ike2ResumeToCanonical ckm_AES_ECB ni nr)

@@ -53,7 +53,7 @@ import Haskoki.Engine.Backend
   , KeyHalf (..)
   )
 import Haskoki.Engine.Computed (computedAttrs, fillComputed)
-import Haskoki.FFI.NativeParams ( ckAttrSize)
+import Haskoki.FFI.NativeTemplates (ckAttrSize)
 import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
@@ -67,7 +67,7 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
-  , StateDelta (..)
+  , refusal
   )
 import Haskoki.Request
   ( DecodedRequest (..)
@@ -173,14 +173,7 @@ checkImportedKey be entries = case importCheck entries of
     pure $ case r of
       EngineOk enc -> icResume ic (Just enc)
       EngineFail (BackendBadKey _ _) -> icResume ic Nothing
-      EngineFail err -> Left Rejection
-        { rejCode = CKR_GENERAL_ERROR
-        , rejOutputs = []
-        , rejDelta = StateDelta []
-        , rejReleases = []
-        , rejReasons = ["key check failed: " ++ show err]
-        , rejCause = Nothing
-        }
+      EngineFail err -> Left (refusal CKR_GENERAL_ERROR ["key check failed: " ++ show err])
 
 -- | The model with the computed attributes among the named ones filled
 -- into the object of the handle, or into every object.

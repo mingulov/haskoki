@@ -12,7 +12,7 @@ import Haskoki.Engine.Backend
   ( CryptoBackend (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   )
 import Haskoki.Der (mlkemOidOfCkp, mlkemPkcs8Fields, mlkemPublicDer, mlkemSpkiFields)
 import OpenSSL.Fixtures

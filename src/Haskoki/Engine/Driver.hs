@@ -77,10 +77,10 @@ table by @CKM_*@ name; no hand-typed numerics):
   mechanism with invalid parameters is a 'CryptoFailed'
   parameter refusal, never 'CryptoUnsupported', and the driver
   never refuses a key.
-* ML-DSA runs the recipe 'SigSpec' ('mldsaSpecFor'): any hedge
+* ML-DSA runs the recipe 'SigSpec' ('pqcSignSpecFor'): any hedge
   variant with a 0..255-byte context (empty parameters default
   to preferred, empty context), and the level label is a
-  dispatch hint from the DER key ('mldsaLevelOfKey'),
+  dispatch hint from the DER key ('pqcLevelOfKey MlDsa'),
   defaulting to ML-DSA-44 when the key is unscannable. Key
   shape is the backend's call, so a covered mechanism with
   refused parameters is a 'CryptoFailed' parameter refusal,
@@ -157,12 +157,10 @@ module Haskoki.Engine.Driver
   , ecdsaSpecFor
   , dsaSpecFor
   , eddsaSpecFor
-  , mldsaSpecFor
-  , slhdsaSpecFor
+  , pqcSignSpecFor
   , ecCurveOfKey
   , eddsaCurveOfKey
-  , mldsaLevelOfKey
-  , slhdsaLevelOfKey
+  , pqcLevelOfKey
   , ecdhParamsFor
   , dhParamsFor
   , cmacSpecFor
@@ -313,10 +311,7 @@ import Haskoki.Engine.Driver.MuGen
   , muParamsFor
   , runMuGen
   )
-import Haskoki.Engine.Driver.MlDsa
-  ( mldsaLevelOfKey
-  , mldsaSpecFor
-  )
+import Haskoki.Engine.Driver.PqcSign (pqcLevelOfKey, pqcSignSpecFor)
 import Haskoki.Engine.Driver.Pbe (runPbe, runPbkdf1)
 import Haskoki.Engine.Driver.Poly1305 (poly1305MacFor)
 import Haskoki.Engine.Driver.Rsa
@@ -344,10 +339,6 @@ import Haskoki.Engine.Driver.Sign
   , signerFor
   , signsMessages
   , verifyWith
-  )
-import Haskoki.Engine.Driver.SlhDsa
-  ( slhdsaLevelOfKey
-  , slhdsaSpecFor
   )
 import Haskoki.Recipe.Sp800108 (decodeSp800Lens)
 import Haskoki.Engine.Driver.Sp800
@@ -390,7 +381,6 @@ import Haskoki.Engine.Driver.KeyGen
   , slhDsaAlg
   , toKeyPair
   , toParityPair
-  , toPqcKem
   , toPrefixedPair
   )
 import Haskoki.Engine.Driver.Result
@@ -417,7 +407,6 @@ import Haskoki.Operation.KeyManagement
   ( GenArgs (..)
   , isCbcWrapMech
   , aesKeyGenMech
-  , blake2b512KeyGenMech
   , chacha20KeyGenMech
   , des3KeyGenMech
   , decodeGenArgs
@@ -711,14 +700,14 @@ runEffect env resolve fx = case fx of
         Nothing -> pure (GotCryptoError (CryptoFailed
           "driver: unknown KEM parameter name"))
         Just alg -> withKey resolve mkey $ \key ->
-          toKemPair <$> kemEncapsulate env (KemSpec (toPqcKem alg)) key
+          toKemPair <$> kemEncapsulate env (KemSpec alg) key
   FxKemDecaps mech mkey params input
     | mech /= mlKemMech -> pure (unsupported fx)
     | otherwise -> case kemAlgFromName params of
         Nothing -> pure (GotCryptoError (CryptoFailed
           "driver: unknown KEM parameter name"))
         Just alg -> withKey resolve mkey $ \key ->
-          toBytes <$> kemDecapsulate env (KemSpec (toPqcKem alg)) key input
+          toBytes <$> kemDecapsulate env (KemSpec alg) key input
   FxWrap _mech mkey params input
     | isCbcWrapMech _mech -> withKey resolve mkey $ \key ->
         runCipher env DirEncrypt _mech key params input

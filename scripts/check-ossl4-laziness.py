@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Laziness-pragma gate: src/Haskoki/Engine/OpenSSL4.hs must carry
+"""Laziness-pragma gate: src/Haskoki/Engine/OpenSSL4/Capabilities.hs must carry
 `{-# OPTIONS_GHC -fno-full-laziness #-}` ahead of the module header.
 
 Why: full laziness floats constant subexpressions (capability name
@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-TARGET = REPO / "src" / "Haskoki" / "Engine" / "OpenSSL4.hs"
+TARGET = REPO / "src" / "Haskoki" / "Engine" / "OpenSSL4" / "Capabilities.hs"
 PRAGMA = re.compile(
     r"^\{-#\s*OPTIONS_GHC\b[^#]*?-fno-full-laziness\b[^#]*#-\}\s*$")
 MODULE = re.compile(r"^module\s")

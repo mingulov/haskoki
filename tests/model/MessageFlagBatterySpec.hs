@@ -140,7 +140,7 @@ import Haskoki.Recipe.Gmac (gmacRecipeFor)
 import Haskoki.Recipe.Hmac (encodeMacGeneral, hmacRecipeFor)
 import Haskoki.Recipe.MessageAead (isMessageAead)
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
-import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams, mldsaRecipeFor)
+import Haskoki.Recipe.PqcSign (Hedge (..), encodeSignContext, encodeHashSignContext, pqcSignRecipeFor)
 import Haskoki.Recipe.Otp (encodeHotpParams)
 import Haskoki.Recipe.Poly1305 (poly1305RecipeFor)
 import Haskoki.Recipe.RsaOaep (encodeOaepParams, rsaOaepRecipeFor)
@@ -152,7 +152,6 @@ import Haskoki.Recipe.RsaPss
   , encodePssParams
   , rsaPssRecipeFor
   )
-import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams, slhdsaRecipeFor)
 import Haskoki.Recipe.XcbcMac (xcbcRecipeFor)
 import Haskoki.Registry
   ( MechanismId (..)
@@ -361,12 +360,12 @@ paramsFor codec mid = case codec of
   "no-params/1" -> Right BS.empty
   "sig-encoding/1" -> Right BS.empty
   "eddsa-params/1" -> Right (encodeEddsaParams False BS.empty)
-  "mldsa-params/1" -> Right (encodeMldsaParams HedgePreferred BS.empty)
+  "mldsa-params/1" -> Right (encodeSignContext HedgePreferred BS.empty)
   "mldsa-prehash-params/1" -> Right
-    (encodeMldsaPrehashParams HedgePreferred BS.empty (prehashCkm PH_SHA256))
-  "slhdsa-params/1" -> Right (encodeSlhdsaParams SlhPreferred BS.empty)
+    (encodeHashSignContext HedgePreferred BS.empty (prehashCkm PH_SHA256))
+  "slhdsa-params/1" -> Right (encodeSignContext HedgePreferred BS.empty)
   "slhdsa-prehash-params/1" -> Right
-    (encodeSlhdsaPrehashParams SlhPreferred BS.empty (prehashCkm PH_SHA256))
+    (encodeHashSignContext HedgePreferred BS.empty (prehashCkm PH_SHA256))
   "mac-general/1" -> Right (encodeMacGeneral 8)
   "pss-params/1" -> case rsaPssRecipeFor mid of
     Just r ->
@@ -472,8 +471,8 @@ msgSignServed mid =
   || isJust (ecdsaRecipeFor mid)
   || isJust (dsaRecipeFor mid)
   || isJust (eddsaRecipeFor mid)
-  || isJust (mldsaRecipeFor mid)
-  || isJust (slhdsaRecipeFor mid)
+  || isJust (pqcSignRecipeFor mid)
+  || isJust (pqcSignRecipeFor mid)
 
 -- | Rule (b) by family.
 msgServed :: MsgFamily -> MechanismId -> Bool

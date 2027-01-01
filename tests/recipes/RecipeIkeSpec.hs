@@ -24,10 +24,10 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (IkeExec (..), ikeParamsFor)
 import Haskoki.FFI.NativeParams
-  ( ike1ExtStructToCanonical
-  , ike1PrfStructToCanonical
-  , ikePrfPlusStructToCanonical
-  , ikePrfStructToCanonical
+  ( ike1ExtToCanonical
+  , ike1PrfToCanonical
+  , ikePrfPlusToCanonical
+  , ikePrfToCanonical
   )
 import Haskoki.Model
   ( HandleBinding (..)
@@ -371,51 +371,51 @@ caseNative = do
       nr = BS.replicate 16 2
   -- prf+: the PRF id plus the seed bytes.
   assertEqual "prf+ translates"
-    (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
-    (ikePrfPlusStructToCanonical ckm_SHA256_HMAC seed)
+    (encodeIkeParams 4 0 0 0 seed BS.empty 0)
+    (ikePrfPlusToCanonical ckm_SHA256_HMAC seed)
   assertEqual "prf+ bare digest marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
-    (ikePrfPlusStructToCanonical ckm_SHA256 seed)
+    (encodeIkeParams 0 0 0 0 seed BS.empty 0)
+    (ikePrfPlusToCanonical ckm_SHA256 seed)
   assertEqual "prf+ unmapped PRF marks code 0"
-    (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
-    (ikePrfPlusStructToCanonical ckm_AES_ECB seed)
+    (encodeIkeParams 0 0 0 0 seed BS.empty 0)
+    (ikePrfPlusToCanonical ckm_AES_ECB seed)
   -- ike-prf: flags ride, rekey refuses.
   assertEqual "prf translates"
     (Just (encodeIkeParams 4 1 0 0 ni nr 0))
-    (ikePrfStructToCanonical ckm_SHA256_HMAC True False ni nr 0)
+    (ikePrfToCanonical ckm_SHA256_HMAC True False ni nr 0)
   assertEqual "prf rekey refuses" Nothing
-    (ikePrfStructToCanonical ckm_SHA256_HMAC False True ni nr 77)
+    (ikePrfToCanonical ckm_SHA256_HMAC False True ni nr 77)
   assertEqual "prf rekey handle refuses" Nothing
-    (ikePrfStructToCanonical ckm_SHA256_HMAC False False ni nr 77)
+    (ikePrfToCanonical ckm_SHA256_HMAC False False ni nr 77)
   assertEqual "prf unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 0 0 ni nr 0))
-    (ikePrfStructToCanonical ckm_AES_ECB False False ni nr 0)
+    (ikePrfToCanonical ckm_AES_ECB False False ni nr 0)
   -- ike1: the keygxy handle rides; flag and previous-key
   -- handle must agree (both absent or both present).
   assertEqual "ike1 translates"
     (Just (encodeIkeParams 4 0 7 405 ni nr 0))
-    (ike1PrfStructToCanonical ckm_SHA256_HMAC False 405 0 ni nr 7)
+    (ike1PrfToCanonical ckm_SHA256_HMAC False 405 0 ni nr 7)
   assertEqual "ike1 zero keygxy refuses" Nothing
-    (ike1PrfStructToCanonical ckm_SHA256_HMAC False 0 0 ni nr 7)
+    (ike1PrfToCanonical ckm_SHA256_HMAC False 0 0 ni nr 7)
   assertEqual "ike1 prevkey translates"
     (Just (encodeIkeParams 4 0 7 405 ni nr 406))
-    (ike1PrfStructToCanonical ckm_SHA256_HMAC True 405 406 ni nr 7)
+    (ike1PrfToCanonical ckm_SHA256_HMAC True 405 406 ni nr 7)
   assertEqual "ike1 prev handle refuses" Nothing
-    (ike1PrfStructToCanonical ckm_SHA256_HMAC False 405 406 ni nr 7)
+    (ike1PrfToCanonical ckm_SHA256_HMAC False 405 406 ni nr 7)
   assertEqual "ike1 unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 7 405 ni nr 0))
-    (ike1PrfStructToCanonical ckm_AES_ECB False 405 0 ni nr 7)
+    (ike1PrfToCanonical ckm_AES_ECB False 405 0 ni nr 7)
   -- extended: the keygxy handle is optional.
   assertEqual "ext translates"
     (Just (encodeIkeParams 4 0 0 0 seed BS.empty 0))
-    (ike1ExtStructToCanonical ckm_SHA256_HMAC False 0 seed)
+    (ike1ExtToCanonical ckm_SHA256_HMAC False 0 seed)
   assertEqual "ext aux translates"
     (Just (encodeIkeParams 4 0 0 405 seed BS.empty 0))
-    (ike1ExtStructToCanonical ckm_SHA256_HMAC True 405 seed)
+    (ike1ExtToCanonical ckm_SHA256_HMAC True 405 seed)
   assertEqual "ext flag/handle mismatch refuses" Nothing
-    (ike1ExtStructToCanonical ckm_SHA256_HMAC True 0 seed)
+    (ike1ExtToCanonical ckm_SHA256_HMAC True 0 seed)
   assertEqual "ext handle/flag mismatch refuses" Nothing
-    (ike1ExtStructToCanonical ckm_SHA256_HMAC False 405 seed)
+    (ike1ExtToCanonical ckm_SHA256_HMAC False 405 seed)
   assertEqual "ext unmapped PRF marks code 0"
     (Just (encodeIkeParams 0 0 0 0 seed BS.empty 0))
-    (ike1ExtStructToCanonical ckm_AES_ECB False 0 seed)
+    (ike1ExtToCanonical ckm_AES_ECB False 0 seed)

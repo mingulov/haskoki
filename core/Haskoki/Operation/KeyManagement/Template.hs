@@ -60,14 +60,8 @@ import Haskoki.Object
   , findRule
   , isAsymmetricKeyType
   , mergedIsToken
-  , Origin (..)
   , readTemplate
-  , stampKey
   )
-import Haskoki.Operation.Effect
-  ( CryptoEffect (..)
-  )
-import Haskoki.Operation.KeyManagement.Codec
 import Haskoki.Operation.KeyManagement.Codes
 import Haskoki.Operation.KeyManagement.MechIds
 import Haskoki.Registry.SymKeygen
@@ -77,11 +71,11 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
-  , StateDelta (..)
+  , refusal
+  , success
   )
 import Haskoki.Output (Fit (..), fitOf)
 import Haskoki.Request (OutputIntent, OutputRegion (..))
-import Haskoki.Recipe.Otp (hotpKeygenMaxBytes, hotpKeygenMinBytes)
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Registry.KeyMatrix (matrixKeyTypes)
 import Haskoki.Types (ReturnCode (..))
@@ -501,35 +495,18 @@ mechAllowed (MechanismId m) ost = case Map.lookup AttrAllowedMechanisms (osAttrs
 
 -- | A key-management denial as a plan outcome: no outputs, no delta.
 rejectOf :: KeyDeny -> PlanResult
-rejectOf (KeyDeny code why) = Reject Rejection
-  { rejCode = code
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = [why]
-  , rejCause = Nothing
-  }
+rejectOf (KeyDeny code why) = Reject (refusal code [why])
 
 -- | Plan work whose output has a known length: a size query and a short
 -- buffer answer the length and run nothing, so they make no key.
 withOutputOf :: String -> Int -> OutputIntent -> KeyPlan -> KeyPlan
 withOutputOf name len intent plan = case fitOf len intent of
   FitWhole -> plan
-  FitQuery -> KeyImmediate (Immediate PreparedCommit
-    { pcCode = CKR_OK
-    , pcDelta = StateDelta []
-    , pcPersist = []
-    , pcOutputs = [lenOut]
-    , pcReleases = []
-    , pcReasons = [name ++ " length query"]
+  FitQuery -> KeyImmediate (Immediate (success [] [name ++ " length query"])
+    { pcOutputs = [lenOut]
     })
-  FitShort -> KeyImmediate (Reject Rejection
-    { rejCode = CKR_BUFFER_TOO_SMALL
-    , rejOutputs = [lenOut]
-    , rejDelta = StateDelta []
-    , rejReleases = []
-    , rejReasons = [name ++ " does not fit: short buffer"]
-    , rejCause = Nothing
+  FitShort -> KeyImmediate (Reject (refusal CKR_BUFFER_TOO_SMALL [name ++ " does not fit: short buffer"])
+    { rejOutputs = [lenOut]
     })
   where
     lenOut = NativeOutput (RegionBytes name intent) (encodeValue (ValULong (fromIntegral len)))
@@ -537,14 +514,7 @@ withOutputOf name len intent plan = case fitOf len intent of
 -- | An internal malfunction: malformed driver answers and
 -- publication-arity violations. Zero objects, always.
 internal :: String -> PlanResult
-internal why = Reject Rejection
-  { rejCode = CKR_GENERAL_ERROR
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["internal: " ++ why]
-  , rejCause = Nothing
-  }
+internal why = Reject (refusal CKR_GENERAL_ERROR ["internal: " ++ why])
 
 -- | Read stored key material back for the driver resolver. The seal
 -- does not apply here: it governs the attribute read path, while

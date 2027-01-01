@@ -187,6 +187,8 @@ library haskoki-core
     Haskoki.Transition.InitPin
     Haskoki.Transition.OpName
     Haskoki.Transition.Publish
+    Haskoki.Transition.Refuse
+    Haskoki.Transition.Session
     Haskoki.Output
     Haskoki.Registry
     Haskoki.Registry.ExplicitTables
@@ -234,10 +236,9 @@ library haskoki-core
     Haskoki.Recipe.MessageAead
     Haskoki.Recipe.XcbcMac
     Haskoki.Recipe.Chacha20
-    Haskoki.Recipe.MlDsa
+    Haskoki.Recipe.PqcSign
     Haskoki.Recipe.Otp
     Haskoki.Recipe.PubPriv
-    Haskoki.Recipe.SlhDsa
     Haskoki.Recipe.Sp800108
     Haskoki.Recipe.Ssl3
     Haskoki.Recipe.TlsKdf
@@ -278,7 +279,7 @@ library haskoki-internal
     Haskoki.Engine.Driver.Kdf
     Haskoki.Engine.Driver.KeyGen
     Haskoki.Engine.Driver.Kmac
-    Haskoki.Engine.Driver.MlDsa
+    Haskoki.Engine.Driver.PqcSign
     Haskoki.Engine.Driver.MuGen
     Haskoki.Engine.Driver.SshKdf
     Haskoki.Engine.Driver.Pbe
@@ -286,12 +287,12 @@ library haskoki-internal
     Haskoki.Engine.Driver.Result
     Haskoki.Engine.Driver.Rsa
     Haskoki.Engine.Driver.Sign
-    Haskoki.Engine.Driver.SlhDsa
     Haskoki.Engine.Driver.Sp800
     Haskoki.Engine.Driver.Ssl3
     Haskoki.Engine.Driver.Tls
     Haskoki.Engine.Driver.Wrap
     Haskoki.Engine.OpenSSL4
+    Haskoki.Engine.OpenSSL4.Capabilities
     Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.Ctl
     Haskoki.Ctl.Args
@@ -308,11 +309,14 @@ library haskoki-internal
     Haskoki.FFI.KeyOutputs
     Haskoki.FFI.MessageParams
     Haskoki.FFI.NativeParams
+    Haskoki.FFI.NativeTemplates
+    Haskoki.FFI.Struct
     Haskoki.FFI.Standard
     Haskoki.FFI.Standard.Async
     Haskoki.FFI.Standard.Cipher
     Haskoki.FFI.Standard.Crypto
     Haskoki.FFI.Standard.Instance
+    Haskoki.FFI.Standard.IvCounter
     Haskoki.FFI.Standard.Message
     Haskoki.FFI.Standard.Object
     Haskoki.FFI.Standard.Provision
@@ -320,6 +324,7 @@ library haskoki-internal
     Haskoki.FFI.Standard.Pure
     Haskoki.FFI.Standard.Session
     Haskoki.FFI.Standard.Sign
+    Haskoki.FFI.Standard.Store
     Haskoki.FFI.Standard.Wrap
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
@@ -435,6 +440,7 @@ library haskoki-internal
     stm           >= 2.5   && < 2.6,
     text          >= 1.2   && < 2.2,
     time          >= 1.9   && < 1.15,
+    transformers  >= 0.5   && < 0.7,
     unix          >= 2.8   && < 2.9,
     haskoki:haskoki-core
   ghc-options:      -Wall
@@ -481,7 +487,7 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Kdf
     Haskoki.Engine.Driver.KeyGen
     Haskoki.Engine.Driver.Kmac
-    Haskoki.Engine.Driver.MlDsa
+    Haskoki.Engine.Driver.PqcSign
     Haskoki.Engine.Driver.MuGen
     Haskoki.Engine.Driver.SshKdf
     Haskoki.Engine.Driver.Pbe
@@ -489,12 +495,12 @@ foreign-library haskoki
     Haskoki.Engine.Driver.Result
     Haskoki.Engine.Driver.Rsa
     Haskoki.Engine.Driver.Sign
-    Haskoki.Engine.Driver.SlhDsa
     Haskoki.Engine.Driver.Sp800
     Haskoki.Engine.Driver.Ssl3
     Haskoki.Engine.Driver.Tls
     Haskoki.Engine.Driver.Wrap
     Haskoki.Engine.OpenSSL4
+    Haskoki.Engine.OpenSSL4.Capabilities
     Haskoki.Engine.OpenSSL4.Pqc
     Haskoki.FFI.Async
     Haskoki.FFI.Decode
@@ -503,11 +509,14 @@ foreign-library haskoki
     Haskoki.FFI.MessageParams
     Haskoki.FFI.OpenSSL4.Raw
     Haskoki.FFI.NativeParams
+    Haskoki.FFI.NativeTemplates
+    Haskoki.FFI.Struct
     Haskoki.FFI.Standard
     Haskoki.FFI.Standard.Async
     Haskoki.FFI.Standard.Cipher
     Haskoki.FFI.Standard.Crypto
     Haskoki.FFI.Standard.Instance
+    Haskoki.FFI.Standard.IvCounter
     Haskoki.FFI.Standard.Message
     Haskoki.FFI.Standard.Object
     Haskoki.FFI.Standard.Provision
@@ -515,6 +524,7 @@ foreign-library haskoki
     Haskoki.FFI.Standard.Pure
     Haskoki.FFI.Standard.Session
     Haskoki.FFI.Standard.Sign
+    Haskoki.FFI.Standard.Store
     Haskoki.FFI.Standard.Wrap
     Haskoki.FFI.Notify
     Haskoki.FFI.Instance
@@ -624,6 +634,7 @@ foreign-library haskoki
     stm           >= 2.5  && < 2.6,
     text          >= 1.2  && < 2.2,
     time          >= 1.9  && < 1.15,
+    transformers  >= 0.5  && < 0.7,
     unix          >= 2.8  && < 2.9,
     haskoki:haskoki-core
   ghc-options:      -Wall -threaded
@@ -677,7 +688,6 @@ test-suite haskoki-prop-tests
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
     Haskoki.Engine.Synthetic.PureOps
-    Haskoki.Engine.Synthetic.Codecs
     Gen
     BytesProps
     CodecProps
@@ -722,9 +732,9 @@ test-suite haskoki-model-tests
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
     Haskoki.Engine.Synthetic.PureOps
-    Haskoki.Engine.Synthetic.Codecs
     AsyncContexts
     OwnershipCounters
+    NativeContexts
     StormBudget
     Sp800Frame
     TestSession
@@ -840,7 +850,7 @@ test-suite haskoki-model-tests
     RecipeIke2Spec
     RecipeKdfSpec
     RecipeKmacSpec
-    RecipeMlDsaSpec
+    RecipePqcSignSpec
     RecipeMuGenSpec
     RecipeSshKdfSpec
     RecipeOaepSpec
@@ -850,7 +860,6 @@ test-suite haskoki-model-tests
     RecipePssSpec
     RecipeRsaSpec
     RecipeRsaX931Spec
-    RecipeSlhDsaSpec
     RecipeSsl3Spec
     RecipeSp800108Spec
     RecipeTlsKdfSpec
@@ -901,10 +910,10 @@ test-suite haskoki-engine-tests
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
     Haskoki.Engine.Synthetic.PureOps
-    Haskoki.Engine.Synthetic.Codecs
     AsyncContexts
     OwnershipCounters
     CapsBattery
+    NativeContexts
     CertImportBattery
     EngineVectors
     HexBytes
@@ -951,7 +960,6 @@ test-suite haskoki-engine-tests
     RoutingTests.Families
     RoutingTests.Fixtures
     RoutingTests.Shapes
-    SnapshotEngineSpec
     SyntheticSpec
     SyntheticTests.Contract
     SyntheticTests.Families

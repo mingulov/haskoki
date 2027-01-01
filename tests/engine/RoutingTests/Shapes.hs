@@ -43,6 +43,7 @@ import Foreign.Storable (pokeByteOff, sizeOf)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
 
 import HexBytes (hex)
+import NativeContexts (assertDigestGone)
 import EngineVectors (aes256Ct, aes256Iv, aes256Key, aes256Pt, hmacKey1, hmacMsg1, hmacOut1, sha256Abc)
 import OpenSSL.Fixtures (tamperLast)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
@@ -55,8 +56,6 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
-  , ResourceSaveability (..)
-  , UnsaveableReason (..)
   )
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, encodeResult, runEffect)
 import Haskoki.Model
@@ -112,7 +111,8 @@ import Haskoki.Types
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.Engine.Synthetic (Synthetic)
-import Haskoki.FFI.NativeParams (gcmNativeSize, normalizeMechParams)
+import Haskoki.FFI.NativeParams (gcmStruct, normalizeMechParams)
+import Haskoki.FFI.Struct (structSize)
 import RoutingTests.Fixtures
 
 -- ---------------------------------------------------------------------------
@@ -284,19 +284,13 @@ instance CryptoBackend Counting where
   generateKey (CountingEnv be _) sp = generateKey be sp
   randomBytes (CountingEnv be _) n = randomBytes be n
   seedRandom (CountingEnv be _) seed = seedRandom be seed
-  importKey (CountingEnv be _) mat = importKey be mat
-  exportKey (CountingEnv be _) ref = exportKey be ref
-  destroyKey (CountingEnv be _) ref = destroyKey be ref
   kemEncapsulate (CountingEnv be _) sp key = kemEncapsulate be sp key
   kemDecapsulate (CountingEnv be _) sp key ct = kemDecapsulate be sp key ct
   ecdhDerive (CountingEnv be _) sp priv peer = ecdhDerive be sp priv peer
   dhDerive (CountingEnv be _) sp priv peer = dhDerive be sp priv peer
   pubFromPriv (CountingEnv be _) priv = pubFromPriv be priv
   checkKey (CountingEnv be _) half der = checkKey be half der
-  snapshotResource (CountingEnv be _) rid = snapshotResource be rid
-  restoreResource (CountingEnv be _) bs = restoreResource be bs
   releaseResource (CountingEnv be _) rid = releaseResource be rid
-  resourceSaveability (CountingEnv be _) rid = resourceSaveability be rid
 
 -- | Open the counting wrapper on the synthetic decimal seed.
 openCounting :: IO (BackendEnv Counting)
@@ -376,8 +370,7 @@ caseDigestStreamsFeeds = do
             [NativeOutput _ out] -> pure out
             other -> assertFailure ("expected one output, got: " ++ show other)
     other -> assertFailure ("expected Execute final, got: " ++ show other)
-  gone <- resourceSaveability be rid
-  assertEqual "stream drained" (ResourceUnsaveable (UnsaveableGone rid)) gone
+  assertDigestGone "stream drained" be rid
   eOne <- digestOneShot be D_SHA256 "hello, world"
   case eOne of
     EngineOk one -> assertEqual "streamed == one-shot" one multi
@@ -404,9 +397,7 @@ caseRejectedOneShotsDrainBackend = do
   mapM_ (assertGone be) rids
   closeBackend be
   where
-    assertGone be rid = do
-      gone <- resourceSaveability be rid
-      assertEqual "stream drained" (ResourceUnsaveable (UnsaveableGone rid)) gone
+    assertGone be rid = assertDigestGone "stream drained" be rid
     roundFails be sid m = do
       let iReq = (mkRequest F_DigestInit (Just sid))
             { reqInput = encodeInitInput sha256Mech [] False BS.empty }
@@ -1108,15 +1099,15 @@ caseGcmCheckedVector = withBackend $ \env -> do
   -- Stage 1: native CK_GCM_PARAMS image -> canonical params.
   gotParams <- BS.useAsCStringLen nonce $ \(ivp, ivlen) ->
     BS.useAsCStringLen aad $ \(aadp, aadlen) ->
-      allocaBytes gcmNativeSize $ \p -> do
+      allocaBytes (structSize gcmStruct) $ \p -> do
         pokeByteOff p 0 (castPtr ivp)
         pokeByteOff p pw (CULong (fromIntegral ivlen))
         pokeByteOff p (pw + w) (CULong (fromIntegral (ivlen * 8)))
         pokeByteOff p (pw + 2 * w) (castPtr aadp)
         pokeByteOff p (2 * pw + 2 * w) (CULong (fromIntegral aadlen))
         pokeByteOff p (2 * pw + 3 * w) (CULong 128)
-        raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
-        normalizeMechParams aesGcmMech p (fromIntegral gcmNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize gcmStruct)
+        normalizeMechParams aesGcmMech p (fromIntegral (structSize gcmStruct)) raw
   assertEqual "native chase yields the pinned canonical image"
     wantParams gotParams
   -- Stage 2: init frame roundtrip around the checked params.

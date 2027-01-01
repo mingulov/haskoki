@@ -96,8 +96,8 @@ import KeyManagement.Part3
 runEncaps :: (Model -> CryptoEffect -> IO CryptoResult)
   -> Model -> SessionState -> ExternalHandle -> IO (Model, ByteString, ByteString)
 runEncaps answer m st pubH = do
-  let ctLen = kemCtLen KemMl768
-  case planKemEncaps m st mlKemMech pubH KemMl768 secretTmpl
+  let ctLen = kemCtLen ML_KEM_768
+  case planKemEncaps m st mlKemMech pubH ML_KEM_768 secretTmpl
       (IntentBuffer (fromIntegral ctLen)) of
     KeyEffect pw fx -> do
       res <- answer m fx
@@ -120,7 +120,7 @@ caseKemDecaps = withSynth $ \answer -> do
   (m1, pubH, privH) <- genKemPair answer m0 st
   (m2, ct, ssEnc) <- runEncaps answer m1 st pubH
   let before = Map.size (mObjects m2)
-  case planKemDecaps m2 st mlKemMech privH KemMl768 ct secretTmpl of
+  case planKemDecaps m2 st mlKemMech privH ML_KEM_768 ct secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -143,7 +143,7 @@ caseKemMismatch = withSynth $ \answer -> do
   (m3, ct, _) <- runEncaps answer m2 st pubH
   let before = Map.size (mObjects m3)
   -- Decaps under the WRONG private key fails closed.
-  case planKemDecaps m3 st mlKemMech privH2 KemMl768 ct secretTmpl of
+  case planKemDecaps m3 st mlKemMech privH2 ML_KEM_768 ct secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -154,7 +154,7 @@ caseKemMismatch = withSynth $ \answer -> do
     other -> assertFailure ("decaps plan is not an effect: " ++ show other)
   -- A tampered ciphertext fails closed.
   let bad = BS.map complement ct
-  case planKemDecaps m3 st mlKemMech privH KemMl768 bad secretTmpl of
+  case planKemDecaps m3 st mlKemMech privH ML_KEM_768 bad secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       case finishWork defaultRules m3 st pw res of
@@ -164,7 +164,7 @@ caseKemMismatch = withSynth $ \answer -> do
   -- A short ciphertext is a length-range refusal with no
   -- effect planned (the cipher/dual precedent for wrong-length
   -- crypto inputs, and the oracle's expected code).
-  case planKemDecaps m3 st mlKemMech privH KemMl768 "short" secretTmpl of
+  case planKemDecaps m3 st mlKemMech privH ML_KEM_768 "short" secretTmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "short ct code" CKR_WRAPPED_KEY_LEN_RANGE code
     other -> assertFailure ("short ct must deny, got: " ++ show other)

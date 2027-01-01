@@ -48,6 +48,8 @@ module Haskoki.Registry.Tables
   ) where
 
 import qualified Data.Text as T
+import Data.Word (Word64)
+
 import Haskoki.Recipe.Cipher
   ( BlockCipherRecipe (..)
   , cipherCodecFor
@@ -134,15 +136,11 @@ import Haskoki.Recipe.Gcm
   , gcmRecipes
   )
 import Haskoki.Recipe.Hmac (HmacRecipe (..), hmacCodecFor, hmacRecipes)
-import Haskoki.Recipe.MlDsa
-  ( MldsaRecipe (..)
-  , mldsaCodecFor
+import Haskoki.Recipe.PqcSign
+  ( PqcSignMode (..)
+  , PqcSignRecipe (..)
   , mldsaRecipes
-  , MldsaMode (..)
-  )
-import Haskoki.Recipe.SlhDsa
-  ( SlhdsaRecipe (..)
-  , slhdsaCodecFor
+  , pqcSignCodecFor
   , slhdsaRecipes
   )
 import Haskoki.Recipe.EncryptData
@@ -461,55 +459,23 @@ eddsaDescs =
   | r <- eddsaRecipes
   ]
 
--- | Baseline span for the ML-DSA recipe (@CKM_ML_DSA@ arrived in
--- 3.2).
-mldsaBaselines :: MechanismName -> [Pkcs11Version]
-mldsaBaselines _ = [Pkcs11_3_2]
+-- | The ML-DSA and SLH-DSA rows, one descriptor per recipe row. Both
+-- families came in 3.2. The key bounds are the widths of the public
+-- keys: 1312..2592 bytes for ML-DSA-44..87 (FIPS 204) and 32..64 bytes
+-- for the SLH-DSA sets (FIPS 205).
+mldsaDescs, slhdsaDescs :: [Descriptor]
+mldsaDescs = [pqcSignDesc 1312 2592 r | r <- mldsaRecipes]
+slhdsaDescs = [pqcSignDesc 32 64 r | r <- slhdsaRecipes]
 
--- | The ML-DSA behavior group, derived from the recipe table:
--- one descriptor per recipe row, codec from 'mldsaCodecFor',
--- sign and verify routes citing synthetic A37 and real-KAT A39 (no
--- A16: the backends offer one-shot sign only). Key bounds are the
--- served public-key range 1312..2592 bytes (FIPS 204 widths for
--- ML-DSA-44..87, the spec mechanism-info unit).
-mldsaDescs :: [Descriptor]
-mldsaDescs =
-  [ promotedDesc (rmlName r) (mldsaBaselines (rmlName r)) FamilyPqc
-      (mldsaCodecFor r)
-      ([ mechRoute OpSign (rmlName r) ["A37", "A39"]
-       , mechRoute OpVerify (rmlName r) ["A37", "A39"]
-       ] ++
-       -- An external mu has no message form.
-       [ mechRoute op (rmlName r) ["A37", "A39"]
-       | rmlMode r /= MlDsaMu, op <- [OpMessageSign, OpMessageVerify]
-       ])
-      KeyBytes 1312 2592
-  | r <- mldsaRecipes
-  ]
-
--- | Baseline span for the SLH-DSA recipe (@CKM_SLH_DSA@ arrived in
--- 3.2).
-slhdsaBaselines :: MechanismName -> [Pkcs11Version]
-slhdsaBaselines _ = [Pkcs11_3_2]
-
--- | The SLH-DSA behavior group, derived from the recipe table:
--- one descriptor per recipe row, codec from 'slhdsaCodecFor',
--- sign and verify routes citing synthetic A37 and real-KAT A39 (no
--- A16: the backends offer one-shot sign only). Key bounds are the
--- served public-key range 32..64 bytes (FIPS 205 widths for
--- SLH-DSA-SHA2/SHAKE-128..256, the spec mechanism-info unit).
-slhdsaDescs :: [Descriptor]
-slhdsaDescs =
-  [ promotedDesc (rslName r) (slhdsaBaselines (rslName r)) FamilyPqc
-      (slhdsaCodecFor r)
-      [ mechRoute OpSign (rslName r) ["A37", "A39"]
-      , mechRoute OpVerify (rslName r) ["A37", "A39"]
-      , mechRoute OpMessageSign (rslName r) ["A37", "A39"]
-      , mechRoute OpMessageVerify (rslName r) ["A37", "A39"]
-      ]
-      KeyBytes 32 64
-  | r <- slhdsaRecipes
-  ]
+pqcSignDesc :: Word64 -> Word64 -> PqcSignRecipe -> Descriptor
+pqcSignDesc lo hi r =
+  promotedDesc name [Pkcs11_3_2] FamilyPqc (pqcSignCodecFor r)
+    [mechRoute op name ["A37", "A39"] | op <- ops] KeyBytes lo hi
+  where
+    name = psName r
+    ops = [OpSign, OpVerify]
+      -- An external mu has no message form.
+      ++ [op | psMode r /= PqcMu, op <- [OpMessageSign, OpMessageVerify]]
 
 -- | The CMAC behavior group, derived from the recipe table:
 -- one descriptor per recipe row, codec from 'cmacCodecFor',

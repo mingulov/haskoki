@@ -201,6 +201,7 @@ import Haskoki.Types
 
 
 import Haskoki.FFI.Standard.Instance
+import Haskoki.FFI.Standard.Store
 
 -- ---------------------------------------------------------------------------
 -- Publication

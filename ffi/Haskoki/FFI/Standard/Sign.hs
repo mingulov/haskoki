@@ -35,7 +35,7 @@ import Foreign.StablePtr
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.FFI.Decode ( decodeInputBytes)
-import Haskoki.FFI.NativeParams ( normalizeMechParams)
+import Haskoki.FFI.NativeParams (normalizeMechParams)
 import Haskoki.Model
   ( lookupSession
   )

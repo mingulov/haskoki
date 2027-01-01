@@ -106,20 +106,15 @@ import Haskoki.Recipe.MessageAead
   , isMessageAead
   , makeIv
   )
-import Haskoki.Recipe.MlDsa
-  ( MldsaMode (..)
-  , MldsaRecipe (..)
-  , mldsaRecipeFor
+import Haskoki.Recipe.PqcSign
+  ( PqcSignMode (..)
+  , PqcSignRecipe (..)
+  , pqcSignRecipeFor
   )
 import Haskoki.Recipe.RsaOaep (rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
 import Haskoki.Recipe.RsaX509 (rsaX509ParamsValid, rsaX509RecipeFor)
 import Haskoki.Recipe.RsaX931 (rsaX931ParamsValid, rsaX931RecipeFor)
-import Haskoki.Recipe.SlhDsa
-  ( SlhdsaMode (..)
-  , SlhdsaRecipe (..)
-  , slhdsaRecipeFor
-  )
 import Haskoki.Registry.Types (MechanismId)
 import Haskoki.Request (FunctionId (..), OutputIntent (..))
 import Haskoki.Types (ReturnCode (..))
@@ -434,14 +429,7 @@ nextParams stored incoming
 -- | Pre-hash rows, both families and both cases (the generic row
 -- plus the ten hash-specific variants): pure rows excluded.
 isPrehashMech :: MechanismId -> Bool
-isPrehashMech mech = mlPre || slhPre
-  where
-    mlPre = case mldsaRecipeFor mech of
-      Just r -> rmlMode r /= MlDsaPure
-      Nothing -> False
-    slhPre = case slhdsaRecipeFor mech of
-      Just r -> rslMode r /= SlhDsaPure
-      Nothing -> False
+isPrehashMech = maybe False ((/= PqcPure) . psMode) . pqcSignRecipeFor
 
 -- | Resolve the effect parameters for one sign/verify message
 -- step. Pre-hash rows run on the validated init parameters

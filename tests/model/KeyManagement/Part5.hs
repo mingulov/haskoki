@@ -578,9 +578,9 @@ caseRealAesKem = withRealEnv $ \env -> do
   assertEqual "real set tag" (Just (ValULong 2))
     (Map.lookup AttrParameterSet (osAttrs realPub))
   (m3, ct, ss) <- runEncaps answer m2 st realPubH
-  assertEqual "real ct length" (kemCtLen KemMl768) (BS.length ct)
+  assertEqual "real ct length" (kemCtLen ML_KEM_768) (BS.length ct)
   assertEqual "real ss length" 32 (BS.length ss)
-  case planKemDecaps m3 st mlKemMech realPrivH KemMl768 ct secretTmpl of
+  case planKemDecaps m3 st mlKemMech realPrivH ML_KEM_768 ct secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       c <- finishCommit m3 st pw res 1
@@ -589,8 +589,8 @@ caseRealAesKem = withRealEnv $ \env -> do
       Just ost <- pure (resolveHandle m4 h)
       assertEqual "real decaps recovers" (Just ss) (keyBytesOf ost)
     other -> assertFailure ("real decaps must plan: " ++ show other)
-  case planKemEncaps m1 st mlKemMech fakeH KemMl768 secretTmpl
-      (IntentBuffer (fromIntegral (kemCtLen KemMl768))) of
+  case planKemEncaps m1 st mlKemMech fakeH ML_KEM_768 secretTmpl
+      (IntentBuffer (fromIntegral (kemCtLen ML_KEM_768))) of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       case res of
@@ -609,26 +609,26 @@ caseKemWrongKeyType = withSynth $ \answer -> do
   st <- getSession m0
   (m1, aesH) <- genAesKey answer m0 st wrapKeyTmpl
   (m2, pubH, _) <- genKemPair answer m1 st
-  let ctLen = kemCtLen KemMl768
+  let ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
   -- A wrong-typed key refuses TYPE_INCONSISTENT (the deep
   -- mismatch), even carrying usage flags.
-  case planKemEncaps m2 st mlKemMech aesH KemMl768 secretTmpl intent of
+  case planKemEncaps m2 st mlKemMech aesH ML_KEM_768 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps wrong-type code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
-  case planKemDecaps m2 st mlKemMech aesH KemMl768 (BS.replicate ctLen 0) secretTmpl of
+  case planKemDecaps m2 st mlKemMech aesH ML_KEM_768 (BS.replicate ctLen 0) secretTmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "decaps wrong-type code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
   -- A right-typed key on another set refuses PERMITTED (the
   -- usage-class refusal, not a type contradiction).
-  case planKemEncaps m2 st mlKemMech pubH KemMl512 secretTmpl intent of
+  case planKemEncaps m2 st mlKemMech pubH ML_KEM_512 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps wrong-set code" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("must deny, got: " ++ show other)
   -- An unknown handle refuses handle-invalid.
-  case planKemEncaps m2 st mlKemMech (ExternalHandle 9999) KemMl768 secretTmpl intent of
+  case planKemEncaps m2 st mlKemMech (ExternalHandle 9999) ML_KEM_768 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps bad-handle code" CKR_KEY_HANDLE_INVALID code
     other -> assertFailure ("must deny, got: " ++ show other)
@@ -645,10 +645,10 @@ caseKemAesTemplate = withSynth $ \answer -> do
         , (AttrToken, ValBool False)
         , (AttrExtractable, ValBool True)
         ]
-      ctLen = kemCtLen KemMl768
+      ctLen = kemCtLen ML_KEM_768
   -- Encaps against an AES template mints an AES-256 object
   -- carrying the 32-byte secret.
-  (m2, ct) <- case planKemEncaps m1 st mlKemMech pubH KemMl768 aesKemTmpl
+  (m2, ct) <- case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 aesKemTmpl
       (IntentBuffer (fromIntegral ctLen)) of
     KeyEffect pw fx -> do
       res <- answer m1 fx
@@ -666,7 +666,7 @@ caseKemAesTemplate = withSynth $ \answer -> do
         o -> assertFailure ("no ciphertext: " ++ show o) >> undefined
     other -> assertFailure ("must plan, got: " ++ show other) >> undefined
   -- Decaps against an AES template likewise mints AES-256.
-  case planKemDecaps m2 st mlKemMech privH KemMl768 ct aesKemTmpl of
+  case planKemDecaps m2 st mlKemMech privH ML_KEM_768 ct aesKemTmpl of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -679,7 +679,7 @@ caseKemAesTemplate = withSynth $ \answer -> do
   -- Any other explicit secret type refuses inconsistent.
   let rsaTmpl = (AttrKeyType, ValULong ckkRsa) :
         filter ((/= AttrKeyType) . fst) aesKemTmpl
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 rsaTmpl
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 rsaTmpl
       (IntentBuffer (fromIntegral ctLen)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "rsa template code" CKR_TEMPLATE_INCONSISTENT code
@@ -688,12 +688,12 @@ caseKemAesTemplate = withSynth $ \answer -> do
   -- both entries (the finisher would otherwise silently
   -- overwrite caller bytes with the real secret).
   let injected = (AttrValue, ValBytes "injected") : aesKemTmpl
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 injected
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 injected
       (IntentBuffer (fromIntegral ctLen)) of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps injection code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
-  case planKemDecaps m2 st mlKemMech privH KemMl768 ct injected of
+  case planKemDecaps m2 st mlKemMech privH ML_KEM_768 ct injected of
     KeyDenied (KeyDeny code _) ->
       assertEqual "decaps injection code" CKR_TEMPLATE_INCONSISTENT code
     other -> assertFailure ("must deny, got: " ++ show other)
@@ -701,7 +701,7 @@ caseKemAesTemplate = withSynth $ \answer -> do
   -- mechanism-determined, supplied upfront for the presence
   -- rule rather than refused).
   let noLen = filter ((/= AttrValueLen) . fst) aesKemTmpl
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 noLen
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 noLen
       (IntentBuffer (fromIntegral ctLen)) of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("must plan, got: " ++ show other)
@@ -716,12 +716,12 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
   m0 <- seedModel >>= loginUser
   st <- getSession m0
   (m1, pubH, privH) <- genKemPair answer m0 st
-  let ctLen = kemCtLen KemMl768
+  let ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
       minimalGeneric = bareSecretTmpl ckkGenericSecret 32
       minimalAes = bareSecretTmpl ckkAes 32
       explicit = minimalGeneric ++ [(AttrSensitive, ValBool True), (AttrExtractable, ValBool True)]
-  (m2, ct) <- case planKemEncaps m1 st mlKemMech pubH KemMl768 minimalGeneric intent of
+  (m2, ct) <- case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 minimalGeneric intent of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -733,7 +733,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
         NativeOutput (RegionBytes "ciphertext" _) bytes -> pure (m', bytes)
         o -> assertFailure ("no ciphertext: " ++ show o) >> undefined
     other -> assertFailure ("encaps must plan, got: " ++ show other) >> undefined
-  m3 <- case planKemDecaps m2 st mlKemMech privH KemMl768 ct minimalGeneric of
+  m3 <- case planKemDecaps m2 st mlKemMech privH ML_KEM_768 ct minimalGeneric of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -743,7 +743,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       assertKemHistory "decaps generic" (osAttrs ost) False True
       pure m'
     other -> assertFailure ("decaps must plan, got: " ++ show other) >> undefined
-  (m4, ctAes) <- case planKemEncaps m3 st mlKemMech pubH KemMl768 minimalAes intent of
+  (m4, ctAes) <- case planKemEncaps m3 st mlKemMech pubH ML_KEM_768 minimalAes intent of
     KeyEffect pw fx -> do
       res <- answer m3 fx
       c <- finishCommit m3 st pw res 1
@@ -757,7 +757,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
         NativeOutput (RegionBytes "ciphertext" _) bytes -> pure (m', bytes)
         o -> assertFailure ("no ciphertext: " ++ show o) >> undefined
     other -> assertFailure ("encaps aes must plan, got: " ++ show other) >> undefined
-  m5 <- case planKemDecaps m4 st mlKemMech privH KemMl768 ctAes minimalAes of
+  m5 <- case planKemDecaps m4 st mlKemMech privH ML_KEM_768 ctAes minimalAes of
     KeyEffect pw fx -> do
       res <- answer m4 fx
       c <- finishCommit m4 st pw res 1
@@ -767,7 +767,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       assertKemHistory "decaps aes" (osAttrs ost) False True
       pure m'
     other -> assertFailure ("decaps aes must plan, got: " ++ show other) >> undefined
-  case planKemEncaps m5 st mlKemMech pubH KemMl768 explicit intent of
+  case planKemEncaps m5 st mlKemMech pubH ML_KEM_768 explicit intent of
     KeyEffect pw fx -> do
       res <- answer m5 fx
       c <- finishCommit m5 st pw res 1
@@ -775,7 +775,7 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
       m6 <- expectRight (publishDelta m5 (pcDelta c))
       Just ost <- pure (resolveHandle m6 hh)
       assertKemHistory "encaps explicit" (osAttrs ost) True True
-      case planKemDecaps m6 st mlKemMech privH KemMl768 ct explicit of
+      case planKemDecaps m6 st mlKemMech privH ML_KEM_768 ct explicit of
         KeyEffect pw2 fx2 -> do
           res2 <- answer m6 fx2
           c2 <- finishCommit m6 st pw2 res2 1
@@ -786,11 +786,11 @@ caseKemStampsOutputHistory = withSynth $ \answer -> do
         other2 -> assertFailure ("decaps explicit must plan, got: " ++ show other2)
     other -> assertFailure ("encaps explicit must plan, got: " ++ show other)
   let forged = (AttrAlwaysSensitive, ValBool True) : minimalGeneric
-  case planKemEncaps m5 st mlKemMech pubH KemMl768 forged intent of
+  case planKemEncaps m5 st mlKemMech pubH ML_KEM_768 forged intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps history code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("encaps history must deny, got: " ++ show other)
-  case planKemDecaps m5 st mlKemMech privH KemMl768 ct forged of
+  case planKemDecaps m5 st mlKemMech privH ML_KEM_768 ct forged of
     KeyDenied (KeyDeny code _) ->
       assertEqual "decaps history code" CKR_ATTRIBUTE_READ_ONLY code
     other -> assertFailure ("decaps history must deny, got: " ++ show other)

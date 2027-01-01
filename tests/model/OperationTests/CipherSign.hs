@@ -145,7 +145,7 @@ import Haskoki.Operation.Signature
 import Haskoki.Outcome (ResourceRelease (..))
 import Haskoki.Recipe.Eddsa (encodeEddsaParams)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
-import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams)
+import Haskoki.Recipe.PqcSign (Hedge (..), encodeSignContext)
 import Haskoki.Registry
   ( MechanismId (..)
   , Operation (..)
@@ -1298,11 +1298,11 @@ caseMldsaParams = do
   assertEqual "mldsa verify NULL admits" CKR_OK (ioCode i0v)
   -- Explicit structs admit (context and deterministic included).
   let (_, i1) = initOperation mldsaSignEnv emptySessionOps testSession
-        (InitArgs OpSign mldsaMech (encodeMldsaParams HedgePreferred "CTX")
+        (InitArgs OpSign mldsaMech (encodeSignContext HedgePreferred "CTX")
           (Just signKey) Nothing Nothing)
   assertEqual "mldsa context init ok" CKR_OK (ioCode i1)
   let (_, i1d) = initOperation mldsaSignEnv emptySessionOps testSession
-        (InitArgs OpSign mldsaMech (encodeMldsaParams HedgeDeterministic BS.empty)
+        (InitArgs OpSign mldsaMech (encodeSignContext HedgeDeterministic BS.empty)
           (Just signKey) Nothing Nothing)
   assertEqual "mldsa deterministic init ok" CKR_OK (ioCode i1d)
   -- Unmapped hedge words refuse with the recipe code.
@@ -1312,12 +1312,12 @@ caseMldsaParams = do
   assertEqual "mldsa bad hedge refused" CKR_MECHANISM_PARAM_INVALID (ioCode i2)
   -- Overlong contexts refuse the same way.
   let (_, i3) = initOperation mldsaSignEnv emptySessionOps testSession
-        (InitArgs OpSign mldsaMech (encodeMldsaParams HedgePreferred (BS.replicate 256 0x41))
+        (InitArgs OpSign mldsaMech (encodeSignContext HedgePreferred (BS.replicate 256 0x41))
           (Just signKey) Nothing Nothing)
   assertEqual "mldsa overlong context refused" CKR_MECHANISM_PARAM_INVALID (ioCode i3)
   -- Verify init follows the same params gate.
   let (_, i4) = initOperation mldsaSignEnv emptySessionOps testSession
-        (InitArgs OpVerify mldsaMech (encodeMldsaParams HedgePreferred (BS.replicate 256 0x41))
+        (InitArgs OpVerify mldsaMech (encodeSignContext HedgePreferred (BS.replicate 256 0x41))
           (Just signKey) Nothing Nothing)
   assertEqual "mldsa verify overlong refused" CKR_MECHANISM_PARAM_INVALID (ioCode i4)
 

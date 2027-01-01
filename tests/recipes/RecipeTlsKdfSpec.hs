@@ -33,10 +33,10 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (TlsKdfExec (..), tlsKdfParamsFor)
 import Haskoki.FFI.NativeParams
-  ( tlsKdfExtStructToCanonical
-  , tlsKdfFreeStructToCanonical
-  , tlsKdfMasterStructToCanonical
-  , tlsKdfTls12MasterStructToCanonical
+  ( tlsExtendedToCanonical
+  , tlsKdfFreeToCanonical
+  , tlsMaster10ToCanonical
+  , tlsMaster12ToCanonical
   )
 import Haskoki.Model
   ( HandleBinding (..)
@@ -307,34 +307,34 @@ caseNative = do
   -- Master: the legacy frame with the fixed label.
   assertEqual "master translates"
     (Just (encodeTlsKdfParams 0 "master secret" seed BS.empty))
-    (tlsKdfMasterStructToCanonical cli srv)
+    (tlsMaster10ToCanonical cli srv)
   assertEqual "master short random refuses" Nothing
-    (tlsKdfMasterStructToCanonical (BS.take 16 cli) srv)
+    (tlsMaster10ToCanonical (BS.take 16 cli) srv)
   -- TLS 1.2 master: hash PRFs only.
   assertEqual "tls12 master translates"
     (Just (encodeTlsKdfParams 4 "master secret" seed BS.empty))
-    (tlsKdfTls12MasterStructToCanonical ckm_SHA256 cli srv)
+    (tlsMaster12ToCanonical ckm_SHA256 cli srv)
   assertEqual "tls12 master legacy refuses" Nothing
-    (tlsKdfTls12MasterStructToCanonical ckm_TLS_PRF cli srv)
+    (tlsMaster12ToCanonical ckm_TLS_PRF cli srv)
   assertEqual "tls12 master RSA refuses" Nothing
-    (tlsKdfTls12MasterStructToCanonical ckm_SHA256_RSA_PKCS cli srv)
+    (tlsMaster12ToCanonical ckm_SHA256_RSA_PKCS cli srv)
   -- Extended: the session hash rides 16..64 bytes.
   let sess = BS.replicate 32 3
   assertEqual "extended translates"
     (Just (encodeTlsKdfParams 4 "extended master secret" sess BS.empty))
-    (tlsKdfExtStructToCanonical ckm_SHA256 sess)
+    (tlsExtendedToCanonical ckm_SHA256 sess)
   assertEqual "extended short refuses" Nothing
-    (tlsKdfExtStructToCanonical ckm_SHA256 (BS.replicate 8 1))
+    (tlsExtendedToCanonical ckm_SHA256 (BS.replicate 8 1))
   assertEqual "extended legacy refuses" Nothing
-    (tlsKdfExtStructToCanonical ckm_TLS_PRF sess)
+    (tlsExtendedToCanonical ckm_TLS_PRF sess)
   -- Free: caller label, legacy-or-hash, context on hash only.
   assertEqual "free translates"
     (Just (encodeTlsKdfParams 4 "key expansion" seed "ctx"))
-    (tlsKdfFreeStructToCanonical ckm_SHA256 "key expansion" cli srv "ctx")
+    (tlsKdfFreeToCanonical ckm_SHA256 "key expansion" cli srv "ctx")
   assertEqual "free legacy translates"
     (Just (encodeTlsKdfParams 0 "key expansion" seed BS.empty))
-    (tlsKdfFreeStructToCanonical ckm_TLS_PRF "key expansion" cli srv BS.empty)
+    (tlsKdfFreeToCanonical ckm_TLS_PRF "key expansion" cli srv BS.empty)
   assertEqual "free empty label refuses" Nothing
-    (tlsKdfFreeStructToCanonical ckm_SHA256 BS.empty cli srv BS.empty)
+    (tlsKdfFreeToCanonical ckm_SHA256 BS.empty cli srv BS.empty)
   assertEqual "free legacy ctx refuses" Nothing
-    (tlsKdfFreeStructToCanonical ckm_TLS_PRF "key expansion" cli srv "ctx")
+    (tlsKdfFreeToCanonical ckm_TLS_PRF "key expansion" cli srv "ctx")

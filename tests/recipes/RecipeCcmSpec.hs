@@ -25,7 +25,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Engine.Backend (AeadSpec (..))
 import Haskoki.Engine.Driver (aeadSpecFor)
-import Haskoki.FFI.NativeParams (ccmStructToCanonical)
+import Haskoki.FFI.NativeParams (ccmToCanonical)
 import Haskoki.Model (emptyModel)
 import Haskoki.Operation
   ( CipherSpec (..)
@@ -155,7 +155,7 @@ caseParams = do
 caseNative :: IO ()
 caseNative = do
   let aad = BS.pack [0x02, 0x03]
-      good = ccmStructToCanonical nonce12 aad 2 12 16
+      good = ccmToCanonical 2 nonce12 aad 16
   assertBool "valid translates" (isJust good)
   case good >>= decodeCcmParams of
     Just (n, a, t, d) -> do
@@ -164,10 +164,8 @@ caseNative = do
       assertEqual "taglen" 16 t
       assertEqual "datalen" 2 d
     Nothing -> assertFailure "translated image undecodable"
-  assertBool "nonceLen mismatch refuses"
-    (isNothing (ccmStructToCanonical nonce12 aad 2 11 16))
   assertBool "unrepresentable macLen refuses"
-    (isNothing (ccmStructToCanonical nonce12 aad 2 12 (maxBound :: Word64)))
+    (isNothing (ccmToCanonical 2 nonce12 aad maxBound))
 
 ccmMech :: MechanismId
 ccmMech = MechanismId ckm_AES_CCM

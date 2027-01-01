@@ -61,7 +61,7 @@ import qualified RecipeIkeSpec
 import qualified RecipeIke2Spec
 import qualified RecipeKdfSpec
 import qualified RecipeKmacSpec
-import qualified RecipeMlDsaSpec
+import qualified RecipePqcSignSpec
 import qualified RecipeMuGenSpec
 import qualified RecipeSshKdfSpec
 import qualified RecipeOaepSpec
@@ -71,7 +71,6 @@ import qualified RecipePoly1305Spec
 import qualified RecipePssSpec
 import qualified RecipeRsaSpec
 import qualified RecipeRsaX931Spec
-import qualified RecipeSlhDsaSpec
 import qualified RecipeSp800108Spec
 import qualified RecipeSsl3Spec
 import qualified RecipeTlsKdfSpec
@@ -146,7 +145,7 @@ tests = testGroup "haskoki model + lifecycle"
   , RecipeIke2Spec.spec
   , RecipeKdfSpec.spec
   , RecipeKmacSpec.spec
-  , RecipeMlDsaSpec.spec
+  , RecipePqcSignSpec.spec
   , RecipeMuGenSpec.spec
   , RecipeSshKdfSpec.spec
   , RecipeOaepSpec.spec
@@ -156,7 +155,6 @@ tests = testGroup "haskoki model + lifecycle"
   , RecipePssSpec.spec
   , RecipeRsaSpec.spec
   , RecipeRsaX931Spec.spec
-  , RecipeSlhDsaSpec.spec
   , RecipeSsl3Spec.spec
   , RecipeSp800108Spec.spec
   , RecipeTlsKdfSpec.spec

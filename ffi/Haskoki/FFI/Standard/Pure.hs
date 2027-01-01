@@ -58,7 +58,7 @@ import Haskoki.Der
 import Haskoki.FFI.MessageParams
   ( CounterUse (..)
   )
-import Haskoki.FFI.NativeParams ( expandTemplates)
+import Haskoki.FFI.NativeTemplates (expandTemplates)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)

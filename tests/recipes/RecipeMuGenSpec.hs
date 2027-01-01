@@ -21,7 +21,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (MuExec (..), muParamsFor)
-import Haskoki.FFI.NativeParams (muStructToCanonical)
+import Haskoki.FFI.NativeParams (muToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -264,13 +264,13 @@ caseNative :: IO ()
 caseNative = do
   assertEqual "handle leg translates"
     (Just (encodeMuParams 405 Nothing "ctx"))
-    (muStructToCanonical 405 Nothing "ctx")
+    (muToCanonical 405 Nothing "ctx")
   assertEqual "TR leg translates"
     (Just (encodeMuParams 0 (Just tr64) BS.empty))
-    (muStructToCanonical 0 (Just tr64) BS.empty)
+    (muToCanonical 0 (Just tr64) BS.empty)
   assertEqual "both refuses" Nothing
-    (muStructToCanonical 405 (Just tr64) BS.empty)
+    (muToCanonical 405 (Just tr64) BS.empty)
   assertEqual "neither refuses" Nothing
-    (muStructToCanonical 0 Nothing BS.empty)
+    (muToCanonical 0 Nothing BS.empty)
   assertEqual "short TR refuses" Nothing
-    (muStructToCanonical 0 (Just (BS.replicate 63 7)) BS.empty)
+    (muToCanonical 0 (Just (BS.replicate 63 7)) BS.empty)

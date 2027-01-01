@@ -19,14 +19,13 @@ import Foreign.Storable (peek, poke)
 import System.Mem (getAllocationCounter)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+import NativeContexts (assertDigestGone, assertDigestLive)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
-  , ResourceSaveability (..)
-  , UnsaveableReason (..)
   )
 import Haskoki.Engine.Synthetic (Synthetic)
 import Haskoki.FFI.Decode
@@ -649,8 +648,7 @@ caseReleasesDrainedOnCommit = do
       EngineOk r -> pure r
       EngineFail err ->
         assertFailure ("digestInit failed: " ++ show err) >> undefined
-  live <- resourceSaveability be rid
-  assertEqual "resource live before commit" ResourceSaveable live
+  assertDigestLive "resource live before commit" be rid
   let pc = PreparedCommit
         { pcCode = CKR_OK
         , pcDelta = StateDelta []
@@ -662,9 +660,7 @@ caseReleasesDrainedOnCommit = do
   verdict <- commitAndDeliver env (pcDelta pc) (pcReleases pc)
     (pcOutputs pc) (\_ -> pure ()) (drainOne be)
   assertEqual "publish verdict" (Right ()) verdict
-  gone <- resourceSaveability be rid
-  assertEqual "release drained by commit"
-    (ResourceUnsaveable (UnsaveableGone rid)) gone
+  assertDigestGone "release drained by commit" be rid
   -- A faulted publish drains nothing: the commit never landed.
   eRid2 <- digestInit be D_SHA256
   rid2 <- case eRid2 of
@@ -679,8 +675,7 @@ caseReleasesDrainedOnCommit = do
     (pcOutputs bad) (\_ -> pure ()) (drainOne be)
   assertEqual "fault verdict"
     (Left (FaultUnknownSession (SessionId 99))) verdict2
-  live2 <- resourceSaveability be rid2
-  assertEqual "faulted commit drains nothing" ResourceSaveable live2
+  assertDigestLive "faulted commit drains nothing" be rid2
   closeBackend be
 
 -- | Drain one committed release through the backend.

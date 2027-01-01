@@ -14,7 +14,8 @@ import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
   ( EcSpec (..)
-  , KeyMaterial (..)
+  , KeyMaterial
+  , keyMaterialBytes
   , SigSpec (..)
   )
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
@@ -63,9 +64,7 @@ isEddsaMech mech = isJust (eddsaRecipeFor mech)
 -- actual material, so a miss can refuse downstream but never
 -- mis-sign.
 eddsaCurveOfKey :: KeyMaterial -> Maybe T.Text
-eddsaCurveOfKey (KeyDer der) = eddsaCurveOfDer der
-eddsaCurveOfKey (KeyBytes bs) = eddsaCurveOfDer bs
-eddsaCurveOfKey _ = Nothing
+eddsaCurveOfKey = eddsaCurveOfDer . keyMaterialBytes
 
 -- | EdDSA dispatch refusal: 'eddsaSpecFor' only fails on
 -- invalid parameters, so the refusal is unconditionally a

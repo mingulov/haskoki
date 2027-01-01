@@ -22,11 +22,6 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (ByteOpsExec (..), byteOpsParamsFor)
-import Haskoki.FFI.NativeParams
-  ( byteOpsConcatKeyStructToCanonical
-  , byteOpsExtractStructToCanonical
-  , byteOpsStringDataStructToCanonical
-  )
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -73,7 +68,6 @@ spec = testGroup "ByteOps recipe"
   , testCase "base key types" caseBaseTypes
   , testCase "planDerive: accept and deny" casePlan
   , testCase "driver maps the pair to the exec tuple" caseDriverMap
-  , testCase "native structs translate" caseNative
   ]
 
 caseTable :: IO ()
@@ -358,18 +352,3 @@ caseDriverMap = do
     (byteOpsParamsFor extractMech extractFrame)
   assertEqual "junk refused" Nothing
     (byteOpsParamsFor concatDataMech "junk")
-
-caseNative :: IO ()
-caseNative = do
-  let blob = BS.replicate 16 1
-  assertEqual "concat-key translates"
-    (Just (encodeByteOpsParams 405 0 BS.empty))
-    (byteOpsConcatKeyStructToCanonical 405)
-  assertEqual "concat-key zero handle refuses" Nothing
-    (byteOpsConcatKeyStructToCanonical 0)
-  assertEqual "string-data translates"
-    (Just (encodeByteOpsParams 0 0 blob))
-    (byteOpsStringDataStructToCanonical blob)
-  assertEqual "extract translates"
-    (Just (encodeByteOpsParams 0 128 BS.empty))
-    (byteOpsExtractStructToCanonical 128)

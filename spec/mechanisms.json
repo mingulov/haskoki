@@ -2915,7 +2915,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "ML-DSA recipe (core/Haskoki/Recipe/MlDsa.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 204 bound; longer refuses at the recipe); mldsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served levels ML-DSA-44/65/87 (key widths 1312/1952/2592 public, 2560/4032/4896 expanded private, sig widths 2420/3309/4627); keys carry the level OID (DER SPKI/PKCS#8 storage; seed-only import refuses: haskoki's import path requires the expanded key). Real execution pinned (OpenSSLSpec caseMldsa against the pinned libcrypto: Wycheproof verify legs + deterministic pins + roundtrips all levels); synthetic per-level constructions pinned (SyntheticSpec caseMldsa); init enforces params (RecipeMlDsaSpec). Pre-hash members served alongside: the generic CKM_HASH_ML_DSA plus the 10 Table 284 hash-specific variants (external M-prime under message-encoding 0; per-row notes above).",
+      "notes": "ML-DSA recipe (core/Haskoki/Recipe/PqcSign.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 204 bound; longer refuses at the recipe); mldsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served levels ML-DSA-44/65/87 (key widths 1312/1952/2592 public, 2560/4032/4896 expanded private, sig widths 2420/3309/4627); keys carry the level OID (DER SPKI/PKCS#8 storage; seed-only import refuses: haskoki's import path requires the expanded key). Real execution pinned (OpenSSLSpec caseMldsa against the pinned libcrypto: Wycheproof verify legs + deterministic pins + roundtrips all levels); synthetic per-level constructions pinned (SyntheticSpec caseMldsa); init enforces params (RecipePqcSignSpec). Pre-hash members served alongside: the generic CKM_HASH_ML_DSA plus the 10 Table 284 hash-specific variants (external M-prime under message-encoding 0; per-row notes above).",
       "numeric_id": "0x0000001d",
       "routes": [
         {
@@ -2997,7 +2997,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3023,7 +3023,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA generic row (PKCS #11 v3.2 section HashML-DSA Signature; recipe core/Haskoki/Recipe/MlDsa.hs, MlDsaGeneric): the input is an already-hashed PH(M); the REQUIRED CK_HASH_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes per FIPS 204, hash id naming one of spec Table 284's ten digests: SHA-224/256/384/512, SHA3-224/256/384/512, SHAKE128/256 with SHAKE named via the CKM_SHAKE_*_KEY_DERIVATION ids - off-table ids refuse CKR_MECHANISM_PARAM_INVALID at init). Sign input must be exactly the digest width (CKR_DATA_LEN_RANGE); single-part only (multipart updates refuse CKR_MECHANISM_INVALID); verify takes any length per Table 283 and mismatches. Execution forms M-prime = 0x01||len(ctx)||ctx||DER-OID(PH)||PH externally and signs/verifies it with provider encoding disabled (message-encoding 0; never the pure-encoding shortcut). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA generic row (PKCS #11 v3.2 section HashML-DSA Signature; recipe core/Haskoki/Recipe/PqcSign.hs, PqcGeneric): the input is an already-hashed PH(M); the REQUIRED CK_HASH_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-prehash-params/1 (hedge 0..2, context 0..255 bytes per FIPS 204, hash id naming one of spec Table 284's ten digests: SHA-224/256/384/512, SHA3-224/256/384/512, SHAKE128/256 with SHAKE named via the CKM_SHAKE_*_KEY_DERIVATION ids - off-table ids refuse CKR_MECHANISM_PARAM_INVALID at init). Sign input must be exactly the digest width (CKR_DATA_LEN_RANGE); single-part only (multipart updates refuse CKR_MECHANISM_INVALID); verify takes any length per Table 283 and mismatches. Execution forms M-prime = 0x01||len(ctx)||ctx||DER-OID(PH)||PH externally and signs/verifies it with provider encoding disabled (message-encoding 0; never the pure-encoding shortcut). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000001f",
       "routes": [
         {
@@ -3105,7 +3105,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3270,7 +3270,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA-224 row (spec Table 284; recipe MlDsaHash PH_SHA224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA-224 row (spec Table 284; recipe MlDsaHash PH_SHA224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000023",
       "routes": [
         {
@@ -3352,7 +3352,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3378,7 +3378,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA-256 row (spec Table 284; recipe MlDsaHash PH_SHA256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA-256 row (spec Table 284; recipe MlDsaHash PH_SHA256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000024",
       "routes": [
         {
@@ -3460,7 +3460,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3486,7 +3486,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA-384 row (spec Table 284; recipe MlDsaHash PH_SHA384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA-384 row (spec Table 284; recipe MlDsaHash PH_SHA384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000025",
       "routes": [
         {
@@ -3568,7 +3568,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3594,7 +3594,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA-512 row (spec Table 284; recipe MlDsaHash PH_SHA512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA-512 row (spec Table 284; recipe MlDsaHash PH_SHA512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000026",
       "routes": [
         {
@@ -3676,7 +3676,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3702,7 +3702,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA3-224 row (spec Table 284; recipe MlDsaHash PH_SHA3_224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA3-224 row (spec Table 284; recipe MlDsaHash PH_SHA3_224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000027",
       "routes": [
         {
@@ -3784,7 +3784,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3810,7 +3810,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA3-256 row (spec Table 284; recipe MlDsaHash PH_SHA3_256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA3-256 row (spec Table 284; recipe MlDsaHash PH_SHA3_256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000028",
       "routes": [
         {
@@ -3892,7 +3892,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -3918,7 +3918,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA3-384 row (spec Table 284; recipe MlDsaHash PH_SHA3_384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA3-384 row (spec Table 284; recipe MlDsaHash PH_SHA3_384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x00000029",
       "routes": [
         {
@@ -4000,7 +4000,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -4026,7 +4026,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHA3-512 row (spec Table 284; recipe MlDsaHash PH_SHA3_512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHA3-512 row (spec Table 284; recipe MlDsaHash PH_SHA3_512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002a",
       "routes": [
         {
@@ -4108,7 +4108,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -4134,7 +4134,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHAKE128 (32-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE128): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHAKE128 (32-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE128): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002b",
       "routes": [
         {
@@ -4216,7 +4216,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -4242,7 +4242,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "HashML-DSA with hashing, SHAKE256 (64-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeMlDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
+      "notes": "HashML-DSA with hashing, SHAKE256 (64-byte PH) row (spec Table 284; recipe MlDsaHash PH_SHAKE256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides mldsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served levels ML-DSA-44/65/87 (same keys as CKM_ML_DSA). Real execution pinned (OpenSSLSpec caseMldsa pre-hash legs: ACVP preHash sigGen byte-matches tc29/tc24/tc17/tc57/tc86 + sigVer tc25 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseMldsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverMldsaPrehash).",
       "numeric_id": "0x0000002c",
       "routes": [
         {
@@ -4324,7 +4324,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },
@@ -4414,7 +4414,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "SLH-DSA recipe (core/Haskoki/Recipe/SlhDsa.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 205 bound; longer refuses at the recipe); slhdsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served sets SLH-DSA-SHA2/SHAKE 128s/128f/192s/192f/256s/256f (key widths 32/48/64 public, 64/96/128 secret, sig widths 7856/17088/16224/35664/29792/49856); keys carry the set OID (DER SPKI/PKCS#8 storage; the PKCS#8 octet string carries the flat 4n secret, the provider's own shape). Real execution pinned (OpenSSLSpec caseSlhdsa against the pinned libcrypto: ACVP sigVer legs tcId 266/343 + deterministic pins + roundtrips all sets); synthetic per-set constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init enforces params (RecipeSlhDsaSpec). Pre-hash members served alongside: the generic CKM_HASH_SLH_DSA plus the 10 Table 294 hash-specific variants (external M-prime under message-encoding 0; per-row notes above).",
+      "notes": "SLH-DSA recipe (core/Haskoki/Recipe/PqcSign.hs): any hedge variant (preferred/required ride the provider default, proven hedged; deterministic sets the provider deterministic param) with a 0..255-byte context (FIPS 205 bound; longer refuses at the recipe); slhdsa-params/1 carries the hedge word plus the length-prefixed context (empty defaults preferred+empty: NULL params serve pure). Served sets SLH-DSA-SHA2/SHAKE 128s/128f/192s/192f/256s/256f (key widths 32/48/64 public, 64/96/128 secret, sig widths 7856/17088/16224/35664/29792/49856); keys carry the set OID (DER SPKI/PKCS#8 storage; the PKCS#8 octet string carries the flat 4n secret, the provider's own shape). Real execution pinned (OpenSSLSpec caseSlhdsa against the pinned libcrypto: ACVP sigVer legs tcId 266/343 + deterministic pins + roundtrips all sets); synthetic per-set constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init enforces params (RecipePqcSignSpec). Pre-hash members served alongside: the generic CKM_HASH_SLH_DSA plus the 10 Table 294 hash-specific variants (external M-prime under message-encoding 0; per-row notes above).",
       "numeric_id": "0x0000002e",
       "routes": [
         {
@@ -4496,7 +4496,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -4717,7 +4717,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA generic row (PKCS #11 v3.2 section HashSLH-DSA Signature; recipe core/Haskoki/Recipe/SlhDsa.hs, SlhDsaGeneric): the input is an already-hashed PH(M); the REQUIRED CK_HASH_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-prehash-params/1 (hedge 0..2, context 0..255 bytes per FIPS 205, hash id naming one of spec Table 294's ten digests: SHA-224/256/384/512, SHA3-224/256/384/512, SHAKE128/256 with SHAKE named via the CKM_SHAKE_*_KEY_DERIVATION ids - off-table ids refuse CKR_MECHANISM_PARAM_INVALID at init). Sign input must be exactly the digest width (CKR_DATA_LEN_RANGE); single-part only (multipart updates refuse CKR_MECHANISM_INVALID); verify takes any length per Table 293 and mismatches. Execution forms M-prime = 0x01||len(ctx)||ctx||DER-OID(PH)||PH externally and signs/verifies it with provider encoding disabled (message-encoding 0; never the pure-encoding shortcut). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA generic row (PKCS #11 v3.2 section HashSLH-DSA Signature; recipe core/Haskoki/Recipe/PqcSign.hs, PqcGeneric): the input is an already-hashed PH(M); the REQUIRED CK_HASH_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-prehash-params/1 (hedge 0..2, context 0..255 bytes per FIPS 205, hash id naming one of spec Table 294's ten digests: SHA-224/256/384/512, SHA3-224/256/384/512, SHAKE128/256 with SHAKE named via the CKM_SHAKE_*_KEY_DERIVATION ids - off-table ids refuse CKR_MECHANISM_PARAM_INVALID at init). Sign input must be exactly the digest width (CKR_DATA_LEN_RANGE); single-part only (multipart updates refuse CKR_MECHANISM_INVALID); verify takes any length per Table 293 and mismatches. Execution forms M-prime = 0x01||len(ctx)||ctx||DER-OID(PH)||PH externally and signs/verifies it with provider encoding disabled (message-encoding 0; never the pure-encoding shortcut). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x00000034",
       "routes": [
         {
@@ -4799,7 +4799,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -4825,7 +4825,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA-224 row (spec Table 294; recipe SlhDsaHash PH_SHA224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA-224 row (spec Table 294; recipe SlhDsaHash PH_SHA224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x00000036",
       "routes": [
         {
@@ -4907,7 +4907,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -4933,7 +4933,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA-256 row (spec Table 294; recipe SlhDsaHash PH_SHA256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA-256 row (spec Table 294; recipe SlhDsaHash PH_SHA256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x00000037",
       "routes": [
         {
@@ -5015,7 +5015,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5041,7 +5041,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA-384 row (spec Table 294; recipe SlhDsaHash PH_SHA384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA-384 row (spec Table 294; recipe SlhDsaHash PH_SHA384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x00000038",
       "routes": [
         {
@@ -5123,7 +5123,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5149,7 +5149,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA-512 row (spec Table 294; recipe SlhDsaHash PH_SHA512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA-512 row (spec Table 294; recipe SlhDsaHash PH_SHA512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x00000039",
       "routes": [
         {
@@ -5231,7 +5231,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5257,7 +5257,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA3-224 row (spec Table 294; recipe SlhDsaHash PH_SHA3_224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA3-224 row (spec Table 294; recipe SlhDsaHash PH_SHA3_224): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003a",
       "routes": [
         {
@@ -5339,7 +5339,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5365,7 +5365,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA3-256 row (spec Table 294; recipe SlhDsaHash PH_SHA3_256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA3-256 row (spec Table 294; recipe SlhDsaHash PH_SHA3_256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003b",
       "routes": [
         {
@@ -5447,7 +5447,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5473,7 +5473,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA3-384 row (spec Table 294; recipe SlhDsaHash PH_SHA3_384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA3-384 row (spec Table 294; recipe SlhDsaHash PH_SHA3_384): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003c",
       "routes": [
         {
@@ -5555,7 +5555,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5581,7 +5581,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHA3-512 row (spec Table 294; recipe SlhDsaHash PH_SHA3_512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHA3-512 row (spec Table 294; recipe SlhDsaHash PH_SHA3_512): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003d",
       "routes": [
         {
@@ -5663,7 +5663,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5689,7 +5689,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHAKE128 (32-byte PH) row (spec Table 294; recipe SlhDsaHash PH_SHAKE128): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHAKE128 (32-byte PH) row (spec Table 294; recipe SlhDsaHash PH_SHAKE128): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003e",
       "routes": [
         {
@@ -5771,7 +5771,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -5797,7 +5797,7 @@
         "max_key_size": 64,
         "min_key_size": 32
       },
-      "notes": "HashSLH-DSA with hashing, SHAKE256 (64-byte PH) row (spec Table 294; recipe SlhDsaHash PH_SHAKE256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipeSlhDsaSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
+      "notes": "HashSLH-DSA with hashing, SHAKE256 (64-byte PH) row (spec Table 294; recipe SlhDsaHash PH_SHAKE256): the token hashes the message itself (single- and multiple-part) and signs/verifies the external M-prime under message-encoding 0; the OPTIONAL CK_SIGN_ADDITIONAL_CONTEXT parameter rides slhdsa-params/1 like pure (empty serves, hedge 0..2, context 0..255). Served sets all twelve FIPS 205 sets (same keys as CKM_SLH_DSA). Real execution pinned (OpenSSLSpec caseSlhdsa pre-hash legs: ACVP preHash sigGen byte-matches tc171/tc169/tc175 + sigVer tc271 + generic-row legs over backend digests + pure-mode control + per-digest hedged roundtrips); synthetic domain-separated constructions pinned (SyntheticSpec caseSlhdsaRoundtrip); init, codec, driver-map, M-prime oracle, and length checks pinned (RecipePqcSignSpec); driver-routed legs pinned (RoutingE2ESpec caseDriverSlhdsaPrehash).",
       "numeric_id": "0x0000003f",
       "routes": [
         {
@@ -5879,7 +5879,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeSlhDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "slhdsa",
           "case_id": "A40"
         },
@@ -35053,7 +35053,7 @@
         "max_key_size": 2592,
         "min_key_size": 1312
       },
-      "notes": "ML-DSA over a 64-byte mu that the caller computed (core/Haskoki/Recipe/MlDsa.hs), sign and verify, single part. The OASIS PKCS 11 TC allocated 0x403c in the working materials for v3.3. This stable-number extension is outside the 3.2 header. The parameter of pure ML-DSA is optional and picks the hedge; its context must be empty, the context is part of mu.",
+      "notes": "ML-DSA over a 64-byte mu that the caller computed (core/Haskoki/Recipe/PqcSign.hs), sign and verify, single part. The OASIS PKCS 11 TC allocated 0x403c in the working materials for v3.3. This stable-number extension is outside the 3.2 header. The parameter of pure ML-DSA is optional and picks the hedge; its context must be empty, the context is part of mu.",
       "numeric_id": "0x0000403c",
       "routes": [
         {
@@ -35111,7 +35111,7 @@
           "case_id": "A40"
         },
         {
-          "artifact": "haskoki-model-tests/RecipeMlDsaSpec",
+          "artifact": "haskoki-model-tests/RecipePqcSignSpec",
           "build_id": "mldsa",
           "case_id": "A40"
         },

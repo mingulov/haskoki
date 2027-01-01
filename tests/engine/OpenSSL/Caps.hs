@@ -4,7 +4,6 @@
 module OpenSSL.Caps
   ( caseCaps
   , caseCapsEvaluated
-  , caseCapsNotes
   , caseGuardBeforeNative
   , caseStaticCapsEvaluated
   , caseUnsupported
@@ -28,10 +27,11 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , MacSpec (..)
   , OaepParams (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   , RsaCipherParams (..)
   )
-import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..), ossl4StaticCapsBuild)
+import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
+import Haskoki.Engine.OpenSSL4.Capabilities (ossl4StaticCapsBuild)
 import OpenSSL.Fixtures
 
 caseUnsupported :: IO ()
@@ -96,19 +96,6 @@ caseStaticCapsEvaluated = do
   lz <- lazyClosures caps
   assertBool ("static capability table holds " ++ show (length lz)
               ++ " lazy closures after WHNF, e.g. " ++ show (take 5 lz)) (null lz)
-
--- | The published notes keep their content: the provider note
--- carries the open's property query, and a cipher note is present.
-caseCapsNotes :: IO ()
-caseCapsNotes = withBackend $ \env -> do
-  caps <- queryCapabilities env
-  case Map.lookup "provider" (bcParamNotes caps) of
-    Just note -> assertBool ("provider note: " ++ note)
-      ("default+legacy; propquery " `isPrefixOf` note)
-    Nothing -> assertFailure "no provider note"
-  assertEqual "cipher note"
-    (Just "no padding; key 32 bytes, iv 16 bytes, input block-aligned")
-    (Map.lookup "AES-256-CBC" (bcParamNotes caps))
 
 caseCaps :: IO ()
 caseCaps = withBackend $ \env -> do

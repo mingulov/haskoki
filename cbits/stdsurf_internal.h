@@ -443,4 +443,34 @@ static inline void *stdsurf_resolve(CK_RV *fail_rv) {
   }
 }
 
+/* The start of every routed body. A call from inside a notification fails,
+ * and CKR_CRYPTOKI_NOT_INITIALIZED goes before every check of the arguments.
+ * This is a first look only: stdsurf_resolve asks again under the lock. */
+#define STD_ENTER()                                                     \
+  do {                                                                  \
+    if (haskoki_in_notify()) return CKR_FUNCTION_FAILED;                \
+    if (!haskoki_live_interval()) return CKR_CRYPTOKI_NOT_INITIALIZED;  \
+  } while (0)
+
+/* Run one Haskell call on the live instance `inst`, under the state lock. */
+#define STD_CALL(rv, call)                 \
+  do {                                     \
+    void *inst = stdsurf_resolve(&(rv));   \
+    if (inst != 0) {                       \
+      (rv) = (CK_RV)(call);                \
+      (void)haskoki_state_unlock();        \
+    }                                      \
+  } while (0)
+
+/* STD_CALL as the last step of a body. */
+#define STD_RETURN(call)       \
+  do {                         \
+    CK_RV call_rv = CKR_OK;    \
+    STD_CALL(call_rv, call);   \
+    return call_rv;            \
+  } while (0)
+
+/* A length without the bytes. */
+static inline int null_input(const void *p, CK_ULONG n) { return n > 0 && p == NULL_PTR; }
+
 #endif /* HASKOKI_STDSURF_INTERNAL_H */

@@ -70,6 +70,7 @@ import Haskoki.Types
 
 
 import Haskoki.FFI.Standard.Instance
+import Haskoki.FFI.Standard.Store
 import Haskoki.FFI.Standard.Crypto
 import Haskoki.FFI.Standard.Pure
 import Haskoki.FFI.Standard.Publish

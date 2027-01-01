@@ -34,8 +34,6 @@ spec = testGroup "Ownership"
         (guarded "take-waits" caseTakeWaitsForBorrow)
     , testCase "kill inside borrow restores the lock"
         (guarded "kill-in-borrow" caseKillInBorrowRestores)
-    , testCase "snapshot lookup sees immutable values"
-        (guarded "snapshot-lookup" caseSnapshotLookup)
     , testCase "kill during blocked sink stays recoverable"
         (guarded "kill-blocked-sink" caseKillDuringBlockedSink)
     , testCase "cancel while waiting for the lease dies killed; lease intact"
@@ -52,10 +50,6 @@ spec = testGroup "Ownership"
         (counted "m2-lifetime-gate" "gate-race-final" (guarded "gate-race-final" caseGateRaceFinal))
     , testCase "release vs close frees once"
         (counted "m2-lifetime-gate" "gate-race-release" (guarded "gate-race-release" caseGateRaceRelease))
-    , testCase "import vs close stays typed"
-        (guarded "gate-race-import" caseGateRaceImportClose)
-    , testCase "export vs close stays typed"
-        (guarded "gate-race-export" caseGateRaceExportClose)
     , testCase "simultaneous close stays total"
         (counted "m2-lifetime-gate" "gate-simultaneous-close" (guarded "gate-simultaneous-close" caseGateSimultaneousClose))
     , testCase "close waits for an admitted borrower"

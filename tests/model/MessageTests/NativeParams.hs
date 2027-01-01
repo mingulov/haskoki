@@ -111,15 +111,10 @@ import Haskoki.Operation.Message
   , planMessageOneShot
   )
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
-import Haskoki.Recipe.MlDsa
-  ( MldsaHedge (..)
-  , encodeMldsaParams
-  , encodeMldsaPrehashParams
-  )
-import Haskoki.Recipe.SlhDsa
-  ( SlhdsaHedge (..)
-  , encodeSlhdsaParams
-  , encodeSlhdsaPrehashParams
+import Haskoki.Recipe.PqcSign
+  ( Hedge (..)
+  , encodeSignContext
+  , encodeHashSignContext
   )
 import Haskoki.Registry
   ( MechanismId (..)
@@ -156,8 +151,8 @@ prehashMsgEnv = OpEnv
 casePrehashMlMessage :: IO ()
 casePrehashMlMessage = do
   let sha256 = prehashCkm PH_SHA256
-      genPa = encodeMldsaPrehashParams HedgePreferred "CTX" sha256
-      varPa = encodeMldsaParams HedgePreferred "CTX"
+      genPa = encodeHashSignContext HedgePreferred "CTX" sha256
+      varPa = encodeSignContext HedgePreferred "CTX"
       dig = BS.replicate 32 0xD1
   prehashRowLegs "ml-generic" True prehashMlGenMech genPa dig
   prehashRowLegs "ml-variant" False prehashMlVarMech varPa "hello, world"
@@ -165,8 +160,8 @@ casePrehashMlMessage = do
 casePrehashSlhMessage :: IO ()
 casePrehashSlhMessage = do
   let sha256 = prehashCkm PH_SHA256
-      genPa = encodeSlhdsaPrehashParams SlhPreferred "CTX" sha256
-      varPa = encodeSlhdsaParams SlhPreferred "CTX"
+      genPa = encodeHashSignContext HedgePreferred "CTX" sha256
+      varPa = encodeSignContext HedgePreferred "CTX"
       dig = BS.replicate 32 0xD1
   prehashRowLegs "slh-generic" True prehashSlhGenMech genPa dig
   prehashRowLegs "slh-variant" False prehashSlhVarMech varPa "hello, world"
@@ -968,7 +963,7 @@ caseSingleRsaCipherMsgAad = mapM_ leg
 
 casePrehashOneShotNoGrantSpend :: IO ()
 casePrehashOneShotNoGrantSpend = do
-  let pa = encodeMldsaParams HedgePreferred "CTX"
+  let pa = encodeSignContext HedgePreferred "CTX"
       mech = prehashMlVarMech
       authKey = signKey { kpAlwaysAuth = True }
       logged = testSession { ssLogin = LoginUser }

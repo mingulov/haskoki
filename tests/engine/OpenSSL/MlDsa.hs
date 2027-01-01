@@ -15,6 +15,7 @@ import Haskoki.Engine.Backend
   , DigestAlg (D_SHAKE256)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , keyMaterialBytes
   , PqcSigAlg (..)
   , SigSpec (..)
   , isXofAlg
@@ -37,11 +38,8 @@ import OpenSSL.MlDsaVectors
 caseMldsaExternalMu :: IO ()
 caseMldsaExternalMu = withBackend $ \env -> do
   (priv, mPub) <- expectOk "keygen" =<< generateKey env (GenMLDSA ML_DSA_44)
-  pub <- maybe (assertFailure "no public half" >> undefined) pure mPub
-  spki <- case pub of
-    KeyDer der -> pure der
-    KeyBytes der -> pure der
-    _ -> assertFailure "public half is not DER" >> undefined
+  pub <- maybe (assertFailure "no public half") pure mPub
+  let spki = keyMaterialBytes pub
   let msg = "external mu message"
       shake bytes = expectOk "shake256" =<< digestXof env D_SHAKE256 bytes 64
       pureDet = SigMLDSA ML_DSA_44 False "" False
@@ -66,11 +64,8 @@ caseMldsaExternalMu = withBackend $ \env -> do
 caseMldsaMuGen :: IO ()
 caseMldsaMuGen = withBackend $ \env -> do
   (priv, mPub) <- expectOk "keygen" =<< generateKey env (GenMLDSA ML_DSA_44)
-  pub <- maybe (assertFailure "no public half" >> undefined) pure mPub
-  spki <- case pub of
-    KeyDer der -> pure der
-    KeyBytes der -> pure der
-    _ -> assertFailure "public half is not DER" >> undefined
+  pub <- maybe (assertFailure "no public half") pure mPub
+  let spki = keyMaterialBytes pub
   let muMech = MechanismId 0x403b
       pubOid = ObjectId 91
       res oid

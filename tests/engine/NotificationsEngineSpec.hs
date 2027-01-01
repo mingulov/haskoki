@@ -28,11 +28,12 @@ import System.IO (hFlush, hClose, openBinaryTempFile, stdout)
 import System.Timeout (timeout)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
+import NativeContexts (assertDigestGone)
 
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.CallWork (mkFixtureCallWork)
-import Haskoki.Engine.Backend (BackendError (..), EngineResult (..), CryptoBackend (..), ResourceSaveability (..), UnsaveableReason (..))
+import Haskoki.Engine.Backend (BackendError (..), EngineResult (..))
 import Haskoki.Engine.Driver (drainReleases)
 import AsyncContexts (liveCount)
 import Haskoki.FFI.Async (AsyncCtx (..))
@@ -488,8 +489,8 @@ casePresenceCleanupFault = do
     assertFault (setStdTokenPresenceWith release inst (SlotId 0) False)
     readIORef attempted >>= assertEqual "finally attempts every release" releases
     assertRetired f
-    forM_ releases $ \(ReleaseEngineResource resource) -> do
-      resourceSaveability (siBackend inst) resource >>= assertEqual "native resource no longer live" (ResourceUnsaveable (UnsaveableGone resource))
+    forM_ releases $ \(ReleaseEngineResource resource) ->
+      assertDigestGone "native resource no longer live" (siBackend inst) resource
     waitSlot (siSlots inst) DontBlock >>= assertEqual "committed event retained after release failure" (SlotReady (SlotId 0))
     setStdTokenPresence inst (SlotId 0) False >>= assertEqual "absence is not revived" (Right (PresenceUnchanged 1,0))
   forM_ ["unknown", "fixed", "exhausted", "closed", "model"] $ \kind ->
@@ -1250,8 +1251,8 @@ digestResource inst h = do
     Nothing -> assertFailure "DigestInit must own a real native stream"
 
 assertDigestReleased :: StdInstance -> EngineResourceId -> Assertion
-assertDigestReleased inst resource = resourceSaveability (siBackend inst) resource
-  >>= assertEqual "surrender termination drains native stream" (ResourceUnsaveable (UnsaveableGone resource))
+assertDigestReleased inst =
+  assertDigestGone "surrender termination drains native stream" (siBackend inst)
 
 -- Count every call independently. A callback on an earlier setup step cannot
 -- hide behind a later reset or a shared zero total.

@@ -25,10 +25,10 @@ XOF length, matching the named variants).
 
 Consumers:
 
-* 'Haskoki.Recipe.MlDsa' + 'Haskoki.Recipe.SlhDsa' (variant
+* 'Haskoki.Recipe.PqcSign' (variant
   tables, generic hash validation);
 * 'Haskoki.Operation.Signature' (generic digest-length check);
-* 'Haskoki.Engine.Driver.MlDsa' + 'Haskoki.Engine.Driver.SlhDsa'
+* 'Haskoki.Engine.Driver.PqcSign'
   (spec mapping onto 'Haskoki.Engine.Backend.DigestAlg');
 * 'Haskoki.Engine.OpenSSL4' (M' assembly + message hashing).
 

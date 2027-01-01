@@ -45,6 +45,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , keyMaterialBytes
   , PqcSigAlg (..)
   )
 import Haskoki.Engine.Driver (runEffect)
@@ -68,8 +69,7 @@ import Haskoki.Recipe.SshKdf (encodeSshKdfParams)
 import Haskoki.Recipe.ByteOps (encodeByteOpsParams)
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams)
 import Haskoki.Recipe.Kdf (encodePbkd2Params)
-import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
-import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams)
+import Haskoki.Recipe.PqcSign (Hedge (..), encodeSignContext, encodeHashSignContext)
 import Haskoki.Recipe.Pbe (encodePbeParams)
 import Haskoki.Recipe.Sp800108
   ( Sp800Int (..)
@@ -232,8 +232,8 @@ caseDriverMldsaPrehash = withBackend $ \env -> do
         | oid == pubOid = Just pub
         | otherwise = Nothing
       msg = "mldsa prehash driver roundtrip" :: ByteString
-      ctxParams = encodeMldsaParams HedgePreferred "CTX"
-      genParams = encodeMldsaPrehashParams HedgePreferred "CTX" (prehashCkm PH_SHA256)
+      ctxParams = encodeSignContext HedgePreferred "CTX"
+      genParams = encodeHashSignContext HedgePreferred "CTX" (prehashCkm PH_SHA256)
   sig <- runEffect env res (FxSign mldsaPhMech (Just privOid) BS.empty msg)
     >>= expectBytes
   vGood <- runEffect env res (FxVerify mldsaPhMech (Just pubOid) BS.empty msg sig)
@@ -266,7 +266,7 @@ caseDriverMldsaPrehash = withBackend $ \env -> do
     other -> assertFailure ("expected Failed, got: " ++ show other)
   bogus <- runEffect env res
     (FxSign mldsaGenMech (Just privOid)
-      (encodeMldsaPrehashParams HedgePreferred BS.empty 0x4712) dig)
+      (encodeHashSignContext HedgePreferred BS.empty 0x4712) dig)
   case bogus of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
@@ -289,8 +289,8 @@ caseDriverSlhdsaPrehash = withBackend $ \env -> do
         | oid == pubOid = Just pub
         | otherwise = Nothing
       msg = "slhdsa prehash driver roundtrip" :: ByteString
-      ctxParams = encodeSlhdsaParams SlhPreferred "CTX"
-      genParams = encodeSlhdsaPrehashParams SlhPreferred "CTX" (prehashCkm PH_SHA256)
+      ctxParams = encodeSignContext HedgePreferred "CTX"
+      genParams = encodeHashSignContext HedgePreferred "CTX" (prehashCkm PH_SHA256)
   sig <- runEffect env res (FxSign slhdsaPhMech (Just privOid) BS.empty msg)
     >>= expectBytes
   vGood <- runEffect env res (FxVerify slhdsaPhMech (Just pubOid) BS.empty msg sig)
@@ -323,7 +323,7 @@ caseDriverSlhdsaPrehash = withBackend $ \env -> do
     other -> assertFailure ("expected Failed, got: " ++ show other)
   bogus <- runEffect env res
     (FxSign slhdsaGenMech (Just privOid)
-      (encodeSlhdsaPrehashParams SlhPreferred BS.empty 0x4712) dig)
+      (encodeHashSignContext HedgePreferred BS.empty 0x4712) dig)
   case bogus of
     GotCryptoError (CryptoFailed _) -> pure ()
     other -> assertFailure ("expected Failed, got: " ++ show other)
@@ -342,15 +342,9 @@ caseDriverEcdh = withBackend $ \env -> do
   (privB, pubB) <- case genB of
     EngineOk (p, Just q) -> pure (p, q)
     other -> assertFailure ("keygen B failed: " ++ show other)
-  peerB <- case pubB of
-    KeyDer bs -> pure bs
-    KeyBytes bs -> pure bs
-    other -> assertFailure ("peer B not material: " ++ show other)
-  peerA <- case pubA of
-    KeyDer bs -> pure bs
-    KeyBytes bs -> pure bs
-    other -> assertFailure ("peer A not material: " ++ show other)
-  let aOid = ObjectId 41
+  let peerA = keyMaterialBytes pubA
+      peerB = keyMaterialBytes pubB
+      aOid = ObjectId 41
       bOid = ObjectId 42
       res oid
         | oid == aOid = Just privA

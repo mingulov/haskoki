@@ -12,7 +12,6 @@ module OwnershipTests.Leases
   , caseBorrowHoldsLock
   , caseTakeWaitsForBorrow
   , caseKillInBorrowRestores
-  , caseSnapshotLookup
   , caseKillDuringBlockedSink
   , caseCancelWhileWaitingForLease
   , caseGateRaceOneShot
@@ -20,8 +19,6 @@ module OwnershipTests.Leases
   , caseGateRaceUpdate
   , caseGateRaceFinal
   , caseGateRaceRelease
-  , caseGateRaceImportClose
-  , caseGateRaceExportClose
   , caseGateSimultaneousClose
   , caseGateCloseWaitsForBorrow
   , caseGateCloseWaitsForFinal
@@ -77,7 +74,6 @@ import Haskoki.Engine.OpenSSL4
   , digestFinalGated
   , digestInitGated
   , digestOneShotGated
-  , lookupRegistry
   , takeRegistry
   , withBorrowedRegistry
   )
@@ -370,7 +366,7 @@ caseBorrowHoldsLock = do
   entered <- newEmptyMVar
   release <- newEmptyMVar
   done <- newEmptyMVar
-  _ <- forkIO (withBorrowedRegistry reg 1 (\mh -> do
+  _ <- forkIO (withBorrowedRegistry reg (EngineResourceId 1) (\mh -> do
     putMVar entered ()
     takeMVar release
     pure mh) >>= putMVar done)
@@ -391,7 +387,7 @@ caseTakeWaitsForBorrow = do
   entered <- newEmptyMVar
   release <- newEmptyMVar
   borrowDone <- newEmptyMVar
-  _ <- forkIO (withBorrowedRegistry reg 1 (\mh -> do
+  _ <- forkIO (withBorrowedRegistry reg (EngineResourceId 1) (\mh -> do
     putMVar entered ()
     takeMVar release
     pure mh) >>= putMVar borrowDone)
@@ -417,7 +413,7 @@ caseKillInBorrowRestores = do
   entered <- newEmptyMVar
   release <- newEmptyMVar
   done <- newEmptyMVar
-  tid <- forkIO (try (withBorrowedRegistry reg 1 (\_ -> do
+  tid <- forkIO (try (withBorrowedRegistry reg (EngineResourceId 1) (\_ -> do
     putMVar entered ()
     _ <- takeMVar release
     pure ())) >>= putMVar done)
@@ -431,18 +427,8 @@ caseKillInBorrowRestores = do
     Right _ -> assertFailure "expected kill, borrow returned"
   held <- lockHeld reg
   assertBool "lock restored after kill" (not held)
-  mh <- lookupRegistry reg 1
+  mh <- takeRegistry reg (EngineResourceId 1)
   assertEqual "entry intact after kill" (Just "handle-value") mh
-
--- | Rule R4: snapshot lookup serves immutable values (present and
--- missing). Native handles must borrow instead (see above).
-caseSnapshotLookup :: IO ()
-caseSnapshotLookup = do
-  reg <- newMVar (Map.singleton (7 :: Word32) ("material" :: String))
-  mh <- lookupRegistry reg 7
-  assertEqual "present" (Just "material") mh
-  miss <- lookupRegistry reg 8
-  assertEqual "absent" (Nothing :: Maybe String) miss
 
 -- | Rule R6: a true cross-thread kill landing in a BLOCKED
 -- delivery sink lands (blocking calls stay killable under 'mask_',
@@ -625,42 +611,6 @@ withJoinedCloser env body = do
         _ <- takeMVar closerDone
         pure ()
   bracket spawn cleanup (\tid -> body closerDone tid)
-
--- | Import vs close: a fresh reference or InvalidState. Registry
--- insertion takes the gate, so the outcome is typed either way;
--- wins are kept and must read drained after the race close (a
--- post-drain insertion would strand a live entry - the sequential
--- post-close refusal is pinned in OpenSSLSpec).
-caseGateRaceImportClose :: IO ()
-caseGateRaceImportClose = replicateM_ 15 $ withRealBackend $ \env -> do
-  resVar <- newEmptyMVar
-  raceWithCloseOn env $ do
-    r <- B.importKey env (B.KeyBytes "import-race-key-material")
-    putMVar resVar r
-    case r of
-      B.EngineOk _ -> pure ()
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
-      other -> assertFailure ("import vs close must stay typed, got " ++ show other)
-  rr <- takeMVar resVar
-  case rr of
-    B.EngineOk ref -> do
-      s <- B.resourceSaveability env (B.keyRefId ref)
-      case s of
-        B.ResourceUnsaveable (B.UnsaveableGone _) -> pure ()
-        other -> assertFailure ("won import must drain at close, got " ++ show other)
-    B.EngineFail (B.BackendInvalidState _ _) -> pure ()
-    other -> assertFailure ("import vs close must stay typed, got " ++ show other)
-
--- | Export vs close on a live reference: bytes or InvalidState.
-caseGateRaceExportClose :: IO ()
-caseGateRaceExportClose = replicateM_ 15 $ withRealBackend $ \env -> do
-  ref <- expectGatedOk "import" =<< B.importKey env (B.KeyBytes "export-race-key-material")
-  raceWithCloseOn env $ do
-    r <- B.exportKey env ref
-    case r of
-      B.EngineOk _ -> pure ()
-      B.EngineFail (B.BackendInvalidState _ _) -> pure ()
-      other -> assertFailure ("export vs close must stay typed, got " ++ show other)
 
 -- | Close waits for an admitted borrower: the parked one-shot holds
 -- the gate (the park is inside the gated FFI call, so past

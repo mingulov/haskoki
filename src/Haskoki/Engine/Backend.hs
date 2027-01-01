@@ -15,29 +15,22 @@ Laws (see Backend-design.md section 4):
   algorithm or parameter set, never retries on another engine.
 * Failures are typed 'BackendError'; native codes are preserved in
   'BackendNative' for traces.
-* Multipart state lives behind 'EngineResourceId'; 'snapshotResource'
-  reports @Left "unsaveable..."@ honestly where the provider cannot
-  serialize.
+* Multipart state lives behind 'EngineResourceId'.
 * Lifetime gate (backends with native state, implemented by
   OpenSSL4): every stateful\/native method runs under the backend's
   exclusive environment lifetime gate, and 'closeBackend' takes the
   same gate - close waits for in-flight native borrowers, and every
   post-close stateful execute path answers 'BackendInvalidState'
   without touching native state. Guards still answer first (even
-  when closed); lock order is environment-then-registry; composite
-  entries split into unleased private workers (one lease per call,
-  never nested); no caller-supplied callback runs under the gate.
-  Pure\/total operations (key-reference passthrough, cached
-  capability reads) stay total, even post-close.
+  when closed); lock order is environment-then-registry; no call nests
+  the gate and no caller-supplied callback runs under it. Cached
+  capability reads stay total, even post-close.
 -}
 {-# LANGUAGE TypeFamilies #-}
 module Haskoki.Engine.Backend
   ( -- * Errors and results
     BackendError (..)
   , EngineResult (..)
-    -- * Saveability declarations
-  , UnsaveableReason (..)
-  , ResourceSaveability (..)
     -- * Capabilities
   , BackendCaps (..)
   , forceCaps
@@ -57,46 +50,38 @@ module Haskoki.Engine.Backend
   , xofServable
   , digestMacStem
   , prehashDigestAlg
-  , hmacSpecCap
-  , kmacSpecCap
-  , poly1305SpecCap
-  , rsaSigCap
-  , rsaPssCap
-  , rsaX931Cap
-  , ecdsaSigCap
-  , dsaSigCap
-  , eddsaSigCap
-  , mldsaSigCap
-  , slhdsaSigCap
+  , macCap
+  , sigCap
+  , parameterSetName
   , slhdsaSets
   , ecdhCap
   , dhCap
   , MacSpec (..)
   , CipherSpec (..)
+  , CipherFacts (..)
+  , CipherWay (..)
+  , cipherFacts
+  , cipherSpecs
   , cipherKeyLens
   , cipherIvLen
   , cipherIvLenOk
   , cipherSpecCanon
   , rc2BitsOf
-  , isKwSpec
-  , isKwpSpec
-  , isWrapSpec
-  , isXtsSpec
   , AeadSpec (..)
   , SigSpec (..)
   , PssParams (..)
   , OaepParams (..)
   , RsaCipherParams (..)
   , EcSpec (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   , PqcSigAlg (..)
   , KemSpec (..)
   , EcdhSpec (..)
   , DhSpec (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
+  , keyMaterialBytes
   , KeyHalf (..)
-  , KeyRef (..)
     -- * Class
   , CryptoBackend (..)
     -- * Random reseed bound
@@ -107,9 +92,8 @@ module Haskoki.Engine.Backend
 
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
-import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Text (Text)
@@ -117,30 +101,25 @@ import qualified Data.Text as T
 
 import Haskoki.Recipe.Digest (digestWidth)
 import Haskoki.Der (coveredCurveNames, edwardsCurveNames)
+import Haskoki.Operation.Kem (KemAlg (..), parameterSetName)
 import Haskoki.Operation.Prehash (PrehashDigest (..))
 import Haskoki.Types (EngineResourceId (..), redactShown)
-
--- | Opaque backend-side key reference (registry id + public fingerprint).
-data KeyRef = KeyRef
-  { keyRefId :: !EngineResourceId
-  , keyRefFamily :: !String -- e.g. "RSA", "EC", "ML-KEM-768"
-  } deriving (Eq, Ord, Show)
 
 -- | Normalized owned key material crossing the boundary.
 data KeyMaterial
   = KeyBytes !ByteString -- ^ symmetric / seed material
   | KeyDer !ByteString -- ^ DER SubjectPublicKeyInfo / PKCS#8
-  | KeyRefMaterial !KeyRef -- ^ already-imported backend key
   deriving (Eq)
 
--- | 'Show' redacts owned key bytes: material renders its
--- kind and length only ('redactShown'); backend references (id
--- plus public fingerprint) render normally. Explicit inspection
--- pattern-matches the exported constructors (never 'Show').
+-- | 'Show' redacts the bytes: material renders its kind and length only
+-- ('redactShown'). Explicit inspection pattern-matches the constructors.
 instance Show KeyMaterial where
   show (KeyBytes bs) = "KeyBytes " ++ redactShown "key" (BS.length bs)
   show (KeyDer bs) = "KeyDer " ++ redactShown "key-der" (BS.length bs)
-  show (KeyRefMaterial ref) = "KeyRefMaterial " ++ show ref
+
+keyMaterialBytes :: KeyMaterial -> ByteString
+keyMaterialBytes (KeyBytes bs) = bs
+keyMaterialBytes (KeyDer bs) = bs
 
 -- | Typed backend failure. The function-specific error adapter
 -- translates this to CKR; traces keep the detail string.
@@ -170,25 +149,6 @@ data EngineResult a
   = EngineOk !a
   | EngineFail !BackendError
   deriving (Eq, Functor, Show)
-
--- | Why a backend resource cannot be snapshotted. Typed so callers can
--- distinguish "the provider cannot serialize this" from "no such
--- resource" without parsing strings.
-data UnsaveableReason
-  = UnsaveableNative !String
-    -- ^ The provider cannot serialize this live resource (e.g. an
-    -- OpenSSL EVP context); the detail names the cause.
-  | UnsaveableGone !EngineResourceId
-    -- ^ Unknown or already-released resource id.
-  deriving (Eq, Show)
-
--- | Per-resource saveability declaration. 'ResourceSaveable' resources
--- snapshot via 'snapshotResource'; 'ResourceUnsaveable' is never a
--- silent drop and never a crash - the reason names the cause.
-data ResourceSaveability
-  = ResourceSaveable
-  | ResourceUnsaveable !UnsaveableReason
-  deriving (Eq, Show)
 
 -- ---------------------------------------------------------------------------
 -- Parameter descriptors (all explicit)
@@ -303,185 +263,73 @@ prehashDigestAlg d = case d of
   PH_SHAKE128 -> D_SHAKE128
   PH_SHAKE256 -> D_SHAKE256
 
--- | Capability string required by one MAC spec. 'Nothing' means the
--- spec is never servable: a non-HMAC family, an XOF digest, or a
--- truncation outside @1..width@ (zero and over-width are guard
--- misses, never silent slices).
-hmacSpecCap :: MacSpec -> Maybe String
-hmacSpecCap (MacHMAC alg trunc) = do
-  stem <- digestMacStem alg
-  w <- digestOutLen alg
-  case trunc of
-    Nothing -> pure ("HMAC-" ++ stem)
-    Just n
-      | n >= 1 && n <= w -> pure ("HMAC-" ++ stem ++ "-GENERAL")
-      | otherwise -> Nothing
-hmacSpecCap _ = Nothing
+-- | The capability name one MAC spec needs. 'Nothing' means the spec is
+-- never served: an XOF digest, a truncation outside @1..width@ (zero
+-- and over-width are guard misses, never silent slices), or a KMAC
+-- output length outside 1..256 (zero selects XOF mode) or
+-- customization string over the ceiling.
+macCap :: MacSpec -> Maybe String
+macCap spec = case spec of
+  MacHMAC alg trunc -> do
+    stem <- digestMacStem alg
+    width <- digestOutLen alg
+    case trunc of
+      Nothing -> pure ("HMAC-" ++ stem)
+      Just n | n >= 1 && n <= width -> pure ("HMAC-" ++ stem ++ "-GENERAL")
+      _ -> Nothing
+  MacPoly1305 -> Just "POLY1305"
+  MacKMAC128 n custom -> kmac "KMAC128" n custom
+  MacKMAC256 n custom -> kmac "KMAC256" n custom
+  MacCMAC _ -> Nothing
+  where
+    kmac name n custom
+      | n >= 1 && n <= 256 && BS.length custom <= 65536 = Just name
+      | otherwise = Nothing
 
--- | Capability string required by standalone Poly1305: the single
--- @POLY1305@ name. 'Nothing' means a non-Poly1305 family.
-poly1305SpecCap :: MacSpec -> Maybe String
-poly1305SpecCap MacPoly1305 = Just "POLY1305"
-poly1305SpecCap _ = Nothing
-
--- | Capability string required by one KMAC spec: @KMAC128@ or
--- @KMAC256@. 'Nothing' means the spec is never servable: a
--- non-KMAC family, an output length outside 1..256 (zero selects
--- XOF mode), or an over-ceiling customization string.
-kmacSpecCap :: MacSpec -> Maybe String
-kmacSpecCap (MacKMAC128 n c)
-  | n >= 1 && n <= 256 && BS.length c <= 65536 = Just "KMAC128"
-  | otherwise = Nothing
-kmacSpecCap (MacKMAC256 n c)
-  | n >= 1 && n <= 256 && BS.length c <= 65536 = Just "KMAC256"
-  | otherwise = Nothing
-kmacSpecCap _ = Nothing
-
--- | Capability string required by one RSA PKCS#1 v1.5 spec.
--- 'Nothing' means the spec is never servable: a non-RSA family or
--- an XOF digest (v1.5 needs a fixed-width hash). Reuses the digest
--- stems ('digestMacStem' names digests, not just MACs).
-rsaSigCap :: SigSpec -> Maybe String
-rsaSigCap (SigRSA_PKCS1v15 alg) = ("RSA-PKCS1v15-" ++) <$> digestMacStem alg
-rsaSigCap SigRSA_Raw = Just "RSA-RAW"
-rsaSigCap SigRSA_X509 = Just "RSA-X509"
-rsaSigCap _ = Nothing
-
--- | Capability string required by one RSA-PSS spec: the single
--- @RSA-PSS@ name when the hash and MGF are fixed-width digests and
--- the salt length is not negative (init bounds it by the key).
--- 'Nothing' means the spec is never servable.
-rsaPssCap :: SigSpec -> Maybe String
-rsaPssCap (SigRSA_PSS_Raw p) = rsaPssCap (SigRSA_PSS p)
-rsaPssCap (SigRSA_PSS (PssParams h m s))
-  | Just _ <- digestMacStem h
-  , Just _ <- digestMacStem m
-  , s >= 0 = Just "RSA-PSS"
-rsaPssCap _ = Nothing
-
--- | Capability string required by one RSA-X9.31 spec: the single
--- @RSA-X931@ name for the raw row (the input length gates at op
--- time) and for fixed-width digests. 'Nothing' means the spec is
--- never servable (an XOF digest).
-rsaX931Cap :: SigSpec -> Maybe String
-rsaX931Cap (SigRSA_X931 Nothing) = Just "RSA-X931"
-rsaX931Cap (SigRSA_X931 (Just alg)) = "RSA-X931" <$ digestMacStem alg
-rsaX931Cap _ = Nothing
-
--- | Capability string required by one ECDSA spec:
--- @ECDSA-<curve>-<digest stem>@ for hash-and-sign,
--- @ECDSA-<curve>-RAW@ for the raw row. Curves cover the full
--- 'Haskoki.Der.curveTable' set, encodings DER/RAW, digests the
--- fixed-width set. 'Nothing' means the spec is never servable
--- (non-ECDSA family, off-set curve/encoding, or an XOF digest).
-ecdsaSigCap :: SigSpec -> Maybe String
-ecdsaSigCap (SigECDSA (EcSpec curve enc) digest)
-  | curve `elem` coveredCurveNames
-  , enc == "DER" || enc == "RAW" = case digest of
-      Nothing -> Just ("ECDSA-" ++ curve ++ "-RAW")
-      -- Sized digests are never ECDSA hash-and-sign rows: the
-      -- native ECDSA call takes no output-size parameter, so a
-      -- sized row would hash full-width behind a sized label.
-      Just alg
-        | isJust (digestSizedOut alg) -> Nothing
-        | otherwise -> (("ECDSA-" ++ curve ++ "-") ++) <$> digestMacStem alg
-ecdsaSigCap _ = Nothing
-
--- | Capability string required by one DSA spec: @DSA-RAW@ for the
--- raw row, @DSA-<digest stem>@ for hash-and-sign. No curve
--- dimension (the key carries p/q/g); encodings DER/RAW, digests
--- the fixed-width set. 'Nothing' means the spec is never servable
--- (non-DSA family, off-set encoding, or an XOF digest).
-dsaSigCap :: SigSpec -> Maybe String
-dsaSigCap (SigDSA enc digest)
-  | enc == "DER" || enc == "RAW" = case digest of
-      Nothing -> Just "DSA-RAW"
-      Just alg -> ("DSA-" ++) <$> digestMacStem alg
-dsaSigCap _ = Nothing
-
--- | Capability string required by one EdDSA spec:
--- @EDDSA-<curve>@ for all schemes of the curve (RAW encoding).
--- 'Nothing' means the spec is never servable (non-EdDSA family,
--- off-set curve, or a non-RAW encoding).
-eddsaSigCap :: SigSpec -> Maybe String
-eddsaSigCap (SigEdDSA (EcSpec curve enc) _ _)
-  | curve `elem` edwardsCurveNames
-  , enc == "RAW" = Just ("EDDSA-" ++ curve)
-eddsaSigCap _ = Nothing
-
--- | Capability string required by one ML-DSA spec:
--- @ML-DSA-44\/65\/87@, either hedge, contexts to 255 bytes (the
--- FIPS 204 bound). Pre-hash specs ride the same level names
--- (the R-11 probe proved message-encoding 0 for every digest,
--- so no per-digest cap dimension exists; the spec carries the
--- 'PrehashDigest' itself, so off-table digests are
--- unrepresentable). 'Nothing' means the spec is never servable
--- (non-ML-DSA family - SLH-DSA levels included - a context
--- with an external mu, or an overlong context).
-mldsaSigCap :: SigSpec -> Maybe String
-mldsaSigCap (SigMLDSA alg mu ctx _)
+-- | The capability name one signature spec needs. 'Nothing' means the
+-- spec is never served: an XOF digest, a curve or encoding outside the
+-- set, a parameter set of the other family, or a context over the 255
+-- bytes of FIPS 204 and 205.
+sigCap :: SigSpec -> Maybe String
+sigCap spec = case spec of
+  SigRSA_PKCS1v15 alg -> ("RSA-PKCS1v15-" ++) <$> digestMacStem alg
+  SigRSA_Raw -> Just "RSA-RAW"
+  SigRSA_X509 -> Just "RSA-X509"
+  -- Init bounds the salt by the key.
+  SigRSA_PSS p -> pss p
+  SigRSA_PSS_Raw p -> pss p
+  -- The input length of the raw row is checked with the input.
+  SigRSA_X931 hash -> "RSA-X931" <$ traverse digestMacStem hash
+  SigECDSA (EcSpec curve enc) hash
+    | curve `notElem` coveredCurveNames || enc `notElem` ["DER", "RAW"] -> Nothing
+    -- The native ECDSA call takes no output size, so a sized digest
+    -- would hash full-width behind a sized label.
+    | maybe False (isJust . digestSizedOut) hash -> Nothing
+    | otherwise -> (("ECDSA-" ++ curve ++ "-") ++) <$> hashOrRaw hash
+  SigDSA enc hash
+    | enc `notElem` ["DER", "RAW"] -> Nothing
+    | otherwise -> ("DSA-" ++) <$> hashOrRaw hash
+  SigEdDSA (EcSpec curve enc) _ _
+    | curve `elem` edwardsCurveNames && enc == "RAW" -> Just ("EDDSA-" ++ curve)
+    | otherwise -> Nothing
   -- The context of an external mu is inside the mu.
-  | not mu || BS.null ctx = mldsaLevelCap alg ctx
-mldsaSigCap (SigMLDSA_PH alg _ _ ctx _) = mldsaLevelCap alg ctx
-mldsaSigCap _ = Nothing
-
--- | The level capability name for one ML-DSA level + context
--- ('Nothing' for off-family levels or overlong contexts).
-mldsaLevelCap :: PqcSigAlg -> ByteString -> Maybe String
-mldsaLevelCap alg ctx
-  | BS.length ctx <= 255 = ("ML-DSA-" ++) <$> levelSuffix alg
-  | otherwise = Nothing
+  SigMLDSA _ True context _ | not (BS.null context) -> Nothing
+  SigMLDSA alg _ context _ -> parameterSet (alg `notElem` slhdsaSets) alg context
+  SigMLDSA_PH alg _ _ context _ -> parameterSet (alg `notElem` slhdsaSets) alg context
+  SigSLHDSA alg context _ -> parameterSet (alg `elem` slhdsaSets) alg context
+  SigSLHDSA_PH alg _ _ context _ -> parameterSet (alg `elem` slhdsaSets) alg context
   where
-    levelSuffix ML_DSA_44 = Just "44"
-    levelSuffix ML_DSA_65 = Just "65"
-    levelSuffix ML_DSA_87 = Just "87"
-    levelSuffix _ = Nothing
+    hashOrRaw = maybe (Just "RAW") digestMacStem
+    pss (PssParams hash mgf salt)
+      | salt < 0 || any (isNothing . digestMacStem) [hash, mgf] = Nothing
+      | otherwise = Just "RSA-PSS"
+    parameterSet ofFamily alg context
+      | ofFamily && BS.length context <= 255 = Just (parameterSetName alg)
+      | otherwise = Nothing
 
--- | The twelve served SLH-DSA parameter sets (the single list
--- both engines advertise from, so capabilities cannot drift).
+-- | The twelve SLH-DSA parameter sets.
 slhdsaSets :: [PqcSigAlg]
-slhdsaSets =
-  [ SLH_DSA_SHA2_128s, SLH_DSA_SHA2_128f
-  , SLH_DSA_SHA2_192s, SLH_DSA_SHA2_192f
-  , SLH_DSA_SHA2_256s, SLH_DSA_SHA2_256f
-  , SLH_DSA_SHAKE_128s, SLH_DSA_SHAKE_128f
-  , SLH_DSA_SHAKE_192s, SLH_DSA_SHAKE_192f
-  , SLH_DSA_SHAKE_256s, SLH_DSA_SHAKE_256f
-  ]
-
--- | Capability string required by one SLH-DSA spec: the engine
--- set name (@SLH-DSA-SHA2-128s@, ...), either hedge, contexts to
--- 255 bytes (the FIPS 205 bound). Pre-hash specs ride the same
--- set names (the R-11 probe proved message-encoding 0 for
--- every digest, so no per-digest cap dimension exists; the
--- spec carries the 'PrehashDigest' itself, so off-table
--- digests are unrepresentable). 'Nothing' means the spec is
--- never servable (non-SLH-DSA family or an overlong context).
-slhdsaSigCap :: SigSpec -> Maybe String
-slhdsaSigCap (SigSLHDSA alg ctx _) = slhdsaSetCap alg ctx
-slhdsaSigCap (SigSLHDSA_PH alg _ _ ctx _) = slhdsaSetCap alg ctx
-slhdsaSigCap _ = Nothing
-
--- | The set capability name for one SLH-DSA set + context
--- ('Nothing' for off-family sets or overlong contexts).
-slhdsaSetCap :: PqcSigAlg -> ByteString -> Maybe String
-slhdsaSetCap alg ctx
-  | BS.length ctx <= 255 = slhName alg
-  | otherwise = Nothing
-  where
-    slhName SLH_DSA_SHA2_128s = Just "SLH-DSA-SHA2-128s"
-    slhName SLH_DSA_SHA2_128f = Just "SLH-DSA-SHA2-128f"
-    slhName SLH_DSA_SHA2_192s = Just "SLH-DSA-SHA2-192s"
-    slhName SLH_DSA_SHA2_192f = Just "SLH-DSA-SHA2-192f"
-    slhName SLH_DSA_SHA2_256s = Just "SLH-DSA-SHA2-256s"
-    slhName SLH_DSA_SHA2_256f = Just "SLH-DSA-SHA2-256f"
-    slhName SLH_DSA_SHAKE_128s = Just "SLH-DSA-SHAKE-128s"
-    slhName SLH_DSA_SHAKE_128f = Just "SLH-DSA-SHAKE-128f"
-    slhName SLH_DSA_SHAKE_192s = Just "SLH-DSA-SHAKE-192s"
-    slhName SLH_DSA_SHAKE_192f = Just "SLH-DSA-SHAKE-192f"
-    slhName SLH_DSA_SHAKE_256s = Just "SLH-DSA-SHAKE-256s"
-    slhName SLH_DSA_SHAKE_256f = Just "SLH-DSA-SHAKE-256f"
-    slhName _ = Nothing
+slhdsaSets = [SLH_DSA_SHA2_128s ..]
 
 -- | Capability string required by one ECDH spec: @ECDH@ for plain
 -- agreement, @ECDH-COFACTOR@ for cofactor-multiplied.
@@ -534,40 +382,152 @@ data CipherSpec
   | C_CHACHA20
   deriving (Eq, Ord, Show)
 
--- | The AES key-wrap specs: KW runs RFC 3394 (input a multiple
--- of 8 bytes, minimum 16; output expands by the 8-byte IV), KWP
--- runs RFC 5649 (any input length >= 1; output pads to a multiple
--- of 8 plus the 8-byte IV). Both take no IV.
-isKwSpec :: CipherSpec -> Bool
-isKwSpec C_AES128_KW = True
-isKwSpec C_AES192_KW = True
-isKwSpec C_AES256_KW = True
-isKwSpec _ = False
+-- | How a cipher is run.
+data CipherWay
+  = CipherPlain -- ^ one provider mode
+  | CipherCts
+    -- ^ CBC with ciphertext stealing (CS1), built over the provider's ECB
+  | CipherKw
+    -- ^ RFC 3394 key wrap: 8 bytes longer than the input, which has at
+    -- least 16
+  | CipherKwp
+    -- ^ RFC 5649 key wrap with padding: any input from 1 byte
+  | CipherXts
+    -- ^ IEEE 1619: any input from 16 bytes, two keys in one, the tweak
+    -- as the IV
+  | CipherLegacy -- ^ one mode of the legacy provider
+  deriving (Eq, Show)
 
-isKwpSpec :: CipherSpec -> Bool
-isKwpSpec C_AES128_KWP = True
-isKwpSpec C_AES192_KWP = True
-isKwpSpec C_AES256_KWP = True
-isKwpSpec _ = False
+-- | What is fixed for each cipher.
+data CipherFacts = CipherFacts
+  { cfName :: !String -- ^ the provider name that is fetched
+  , cfWay :: !CipherWay
+  , cfKeyLens :: ![Int] -- ^ accepted key lengths in bytes
+  , cfIvLen :: !Int
+    -- ^ IV length in bytes; for ChaCha20 the little-endian block counter
+    -- and the nonce
+  , cfUnit :: !Int -- ^ the input is a multiple of this many bytes
+  }
 
-isWrapSpec :: CipherSpec -> Bool
-isWrapSpec spec = isKwSpec spec || isKwpSpec spec
+-- | The one table of the ciphers, verified by executing the OpenSSLSpec
+-- KATs against the pinned libcrypto.
+cipherFacts :: CipherSpec -> CipherFacts
+cipherFacts spec = case spec of
+  C_AES128_CBC      -> CipherFacts "AES-128-CBC"      CipherPlain  [16] 16 16
+  C_AES192_CBC      -> CipherFacts "AES-192-CBC"      CipherPlain  [24] 16 16
+  C_AES256_CBC      -> CipherFacts "AES-256-CBC"      CipherPlain  [32] 16 16
+  C_AES128_CTR      -> CipherFacts "AES-128-CTR"      CipherPlain  [16] 16 1
+  C_AES192_CTR      -> CipherFacts "AES-192-CTR"      CipherPlain  [24] 16 1
+  C_AES256_CTR      -> CipherFacts "AES-256-CTR"      CipherPlain  [32] 16 1
+  C_AES128_ECB      -> CipherFacts "AES-128-ECB"      CipherPlain  [16] 0 16
+  C_AES192_ECB      -> CipherFacts "AES-192-ECB"      CipherPlain  [24] 0 16
+  C_AES256_ECB      -> CipherFacts "AES-256-ECB"      CipherPlain  [32] 0 16
+  C_AES128_CTS      -> CipherFacts "AES-128-ECB"      CipherCts    [16] 16 1
+  C_AES192_CTS      -> CipherFacts "AES-192-ECB"      CipherCts    [24] 16 1
+  C_AES256_CTS      -> CipherFacts "AES-256-ECB"      CipherCts    [32] 16 1
+  C_AES128_CFB128   -> CipherFacts "AES-128-CFB"      CipherPlain  [16] 16 1
+  C_AES192_CFB128   -> CipherFacts "AES-192-CFB"      CipherPlain  [24] 16 1
+  C_AES256_CFB128   -> CipherFacts "AES-256-CFB"      CipherPlain  [32] 16 1
+  C_AES128_CFB8     -> CipherFacts "AES-128-CFB8"     CipherPlain  [16] 16 1
+  C_AES192_CFB8     -> CipherFacts "AES-192-CFB8"     CipherPlain  [24] 16 1
+  C_AES256_CFB8     -> CipherFacts "AES-256-CFB8"     CipherPlain  [32] 16 1
+  C_AES128_CFB1     -> CipherFacts "AES-128-CFB1"     CipherPlain  [16] 16 1
+  C_AES192_CFB1     -> CipherFacts "AES-192-CFB1"     CipherPlain  [24] 16 1
+  C_AES256_CFB1     -> CipherFacts "AES-256-CFB1"     CipherPlain  [32] 16 1
+  C_AES128_OFB      -> CipherFacts "AES-128-OFB"      CipherPlain  [16] 16 1
+  C_AES192_OFB      -> CipherFacts "AES-192-OFB"      CipherPlain  [24] 16 1
+  C_AES256_OFB      -> CipherFacts "AES-256-OFB"      CipherPlain  [32] 16 1
+  C_AES128_KW       -> CipherFacts "AES-128-WRAP"     CipherKw     [16] 0 8
+  C_AES192_KW       -> CipherFacts "AES-192-WRAP"     CipherKw     [24] 0 8
+  C_AES256_KW       -> CipherFacts "AES-256-WRAP"     CipherKw     [32] 0 8
+  C_AES128_KWP      -> CipherFacts "AES-128-WRAP-PAD" CipherKwp    [16] 0 1
+  C_AES192_KWP      -> CipherFacts "AES-192-WRAP-PAD" CipherKwp    [24] 0 1
+  C_AES256_KWP      -> CipherFacts "AES-256-WRAP-PAD" CipherKwp    [32] 0 1
+  C_AES128_XTS      -> CipherFacts "AES-128-XTS"      CipherXts    [32] 16 1
+  C_AES256_XTS      -> CipherFacts "AES-256-XTS"      CipherXts    [64] 16 1
+  C_DES3_CBC        -> CipherFacts "DES-EDE3-CBC"     CipherPlain  [16, 24] 8 8
+  C_DES3_ECB        -> CipherFacts "DES-EDE3"         CipherPlain  [16, 24] 0 8
+  C_DES_ECB         -> CipherFacts "DES-ECB"          CipherLegacy [8] 0 8
+  C_DES_CBC         -> CipherFacts "DES-CBC"          CipherLegacy [8] 8 8
+  C_DES_OFB64       -> CipherFacts "DES-OFB"          CipherLegacy [8] 8 1
+  C_DES_CFB64       -> CipherFacts "DES-CFB"          CipherLegacy [8] 8 1
+  C_DES_CFB8        -> CipherFacts "DES-CFB8"         CipherLegacy [8] 8 1
+  C_CAST128_ECB     -> CipherFacts "CAST5-ECB"        CipherLegacy [1 .. 16] 0 8
+  C_CAST128_CBC     -> CipherFacts "CAST5-CBC"        CipherLegacy [1 .. 16] 8 8
+  C_CAST_ECB        -> CipherFacts "CAST5-ECB"        CipherLegacy [1 .. 8] 0 8
+  C_CAST_CBC        -> CipherFacts "CAST5-CBC"        CipherLegacy [1 .. 8] 8 8
+  C_CAST3_ECB       -> CipherFacts "CAST5-ECB"        CipherLegacy [1 .. 8] 0 8
+  C_CAST3_CBC       -> CipherFacts "CAST5-CBC"        CipherLegacy [1 .. 8] 8 8
+  C_IDEA_ECB        -> CipherFacts "IDEA-ECB"         CipherLegacy [16] 0 8
+  C_IDEA_CBC        -> CipherFacts "IDEA-CBC"         CipherLegacy [16] 8 8
+  C_SEED_ECB        -> CipherFacts "SEED-ECB"         CipherLegacy [16] 0 16
+  C_SEED_CBC        -> CipherFacts "SEED-CBC"         CipherLegacy [16] 16 16
+  C_BLOWFISH_CBC    -> CipherFacts "BF-CBC"           CipherLegacy [4 .. 56] 8 8
+  C_RC2_ECB _       -> CipherFacts "RC2-ECB"          CipherLegacy [1 .. 128] 0 8
+  C_RC2_CBC _       -> CipherFacts "RC2-CBC"          CipherLegacy [1 .. 128] 8 8
+  C_RC4             -> CipherFacts "RC4"              CipherLegacy [1 .. 255] 0 1
+  C_ARIA128_CBC     -> CipherFacts "ARIA-128-CBC"     CipherPlain  [16] 16 16
+  C_ARIA192_CBC     -> CipherFacts "ARIA-192-CBC"     CipherPlain  [24] 16 16
+  C_ARIA256_CBC     -> CipherFacts "ARIA-256-CBC"     CipherPlain  [32] 16 16
+  C_ARIA128_ECB     -> CipherFacts "ARIA-128-ECB"     CipherPlain  [16] 0 16
+  C_ARIA192_ECB     -> CipherFacts "ARIA-192-ECB"     CipherPlain  [24] 0 16
+  C_ARIA256_ECB     -> CipherFacts "ARIA-256-ECB"     CipherPlain  [32] 0 16
+  C_CAMELLIA128_CBC -> CipherFacts "CAMELLIA-128-CBC" CipherPlain  [16] 16 16
+  C_CAMELLIA192_CBC -> CipherFacts "CAMELLIA-192-CBC" CipherPlain  [24] 16 16
+  C_CAMELLIA256_CBC -> CipherFacts "CAMELLIA-256-CBC" CipherPlain  [32] 16 16
+  C_CAMELLIA128_ECB -> CipherFacts "CAMELLIA-128-ECB" CipherPlain  [16] 0 16
+  C_CAMELLIA192_ECB -> CipherFacts "CAMELLIA-192-ECB" CipherPlain  [24] 0 16
+  C_CAMELLIA256_ECB -> CipherFacts "CAMELLIA-256-ECB" CipherPlain  [32] 0 16
+  C_CAMELLIA128_CTR -> CipherFacts "CAMELLIA-128-CTR" CipherPlain  [16] 16 1
+  C_CAMELLIA192_CTR -> CipherFacts "CAMELLIA-192-CTR" CipherPlain  [24] 16 1
+  C_CAMELLIA256_CTR -> CipherFacts "CAMELLIA-256-CTR" CipherPlain  [32] 16 1
+  C_CHACHA20        -> CipherFacts "ChaCha20"         CipherPlain  [32] 16 1
 
--- | The AES-XTS specs: IEEE 1619 tweakable encryption over data
--- units of >= 16 bytes (any length above; ciphertext stealing
--- covers ragged tails, length-preserving). Keys are double-width
--- (data key + tweak key: 32 bytes under AES-128, 64 under
--- AES-256); there is no 192 width (the provider has no
--- AES-192-XTS). The 16-byte tweak rides as the IV.
-isXtsSpec :: CipherSpec -> Bool
-isXtsSpec C_AES128_XTS = True
-isXtsSpec C_AES256_XTS = True
-isXtsSpec _ = False
+-- | Every cipher, RC2 in its canonical form.
+cipherSpecs :: [CipherSpec]
+cipherSpecs =
+  [ C_AES128_CBC, C_AES192_CBC, C_AES256_CBC
+  , C_AES128_CTR, C_AES192_CTR, C_AES256_CTR
+  , C_AES128_ECB, C_AES192_ECB, C_AES256_ECB
+  , C_AES128_CTS, C_AES192_CTS, C_AES256_CTS
+  , C_AES128_CFB128, C_AES192_CFB128, C_AES256_CFB128
+  , C_AES128_CFB8, C_AES192_CFB8, C_AES256_CFB8
+  , C_AES128_CFB1, C_AES192_CFB1, C_AES256_CFB1
+  , C_AES128_OFB, C_AES192_OFB, C_AES256_OFB
+  , C_AES128_KW, C_AES192_KW, C_AES256_KW
+  , C_AES128_KWP, C_AES192_KWP, C_AES256_KWP
+  , C_AES128_XTS, C_AES256_XTS
+  , C_DES3_CBC, C_DES3_ECB
+  , C_ARIA128_CBC, C_ARIA192_CBC, C_ARIA256_CBC
+  , C_ARIA128_ECB, C_ARIA192_ECB, C_ARIA256_ECB
+  , C_CAMELLIA128_CBC, C_CAMELLIA192_CBC, C_CAMELLIA256_CBC
+  , C_CAMELLIA128_ECB, C_CAMELLIA192_ECB, C_CAMELLIA256_ECB
+  , C_CAMELLIA128_CTR, C_CAMELLIA192_CTR, C_CAMELLIA256_CTR
+  , C_CHACHA20
+  , C_DES_ECB, C_DES_CBC, C_DES_OFB64, C_DES_CFB64, C_DES_CFB8
+  , C_CAST128_ECB, C_CAST128_CBC
+  , C_CAST_ECB, C_CAST_CBC
+  , C_CAST3_ECB, C_CAST3_CBC
+  , C_IDEA_ECB, C_IDEA_CBC
+  , C_SEED_ECB, C_SEED_CBC
+  , C_BLOWFISH_CBC
+  , C_RC2_ECB 0, C_RC2_CBC 0
+  , C_RC4
+  ]
 
--- | Accepted raw key lengths in bytes per cipher. Triple-DES takes
--- 16 two-key (@K1||K2@, expanded to @K1||K2||K1@) or 24 three-key
--- bytes; every other spec takes exactly its width. Both engines
--- enforce this; RecipeCipherSpec pins it against the recipe.
+cipherKeyLens :: CipherSpec -> [Int]
+cipherKeyLens = cfKeyLens . cipherFacts
+
+cipherIvLen :: CipherSpec -> Int
+cipherIvLen = cfIvLen . cipherFacts
+
+-- | A wrap also takes the caller's alternate initial value.
+cipherIvLenOk :: CipherSpec -> Int -> Bool
+cipherIvLenOk spec n = n == cipherIvLen spec || case cfWay (cipherFacts spec) of
+  CipherKw -> n == 8
+  CipherKwp -> n == 4
+  _ -> False
+
 -- | Capability-canonical form: RC2 specs carry per-operation
 -- effective bits, but capability sets are keyed by constructor.
 -- The canonical 0-bits form never escapes: membership checks
@@ -585,169 +545,6 @@ rc2BitsOf :: CipherSpec -> Maybe Int
 rc2BitsOf (C_RC2_ECB bits) = Just bits
 rc2BitsOf (C_RC2_CBC bits) = Just bits
 rc2BitsOf _ = Nothing
-
-cipherKeyLens :: CipherSpec -> [Int]
-cipherKeyLens spec = case spec of
-  C_AES128_CBC -> [16]
-  C_AES192_CBC -> [24]
-  C_AES256_CBC -> [32]
-  C_AES128_CTR -> [16]
-  C_AES192_CTR -> [24]
-  C_AES256_CTR -> [32]
-  C_AES128_ECB -> [16]
-  C_AES192_ECB -> [24]
-  C_AES256_ECB -> [32]
-  C_AES128_CTS -> [16]
-  C_AES192_CTS -> [24]
-  C_AES256_CTS -> [32]
-  C_AES128_CFB128 -> [16]
-  C_AES192_CFB128 -> [24]
-  C_AES256_CFB128 -> [32]
-  C_AES128_CFB8 -> [16]
-  C_AES192_CFB8 -> [24]
-  C_AES256_CFB8 -> [32]
-  C_AES128_CFB1 -> [16]
-  C_AES192_CFB1 -> [24]
-  C_AES256_CFB1 -> [32]
-  C_AES128_OFB -> [16]
-  C_AES192_OFB -> [24]
-  C_AES256_OFB -> [32]
-  C_AES128_KW -> [16]
-  C_AES192_KW -> [24]
-  C_AES256_KW -> [32]
-  C_AES128_KWP -> [16]
-  C_AES192_KWP -> [24]
-  C_AES256_KWP -> [32]
-  C_AES128_XTS -> [32]
-  C_AES256_XTS -> [64]
-  C_DES3_CBC -> [16, 24]
-  C_DES3_ECB -> [16, 24]
-  C_DES_ECB -> [8]
-  C_DES_CBC -> [8]
-  C_DES_OFB64 -> [8]
-  C_DES_CFB64 -> [8]
-  C_DES_CFB8 -> [8]
-  C_CAST128_ECB -> [1 .. 16]
-  C_CAST128_CBC -> [1 .. 16]
-  C_CAST_ECB -> [1 .. 8]
-  C_CAST_CBC -> [1 .. 8]
-  C_CAST3_ECB -> [1 .. 8]
-  C_CAST3_CBC -> [1 .. 8]
-  C_IDEA_ECB -> [16]
-  C_IDEA_CBC -> [16]
-  C_SEED_ECB -> [16]
-  C_SEED_CBC -> [16]
-  C_BLOWFISH_CBC -> [4 .. 56]
-  C_RC2_ECB _ -> [1 .. 128]
-  C_RC2_CBC _ -> [1 .. 128]
-  C_RC4 -> [1 .. 255]
-  C_ARIA128_CBC -> [16]
-  C_ARIA192_CBC -> [24]
-  C_ARIA256_CBC -> [32]
-  C_ARIA128_ECB -> [16]
-  C_ARIA192_ECB -> [24]
-  C_ARIA256_ECB -> [32]
-  C_CAMELLIA128_CBC -> [16]
-  C_CAMELLIA192_CBC -> [24]
-  C_CAMELLIA256_CBC -> [32]
-  C_CAMELLIA128_ECB -> [16]
-  C_CAMELLIA192_ECB -> [24]
-  C_CAMELLIA256_ECB -> [32]
-  C_CAMELLIA128_CTR -> [16]
-  C_CAMELLIA192_CTR -> [24]
-  C_CAMELLIA256_CTR -> [32]
-  C_CHACHA20 -> [32]
-
--- | IV length in bytes per cipher: the block width for CBC, CTS,
--- CFB128, CFB8, CFB1 and OFB, 16 for CTR, 16 for the XTS tweak,
--- 0 for ECB, KW and KWP (wraps default to the fixed AIV; the
--- caller-IV widths ride 'cipherIvLenOk'), 16 for ChaCha20 (the
--- 4-byte little-endian initial block counter plus the 12-byte
--- nonce - exactly the IV layout @EVP_chacha20@ takes; the driver
--- splits the canonical image into this framing). Both
--- engines enforce this; RecipeCipherSpec pins it
--- against the recipe.
-cipherIvLen :: CipherSpec -> Int
-cipherIvLen spec = case spec of
-  C_AES128_CBC -> 16
-  C_AES192_CBC -> 16
-  C_AES256_CBC -> 16
-  C_AES128_CTR -> 16
-  C_AES192_CTR -> 16
-  C_AES256_CTR -> 16
-  C_AES128_ECB -> 0
-  C_AES192_ECB -> 0
-  C_AES256_ECB -> 0
-  C_AES128_CTS -> 16
-  C_AES192_CTS -> 16
-  C_AES256_CTS -> 16
-  C_AES128_CFB128 -> 16
-  C_AES192_CFB128 -> 16
-  C_AES256_CFB128 -> 16
-  C_AES128_CFB8 -> 16
-  C_AES192_CFB8 -> 16
-  C_AES256_CFB8 -> 16
-  C_AES128_CFB1 -> 16
-  C_AES192_CFB1 -> 16
-  C_AES256_CFB1 -> 16
-  C_AES128_OFB -> 16
-  C_AES192_OFB -> 16
-  C_AES256_OFB -> 16
-  C_AES128_KW -> 0
-  C_AES192_KW -> 0
-  C_AES256_KW -> 0
-  C_AES128_KWP -> 0
-  C_AES192_KWP -> 0
-  C_AES256_KWP -> 0
-  C_AES128_XTS -> 16
-  C_AES256_XTS -> 16
-  C_DES3_CBC -> 8
-  C_DES3_ECB -> 0
-  C_DES_ECB -> 0
-  C_DES_CBC -> 8
-  C_DES_OFB64 -> 8
-  C_DES_CFB64 -> 8
-  C_DES_CFB8 -> 8
-  C_CAST128_ECB -> 0
-  C_CAST128_CBC -> 8
-  C_CAST_ECB -> 0
-  C_CAST_CBC -> 8
-  C_CAST3_ECB -> 0
-  C_CAST3_CBC -> 8
-  C_IDEA_ECB -> 0
-  C_IDEA_CBC -> 8
-  C_SEED_ECB -> 0
-  C_SEED_CBC -> 16
-  C_BLOWFISH_CBC -> 8
-  C_RC2_ECB _ -> 0
-  C_RC2_CBC _ -> 8
-  C_RC4 -> 0
-  C_ARIA128_CBC -> 16
-  C_ARIA192_CBC -> 16
-  C_ARIA256_CBC -> 16
-  C_ARIA128_ECB -> 0
-  C_ARIA192_ECB -> 0
-  C_ARIA256_ECB -> 0
-  C_CAMELLIA128_CBC -> 16
-  C_CAMELLIA192_CBC -> 16
-  C_CAMELLIA256_CBC -> 16
-  C_CAMELLIA128_ECB -> 0
-  C_CAMELLIA192_ECB -> 0
-  C_CAMELLIA256_ECB -> 0
-  C_CAMELLIA128_CTR -> 16
-  C_CAMELLIA192_CTR -> 16
-  C_CAMELLIA256_CTR -> 16
-  C_CHACHA20 -> 16
-
--- | Accepted IV widths per spec: 'cipherIvLen' everywhere except
--- the wraps, where the caller may pass the alternate initial
--- value (KW: 0/8, KWP: 0/4 - spec geometry, provider-proven).
--- Both engines gate on this; OpenSSLSpec pins the wrap widths.
-cipherIvLenOk :: CipherSpec -> Int -> Bool
-cipherIvLenOk spec n
-  | isKwSpec spec = n == 0 || n == 8
-  | isKwpSpec spec = n == 0 || n == 4
-  | otherwise = n == cipherIvLen spec
 
 -- | AEAD carries its own nonce/tag lengths; padding is never implicit.
 data AeadSpec = AeadSpec
@@ -776,12 +573,8 @@ data EcSpec = EcSpec
   , ecEncoding :: !String -- "DER" | "RAW" | "COMPRESSED" | "UNCOMPRESSED"
   } deriving (Eq, Show)
 
--- | PQC KEM algorithms: explicit parameter set, no bare "ML-KEM".
-data PqcKemAlg = ML_KEM_512 | ML_KEM_768 | ML_KEM_1024
-  deriving (Eq, Ord, Show, Enum, Bounded)
-
 data KemSpec = KemSpec
-  { kemAlg :: !PqcKemAlg
+  { kemAlg :: !KemAlg
   } deriving (Eq, Show)
 
 -- | ECDH agreement shape: plain or cofactor-multiplied.
@@ -803,7 +596,7 @@ data PqcSigAlg
   | SLH_DSA_SHA2_192f | SLH_DSA_SHA2_256s | SLH_DSA_SHA2_256f
   | SLH_DSA_SHAKE_128s | SLH_DSA_SHAKE_128f | SLH_DSA_SHAKE_192s
   | SLH_DSA_SHAKE_192f | SLH_DSA_SHAKE_256s | SLH_DSA_SHAKE_256f
-  deriving (Eq, Ord, Show)
+  deriving (Eq, Ord, Show, Enum, Bounded)
 
 data SigSpec
   = SigRSA_PKCS1v15 { sigDigest :: !DigestAlg }
@@ -883,7 +676,7 @@ data KeyGenSpec
     -- ^ Montgomery (XDH) keypair from the engine curve name;
     -- answers the PKCS#8/SPKI DER halves.
   | GenSym { genAlg :: !String, genLen :: !Int } -- "AES", "ChaCha20", "HMAC", "HOTP", "GENERIC"
-  | GenMLKEM { genKem :: !PqcKemAlg }
+  | GenMLKEM { genKem :: !KemAlg }
   | GenMLDSA { genSigAlg :: !PqcSigAlg }
   | GenSLHDSA { genSigAlg :: !PqcSigAlg }
   deriving (Eq, Show)
@@ -893,22 +686,19 @@ data KeyGenSpec
 -- ---------------------------------------------------------------------------
 
 data DigestCaps = DigestCaps
-  { dcAlgs :: !(Set DigestAlg), dcMultipart :: !Bool, dcXof :: !Bool }
+  { dcAlgs :: !(Set DigestAlg), dcXof :: !Bool }
   deriving (Eq, Show)
 
-data CipherCaps = CipherCaps
-  { ccCiphers :: !(Set CipherSpec), ccAead :: !(Set String) }
-  deriving (Eq, Show)
+data CipherCaps = CipherCaps { ccCiphers :: !(Set CipherSpec) } deriving (Eq, Show)
 
 data MacCaps = MacCaps { mcSpecs :: !(Set String) } deriving (Eq, Show)
 
 data SigCaps = SigCaps
   { scSpecs :: !(Set String) -- ^ canonical names incl. param sets
   , scCurves :: !(Set String)
-  , scPqcSign :: !(Set PqcSigAlg)
   } deriving (Eq, Show)
 
-data KemCaps = KemCaps { kcAlgs :: !(Set PqcKemAlg) } deriving (Eq, Show)
+data KemCaps = KemCaps { kcAlgs :: !(Set KemAlg) } deriving (Eq, Show)
 
 data KdfCaps = KdfCaps { kcKdfs :: !(Set String) } deriving (Eq, Show)
 
@@ -921,12 +711,10 @@ data BackendCaps = BackendCaps
   , bcSigs :: !SigCaps
   , bcKems :: !KemCaps
   , bcKdfs :: !KdfCaps
-  , bcParamNotes :: !(Map String String) -- ^ secondary report: padding/hash-MGF
-    -- pairs, saveability
   } deriving (Eq, Show)
 
--- | Fully evaluate a capability record (every name, set element,
--- note and integer field) and return it.
+-- | Fully evaluate a capability record (every name, set element
+-- and integer field) and return it.
 --
 -- Why: GHC's RTS (seen on 9.10.3, 9.12.4 and 9.14.1; open upstream
 -- as GHC #27272, a relative of #26324) can orphan the black hole of
@@ -943,9 +731,8 @@ data BackendCaps = BackendCaps
 -- hold no raceable thunk regardless.
 --
 -- Every 'String' and 'Int' reachable from 'BackendCaps' is forced
--- here: names, the cipher, AEAD, MAC, signature, curve and KDF name
--- sets, the RC2 bit counts and the note map. The digest, PQC and
--- KEM sets hold nullary constructors, and the Bool fields are
+-- here: names, the MAC, signature, curve and KDF name sets and the
+-- RC2 bit counts. The digest and KEM sets hold nullary constructors, and the Bool fields are
 -- strict, so those are already in normal form. A new field of
 -- another shape must be added here (the engine tests walk the
 -- published records and fail on any reachable thunk).
@@ -953,12 +740,10 @@ forceCaps :: BackendCaps -> BackendCaps
 forceCaps c =
   strs [bcName c, bcVersion c]
     `seq` Set.foldr (\spec r -> maybe () (`seq` ()) (rc2BitsOf spec) `seq` r) () (ccCiphers (bcCiphers c))
-    `seq` strSet (ccAead (bcCiphers c))
     `seq` strSet (mcSpecs (bcMacs c))
     `seq` strSet (scSpecs (bcSigs c))
     `seq` strSet (scCurves (bcSigs c))
     `seq` strSet (kcKdfs (bcKdfs c))
-    `seq` Map.foldrWithKey (\k v r -> str k `seq` str v `seq` r) () (bcParamNotes c)
     `seq` c
   where
     str :: String -> ()
@@ -994,8 +779,7 @@ generateRandomMaxBytes = 1048576
 --   'BackendNative' for traces, translated per-function to CKR by the
 --   caller.
 -- * Multipart state lives behind 'EngineResourceId' in the backend
---   registry; 'snapshotResource' reports @Left "unsaveable..."@ honestly
---   where the provider cannot serialize.
+--   registry.
 -- * Lifetime gate (backends with native state, implemented by
 --   OpenSSL4): every stateful\/native method runs under the
 --   backend's exclusive environment gate and 'closeBackend' takes
@@ -1047,7 +831,6 @@ class CryptoBackend b where
   -- 'macSign' truncates). 'hmacVerify' consumes the context and
   -- compares like 'macVerify'. Non-HMAC specs answer
   -- 'BackendUnsupported'; unknown ids answer 'BackendResourceGone'.
-  -- Live HMAC contexts hold key bytes and are never saveable.
   hmacInit :: BackendEnv b -> MacSpec -> KeyMaterial -> IO (EngineResult EngineResourceId)
   hmacUpdate :: BackendEnv b -> EngineResourceId -> ByteString -> IO (EngineResult ())
   hmacFinal :: BackendEnv b -> EngineResourceId -> IO (EngineResult ByteString)
@@ -1067,7 +850,7 @@ class CryptoBackend b where
   pkeyEncrypt :: BackendEnv b -> RsaCipherParams -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)
   pkeyDecrypt :: BackendEnv b -> RsaCipherParams -> KeyMaterial -> ByteString -> IO (EngineResult ByteString)
 
-  -- Key generation (returns owned material or registry ref; never a Ptr).
+  -- Key generation (returns owned material; never a Ptr).
   generateKey :: BackendEnv b -> KeyGenSpec -> IO (EngineResult (KeyMaterial, Maybe KeyMaterial))
   -- ^ (private-or-only, public-if-asymmetric)
   -- Random bytes: n >= 1 bytes from the backend RNG
@@ -1083,9 +866,6 @@ class CryptoBackend b where
   -- Empty seeds are a vacuous 'EngineOk'; seeds longer than
   -- 'seedRandomMaxBytes' are 'BackendBadParam'.
   seedRandom :: BackendEnv b -> ByteString -> IO (EngineResult ())
-  importKey :: BackendEnv b -> KeyMaterial -> IO (EngineResult KeyRef)
-  exportKey :: BackendEnv b -> KeyRef -> IO (EngineResult KeyMaterial)
-  destroyKey :: BackendEnv b -> KeyRef -> IO ()
 
   -- PQC KEM: encapsulate -> (ciphertext, sharedSecret); decapsulate ->
   -- sharedSecret. Implicit-rejection behavior is the REAL provider's.
@@ -1130,11 +910,5 @@ class CryptoBackend b where
   -- backend answers 'BackendUnsupported'.
   checkKey :: BackendEnv b -> KeyHalf -> ByteString -> IO (EngineResult ByteString)
 
-  -- Resource lifecycle for multipart/streaming contexts.
-  snapshotResource :: BackendEnv b -> EngineResourceId -> IO (Either String ByteString)
-  -- ^ 'Left "unsaveable:..."' where the provider cannot serialize.
-  restoreResource :: BackendEnv b -> ByteString -> IO (EngineResult EngineResourceId)
+  -- | Drop a multipart context; nothing happens when it is gone.
   releaseResource :: BackendEnv b -> EngineResourceId -> IO ()
-  resourceSaveability :: BackendEnv b -> EngineResourceId -> IO ResourceSaveability
-  -- ^ Per-resource saveability declaration: saveable resources snapshot
-  -- via 'snapshotResource'; unsaveable ones answer the typed reason.

@@ -34,19 +34,15 @@ module Haskoki.FFI.OpenSSL4.Raw
   , probe
     -- * Fetch+run helpers (owned outputs)
   , digest
-  , digestSized
   , digestXof
   , digestInit
-  , digestInitSized
   , digestUpdate
   , digestFinal
   , digestFree
   , digestExport
   , digestImport
   , hmac
-  , hmacSized
   , hmacInit
-  , hmacInitSized
   , hmacUpdate
   , hmacFinal
   , hmacFree
@@ -117,10 +113,8 @@ module Haskoki.FFI.OpenSSL4.Raw
   , envNewGated
   , envLoadGated
   , digestGated
-  , digestSizedGated
   , digestXofGated
   , digestInitGated
-  , digestInitSizedGated
   , digestFinalGated
   , ecGenGated
 #endif
@@ -194,19 +188,13 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_probe"
   c_probe :: Ptr OsslLibCtx -> CString -> CString -> CString -> IO CInt
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest"
-  c_digest :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_sized"
-  c_digest_sized :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+  c_digest :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_xof"
   c_digest_xof :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_init"
-  c_digest_init :: Ptr OsslLibCtx -> CString -> CString -> IO (Ptr DigestHandle)
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_init_sized"
-  c_digest_init_sized :: Ptr OsslLibCtx -> CString -> CString -> CInt -> IO (Ptr DigestHandle)
+  c_digest_init :: Ptr OsslLibCtx -> CString -> CString -> CInt -> IO (Ptr DigestHandle)
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_update"
   c_digest_update :: Ptr DigestHandle -> Ptr CUChar -> CSize -> IO CInt
@@ -224,16 +212,10 @@ foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_free"
   c_digest_free :: Ptr DigestHandle -> IO ()
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac"
-  c_hmac :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_sized"
-  c_hmac_sized :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+  c_hmac :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_init"
-  c_hmac_init :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> IO (Ptr HmacHandle)
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_init_sized"
-  c_hmac_init_sized :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> IO (Ptr HmacHandle)
+  c_hmac_init :: Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> IO (Ptr HmacHandle)
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_hmac_update"
   c_hmac_update :: Ptr HmacHandle -> Ptr CUChar -> CSize -> IO CInt
@@ -452,19 +434,13 @@ foreign import ccall unsafe "ossl4_ctx.h hsk_ossl4_free_gated"
   c_free_gated :: Ptr TestGate -> Ptr () -> CSize -> IO ()
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_gated"
-  c_digest_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> Ptr (Ptr CUChar) -> IO CLong
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_sized_gated"
-  c_digest_sized_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
+  c_digest_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_xof_gated"
   c_digest_xof_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> Ptr CUChar -> CSize -> CInt -> Ptr (Ptr CUChar) -> IO CLong
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_init_gated"
-  c_digest_init_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> IO (Ptr DigestHandle)
-
-foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_init_sized_gated"
-  c_digest_init_sized_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> CInt -> IO (Ptr DigestHandle)
+  c_digest_init_gated :: Ptr TestGate -> Ptr OsslLibCtx -> CString -> CString -> CInt -> IO (Ptr DigestHandle)
 
 foreign import ccall safe "ossl4_ctx.h hsk_ossl4_digest_final_gated"
   c_digest_final_gated :: Ptr TestGate -> Ptr DigestHandle -> Ptr (Ptr CUChar) -> IO CLong
@@ -735,38 +711,26 @@ probe ctx kind name propq =
       withCString propq $ \cp ->
         fromIntegral <$> c_probe ctx ck cn cp
 
-digest :: Ptr OsslLibCtx -> String -> String -> ByteString -> IO (Either Int ByteString)
-digest ctx mdname propq msg =
+-- | The width argument of the digest and HMAC entries: 'Nothing' is the
+-- digest's own.
+outSize :: Maybe Int -> CInt
+outSize = maybe 0 fromIntegral
+
+digest :: Ptr OsslLibCtx -> String -> String -> Maybe Int -> ByteString -> IO (Either Int ByteString)
+digest ctx mdname propq size msg =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
       withBytes msg $ \(pmsg, nmsg) ->
-        withOut (c_digest ctx cmd cpq pmsg nmsg)
+        withOut (c_digest ctx cmd cpq pmsg nmsg (outSize size))
 
 #ifdef HSK_OSSL4_TEST_HOOKS
 -- | TEST-ONLY gated one-shot digest (same transfer, gate-observed).
-digestGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> ByteString -> IO (Either Int ByteString)
-digestGated gate ctx mdname propq msg =
+digestGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> Maybe Int -> ByteString -> IO (Either Int ByteString)
+digestGated gate ctx mdname propq size msg =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
       withBytes msg $ \(pmsg, nmsg) ->
-        withOutGated gate (c_digest_gated gate ctx cmd cpq pmsg nmsg)
-#endif
-
-digestSized :: Ptr OsslLibCtx -> String -> String -> ByteString -> Int -> IO (Either Int ByteString)
-digestSized ctx mdname propq msg outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      withBytes msg $ \(pmsg, nmsg) ->
-        withOut (c_digest_sized ctx cmd cpq pmsg nmsg (fromIntegral outsize))
-
-#ifdef HSK_OSSL4_TEST_HOOKS
--- | TEST-ONLY gated sized one-shot digest.
-digestSizedGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> ByteString -> Int -> IO (Either Int ByteString)
-digestSizedGated gate ctx mdname propq msg outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      withBytes msg $ \(pmsg, nmsg) ->
-        withOutGated gate (c_digest_sized_gated gate ctx cmd cpq pmsg nmsg (fromIntegral outsize))
+        withOutGated gate (c_digest_gated gate ctx cmd cpq pmsg nmsg (outSize size))
 #endif
 
 digestXof :: Ptr OsslLibCtx -> String -> String -> ByteString -> Int -> IO (Either Int ByteString)
@@ -786,34 +750,19 @@ digestXofGated gate ctx mdname propq msg outsize =
         withOutGated gate (c_digest_xof_gated gate ctx cmd cpq pmsg nmsg (fromIntegral outsize))
 #endif
 
-digestInit :: Ptr OsslLibCtx -> String -> String -> IO (Ptr DigestHandle)
-digestInit ctx mdname propq =
+digestInit :: Ptr OsslLibCtx -> String -> String -> Maybe Int -> IO (Ptr DigestHandle)
+digestInit ctx mdname propq size =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
-      c_digest_init ctx cmd cpq
+      c_digest_init ctx cmd cpq (outSize size)
 
 #ifdef HSK_OSSL4_TEST_HOOKS
 -- | TEST-ONLY gated digest init (fault-or-delegate, +1 noted).
-digestInitGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> IO (Ptr DigestHandle)
-digestInitGated gate ctx mdname propq =
+digestInitGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> Maybe Int -> IO (Ptr DigestHandle)
+digestInitGated gate ctx mdname propq size =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
-      c_digest_init_gated gate ctx cmd cpq
-#endif
-
-digestInitSized :: Ptr OsslLibCtx -> String -> String -> Int -> IO (Ptr DigestHandle)
-digestInitSized ctx mdname propq outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      c_digest_init_sized ctx cmd cpq (fromIntegral outsize)
-
-#ifdef HSK_OSSL4_TEST_HOOKS
--- | TEST-ONLY gated sized digest init.
-digestInitSizedGated :: Ptr TestGate -> Ptr OsslLibCtx -> String -> String -> Int -> IO (Ptr DigestHandle)
-digestInitSizedGated gate ctx mdname propq outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      c_digest_init_sized_gated gate ctx cmd cpq (fromIntegral outsize)
+      c_digest_init_gated gate ctx cmd cpq (outSize size)
 #endif
 
 digestUpdate :: Ptr DigestHandle -> ByteString -> IO Int
@@ -840,38 +789,22 @@ digestFinalGated gate h = withConsumingOutGated gate h (c_digest_final_gated gat
 digestFree :: Ptr DigestHandle -> IO ()
 digestFree = c_digest_free
 
-hmac :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> IO (Either Int ByteString)
-hmac ctx mdname propq key msg =
+hmac :: Ptr OsslLibCtx -> String -> String -> Maybe Int -> ByteString -> ByteString -> IO (Either Int ByteString)
+hmac ctx mdname propq size key msg =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
       withBytes key $ \(pkey, nkey) ->
         withBytes msg $ \(pmsg, nmsg) ->
-          withOut (c_hmac ctx cmd cpq pkey nkey pmsg nmsg)
-
-hmacSized :: Ptr OsslLibCtx -> String -> String -> ByteString -> ByteString -> Int -> IO (Either Int ByteString)
-hmacSized ctx mdname propq key msg outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      withBytes key $ \(pkey, nkey) ->
-        withBytes msg $ \(pmsg, nmsg) ->
-          withOut (c_hmac_sized ctx cmd cpq pkey nkey pmsg nmsg (fromIntegral outsize))
+          withOut (c_hmac ctx cmd cpq pkey nkey pmsg nmsg (outSize size))
 
 -- | Incremental HMAC init: binds the key, returns the live handle
 -- (NULL on any failure).
-hmacInit :: Ptr OsslLibCtx -> String -> String -> ByteString -> IO (Ptr HmacHandle)
-hmacInit ctx mdname propq key =
+hmacInit :: Ptr OsslLibCtx -> String -> String -> Maybe Int -> ByteString -> IO (Ptr HmacHandle)
+hmacInit ctx mdname propq size key =
   withCString mdname $ \cmd ->
     withCString propq $ \cpq ->
       withBytes key $ \(pkey, nkey) ->
-        c_hmac_init ctx cmd cpq pkey nkey
-
--- | Incremental sized HMAC init (native nn parameterization).
-hmacInitSized :: Ptr OsslLibCtx -> String -> String -> ByteString -> Int -> IO (Ptr HmacHandle)
-hmacInitSized ctx mdname propq key outsize =
-  withCString mdname $ \cmd ->
-    withCString propq $ \cpq ->
-      withBytes key $ \(pkey, nkey) ->
-        c_hmac_init_sized ctx cmd cpq pkey nkey (fromIntegral outsize)
+        c_hmac_init ctx cmd cpq pkey nkey (outSize size)
 
 -- | Feed one part to a live HMAC context.
 hmacUpdate :: Ptr HmacHandle -> ByteString -> IO Int

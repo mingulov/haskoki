@@ -23,7 +23,6 @@ module Haskoki.Engine.Synthetic.PureOps
   , kemAlgByte
   , kemByteAlg
   , kemCtLenOf
-  , keyFamily
   , ctEq
   , classMac
   , classSign
@@ -75,11 +74,10 @@ import Haskoki.Engine.Backend
   , DhSpec (..)
   , EcSpec (..)
   , KeyMaterial (..)
-  , KeyRef (..)
   , MacSpec (..)
   , OaepParams (..)
-  , PqcKemAlg (..)
-  , rsaSigCap
+  , KemAlg (..)
+  , sigCap
   , SigSpec (..)
   )
 import Haskoki.Engine.Synthetic.Framing
@@ -242,7 +240,7 @@ pairIdOf bs = do
 -- with a parameter-set byte, so KEM halves never parse as EC halves
 -- and vice versa. Layout per half: @"HKS2" || alg(1) || pairId(32)
 -- || role(1) || mat(32)@; role 0 is private.
-genKemPair :: Word64 -> Word64 -> PqcKemAlg -> (KeyMaterial, Maybe KeyMaterial)
+genKemPair :: Word64 -> Word64 -> KemAlg -> (KeyMaterial, Maybe KeyMaterial)
 genKemPair seed ctr alg = (KeyDer priv, Just (KeyDer pub))
   where
     tag = BS.singleton (kemAlgByte alg)
@@ -287,7 +285,7 @@ genRsaPair seed ctr bits e = (KeyDer priv, Just (KeyDer pub))
 
 -- | Parse a KEM half back to its parameter set, pair identity and
 -- role (strict: exact 70 bytes, @HKS2@ magic, known set, role 0/1).
-kemHalfOf :: ByteString -> Maybe (PqcKemAlg, ByteString, Word8)
+kemHalfOf :: ByteString -> Maybe (KemAlg, ByteString, Word8)
 kemHalfOf bs = do
   guard (BS.length bs == 70)
   let (magic, r1) = BS.splitAt 4 bs
@@ -302,7 +300,7 @@ kemHalfOf bs = do
 -- | The deterministic test ciphertext: standard length for the set,
 -- derived from the backend seed and the pair identity (NOT real
 -- ML-KEM; the fixed construction is what makes model tests replay).
-kemCt :: Word64 -> PqcKemAlg -> ByteString -> ByteString
+kemCt :: Word64 -> KemAlg -> ByteString -> ByteString
 kemCt seed alg pid = prfBytes
   (frame [ "haskoki-synth/kem-ct/v1", word64BE seed
         , BS.singleton (kemAlgByte alg), pid ])
@@ -315,14 +313,14 @@ kemSs seed pid = prfBytes
   (frame ["haskoki-synth/kem-ss/v1", word64BE seed, pid]) 32
 
 -- | KEM parameter-set tags: the byte after the @HKS2@ magic.
-kemAlgByte :: PqcKemAlg -> Word8
+kemAlgByte :: KemAlg -> Word8
 kemAlgByte alg = case alg of
   ML_KEM_512 -> 0
   ML_KEM_768 -> 1
   ML_KEM_1024 -> 2
 
 -- | Tag byte back to its set.
-kemByteAlg :: Word8 -> Maybe PqcKemAlg
+kemByteAlg :: Word8 -> Maybe KemAlg
 kemByteAlg tag = case tag of
   0 -> Just ML_KEM_512
   1 -> Just ML_KEM_768
@@ -330,16 +328,11 @@ kemByteAlg tag = case tag of
   _ -> Nothing
 
 -- | Standard ciphertext lengths per set.
-kemCtLenOf :: PqcKemAlg -> Int
+kemCtLenOf :: KemAlg -> Int
 kemCtLenOf alg = case alg of
   ML_KEM_512 -> 768
   ML_KEM_768 -> 1088
   ML_KEM_1024 -> 1568
-
-keyFamily :: KeyMaterial -> String
-keyFamily (KeyBytes _) = "SYM"
-keyFamily (KeyDer _) = "DER"
-keyFamily (KeyRefMaterial (KeyRef _ fam)) = fam
 
 -- | Constant-time equality (lengths plus a full xor fold).
 ctEq :: ByteString -> ByteString -> Bool
@@ -391,30 +384,13 @@ classSign enc identity input = prfBytes
 -- contexts, and families never share a test signature over one
 -- identity. (X9.31 tags with its full parameters like PSS.)
 classSignFor :: SigSpec -> ByteString -> ByteString -> ByteString
-classSignFor spec@(SigECDSA (EcSpec "P-256" _) (Just D_SHA256)) identity input =
-  classSign (sigEncoding spec) identity input
-classSignFor spec@(SigECDSA _ _) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigDSA _ _) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigEdDSA {}) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigMLDSA {}) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigMLDSA_PH {}) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigSLHDSA {}) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigSLHDSA_PH {}) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigRSA_PSS _) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigRSA_PSS_Raw _) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec@(SigRSA_X931 _) identity input =
-  classSign (BC8.pack (show spec)) identity input
-classSignFor spec identity input =
-  classSign (BC8.pack (fromMaybe (show spec) (rsaSigCap spec))) identity input
+classSignFor spec = classSign $ case spec of
+  SigECDSA (EcSpec "P-256" _) (Just D_SHA256) -> sigEncoding spec
+  SigRSA_PKCS1v15 _ -> capName
+  SigRSA_Raw -> capName
+  SigRSA_X509 -> capName
+  _ -> BC8.pack (show spec)
+  where capName = BC8.pack (fromMaybe (show spec) (sigCap spec))
 
 -- | Synthetic ECDH agreement inputs. Generated opaque halves
 -- agree commutatively: either half of pair A against either half

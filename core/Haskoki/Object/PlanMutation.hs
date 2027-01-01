@@ -32,6 +32,7 @@ import Haskoki.Outcome
   , PlanResult (..)
   , PreparedCommit (..)
   , StateDelta (..)
+  , success
   )
 import Haskoki.Request (OutputRegion (..))
 import Haskoki.Session (SessionLogin (LoginSO), admitCode, admitPrivate, admitWritable)
@@ -416,15 +417,8 @@ planSetAttributes model st h tmpl = case resolveHandle model h of
                 _ | not (checkTrustChange (Map.union over (osAttrs ost))) ->
                       templateReject CKR_TEMPLATE_INCONSISTENT
                         "a trusted certificate needs its hash and hash algorithm"
-                Nothing -> Immediate PreparedCommit
-                  { pcCode = CKR_OK
-                  , pcDelta = StateDelta [DeltaSetAttributes (osId ost) over]
-                  , pcPersist = []
-                  , pcOutputs = []
-                  , pcReleases = []
-                  , pcReasons = ["set " ++ show (Map.size over)
-                      ++ " attributes on " ++ show (osId ost)]
-                  }
+                Nothing -> Immediate (success [DeltaSetAttributes (osId ost) over] ["set " ++ show (Map.size over)
+                      ++ " attributes on " ++ show (osId ost)])
   where
     firstRefusal _ [] = Nothing
     -- Trusted certificates cannot be modified (PKCS#11 v3.2 section

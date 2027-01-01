@@ -9,10 +9,8 @@ module SyntheticTests.Contract
   , caseClosedGuards
   , caseDigestMultipart
   , caseDigestStreamAll
-  , caseDigestSnapshot
   , caseDigestWidths
   , caseMultipartAlg
-  , caseSnapshotAlg
   , caseHmacWidths
   , caseHmacTrunc
   , caseMac
@@ -41,7 +39,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Control.Exception (SomeException, evaluate, fromException, try)
 import Data.IORef (newIORef, readIORef)
-import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure)
@@ -68,7 +65,6 @@ import Haskoki.Engine.Backend
   , KdfCaps (..)
   , KemCaps (..)
   , KeyMaterial (..)
-  , KeyRef (..)
   , MacCaps (..)
   , MacSpec (..)
   , OaepParams (..)
@@ -95,11 +91,6 @@ import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Request (FunctionId (..))
 import Haskoki.Types (EngineResourceId (..), ObjectId (..), ReturnCode (..))
 import SyntheticTests.Fixtures
-
-expectUnsavable :: String -> Either String ByteString -> IO ()
-expectUnsavable label r = case r of
-  Left _ -> pure ()
-  Right b -> assertFailure (label ++ ": expected Left, got " ++ show (BS.length b) ++ " bytes")
 
 expectSigLenRange :: String -> EngineResult a -> IO ()
 expectSigLenRange label r = case r of
@@ -159,7 +150,6 @@ caseOpenCaps = do
   assertEqual "backend name" "synthetic" (bcName caps)
   assertEqual "backendName tag" "synthetic" (backendName (Just Synthetic))
   assertBool "sha256 advertised" (Set.member D_SHA256 (dcAlgs (bcDigests caps)))
-  assertBool "multipart advertised" (dcMultipart (bcDigests caps))
   closeBackend env
   bad <- openBackend "bogus" :: IO (EngineResult (BackendEnv Synthetic))
   expectBadParam "open bogus" bad
@@ -172,9 +162,8 @@ ecdsaRaw = SigECDSA (EcSpec "P-256" "RAW") (Just D_SHA256)
 -- | Blanket pin for the unmigrated surface: everything outside the
 -- migrated set answers BackendUnsupported (the class-law default), so
 -- each slice demonstrably narrows it. Permanent outsiders stay;
--- temporary entries migrated out part by part (multipart digest
--- + restore, mac + sign/verify, cipher, generateKey +
--- importKey). What remains is the permanent unsupported set.
+-- temporary entries migrated out part by part (multipart digest,
+-- mac + sign/verify, cipher, generateKey). What remains is the permanent unsupported set.
 caseUnsupportedRest :: IO ()
 caseUnsupportedRest = withSynth "11" $ \env -> do
   -- Permanent: outside the synthetic capability set (stays).
@@ -202,8 +191,6 @@ caseUnsupportedRest = withSynth "11" $ \env -> do
     pkeyEncrypt env (RsaOaep (OaepParams D_SHAKE128 D_SHA256 BS.empty)) key32 "m"
   expectUnsupported "pkeyDecrypt xof" =<<
     pkeyDecrypt env (RsaOaep (OaepParams D_SHA256 D_SHAKE256 BS.empty)) key32 "c"
-  expectResourceGone "exportKey unknown" =<<
-    exportKey env (KeyRef (EngineResourceId 999) "SYM")
   -- (All temporary entries migrated out; the ML-KEM entries:
   -- generation and encapsulation are supported, covered by
   -- caseKemRoundtrip.)
@@ -276,7 +263,6 @@ caseDigestStreamAll = withSynth "11" $ \env -> do
       d <- expectOk ("final " ++ show alg) =<< digestFinal env rid
       assertEqual ("multipart == one-shot: " ++ show alg) one d
 
-caseDigestSnapshot :: IO ()
 
 caseDigestWidths :: IO ()
 caseDigestWidths = withSynth "11" $ \env -> do
@@ -321,22 +307,6 @@ caseMultipartAlg = withSynth "11" $ \env -> do
       d <- expectOk "final" =<< digestFinal e rid
       one <- expectOk "one-shot" =<< digestOneShot e alg "abc"
       assertEqual ("multipart == one-shot " ++ show alg) one d
-
-caseSnapshotAlg :: IO ()
-caseSnapshotAlg = withSynth "11" $ \env -> do
-  -- Snapshot/restore preserves the algorithm across the boundary.
-  rid <- expectOk "digestInit" =<< digestInit env D_SHA384
-  expectOk "update(a)" =<< digestUpdate env rid "a"
-  snap <- snapshotResource env rid
-  ctx <- case snap of
-    Left err -> assertFailure ("snapshot failed: " ++ err) >> undefined
-    Right b -> pure b
-  rid2 <- expectOk "restore" =<< restoreResource env ctx
-  expectOk "update(bc)" =<< digestUpdate env rid2 "bc"
-  d <- expectOk "digestFinal" =<< digestFinal env rid2
-  one <- expectOk "one-shot abc" =<< digestOneShot env D_SHA384 "abc"
-  assertEqual "restored sha384 == one-shot" one d
-  assertEqual "restored width" 48 (BS.length d)
 
 -- | (alg, width): the recipe widths, executed against synthetic MAC.
 hmacWidths :: [(DigestAlg, Int)]
@@ -399,35 +369,6 @@ caseHmacTrunc = withSynth "11" $ \env -> do
   expectUnsupported "shake256 hmac" =<<
     macSign env (MacHMAC D_SHAKE256 (Just 16)) key32 "hello"
 
-caseDigestSnapshot = withSynth "11" $ \env -> do
-  rid <- expectOk "digestInit" =<< digestInit env D_SHA256
-  expectOk "update(a)" =<< digestUpdate env rid "a"
-  snap <- snapshotResource env rid
-  ctx <- case snap of
-    Left err -> assertFailure ("snapshot failed: " ++ err)
-    Right b -> pure b
-  -- Explicit format version: digest contexts start with 0x02
-  -- (key contexts are 0x01; see the key-generation case).
-  assertEqual "digest context version" 2 (BS.head ctx)
-  rid2 <- expectOk "restore" =<< restoreResource env ctx
-  assertBool "restore mints a fresh handle" (rid2 /= rid)
-  expectOk "update(bc)" =<< digestUpdate env rid2 "bc"
-  d <- expectOk "digestFinal" =<< digestFinal env rid2
-  one <- expectOk "one-shot abc" =<< digestOneShot env D_SHA256 "abc"
-  assertEqual "restored stream == one-shot" one d
-  -- The pre-snapshot handle is undisturbed by the snapshot.
-  expectOk "update(bc) on original" =<< digestUpdate env rid "bc"
-  dOrig <- expectOk "final original" =<< digestFinal env rid
-  assertEqual "original stream == one-shot" one dOrig
-  -- Strict parse: garbage, truncation, and version skew reject.
-  expectBadParam "restore garbage" =<< restoreResource env "bogus"
-  expectBadParam "restore truncated" =<<
-    restoreResource env (BS.take 3 ctx)
-  expectBadParam "restore bad version" =<<
-    restoreResource env (BS.singleton 0x09 <> BS.drop 1 ctx)
-  expectUnsavable "snapshot unknown" =<<
-    snapshotResource env (EngineResourceId 999)
-
 -- ---------------------------------------------------------------------------
 -- Part 3 cases: MAC + signatures
 -- ---------------------------------------------------------------------------
@@ -458,8 +399,6 @@ caseMac = withSynth "11" $ \env -> do
     EngineFail (BackendBadKey _ _) -> pure ()
     EngineFail e -> assertFailure ("empty key must be BadKey, got " ++ show e)
     EngineOk _ -> assertFailure "empty key must be BadKey, got EngineOk"
-  expectResourceGone "mac with unknown ref" =<<
-    macSign env hmacFull (KeyRefMaterial (KeyRef (EngineResourceId 999) "SYM")) "hello"
 
 caseSign :: IO ()
 caseSign = withSynth "11" $ \env -> do
@@ -1134,8 +1073,7 @@ caseSynthCapsEvaluated = do
               ++ " lazy closures, e.g. " ++ show (take 5 lz)) (null lz)
 
 -- | 'forceCaps' enters every String and Int position deeply:
--- names, each name set, an RC2 bit count and the note map's key
--- and value. Each position is armed alone (a throwing tail,
+-- names, each name set and an RC2 bit count. Each position is armed alone (a throwing tail,
 -- reached only by a deep fold) while the rest stay plain and
 -- quiet; forcing must fire exactly the armed tracker. Entry is
 -- observed rather than read from the heap, so this holds on any
@@ -1149,25 +1087,19 @@ caseForceCapsCoverage = do
       base = BackendCaps
         { bcName = lazyStr "name"
         , bcVersion = lazyStr "version"
-        , bcDigests = DigestCaps { dcAlgs = Set.empty, dcMultipart = True, dcXof = False }
+        , bcDigests = DigestCaps { dcAlgs = Set.empty, dcXof = False }
         , bcCiphers = CipherCaps
-            { ccCiphers = Set.fromList [C_RC2_ECB (n + 1), C_RC2_CBC (n + 2)]
-            , ccAead = Set.fromList [lazyStr "aead"] }
+            { ccCiphers = Set.fromList [C_RC2_ECB (n + 1), C_RC2_CBC (n + 2)] }
         , bcMacs = MacCaps { mcSpecs = Set.fromList [lazyStr "mac"] }
         , bcSigs = SigCaps
             { scSpecs = Set.fromList [lazyStr "sig"]
-            , scCurves = Set.fromList [lazyStr "curve"]
-            , scPqcSign = Set.empty }
+            , scCurves = Set.fromList [lazyStr "curve"] }
         , bcKems = KemCaps { kcAlgs = Set.empty }
         , bcKdfs = KdfCaps { kcKdfs = Set.fromList [lazyStr "kdf"] }
-        , bcParamNotes = Map.fromList [(lazyStr "key", lazyStr "note")]
         }
       armed =
         [ ("bcName", base { bcName = trackedTail "name" "bcName" })
         , ("bcVersion", base { bcVersion = trackedTail "version" "bcVersion" })
-        , ("ccAead", base
-            { bcCiphers = (bcCiphers base)
-              { ccAead = Set.fromList [trackedTail "aead" "ccAead"] } })
         , ("mcSpecs", base
             { bcMacs = MacCaps { mcSpecs = Set.fromList [trackedTail "mac" "mcSpecs"] } })
         , ("scSpecs", base
@@ -1182,10 +1114,6 @@ caseForceCapsCoverage = do
             { bcCiphers = (bcCiphers base)
               { ccCiphers = Set.fromList
                   [C_RC2_ECB (trackedInt "rc2bits"), C_RC2_CBC (n + 2)] } })
-        , ("notes-key", base
-            { bcParamNotes = Map.fromList [(trackedTail "key" "notes-key", lazyStr "note")] })
-        , ("notes-value", base
-            { bcParamNotes = Map.fromList [(lazyStr "key", trackedTail "note" "notes-value")] })
         ]
   mapM_ (uncurry checkArmed) armed
   before <- lazyClosures =<< evaluate base

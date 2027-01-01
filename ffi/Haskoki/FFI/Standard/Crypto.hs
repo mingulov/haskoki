@@ -106,7 +106,8 @@ import Haskoki.FFI.Encode
   )
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Notify
-import Haskoki.FFI.NativeParams ( KeyMatSlots (..), normalizeMechParams, normalizePbkd2Params2, normalizePbeParamsMaybeIv)
+import Haskoki.FFI.NativeParams (KeyMatSlots (..), normalizeMechParams, pbeStruct, pbkd2Struct)
+import Haskoki.FFI.Struct (readStruct)
 import Haskoki.Model
   ( Model (..)
   , ObjectState (..)
@@ -1162,9 +1163,9 @@ haskokiStdGenerateKey ctx h (CULong mech) pFrame (CULong frameLen)
             let mid = MechanismId (fromIntegral mech)
             (params, mIvSlot) <- case kdfRecipeFor mid of
               Just r | rkPbkd2 r ->
-                (, Nothing) . fromMaybe raw <$> normalizePbkd2Params2 pParams paramsLen
+                (, Nothing) . fromMaybe raw <$> readStruct pbkd2Struct pParams paramsLen
               _ | Just r <- pbeRecipeFor mid -> do
-                mPbe <- normalizePbeParamsMaybeIv pParams paramsLen
+                mPbe <- readStruct pbeStruct pParams paramsLen
                 pure $ case mPbe of
                   -- RC4 makes no IV: pInitVector is ignored.
                   Just (b, slot)

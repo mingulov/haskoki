@@ -7,29 +7,17 @@ Split from 'Haskoki.FFI.Standard'; behaviour unchanged.
 
 module Haskoki.FFI.Standard.Instance
   ( LedgerEvent (..)
-  , ServingCredential (..)
   , StdAcquisition (..)
   , StdAsyncBinding (..)
   , StdInstance (..)
-  , StdStore (..)
-  , StdStoreError (..)
   , haskokiStdClose
   , haskokiStdOpen
-  , homeTokenId
-  , homeTokenLabel
   , openStdInstance
   , openStdInstanceWith
   , openStdInstanceWithNotify
   , openStdInstanceWithSlots
-  , openStdStore
-  , openStdStoreWith
-  , provisionedSoPin
-  , provisionedUserPin
-  , renderInitRefusal
   , renderLedgerEvent
-  , servingFor
   , stdAcquisition
-  , tokenIdForSlot
   , withStdCtx
   , reserveIvCounter
   , storeWriteProtected
@@ -46,16 +34,13 @@ module Haskoki.FFI.Standard.Instance
   , clearCursor
   , clearSlotCursors
   , dropStdAsyncView
-  , homeServing
   , rejectionLoggedOut
-  , scBlank
   , syncSessionMarks
   , withStdWrite
   , withWriteLock
   , checkGetAttrHandles
   , ckrAttrSensitive
   , ckrAttrTypeInvalid
-  , protectedTokens
   , requireSession
   , retireSessionNotify
   , liveRuleRow
@@ -80,22 +65,17 @@ import Control.Exception
   , onException
   , throwIO
   , try
-  , uninterruptibleMask_
   )
-import Control.Concurrent (MVar, forkIO, forkIOWithUnmask, newEmptyMVar, putMVar, takeMVar)
 import Control.Concurrent.STM ( readTVarIO)
-import System.Timeout (timeout)
-import System.IO (hFlush, hPutStrLn, stderr)
 import Control.Monad ( forM, forM_, unless, when)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import qualified Data.ByteString.Char8 as BC8
 import Data.Either (fromRight, isRight)
-import Data.List (find, intercalate, isPrefixOf)
+import Data.List (isPrefixOf)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
-import Data.Maybe ( fromMaybe, isJust)
+import Data.Maybe ( isJust)
 import qualified Data.Set as Set
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Types ( CULong (..))
@@ -111,7 +91,6 @@ import Text.Read (readMaybe)
 
 import Haskoki.Engine.Backend
   ( BackendEnv
-  , BackendError (..)
   , CryptoBackend (..)
   , EngineResult (..)
   )
@@ -122,11 +101,13 @@ import Haskoki.FFI.Async
   , cancelAsync
   , liveAsyncJobs
   )
+import Haskoki.FFI.Standard.IvCounter
+import Haskoki.FFI.Standard.Store
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Guards (guarded, guardedPtr, guardedSyncPtr, guardedUnit, nullStable, rvOf)
 import Haskoki.FFI.Instance (Instance (..), InstanceCell, readLiveInstance)
 import Haskoki.FFI.Notify
-import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatalog, homeCatalogEntry, identityCatalog, isDemoCredential, renderDemoPinWarning)
+import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.SlotEvents
   ( SlotEvents, SlotDefinition (..), newSlotEvents
   , closeSlotEvents)
@@ -160,7 +141,6 @@ import Haskoki.Runtime.Detached (DetachCtx, openDetached, retireLiveTable)
 import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
-  , StorageKind (..)
   , ControlCfg (..)
   , slotsRemovable
   )
@@ -173,51 +153,34 @@ import Haskoki.Runtime.Live
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , applyOpenLimitOverrides
   , defaultInitArgs
   , drainEnvTracer
   , envTracer
   , initialize
   , newEnv
-  , restoreStoreState
   , rulesFromConfig
-  , seatToken
   , setSwitches
   , setEnvTracer
   , snapshotModel
   , withHeldModel
   )
 import Haskoki.Runtime.Storage
-  ( CommitResult (..)
-  , CredentialRecord (..)
-  , JobRecord (..)
-  , ObjectPut (..)
-  , ObjectRecord (orToken)
-  , ReconcilePlan (..)
+  ( CredentialRecord (..)
   , Store (..)
   , StoreDelta (..)
-  , StoreError (..)
   , StoreMark (..)
   , StoreNews (..)
   , applyNews
   , tokenRevisions
-  , raiseCounters
   , TokenRecord (..)
-  , defaultLimits
   , emptyDelta
-  , noFaults
-  , reconcileIdentities
-  , renderIdentityRefusal
-  , tokensWithoutCredentials
   )
-import Haskoki.Runtime.Storage.FixedHex (hexBytes)
-import Haskoki.Runtime.Storage.Preflight (aboutStore, renderDemoPinRefusal, renderStoreRefusal, tooManyObjects)
-import Haskoki.Runtime.Storage.SQLite (openSQLiteStoreWith, resolveStorePath)
+import Haskoki.Runtime.Storage.Preflight (aboutStore)
+import Haskoki.Runtime.Storage.SQLite (resolveStorePath)
 import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
 import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtRetainMap, UsdtStagedMeta (..), emitOperationEnd, newUsdtOpId, purgeRetainSession, takeRetainedMeta, usdtSlotStaged)
 import Haskoki.Session
-  ( AdmitDeny (..)
-  , SessionLogin (..)
+  ( SessionLogin (..)
   )
 import Haskoki.Types
   ( ExternalHandle (..)
@@ -227,109 +190,7 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   , TokenId (..)
-  , redactShown
   )
-
--- ---------------------------------------------------------------------------
--- Provisioning constants
--- ---------------------------------------------------------------------------
-
--- | Home token id in the process store (the detached-path
--- convention; store files are single-provider).
-homeTokenId :: TokenId
-homeTokenId = TokenId 1
-
--- | Provisioned token label. The model carries no label (token
--- metadata lives outside 'TokenAuth'), so the C token-info record
--- and fresh-store token rows both use exactly this string.
-homeTokenLabel :: String
-homeTokenLabel = let (label, _, _) = homeCatalogEntry in label
-
--- | Provisioned user PIN. The home token's INITIAL user PIN,
--- served until the token is provisioned in-band ('C_InitPIN'
--- or 'C_SetPIN' persist a durable credential that wins from
--- then on); every process seeding this token from configuration
--- agrees on it.
-provisionedUserPin :: ByteString
-provisionedUserPin = let (_, _, pin) = homeCatalogEntry in BC8.pack pin
-
--- | Provisioned security-officer PIN. The home token's INITIAL
--- SO PIN, served until in-band provisioning ('C_InitToken' or
--- 'C_SetPIN') persists a durable credential.
-provisionedSoPin :: ByteString
-provisionedSoPin = let (_, pin, _) = homeCatalogEntry in BC8.pack pin
-
--- | The legacy positional store identity for a catalog slot:
--- slot @i@ owns @TokenId (i+1)@, so slot 0 keeps 'homeTokenId'
--- and every slot is unique by construction. Configs without
--- pinned @token_ids@ read through this mapping
--- ('Haskoki.Runtime.Catalog.identityCatalog'); pinned configs
--- override it per entry, and the reconciled instance layout
--- ('stdTokenIds') is what the publish path resolves.
-tokenIdForSlot :: SlotId -> TokenId
-tokenIdForSlot (SlotId n) = TokenId (n + 1)
-
--- | One slot's LIVE serving credential: the effective label
--- plus the effective PINs. On a SQLite store the durable
--- credential row is the only authority (a stored token without
--- one serves no login); memory mode seeds from the catalog. Every
--- granted provisioning call rewrites exactly its slot's entry
--- after its commit lands, so the view tracks durable truth
--- under the single-writer invariant (the store admits one
--- owner, and every credential write in this process rides the
--- gate-held publish that updates this view next).
-data ServingCredential = ServingCredential
-  { scLabel :: !String
-  , scSoPin :: !ByteString
-  , scUserPin :: !(Maybe ByteString)
-  } deriving (Eq)
-
--- | A token that C_InitToken has not made ready yet: it has no label.
-scBlank :: ServingCredential -> Bool
-scBlank = null . scLabel
-
--- | 'Show' redacts both PINs (kind and length only); the label
--- renders normally. Explicit inspection reads the exported
--- fields (never 'Show').
-instance Show ServingCredential where
-  show s = "ServingCredential {scLabel = " ++ show (scLabel s)
-    ++ ", scSoPin = " ++ redactShown "pin" (BS.length (scSoPin s))
-    ++ ", scUserPin = " ++ showPin (scUserPin s) ++ "}"
-    where
-      showPin Nothing = "Nothing"
-      showPin (Just bs) = "Just " ++ redactShown "pin" (BS.length bs)
-
--- | The home serving credential: the home catalog entry with
--- both PINs set. The fallback for slots without serving data
--- (manually seated test instances) and for the moot verdict
--- behind an unknown session (the plan refuses those anyway).
-homeServing :: ServingCredential
-homeServing =
-  let (label, so, user) = homeCatalogEntry
-  in ServingCredential label (BC8.pack so) (Just (BC8.pack user))
-
--- | Look up a slot's serving credential, falling back to
--- 'homeServing' for instances without serving data.
-servingFor :: Map SlotId ServingCredential -> SlotId -> ServingCredential
-servingFor serving slot = Map.findWithDefault homeServing slot serving
-
--- ---------------------------------------------------------------------------
--- Instance
--- ---------------------------------------------------------------------------
-
--- | The open process store behind a SQLite-backed instance:
--- the store, the home token the detached context borrows, and
--- the reconciled slot-to-identity layout (durable slots for
--- restored tokens plus seed slots for new ones). The object
--- projection resolves serving slots through this map, so a
--- token moved by the explicit slot-move operation keeps its
--- objects under its durable identity instead of the slot's
--- legacy positional id.
-data StdStore = StdStore
-  { stdStore :: !Store
-  , stdToken :: !TokenId
-  , stdTokenIds :: !(Map SlotId TokenId)
-  }
 
 -- | The owned standard-surface instance: model environment, live
 -- OpenSSL4 backend, per-session find cursors, the optional process
@@ -703,413 +564,6 @@ separateSessionObjects env be = do
       pure ()
     _ -> ioError (userError "no random bytes for the session object ids")
 
--- | The serving view of the store: no write for a write-protected
--- token goes through, whichever path asks. The planners refuse
--- first with their own code; this also covers what has no caller to
--- answer to (the close-time counters, the end state of a joined job).
--- What names no token is refused when every token is protected.
-protectStore :: Env -> StdStore -> StdStore
-protectStore env ss = ss { stdStore = store
-  { storeCommit = \delta -> orRefuse NotCommitted (touched delta) (storeCommit store delta)
-  , storeResetToken = \tid gen rec ->
-      orRefuse NotCommitted [tid] (storeResetToken store tid gen rec)
-  , storeReserveJobId = orRefuse Left [] (storeReserveJobId store)
-  } }
-  where
-    store = stdStore ss
-    orRefuse :: (StoreError -> a) -> [TokenId] -> IO a -> IO a
-    orRefuse refuse tids write = do
-      m <- snapshotModel env
-      let protected = protectedTokens (stdTokenIds ss) m
-      if any (`elem` protected) tids || all (`elem` protected) (Map.elems (stdTokenIds ss))
-        then pure (refuse (StoreIO "the token is write-protected"))
-        else write
-    touched d = map trId (sdPutTokens d) ++ sdDropTokens d
-      ++ map (orToken . opRecord) (sdPutObjects d) ++ map jrToken (sdPutJobs d)
-      ++ map crToken (sdPutCredentials d) ++ sdDropCredentials d
-
--- | The tokens that are write-protected right now.
-protectedTokens :: Map SlotId TokenId -> Model -> [TokenId]
-protectedTokens ids m = [tid | (slot, tid) <- Map.toList ids, tokenProtected m slot]
-
--- | The instance's slot-to-identity layout: the reconciled store
--- layout where a store is open (restored slots plus seeds), else
--- the configured identity catalog, so pinned @token_ids@ hold for
--- memory instances too (never a positional guess for a pinned
--- slot).
-seatedIdentities :: Maybe StdStore -> Config -> Map SlotId TokenId
-seatedIdentities mStore cfg = case mStore of
-  Just ss -> stdTokenIds ss
-  Nothing -> Map.map fst (identityCatalog cfg)
-
--- | Seed the live serving-credential view. Without a store
--- (memory mode) every catalog slot serves its catalog label and
--- PINs. With a store the token's row has the label, and the durable
--- credential row is the only authority for the PINs: a token's row serves both halves, and a token with
--- no row (a legacy store the open should have refused) is
--- returned as unbacked, so the instance starts with it dirty and
--- authentication against it fails closed instead of falling back
--- to the catalog PINs. A credential load failure fails the whole
--- open loudly, exactly like the detached refusal above: serving
--- must never start on an unknown credential.
-newServingView
-  :: Maybe StdStore -> Config
-  -> IO (IORef (Map SlotId ServingCredential), [SlotId])
-newServingView mStore cfg = do
-  eRows <- case mStore of
-    Nothing -> pure (Right ([], []))
-    Just ss -> do
-      eTokens <- storeLoadTokens (stdStore ss)
-      eCreds <- storeLoadCredentials (stdStore ss)
-      pure ((,) <$> (map fst <$> eTokens) <*> eCreds)
-  case eRows of
-    Left err -> ioError (userError ("standard credential view: " ++ show err))
-    Right (tokens, creds) -> do
-      ref <- newIORef (Map.fromList
-        [ (slot, entry slot triple)
-        | (slot, triple) <- Map.toAscList (effectiveCatalog cfg)
-        ])
-      pure (ref, unbacked)
-      where
-        ids = case mStore of
-          Nothing -> Map.empty
-          Just ss -> stdTokenIds ss
-        tokenOf slot = Map.findWithDefault (tokenIdForSlot slot) slot ids
-        rowOf slot = find ((== tokenOf slot) . crToken) creds
-        labelOf slot configured = maybe configured trLabel
-          (find ((== tokenOf slot) . trId) tokens)
-        entry slot (configured, so, user) = let label = labelOf slot configured in case (mStore, rowOf slot) of
-          (_, Just c) -> ServingCredential label (crSoPin c) (crUserPin c)
-          (Nothing, Nothing) ->
-            ServingCredential label (BC8.pack so)
-              (if null label then Nothing else Just (BC8.pack user))
-          -- Store-backed and no row: the entry keeps the label only
-          -- and is never read for authentication (the slot starts
-          -- dirty and its re-sync refuses).
-          (Just _, Nothing) -> ServingCredential label BS.empty Nothing
-        unbacked = case mStore of
-          Nothing -> []
-          Just _ ->
-            [ slot | slot <- Map.keys (effectiveCatalog cfg)
-            , Nothing <- [rowOf slot] ]
-
--- | Seat every catalog slot in index order. The first refusal
--- (past the seating bound) fails the whole open loudly - catalogs
--- are never truncated silently.
-seatAll :: Env -> [SlotId] -> IO (Either AdmitDeny ())
-seatAll _ [] = pure (Right ())
-seatAll env (slot : rest) = do
-  eSeat <- seatToken env slot
-  case eSeat of
-    Left deny -> pure (Left deny)
-    Right () -> seatAll env rest
-
--- | Resolve the process store from the configuration: memory stays
--- transient (seat every catalog slot); SQLite opens the store
--- file, reloads token state, reconciles the configured catalog
--- against the durable token identities
--- ('Haskoki.Runtime.Storage.reconcileIdentities'), and seats
--- plus commits each seed the reconciler accepts. The config
--- arrives resolved (the open resolves once, up front); an
--- unopenable store, a refused seating, or a refused
--- reconciliation fails the whole open loudly. Pre-seed refusals
--- of a rollback-journal store that perform no recovery writes
--- leave the database bytes unchanged; completed rollback replays
--- first, and past the seed an unknown commit outcome can leave
--- durable rows, while WAL header switches and fresh schema
--- initialization write before later refusals are decided (full
--- accounting on 'openStdStoreWith').
---
--- The store-open failure is TYPED (settling the untyped edge):
--- every consumer maps failures to NULL uniformly, and the
--- typed cases keep any future dispatch honest instead of matching
--- on message strings. The C initialization path still reports every
--- store-open failure generically (NULL, hence CKR_GENERAL_ERROR),
--- and since R-09c it also best-effort emits one JSONL cause row
--- through the acquisition tracer ('renderInitRefusal'); the rollback
--- close drains once, and disabled tracing, overflow, or sink failure
--- loses the row. Haskell callers receive the typed refusal itself
--- through 'openStdStore'.
-data StdStoreError
-  = StdStoreSeating !AdmitDeny
-  | StdStoreNoPath
-  | StdStoreSQLite !StoreError
-  | StdStoreReload !AdmitDeny
-  | StdStoreCommit
-  | StdStoreIdentityRefusal !String
-  -- | Stored tokens with no durable credential row in a schema-3
-  -- store. Lists every such token, ascending; the refusal returns
-  -- before the seed commit and never invents a credential from the
-  -- catalog PINs (an earlier WAL-to-rollback switch still rewrites
-  -- the header, as for any refusal past connection setup).
-  -- (An old-schema store never gets this far: it refuses as
-  -- @StdStoreSQLite (StoreNeedsMigration n 3)@ before identity.)
-  | StdStoreMigrationRequired ![TokenId]
-  -- | @refuse_example_pins@ refuses to seed example PINs onto a
-  -- persistent store. Lists every affected token, ascending; the
-  -- refusal returns before the seed commit, so no rows land.
-  | StdStoreDemoPinsRefused ![TokenId]
-  deriving (Eq, Show)
-
--- | Tag and reason for a refused open, in the words of @store check@
--- where it finds the same thing. The tags are listed in
--- @docs/operations-notes.md@.
-renderInitRefusal :: StdStoreError -> (String, String)
-renderInitRefusal e = case e of
-  StdStoreSeating deny -> ("store-seating-refused", "the configured tokens do not fit (" ++ show deny ++ ")")
-  StdStoreNoPath -> ("store-no-path", "storage.kind = \"sqlite\" needs storage.path, the file of the store")
-  StdStoreSQLite se -> renderStoreRefusal se
-  StdStoreReload AdmitObjectsFull -> tooManyObjects
-  StdStoreReload deny -> ("store-reload-refused", "the stored tokens do not fit (" ++ show deny ++ ")")
-  StdStoreCommit -> ("store-commit-failed"
-    , "the new tokens cannot be written: check the disk space and run haskoki-ctl store check")
-  StdStoreIdentityRefusal why -> ("store-identity-refused", why)
-  StdStoreMigrationRequired tids -> ("store-migration-required"
-    , "no PINs are stored for " ++ intercalate ", " ["token " ++ show (unTokenId t) | t <- tids]
-      ++ ": run haskoki-ctl store migrate")
-  StdStoreDemoPinsRefused tids -> renderDemoPinRefusal tids
-
--- | The same for the cryptographic part. The usual cause is a module
--- that was copied out of its bundle alone.
-renderCryptoFailure :: BackendError -> (String, String)
-renderCryptoFailure err = ("crypto-failed", "OpenSSL does not start: " ++ case err of
-  BackendNative { beWhy = why } -> why
-  _ -> show err)
-
-openStdStore :: Env -> Config -> IO (Either StdStoreError (Maybe StdStore))
-openStdStore env cfg =
-  openStdStoreWith
-    (\p -> openSQLiteStoreWith p defaultLimits noFaults)
-    env
-    cfg
-
--- | 'openStdStore' over an injected store opener: production
--- passes 'openSQLiteStoreWith' with default limits and no faults;
--- fault-injection fixtures pass a scripted opener (custom limits and
--- faults). Load, seat and seed hold the write lock together, so two
--- processes that start on a new store do not both seed it.
--- The reconcile\/seat\/seed flow is identical either way, so injected
--- faults exercise the production open path.
--- The seed commit is the open's only write of store rows to an
--- existing store, and every pre-seed refusal (an old schema first,
--- as @StdStoreSQLite (StoreNeedsMigration n 3)@, then identity, then
--- missing credentials, then a restricted-profile demo seed)
--- returns before it. A pre-seed refusal of a
--- rollback-journal store that performs no recovery writes leaves
--- the database bytes unchanged. Completed hot-journal rollback
--- replays the journal before later refusals are decided; a failed
--- recovery can leave partial replay bytes behind. Ownership and
--- foreign-sidecar refusals precede SQLite: they roll back nothing,
--- and a refused -wal/-shm checkpoints nothing. Past the seed the
--- guarantee ends: a rejected
--- seed ('NotCommitted') writes no seed rows, but an unknown outcome
--- ('CommitUnknown') can leave durable seed rows. And creating a
--- fresh store writes its schema
--- rows - while a refusal before the schema statements, or a failed
--- creation, leaves the created empty file behind, which the next open
--- fills. Configuring the connection additionally
--- switches a WAL-format database to rollback-journal mode, rewriting
--- its header version bytes on success (SQLITE_FULL there surfaces as
--- @StoreFull@).
-openStdStoreWith
-  :: (FilePath -> IO (Either StoreError Store))
-  -> Env
-  -> Config
-  -> IO (Either StdStoreError (Maybe StdStore))
--- Masked throughout: async exceptions are deferred except at
--- interruptible waits (which stay cancellable, so a stuck open can
--- still be killed), and the whole continuation runs under the
--- cleanup handler below. No case-match gap exists for a kill to
--- slip through between acquiring the store and installing the
--- handler.
-openStdStoreWith openPath env cfg = mask_ $ case scKind (cfgStorage cfg) of
-      StorageMemory -> do
-        eSeat <- seatAll env (Map.keys catalog)
-        case eSeat of
-          Left deny -> pure (Left (StdStoreSeating deny))
-          Right () -> pure (Right Nothing)
-      StorageSQLite -> case scPath (cfgStorage cfg) of
-        Nothing -> pure (Left StdStoreNoPath)
-        Just path -> do
-          eStore <- openPath path
-          case eStore of
-            Left err -> pure (Left (StdStoreSQLite err))
-            -- An async exception anywhere below (each 'Left' already
-            -- closes) must not strand the open store: close it and
-            -- rethrow, so a cancelled open never leaks the lock. The
-            -- whole body runs masked (see above), so no handoff gap
-            -- exists between acquiring the store and installing this
-            -- handler.
-            Right store ->
-              (do
-                eLocked <- storeBeginWrite store
-                eLoaded <- either (pure . Left) (const (storeLoadTokens store)) eLocked
-                case eLoaded of
-                  Left err -> do
-                    storeClose store
-                    pure (Left (StdStoreSQLite err))
-                  Right loaded -> do
-                    applyOpenLimitOverrides env cfg
-                    eRestored <- restoreStoreState env loaded
-                    case eRestored of
-                      Left deny -> do
-                        storeClose store
-                        pure (Left (StdStoreReload deny))
-                      Right () -> do
-                        eReserved <- reserveDurableCounters env store
-                        case eReserved of
-                          Left err -> do
-                            storeClose store
-                            pure (Left (StdStoreSQLite err))
-                          Right () ->
-                            -- Durable identity reconciliation: the
-                            -- configured catalog must name every
-                            -- stored token at its durable slot (the
-                            -- durable label serves). A shrunk
-                            -- catalog, a reorder of pinned ids, or an
-                            -- insertion that shifts slots
-                            -- REFUSES here (never prunes or moves
-                            -- silently), failing the
-                            -- whole open with the reconciler's
-                            -- actionable message; accepted seeds
-                            -- seat and commit below.
-                            case reconcileIdentities desired [t | (t, _) <- loaded] of
-                              Left refusal -> do
-                                storeClose store
-                                pure (Left (StdStoreIdentityRefusal (renderIdentityRefusal refusal)))
-                              Right plan -> do
-                                -- Every stored token must carry its
-                                -- durable credential row. A token
-                                -- written before credentials were
-                                -- seeded refuses as migration-required,
-                                -- after the identity check so drift
-                                -- reports first; the catalog PINs never
-                                -- stand in for a missing row.
-                                eCreds <- storeLoadCredentials store
-                                case eCreds of
-                                  Left err -> do
-                                    storeClose store
-                                    pure (Left (StdStoreSQLite err))
-                                  Right creds ->
-                                    case tokensWithoutCredentials [t | (t, _) <- loaded] (map crToken creds) of
-                                      legacy@(_ : _) -> do
-                                        storeClose store
-                                        pure (Left (StdStoreMigrationRequired legacy))
-                                      [] -> seatAndSeed store loaded plan
-              -- A close that fails during cancellation (e.g. an
-              -- injected FaultClose) must not replace the original
-              -- exception: the primary failure wins. Retry once: the
-              -- backend marks a failed close for a real retry, so a
-              -- one-shot fault clears here; a persistently failing
-              -- close is swallowed after the retry (nothing is left
-              -- to retry it, and the original exception must stand).
-              -- (On the sync paths above, closes are direct and
-              -- their errors return normally; this handler fires
-              -- only on exception.)
-              <* storeEndWrite store) `onException` closeQuietly store
-  where
-    catalog = effectiveCatalog cfg
-    -- Best-effort close for cancellation cleanup with a SINGLE
-    -- deadline across both attempts: a supervisor thread owns one
-    -- 10s timeout over up-to-two sequential closes (a slow failure
-    -- no longer buys a fresh budget the way per-attempt timeouts
-    -- did - worst case is 10s total, never ~20s). The supervisor
-    -- publishes completion in 'finally' and the parent waits
-    -- uninterruptibly, so a concurrent async kill cannot supersede
-    -- the original exception mid-join: the kill stays pending until
-    -- the bounded wait completes, and the original keeps unwinding
-    -- afterwards. The attempt thread runs explicitly unmasked, so
-    -- its own waits stay cancellable; a wedged attempt is abandoned
-    -- by the supervisor's timeout (the waiter is abandoned, never
-    -- the release). A close that fails outright is retried once (a
-    -- one-shot injected fault clears); then we move on.
-    -- Residual: the bound covers every Haskell-level wait. A kernel
-    -- stall inside an UNSAFE foreign call in the close path (this
-    -- module's own 'removeLink', external sqlite bindings) under
-    -- a single capability - which the shipped provider pins (see
-    -- cbits/rts_bootstrap.c) - occupies the sole capability, so
-    -- even the supervisor's timer cannot fire. That is a platform
-    -- limit (Haskell timeouts cannot preempt unsafe FFI), not a
-    -- closable gap: no Haskell-level restructuring survives it.
-    closeQuietly s = do
-      done <- newEmptyMVar :: IO (MVar ())
-      _ <- forkIOWithUnmask (\unmask -> unmask (supervise done))
-      uninterruptibleMask_ (takeMVar done)
-      where
-        supervise doneM =
-          (do att <- newEmptyMVar :: IO (MVar ())
-              _ <- forkIO (tryTwice >> putMVar att ())
-              _ <- timeout (10 * 1000000) (takeMVar att)
-              pure ())
-          `finally` putMVar doneM ()
-        tryTwice = do
-          e1 <- try (storeClose s) :: IO (Either SomeException ())
-          case e1 of
-            Right () -> pure ()
-            Left (_ :: SomeException) -> do
-              e2 <- try (storeClose s) :: IO (Either SomeException ())
-              case e2 of
-                Right () -> pure ()
-                Left (_ :: SomeException) -> pure ()
-    seatAndSeed store loaded plan = do
-      let seeds = planSeeds plan
-      eSeat <- seatAll env [trSlot t | t <- seeds]
-      case eSeat of
-        Left deny -> do
-          storeClose store
-          pure (Left (StdStoreSeating deny))
-        Right () -> do
-          -- A fresh durable token carries its catalog PINs as its
-          -- credential from the start, in the same transaction: a
-          -- later catalog PIN edit never rebinds a token that already
-          -- exists.
-          let seedCreds =
-                [c | t <- seeds, Just c <- [catalogCredential cfg (trId t)]]
-              demoSeeds = [crToken c | c <- seedCreds, isDemoCredential c]
-          if cfgRefuseExamplePins cfg && not (null demoSeeds)
-            then do
-              storeClose store
-              pure (Left (StdStoreDemoPinsRefused demoSeeds))
-            else do
-              -- Warn before the commit (a failed commit leaves a
-              -- spurious line in the log, never a silent seed).
-              unless (null demoSeeds) $ do
-                hPutStrLn stderr (renderDemoPinWarning demoSeeds)
-                hFlush stderr
-              res <- if null seeds
-                then pure Committed
-                else storeCommit store emptyDelta
-                  { sdPutTokens = seeds, sdPutCredentials = seedCreds }
-              case res of
-                Committed ->
-                  let slotIds = Map.fromList
-                        ([(trSlot t, trId t) | (t, _) <- loaded]
-                          ++ [(trSlot t, trId t) | t <- seeds])
-                  in pure (Right (Just (StdStore store homeTokenId slotIds)))
-                _ -> do
-                  storeClose store
-                  pure (Left StdStoreCommit)
-    desired = desiredTokens cfg
-
--- | Raise the counters of a freshly loaded model past the stored ones
--- ('raiseCounters'). A meta load failure or an unreadable counter
--- refuses the open.
-reserveDurableCounters :: Env -> Store -> IO (Either StoreError ())
-reserveDurableCounters env store = do
-  eMeta <- storeLoadMeta store
-  m <- snapshotModel env
-  case eMeta >>= (`raiseCounters` m) of
-    Left err -> pure (Left err)
-    Right raised -> do
-      _ <- withHeldModel env (\_ -> pure (Right (Just raised))) (pure ())
-      pure (Right ())
-
--- | Close the process store, if any. Always succeeds (the close
--- path has no error channel).
-closeStdStore :: Maybe StdStore -> IO ()
-closeStdStore Nothing = pure ()
-closeStdStore (Just ss) = storeClose (stdStore ss)
-
 -- | Best-effort close flush: persist the final handle/object-revision
 -- high-waters as a meta-only delta so the next open's reservation
 -- observes this generation's high-waters (consecutive read-only
@@ -1310,125 +764,10 @@ ckrTokenNotInitialized = 0x208
 ckrUserPinNotInitialized :: CULong
 ckrUserPinNotInitialized = rvOf CKR_USER_PIN_NOT_INITIALIZED
 
--- | Which numbering map a key counter uses. Plain counting and a
--- zero-basis XOR share the identity map; a nonzero XOR basis owns
--- its own map, and maps never mix: plain 0, 1, 2 followed by a
--- basis-2 XOR takes 2 ^ 3 = 1, the second IV again. 'GenMigrated'
--- marks a row from an unreleased development build: no recorded
--- layout means any numbering could repeat one, so it refuses
--- everything and the key must rotate.
-data CounterGen = GenFresh | GenPlain | GenXor !Integer | GenMigrated
-  deriving (Eq, Show, Read)
-
--- | A key counter: the next value, its numbering map, and the
--- fixed-bits layout it subscribed to on first use. A layout change
--- across operations refuses: widening the counter field reuses a
--- buffer suffix as a fresh IV.
-type KeyCounter = (Word64, CounterGen, Maybe Word)
-
--- | One step of a key counter: the state to keep, and the value plus
--- the basis to mint it with (0 for plain counters). 'Nothing' on
--- @Word64@ exhaustion, a generator switch, a layout change, or a
--- migrated row. A missing layout ('Nothing') means the operation
--- already holds IV state: the core owns within-operation
--- consistency then (it refuses generator and layout switches with
--- precise codes), so the key check only subscribes and counts — a
--- zeroed XOR buffer evolves across calls and must not refuse.
-stepCounter :: KeyCounter -> CounterUse -> Maybe Word -> Maybe (KeyCounter, (Word64, Integer))
-stepCounter (next, gen, layout) use mFixed
-  | next == maxBound = Nothing
-  | otherwise = case mFixed of
-      Nothing -> live (next, gen, layout) use
-      Just f -> case pin layout f of
-        Nothing -> Nothing
-        Just l -> keyed (next, gen, l) use
-  where
-    pin Nothing f = Just (Just f)
-    pin (Just l) f | l == f = Just (Just l)
-    pin _ _ = Nothing
-    -- The generator pins on first use, but the XOR basis is the
-    -- first buffer, not every buffer: callers reuse the buffer, so
-    -- later candidates are ignored, never matched.
-    sub l u = case u of
-      CounterPlain -> ((next + 1, GenPlain, l), (next, 0))
-      CounterXor 0 -> ((next + 1, GenPlain, l), (next, 0))
-      CounterXor s -> ((next + 1, GenXor s, l), (next, s))
-    live (n, g, l) u = case g of
-      GenMigrated -> Nothing
-      GenFresh -> Just (sub l u)
-      GenPlain -> Just ((n + 1, g, l), (n, 0))
-      GenXor s -> Just ((n + 1, g, l), (n, s))
-    keyed (n, g, l) u = case (g, u) of
-      (GenMigrated, _) -> Nothing
-      (GenFresh, _) -> Just (sub l u)
-      (GenPlain, CounterPlain) -> Just ((n + 1, g, l), (n, 0))
-      (GenPlain, CounterXor 0) -> Just ((n + 1, g, l), (n, 0))
-      (GenXor s, CounterXor _) -> Just ((n + 1, g, l), (n, s))
-      _ -> Nothing
-
--- | Parse a counter row: current rows first, then the two shapes the
--- unreleased development builds wrote (a bare value, a value\/basis
--- pair). Development rows recorded no layout, so any numbering
--- could repeat one: they migrate to 'GenMigrated' and refuse
--- everything. Anything else refuses loudly instead of minting
--- a guess.
-parseCounterRow :: String -> Maybe KeyCounter
-parseCounterRow s = case readMaybe s of
-  Just cur -> Just cur
-  Nothing -> case readMaybe s :: Maybe (Word64, Maybe Integer) of
-    Just (w, _) -> Just (w, GenMigrated, Nothing)
-    Nothing -> case readMaybe s :: Maybe Word64 of
-      Just w -> Just (w, GenMigrated, Nothing)
-      Nothing -> Nothing
-
--- | One durable per-key IV counter value (NIST SP 800-38D): each AEAD
--- counter message consumes the next value of its key, so IVs never
--- repeat across operations or restarts. The counter is keyed by the
--- SHA-256 of the key material, so copies and duplicate imports of
--- one key share it, whichever object counts first. With a store,
--- every key reserves durably (one value per write: a restart never
--- skips); the memory backend counts in memory only. 'Nothing' on
--- store errors, an unreadable counter, or @Word64@ exhaustion: the
--- call fails instead of minting a guess. On a write-protected store
--- every counter reservation refuses: two clients sharing the store
--- would mint from separate memory maps, and a shared durable
--- reservation is impossible without writes — so fail closed.
-reserveIvCounter :: StdInstance -> ByteString -> Bool -> CounterUse -> Maybe Word
-  -> IO (Maybe (Word64, Integer))
-reserveIvCounter inst fp protected use mFixed
-  | protected = pure Nothing
-  | otherwise = case siStore inst of
-      Nothing -> atomicModifyIORef' (siIvCounters inst) memoryOne
-      Just (StdStore store _ _) -> do
-        r <- (try (reserveTxn store) :: IO (Either SomeException (Maybe (Word64, Integer))))
-        case r of
-          Right v -> pure v
-          Left _ -> pure Nothing
-  where
-    memoryOne m0 = case stepCounter (Map.findWithDefault fresh fp m0) use mFixed of
-      Nothing -> (m0, Nothing)
-      Just (cur', out) -> (Map.insert fp cur' m0, Just out)
-    fresh = (0, GenFresh, Nothing)
-    -- The row is the durable truth; the memory map only serves the
-    -- memory backend, so the store path never touches it.
-    reserveTxn store =
-      bracket (storeBeginWrite store) (const (storeEndWrite store)) $ \begun ->
-        case begun of
-          Left _ -> pure Nothing
-          Right () -> do
-            eMeta <- storeLoadMeta store
-            case eMeta of
-              Left _ -> pure Nothing
-              Right meta -> case traverse parseCounterRow (lookup mkey meta) of
-                Nothing -> pure Nothing
-                Just mRow -> case stepCounter (fromMaybe fresh mRow) use mFixed of
-                  Nothing -> pure Nothing
-                  Just (cur', out) -> do
-                    res <- storeCommit store emptyDelta { sdPutMeta = [(mkey, show cur')] }
-                    case res of
-                      Committed -> pure (Just out)
-                      _ -> pure Nothing
-    mkey = "ivctr." ++ hexBytes fp
+-- | The next IV counter value of a key ('reserveKeyCounter').
+reserveIvCounter
+  :: StdInstance -> ByteString -> Bool -> CounterUse -> Maybe Word -> IO (Maybe (Word64, Integer))
+reserveIvCounter inst = reserveKeyCounter (stdStore <$> siStore inst) (siIvCounters inst)
 
 -- | Detaching and joining a job keep its record in the token's store,
 -- so a write-protected stored token refuses both.

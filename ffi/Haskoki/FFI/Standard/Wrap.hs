@@ -38,7 +38,8 @@ import Haskoki.FFI.MessageParams
   ( AeadCall (..)
   , AeadUse (..)
   )
-import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), masterVersionSlot, normalizeByteOpsConcatKeyParams, normalizeByteOpsExtractParams, normalizeByteOpsStringDataParams, normalizeDhPkcsParams, normalizeDhX942Params, normalizeEcdhParams, normalizeEncryptDataCbcParams, normalizeEncryptDataEcbParams, normalizeIke1ExtParams, normalizeIke1PrfParams, normalizeIkePrfParams, normalizeIkePrfPlusParams, normalizeIke2MultiParams, normalizeIke2ResumeParams, normalizeMechParams, normalizeSshKdfParams, normalizePbkd2Params2, normalizeSp800KdfParams, normalizeTlsKdfExtParams, normalizeTlsKdfFreeParams, normalizeTlsKdfMasterParams, normalizeTlsKdfTls12MasterParams, normalizeTlsKeyMatParams, normalizeTls12KeyMatParams, normalizeTls12KeySafeParams, normalizeSsl3MasterParams, normalizeSsl3KeyMatParams, normalizeTlsPrfParams)
+import Haskoki.FFI.NativeParams (DerivedKeySlot (..), KeyMatSlots (..), keyMatStructFor, masterVersionSlot, normalizeDeriveParams, normalizeMechParams, sp800Struct)
+import Haskoki.FFI.Struct (readStruct)
 import Haskoki.Model
   ( Model (..)
   , SessionState (..)
@@ -542,32 +543,12 @@ haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong 
                             Right _ -> usdtTerminalKey inst fid mid params (Just wh)
                               ckrGeneralError
 
--- | Opaque derive for the ECDH, DH, SHA-KDF, TLS-PRF,
--- SP 800-108, TLS-KDF, IKE, byte-op, and key-material rows: the
--- C side forwards the mechanism id, the raw parameter image,
--- and the template frame. ECDH, DH, TLS-PRF, SP 800-108,
--- TLS-KDF, IKE, byte-op, and key-material structs normalize
--- here ('normalizeEcdhParams', 'normalizeDhPkcsParams' for the
--- bare PKCS#3 peer, 'normalizeDhX942Params' for the X9.42
--- struct, 'normalizeTlsPrfParams', 'normalizeSp800KdfParams',
--- the four 'normalizeTlsKdf*' normalizers dispatched by row
--- kind, the four 'normalizeIke*' normalizers likewise, the
--- three 'normalizeByteOps*' normalizers by param shape, and
--- the two key-material normalizers by struct shape); base
--- resolution and the key-type check
--- run first inside 'planDerive', so a wrong-typed base refuses
--- before parameter shape is examined. SHA rows take the image as
--- the info segment (emptiness enforced by 'planDerive').
--- Unmappable struct images pass through raw so the recipe refusal
--- (and its @CKR@) is unchanged. PBKD2 normalizes through
--- 'normalizePbkd2Params2' with the password segment pinned empty
--- (the password rides the base key on the derive route; a
--- non-empty struct password fails 'kdfParamsValid' and refuses
--- typed). Multi-output rows (SP 800-108 with
--- additional keys, the key-material trio) pack
--- params-embedded templates and write handles (plus IVs) back
--- into caller memory on success only; the trio accepts a NULL
--- @phKey@ (v3.2: it "should be a NULL_PTR").
+-- | Derive one or more keys. The parameter structs are translated here;
+-- 'planDerive' checks the base key first, so a base of the wrong type
+-- refuses before the parameters do. SP 800-108 can make additional keys,
+-- and the key-material rows return their keys and IVs through the
+-- parameters: these places are written only on success, and the
+-- key-material rows accept a null @phKey@.
 haskokiStdDeriveOpaque
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
@@ -653,103 +634,23 @@ haskokiStdDeriveOpaque ctx h (CULong mech) pParams (CULong paramsLen)
       -- pending object, so a published result always carries
       -- exactly @1 + length slots@ handles here.
       _ -> pure ckrGeneralError
-    deriveBlobEx mid raw = case multiIntake mid of
-      Just intake -> do
-        mOut <- intake
-        pure (fromMaybe (Right (raw, [], WbNone)) mOut)
-      Nothing -> do
-        blob <- deriveBlob mid raw
-        pure (Right (blob, [], WbNone))
-    multiIntake mid
-      | Just r <- sp800RecipeFor mid = Just $ do
-          mMulti <- normalizeSp800KdfParams (rsMode r) pParams paramsLen
-          pure $ case mMulti of
-            Just (b, slots) -> Just $
+    deriveBlobEx mid raw
+      | Just r <- sp800RecipeFor mid =
+          readStruct (sp800Struct (rsMode r)) pParams paramsLen >>= \case
+            Just (blob, slots) -> pure $
               case mapM (decodeCreationRecords . dksRecords) slots of
                 Left ferr -> Left (frameErrorRV ferr)
-                Right tmpls -> Right (b, tmpls, WbSp800 (map dksOut slots))
-            Nothing -> Nothing
-      | Just r <- tlsKeyMatRecipeFor mid = Just $ do
-          mKm <- keyMatNormalizer (tkmKind r) pParams paramsLen
-          pure $ case mKm of
-            Just (b, slots) -> Just (Right (b, [], WbKeyMat slots))
-            Nothing -> Nothing
-      | Just r <- ssl3RecipeFor mid
-      , ssl3Kind r == Ssl3KeyMat = Just $ do
-          mKm <- normalizeSsl3KeyMatParams pParams paramsLen
-          pure $ case mKm of
-            Just (b, slots) -> Just (Right (b, [], WbKeyMat slots))
-            Nothing -> Nothing
-      | otherwise = Nothing
-    deriveBlob mid raw
-      | isJust (ecdhRecipeFor mid) =
-          fromMaybe raw <$> normalizeEcdhParams pParams paramsLen
-      | Just r <- dhRecipeFor mid
-      , dhName r == "CKM_DH_PKCS_DERIVE" =
-          pure (fromMaybe raw (normalizeDhPkcsParams raw))
-      | isJust (dhRecipeFor mid) =
-          fromMaybe raw <$> normalizeDhX942Params pParams paramsLen
-      | isJust (tlsPrfRecipeFor mid) =
-          fromMaybe raw <$> normalizeTlsPrfParams pParams paramsLen
-      | Just r <- ssl3RecipeFor mid
-      , ssl3Kind r == Ssl3Master || ssl3Kind r == Ssl3MasterDh =
-          fromMaybe raw <$> normalizeSsl3MasterParams pParams paramsLen
-      | Just r <- tlsKdfRecipeFor mid = case tkKind r of
-          TlsMaster10 ->
-            fromMaybe raw <$> normalizeTlsKdfMasterParams pParams paramsLen
-          TlsMaster12 ->
-            fromMaybe raw <$> normalizeTlsKdfTls12MasterParams pParams paramsLen
-          TlsExtended12 ->
-            fromMaybe raw <$> normalizeTlsKdfExtParams pParams paramsLen
-          TlsKdfFree ->
-            fromMaybe raw <$> normalizeTlsKdfFreeParams pParams paramsLen
-      | Just r <- ikeRecipeFor mid = case ikKind r of
-          Ike2PrfPlus ->
-            fromMaybe raw <$> normalizeIkePrfPlusParams pParams paramsLen
-          IkePrf ->
-            fromMaybe raw <$> normalizeIkePrfParams pParams paramsLen
-          Ike1Prf ->
-            fromMaybe raw <$> normalizeIke1PrfParams pParams paramsLen
-          Ike1Extended ->
-            fromMaybe raw <$> normalizeIke1ExtParams pParams paramsLen
-      | Just r <- ike2RecipeFor mid = case ik2Kind r of
-          Ike2MultiKey ->
-            fromMaybe raw <$> normalizeIke2MultiParams pParams paramsLen
-          Ike2Resume ->
-            fromMaybe raw <$> normalizeIke2ResumeParams pParams paramsLen
-      | isJust (sshRecipeFor mid) =
-          fromMaybe raw <$> normalizeSshKdfParams pParams paramsLen
-      | Just r <- byteOpsRecipeFor mid = case boKind r of
-          ConcatBaseAndKey ->
-            fromMaybe raw <$> normalizeByteOpsConcatKeyParams pParams paramsLen
-          ConcatBaseAndData ->
-            fromMaybe raw <$> normalizeByteOpsStringDataParams pParams paramsLen
-          ConcatDataAndBase ->
-            fromMaybe raw <$> normalizeByteOpsStringDataParams pParams paramsLen
-          XorBaseAndData ->
-            fromMaybe raw <$> normalizeByteOpsStringDataParams pParams paramsLen
-          ExtractKeyFromKey ->
-            fromMaybe raw <$> normalizeByteOpsExtractParams pParams paramsLen
-      -- Encrypt-data rows normalize their native structs (CBC:
-      -- the @iv||data@ frame; ECB: the string-data chase onto the
-      -- raw data bytes). A refused chase poisons to the empty
-      -- blob, never the raw struct bytes: the canonical frame is
-      -- unframed, so raw struct bytes could otherwise satisfy the
-      -- recipe and accept malformed input.
-      | Just r <- encryptDataRecipeFor mid
-      , erIvBytes r /= 0 =
-          fromMaybe BS.empty <$> normalizeEncryptDataCbcParams (erIvBytes r) pParams paramsLen
-      | Just r <- encryptDataRecipeFor mid
-      , erIvBytes r == 0 =
-          fromMaybe BS.empty <$> normalizeEncryptDataEcbParams pParams paramsLen
-      | Just r <- kdfRecipeFor mid
-      , rkPbkd2 r =
-          fromMaybe raw <$> normalizePbkd2Params2 pParams paramsLen
-      | otherwise = pure raw
+                Right tmpls -> Right (blob, tmpls, WbSp800 (map dksOut slots))
+            Nothing -> pure untranslated
+      | Just struct <- keyMatStructFor mid =
+          maybe untranslated (\(blob, slots) -> Right (blob, [], WbKeyMat slots))
+            <$> readStruct struct pParams paramsLen
+      | otherwise =
+          (\blob -> Right (blob, [], WbNone)) <$> normalizeDeriveParams mid pParams paramsLen raw
+      where untranslated = Right (raw, [], WbNone)
 
 -- | Mechanisms served by 'haskokiStdDeriveOpaque': the ECDH rows,
--- the DH rows, the SHA-KDF rows (PBKD2 included: the native
--- struct normalizes through 'normalizePbkd2Params2'), TLS-PRF,
+-- the DH rows, the SHA-KDF rows with PBKD2, TLS-PRF,
 -- the SP 800-108 rows, the TLS-KDF rows, the IKE rows, the
 -- byte-op rows, the key-material rows, the SSL3 derive rows,
 -- the encrypt-data rows, and the pub-from-priv row (no native
@@ -791,17 +692,7 @@ isExperimentalDeriveMech mid = isIke2OpaqueDeriveMech mid || isSshOpaqueDeriveMe
 -- whose outputs live in the mechanism params, so a NULL
 -- @phKey@ is legal): the TLS trio plus the SSL3 row.
 isKeyMatMulti :: MechanismId -> Bool
-isKeyMatMulti mid = isJust (tlsKeyMatRecipeFor mid) || case ssl3RecipeFor mid of
-  Just r -> ssl3Kind r == Ssl3KeyMat
-  Nothing -> False
-
--- | Key-material struct normalizer by row kind: the TLS 1.0
--- shape, the TLS 1.2 shape, or the key-safe shape (which
--- ignores the IV size, matching the planner's suppression).
-keyMatNormalizer :: TlsKeyMatKind -> Ptr Word8 -> Word64 -> IO (Maybe (ByteString, KeyMatSlots))
-keyMatNormalizer KeyMatTls10 = normalizeTlsKeyMatParams
-keyMatNormalizer KeyMatTls12Safe = normalizeTls12KeySafeParams
-keyMatNormalizer _ = normalizeTls12KeyMatParams
+isKeyMatMulti = isJust . keyMatStructFor
 
 -- | Caller write-back targets for one multi-output derive: no
 -- extras (the single-handle rows), SP 800-108 additional

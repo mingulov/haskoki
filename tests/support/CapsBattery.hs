@@ -21,7 +21,7 @@ import Haskoki.Engine.Backend
   , KdfCaps (..)
   , KemCaps (..)
   , MacCaps (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   , PqcSigAlg (..)
   , SigCaps (..)
   , slhdsaSets
@@ -70,11 +70,6 @@ assertCapsCommon caps = do
     , C_RC4
     ]) (ccCiphers (bcCiphers caps))
   assertEqual "cipher set size" 69 (Set.size (ccCiphers (bcCiphers caps)))
-  assertEqual "aead set" (Set.fromList
-    [ "AES-128-GCM", "AES-192-GCM", "AES-256-GCM"
-    , "AES-128-CCM", "AES-192-CCM", "AES-256-CCM"
-    , "ChaCha20-Poly1305"
-    ]) (ccAead (bcCiphers caps))
   assertEqual "mac set" (Set.fromList
     [ "HMAC-MD5", "HMAC-SHA1"
     , "HMAC-SHA224", "HMAC-SHA256", "HMAC-SHA384", "HMAC-SHA512"
@@ -152,7 +147,4 @@ assertCapsCommon caps = do
 -- | The synthetic-only capability extras.
 assertCapsSyntheticExtras :: BackendCaps -> IO ()
 assertCapsSyntheticExtras caps = do
-  assertBool "multipart digest" (dcMultipart (bcDigests caps))
   assertBool "xof advertised" (dcXof (bcDigests caps))
-  assertEqual "pqc sig set"
-    (Set.fromList ([ML_DSA_44, ML_DSA_65, ML_DSA_87] ++ slhdsaSets)) (scPqcSign (bcSigs caps))

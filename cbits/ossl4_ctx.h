@@ -93,19 +93,12 @@ int hsk_ossl4_probe(OSSL_LIB_CTX *ctx, const char *kind, const char *name,
 /* --- one-shot digest ------------------------------------------------- */
 
 /* Returns output length (>=0) with *out set to a fresh buffer, or a
- * negative HSK_OSSL4_ERR_* code with *out untouched. */
+ * negative HSK_OSSL4_ERR_* code with *out untouched. outsize here and
+ * below sets the width of a digest that takes one (BLAKE2b, 1..64);
+ * 0 keeps the digest's own. */
 long hsk_ossl4_digest(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
-                      const unsigned char *msg, size_t msglen,
+                      const unsigned char *msg, size_t msglen, int outsize,
                       unsigned char **out);
-
-/* Sized one-shot digest: like 'hsk_ossl4_digest' but the init carries
- * OSSL_DIGEST_PARAM_SIZE (native nn parameterization for BLAKE2b;
- * outsize must be within 1..64). Unknown sizes or digests that
- * reject the parameter fail NATIVE with *out untouched. */
-long hsk_ossl4_digest_sized(OSSL_LIB_CTX *ctx, const char *mdname,
-                            const char *propq, const unsigned char *msg,
-                            size_t msglen, int outsize,
-                            unsigned char **out);
 
 /* XOF one-shot digest: like 'hsk_ossl4_digest' but finalizes with
  * EVP_DigestFinalXOF at the requested length (outsize within
@@ -118,13 +111,7 @@ long hsk_ossl4_digest_xof(OSSL_LIB_CTX *ctx, const char *mdname,
 /* --- multipart digest ------------------------------------------------ */
 
 hsk_ossl4_md_t *hsk_ossl4_digest_init(OSSL_LIB_CTX *ctx, const char *mdname,
-                                     const char *propq);
-
-/* Sized multipart init: like 'hsk_ossl4_digest_init' with the
- * OSSL_DIGEST_PARAM_SIZE init parameter (outsize within 1..64). */
-hsk_ossl4_md_t *hsk_ossl4_digest_init_sized(OSSL_LIB_CTX *ctx,
-                                           const char *mdname,
-                                           const char *propq, int outsize);
+                                     const char *propq, int outsize);
 int hsk_ossl4_digest_update(hsk_ossl4_md_t *h, const unsigned char *msg,
                             size_t msglen);
 /* Finalizes and frees the handle; returns output length with *out set,
@@ -139,20 +126,12 @@ int hsk_ossl4_digest_import(hsk_ossl4_md_t *h, const unsigned char *in,
 
 /* --- HMAC ------------------------------------------------------------ */
 
+/* A tag over a digest with a given outsize is the RFC 2104 two-pass
+ * construction (EVP_MAC HMAC takes no size); otherwise it is EVP_MAC. */
 long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
                     const unsigned char *key, size_t keylen,
-                    const unsigned char *msg, size_t msglen,
+                    const unsigned char *msg, size_t msglen, int outsize,
                     unsigned char **out);
-
-/* Sized HMAC: the RFC 2104 two-pass construction over the sized
- * digest (EVP_MAC HMAC takes no output-size parameter, so a sized
- * tag cannot go through it). The block size comes from the fetched
- * digest; outsize must be within 1..64. */
-long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
-                          const char *propq, const unsigned char *key,
-                          size_t keylen, const unsigned char *msg,
-                          size_t msglen, int outsize,
-                          unsigned char **out);
 
 /* --- multipart HMAC -------------------------------------------------- */
 
@@ -160,18 +139,13 @@ long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
  * hash down per RFC 2104 section 2 - by EVP_MAC on the ordinary
  * path, by the sized digest on the sized path), update feeds one
  * part, final emits the full-width tag and frees the handle.
- * Sized inits carry OSSL_DIGEST_PARAM_SIZE (outsize within 1..64).
  * Inits return NULL on any failure; update returns HSK_OSSL4_OK or
  * HSK_OSSL4_ERR_*; final returns the tag length with *out set, or
  * a negative HSK_OSSL4_ERR_* code. */
 hsk_ossl4_hmac_t *hsk_ossl4_hmac_init(OSSL_LIB_CTX *ctx, const char *mdname,
                                      const char *propq,
-                                     const unsigned char *key, size_t keylen);
-hsk_ossl4_hmac_t *hsk_ossl4_hmac_init_sized(OSSL_LIB_CTX *ctx,
-                                           const char *mdname,
-                                           const char *propq,
-                                           const unsigned char *key,
-                                           size_t keylen, int outsize);
+                                     const unsigned char *key, size_t keylen,
+                                     int outsize);
 int hsk_ossl4_hmac_update(hsk_ossl4_hmac_t *h, const unsigned char *msg,
                           size_t msglen);
 long hsk_ossl4_hmac_final(hsk_ossl4_hmac_t *h, unsigned char **out);
@@ -996,20 +970,11 @@ hsk_ossl4_env_t *hsk_ossl4_env_new_gated(hsk_ossl4_test_gate_t *g);
 hsk_ossl4_md_t *hsk_ossl4_digest_init_gated(hsk_ossl4_test_gate_t *g,
                                            OSSL_LIB_CTX *ctx,
                                            const char *mdname,
-                                           const char *propq);
-hsk_ossl4_md_t *hsk_ossl4_digest_init_sized_gated(hsk_ossl4_test_gate_t *g,
-                                                 OSSL_LIB_CTX *ctx,
-                                                 const char *mdname,
-                                                 const char *propq,
-                                                 int outsize);
+                                           const char *propq, int outsize);
 long hsk_ossl4_digest_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,
                            const char *mdname, const char *propq,
                            const unsigned char *msg, size_t msglen,
-                           unsigned char **out);
-long hsk_ossl4_digest_sized_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,
-                                 const char *mdname, const char *propq,
-                                 const unsigned char *msg, size_t msglen,
-                                 int outsize, unsigned char **out);
+                           int outsize, unsigned char **out);
 long hsk_ossl4_digest_xof_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,
                                const char *mdname, const char *propq,
                                const unsigned char *msg, size_t msglen,

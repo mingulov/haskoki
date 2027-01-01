@@ -3,7 +3,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module SyntheticTests.Resources
   ( caseKeygen
-  , caseRegistry
   , casePairs
   , caseRandomBytes
   , caseSeedRandomReplay
@@ -33,7 +32,6 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyGenSpec (..)
   , KeyMaterial (..)
-  , KeyRef (..)
   , generateRandomMaxBytes
   , seedRandomMaxBytes
   )
@@ -47,7 +45,6 @@ import Haskoki.Engine.Synthetic
   , fixtureKey
   , fixtureKeyPair
   , nextBytes
-  , synthKeyContextVersion
   , synthSigLength
   )
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
@@ -135,37 +132,6 @@ checkSweepLabel env (label, good, bad) = do
     refuse n = expectBadParam (label ++ "-" ++ show n ++ " rejected")
       =<< generateKey env (GenSym label n)
 
-caseRegistry :: IO ()
-caseRegistry = withSynth "11" $ \env -> do
-  ref <- expectOk "import sym" =<< importKey env key32
-  assertEqual "sym family" "SYM" (keyRefFamily ref)
-  mat <- expectOk "export sym" =<< exportKey env ref
-  assertEqual "export roundtrip" key32 mat
-  -- Registry references resolve inside execute paths.
-  mac <- expectOk "mac via ref" =<<
-    macSign env hmacFull (KeyRefMaterial ref) "hello"
-  macDirect <- expectOk "mac direct" =<< macSign env hmacFull key32 "hello"
-  assertEqual "ref resolves to stored bytes" macDirect mac
-  -- Re-importing a reference is the identity (no nesting).
-  ref2 <- expectOk "import ref" =<< importKey env (KeyRefMaterial ref)
-  assertEqual "ref import identity" ref ref2
-  -- DER material keeps its shape and family.
-  refD <- expectOk "import der" =<< importKey env (KeyDer "fake-der-bytes")
-  assertEqual "der family" "DER" (keyRefFamily refD)
-  matD <- expectOk "export der" =<< exportKey env refD
-  assertEqual "der roundtrip" (KeyDer "fake-der-bytes") matD
-  -- Destroy drops; double-destroy is silent; export then gone.
-  destroyKey env ref
-  expectResourceGone "export after destroy" =<< exportKey env ref
-  destroyKey env ref
-  expectResourceGone "export unknown" =<<
-    exportKey env (KeyRef (EngineResourceId 4242) "SYM")
-  r <- importKey env (KeyBytes BS.empty)
-  case r of
-    EngineFail (BackendBadKey _ _) -> pure ()
-    EngineFail e -> assertFailure ("empty import must be BadKey, got " ++ show e)
-    EngineOk _ -> assertFailure "empty import must be BadKey, got EngineOk"
-
 casePairs :: IO ()
 casePairs = withSynth "11" $ \env -> do
   (priv, Just pub) <- expectOk "gen pair" =<<
@@ -183,22 +149,6 @@ casePairs = withSynth "11" $ \env -> do
     verify env ecdsaDer pub2 "data" sig
   expectAuthFailed "changed data rejected" =<<
     verify env ecdsaDer pub "date" sig
-  -- Key snapshots: versioned 0x01 contexts, pair-ness preserved.
-  pref <- expectOk "import priv" =<< importKey env priv
-  snap <- snapshotResource env (keyRefId pref)
-  ctx <- case snap of
-    Left err -> assertFailure ("key snapshot failed: " ++ err)
-    Right b -> pure b
-  assertEqual "key context version" synthKeyContextVersion (BS.head ctx)
-  restored <- expectOk "restore key" =<< restoreResource env ctx
-  rmat <- expectOk "export restored" =<<
-    exportKey env (KeyRef restored "DER")
-  assertEqual "restored bytes" priv rmat
-  sigR <- expectOk "sign with restored" =<<
-    sign env ecdsaDer (KeyRefMaterial (KeyRef restored "DER")) "data"
-  assertEqual "restored signs as pair" sig sigR
-  expectOk "restored verifies across" =<<
-    verify env ecdsaDer pub "data" sigR
 
 -- ---------------------------------------------------------------------------
 -- Part 6 cases: pure keep + full caps + driver bridge

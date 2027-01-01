@@ -7,7 +7,9 @@ a bare @Either ReturnCode@ is not an acceptable substitute.
 module Haskoki.Outcome
   ( PlanResult (..)
   , Rejection (..)
+  , refusal
   , PreparedCommit (..)
+  , success
   , StateDelta (..)
   , DeltaOp (..)
   , Reservation (..)
@@ -37,7 +39,7 @@ import Haskoki.Types
   , ExternalHandle
   , Generation
   , ObjectId
-  , ReturnCode
+  , ReturnCode (CKR_OK)
   , Revision
   , SessionId
   , SlotId
@@ -67,6 +69,17 @@ data Rejection = Rejection
   , rejCause :: !(Maybe CryptoCause)
   } deriving (Eq, Show)
 
+-- | A refusal that changes nothing and answers nothing but its code.
+refusal :: ReturnCode -> [String] -> Rejection
+refusal code why = Rejection
+  { rejCode = code
+  , rejOutputs = []
+  , rejDelta = StateDelta []
+  , rejReleases = []
+  , rejReasons = why
+  , rejCause = Nothing
+  }
+
 -- | A fully determined commit: API outcome, typed state delta,
 -- persistent mutations, native output values, resource releases, and
 -- structured diagnostic reasons. Never contains a captured caller
@@ -79,6 +92,17 @@ data PreparedCommit = PreparedCommit
   , pcReleases :: ![ResourceRelease]
   , pcReasons :: ![String]
   } deriving (Eq, Show)
+
+-- | @CKR_OK@ with these changes of the model and no output.
+success :: [DeltaOp] -> [String] -> PreparedCommit
+success ops why = PreparedCommit
+  { pcCode = CKR_OK
+  , pcDelta = StateDelta ops
+  , pcPersist = []
+  , pcOutputs = []
+  , pcReleases = []
+  , pcReasons = why
+  }
 
 -- | Typed state-delta operations applied atomically by 'publishDelta'.
 data DeltaOp

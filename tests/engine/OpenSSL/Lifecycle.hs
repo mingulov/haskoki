@@ -25,8 +25,6 @@ import Haskoki.Engine.Backend
   , DigestAlg (..)
   , EngineResult (..)
   , KeyMaterial (..)
-  , ResourceSaveability (..)
-  , UnsaveableReason (..)
   , SigSpec (..)
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
@@ -143,8 +141,7 @@ caseFinalConsumesOnce = withBackend $ \env -> do
 -- execute path answers InvalidState (never touches freed native
 -- state), while capability guards still answer first (the
 -- guard-before-gate law) and lifecycle releases stay total
--- no-ops. Cached reads keep their characterization: caps still
--- answer, drained resources report gone.
+-- no-ops. Cached capability reads still answer.
 caseLifetimeGateSequential :: IO ()
 caseLifetimeGateSequential = do
   r <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
@@ -152,28 +149,16 @@ caseLifetimeGateSequential = do
     EngineFail err -> assertFailure ("openBackend failed: " ++ show err)
     EngineOk e -> pure e
   rid <- expectOk "init" =<< digestInit env D_SHA256
-  ref <- expectOk "import" =<< importKey env (KeyBytes (BS.replicate 32 0x17))
   closeBackend env
   expectUnsupported "guard before gate" =<< digestOneShot env D_SHAKE128 "abc"
   expectInvalidState "one-shot post-close" =<< digestOneShot env D_SHA256 "abc"
   expectInvalidState "init post-close" =<< digestInit env D_SHA256
   expectInvalidState "update post-close" =<< digestUpdate env rid "hello"
   expectInvalidState "final post-close" =<< digestFinal env rid
-  expectInvalidState "import post-close" =<< importKey env (KeyBytes "x")
-  expectInvalidState "export post-close" =<< exportKey env ref
-  -- A reference is already imported: the pure passthrough stays
-  -- total (no state, no lease) even post-close.
-  same <- expectOk "ref passthrough post-close" =<< importKey env (KeyRefMaterial ref)
-  assertEqual "passthrough identity" ref same
   releaseResource env rid
-  destroyKey env ref
   closeBackend env
   caps <- queryCapabilities env
   assertEqual "backend name post-close" "openssl4" (bcName caps)
-  save <- resourceSaveability env rid
-  case save of
-    ResourceUnsaveable (UnsaveableGone _) -> pure ()
-    other -> assertFailure ("expected Gone post-close, got " ++ show other)
 
 -- | Lifetime gate, simultaneous close: concurrent closes serialize
 -- into one drain - every closer returns and the backend reads

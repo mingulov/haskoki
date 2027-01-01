@@ -19,7 +19,7 @@ module PqcBattery
   , prehashEncodingCase
   , runInitFor
   , signKey
-  , slhdsa44Pub
+  , mldsa44Pub
   , testEnvFor
   , word64
   ) where
@@ -324,8 +324,8 @@ levelSniffCase sniff keys extras = do
 -- | Foreign keys the PQC level sniffs must never claim (the
 -- RecipeEddsaSpec Ed25519 SPKI, the RecipeEcdsaSpec P-256 SPKI,
 -- and - for SLH-DSA - the tests/fixtures ML-DSA-44 SPKI head).
-ed19Pub, p256Pub, slhdsa44Pub :: ByteString
+ed19Pub, p256Pub, mldsa44Pub :: ByteString
 ed19Pub = hex "302a300506032b6570032100e3066819aa9f7d91c3c4ebad5584adeef588d8a1cbf2a09a8081d41cc5183402"
 p256Pub = hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004a348bab88ded75858acef31e9afa0ef8680ad8ec1196227b10083a630f029ecfc5503e37b76e2538f9ec2ceb6aa766cc7948071e6c39b9a93f0c54d5f7b12086"
-slhdsa44Pub = hex "3082020230200d06096086480165030403113000"
+mldsa44Pub = hex "3082020230200d06096086480165030403113000"
 

@@ -108,7 +108,6 @@ spec = testGroup "openssl4 engine"
   , testCase "capability report is exactly the supported set" caseCaps
   , testCase "capability report is published fully evaluated" caseCapsEvaluated
   , testCase "static capability table is a normal-form CAF" caseStaticCapsEvaluated
-  , testCase "capability notes keep provider and cipher content" caseCapsNotes
   , testCase "private contexts are isolated" caseIsolation
   , testCase "shim has no pkcs11 provider or global cleanup" caseShimHygiene
   , testCase "invalid inputs fail typed, never crash" caseInvalidInputs

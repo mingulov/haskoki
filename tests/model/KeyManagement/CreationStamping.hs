@@ -1170,9 +1170,9 @@ caseKemEncapsRefusesPrivate = do
     , (AttrToken, ValBool False)
     , (AttrEncapsulate, ValBool True)
     ] (BS.pack [0 .. 63])
-  let ctLen = kemCtLen KemMl768
+  let ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
-  case planKemEncaps m1 st mlKemMech h KemMl768 secretTmpl intent of
+  case planKemEncaps m1 st mlKemMech h ML_KEM_768 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "encaps private-class code" CKR_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("encaps with a private-class key must not plan: " ++ show other)
@@ -1191,8 +1191,8 @@ caseKemDecapsRefusesPublic = do
     , (AttrToken, ValBool False)
     , (AttrDecapsulate, ValBool True)
     ] (BS.pack [64 .. 127])
-  let ctLen = kemCtLen KemMl768
-  case planKemDecaps m1 st mlKemMech h KemMl768 (BS.replicate ctLen 0) secretTmpl of
+  let ctLen = kemCtLen ML_KEM_768
+  case planKemDecaps m1 st mlKemMech h ML_KEM_768 (BS.replicate ctLen 0) secretTmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "decaps public-class code" CKR_UNWRAPPING_KEY_TYPE_INCONSISTENT code
     other -> assertFailure ("decaps with a public-class key must not plan: " ++ show other)
@@ -1205,12 +1205,12 @@ caseKemPlansCorrectHalves = withSynth $ \answer -> do
   m0 <- seedModel >>= loginUser
   st <- getSession m0
   (m1, pubH, privH) <- genKemPair answer m0 st
-  let ctLen = kemCtLen KemMl768
+  let ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 secretTmpl intent of
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 secretTmpl intent of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("encaps with the public key must plan: " ++ show other)
-  case planKemDecaps m1 st mlKemMech privH KemMl768 (BS.replicate ctLen 0) secretTmpl of
+  case planKemDecaps m1 st mlKemMech privH ML_KEM_768 (BS.replicate ctLen 0) secretTmpl of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("decaps with the private key must plan: " ++ show other)
 
@@ -1291,7 +1291,7 @@ caseWrapWithTrustedNotKept = withSynth $ \answer -> do
         [ (AttrClass, ValULong ckoSecretKey), (AttrKeyType, ValULong kty)
         , (AttrToken, ValBool False) ]
       sized = secret ckkGenericSecret ++ [(AttrValueLen, ValULong 32)]
-      ctLen = kemCtLen KemMl768
+      ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
       same label plan tmpl = do
         with <- pendingAttrs label (plan (tmpl ++ [no]))
@@ -1318,9 +1318,9 @@ caseWrapWithTrustedNotKept = withSynth $ \answer -> do
        (encodeDeriveParams BS.empty [t]))
     [(AttrToken, ValBool False)]
   same "encapsulate"
-    (\t -> planKemEncaps m4 st mlKemMech pubH KemMl768 t intent) secretTmpl
+    (\t -> planKemEncaps m4 st mlKemMech pubH ML_KEM_768 t intent) secretTmpl
   same "decapsulate"
-    (\t -> planKemDecaps m4 st mlKemMech privH KemMl768 (BS.replicate ctLen 0) t)
+    (\t -> planKemDecaps m4 st mlKemMech privH ML_KEM_768 (BS.replicate ctLen 0) t)
     secretTmpl
   where
     pendingAttrs label plan = case plan of

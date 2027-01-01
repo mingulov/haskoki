@@ -33,8 +33,8 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Driver (KeyMatExec (..), keyMatParamsFor)
 import Haskoki.FFI.NativeParams
-  ( tls12KeyMatStructToCanonical
-  , tlsKeyMatStructToCanonical
+  ( tlsKeyMat12ToCanonical
+  , tlsKeyMat10ToCanonical
   )
 import Haskoki.Model
   ( HandleBinding (..)
@@ -324,13 +324,13 @@ caseNative = do
   -- Flat sizes in bits onto the canonical frame (32-byte randoms).
   assertEqual "tls10 struct translates"
     (Just (encodeTlsKeyMatParams 0 0 16 16 clientRandom serverRandom))
-    (tlsKeyMatStructToCanonical 0 128 128 False clientRandom serverRandom)
+    (tlsKeyMat10ToCanonical 0 128 128 False clientRandom serverRandom)
   assertEqual "non-multiple-of-8 refuses" Nothing
-    (tlsKeyMatStructToCanonical 0 127 128 False clientRandom serverRandom)
+    (tlsKeyMat10ToCanonical 0 127 128 False clientRandom serverRandom)
   assertEqual "export refuses" Nothing
-    (tlsKeyMatStructToCanonical 0 128 128 True clientRandom serverRandom)
+    (tlsKeyMat10ToCanonical 0 128 128 True clientRandom serverRandom)
   assertEqual "tls12 struct translates"
     (Just (encodeTlsKeyMatParams 4 20 16 16 clientRandom serverRandom))
-    (tls12KeyMatStructToCanonical 160 128 128 False 0x250 clientRandom serverRandom)
+    (tlsKeyMat12ToCanonical 160 128 128 False 0x250 clientRandom serverRandom)
   assertEqual "tls12 wild prf refuses" Nothing
-    (tls12KeyMatStructToCanonical 160 128 128 False 0x999 clientRandom serverRandom)
+    (tlsKeyMat12ToCanonical 160 128 128 False 0x999 clientRandom serverRandom)

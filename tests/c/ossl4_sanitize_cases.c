@@ -10,7 +10,7 @@ static void digest_cycle(long n)
     for (i = 0; i < n; i++) {
         unsigned char *out = NULL;
         long rc;
-        hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "");
+        hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "", 0);
         if (h == NULL || hsk_ossl4_digest_update(h, (const unsigned char *)"abc", 3) != 0) {
             g_reason = "digest-cycle-step";
             return;
@@ -555,7 +555,7 @@ static void case_neg_double_free(void)
 {
     unsigned char *out = NULL;
     long rc;
-    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "");
+    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "", 0);
     REQ(h != NULL, "init");
     rc = hsk_ossl4_digest_final(h, &out);
     REQ(rc == 32 && out != NULL, "final");
@@ -569,7 +569,7 @@ static void case_neg_double_free(void)
  * production configuration would make these controls exit cleanly. */
 static void case_neg_handle_double_free(void)
 {
-    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "");
+    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "", 0);
     REQ(h != NULL, "init");
     hsk_ossl4_digest_free(h);
     hsk_ossl4_digest_free(h);

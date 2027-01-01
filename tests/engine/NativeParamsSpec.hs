@@ -16,6 +16,7 @@ module NativeParamsSpec (spec) where
 import qualified Data.ByteString as BS
 import Data.Foldable (for_)
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Word (Word8)
 import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (allocaBytes)
@@ -26,62 +27,45 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, testCase)
 
 import Haskoki.FFI.NativeParams
-  ( chachaPolyNativeSize
-  , chachaStreamNativeSize
-  , dhX942NativeSize
+  ( chachaPolyStruct
+  , chachaStreamStruct
+  , concatKeyStruct
+  , dhX942Struct
+  , ecdhStruct
+  , eddsaStruct
+  , encryptDataCbcStruct
+  , encryptDataEcbStruct
+  , extractStruct
+  , gcmStruct
+  , ike1ExtStruct
+  , ike1PrfStruct
+  , ikePrfPlusStruct
+  , ikePrfStruct
+  , kmacStruct
+  , oaepStruct
+  , pbeStruct
+  , pssStruct
+  , rc2CbcStruct
+  , rc2EcbStruct
+  , signContextStruct
+  , sp800Struct
+  , ssl3KeyMatStruct
+  , ssl3MasterStruct
+  , stringDataStruct
+  , tlsKeyMat10Struct
+  , tlsKeyMat12Struct
+  , tlsKeySafeStruct
+  , wrapCompEcdhStruct
+  , wrapCompRsaStruct
   , digestStemByCkm
-  , ecdhNativeSize
-  , eddsaNativeSize
-  , gcmNativeSize
-  , kmacNativeSize
   , mgfStemByCkg
-  , mldsaNativeSize
-  , normalizeDhPkcsParams
-  , normalizeDhX942Params
-  , normalizeEcdhParams
-  , normalizeKmacParams
-  , normalizeWrapCompEcdhParams
-  , normalizeWrapCompRsaParams
-  , wrapCompEcdhNativeSize
-  , wrapCompRsaNativeSize
-  , encryptDataCbcNativeSize
-  , encryptDataEcbNativeSize
-  , normalizeEncryptDataCbcParams
-  , normalizeEncryptDataEcbParams
+  , dhPkcsToCanonical
   , normalizeMechParams
-  , normalizeByteOpsConcatKeyParams
-  , normalizeByteOpsStringDataParams
-  , normalizeByteOpsExtractParams
-  , byteOpsUlongNativeSize
-  , byteOpsStringDataNativeSize
-  , normalizeSp800KdfParams
-  , normalizeTlsKeyMatParams
-  , normalizeTls12KeyMatParams
-  , normalizeTls12KeySafeParams
-  , normalizeSsl3MasterParams
-  , normalizeSsl3KeyMatParams
-  , ssl3MasterNativeSize
-  , normalizePbeParams
-  , normalizePbeParamsMaybeIv
-  , pbeParamsNativeSize
-  , tlsKeyMatNativeSize
-  , tls12KeyMatNativeSize
-  , KeyMatSlots (..)
   , DerivedKeySlot (..)
-  , chaseAttrRecords
-  , normalizeIke1ExtParams
-  , normalizeIke1PrfParams
-  , normalizeIkePrfParams
-  , normalizeIkePrfPlusParams
-  , ike1ExtNativeSize
-  , ike1PrfNativeSize
-  , ikePrfNativeSize
-  , ikePrfPlusNativeSize
-  , oaepNativeSize
-  , pssNativeSize
-  , rc2EcbNativeSize
-  , rc2CbcNativeSize
+  , KeyMatSlots (..)
   )
+import Haskoki.FFI.NativeTemplates (chaseAttrRecords)
+import Haskoki.FFI.Struct (readStruct, structSize)
 import Haskoki.Recipe.Chacha20
   ( chachaParamsValid
   , chachaRecipeFor
@@ -122,11 +106,11 @@ import Haskoki.Recipe.Ssl3 (encodeSsl3KeyMatParams, encodeSsl3MasterParams, ssl3
 import Haskoki.Recipe.TlsKeyMat (encodeTlsKeyMatParams, tlsKeyMatParamsValid, tlsKeyMatRecipeFor)
 import Haskoki.Recipe.Pbe (encodePbeParams, pbeParamsValid, pbeRecipeFor)
 import Haskoki.Recipe.Gmac (gmacParamsValid, gmacRecipeFor)
-import Haskoki.Recipe.MlDsa
-  ( MldsaHedge (..)
-  , encodeMldsaParams
-  , mldsaParamsValid
-  , mldsaRecipeFor
+import Haskoki.Recipe.PqcSign
+  ( Hedge (..)
+  , encodeSignContext
+  , pqcSignParamsValid
+  , pqcSignRecipeFor
   )
 import Haskoki.Recipe.RsaOaep
   ( encodeOaepParams
@@ -148,12 +132,12 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_RSA_PKCS_PSS")
           hash = mustGeneratedId "CKM_SHA256"
           w = sizeOf (undefined :: CULong)
-      out <- allocaBytes pssNativeSize $ \p -> do
+      out <- allocaBytes (structSize pssStruct) $ \p -> do
         pokeByteOff p 0 (CULong hash)
         pokeByteOff p w (CULong 0x02)
         pokeByteOff p (2 * w) (CULong 32)
-        raw <- BS.packCStringLen (castPtr p, pssNativeSize)
-        normalizeMechParams mid p (fromIntegral pssNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize pssStruct)
+        normalizeMechParams mid p (fromIntegral (structSize pssStruct)) raw
       let want = encodePssParams "SHA256" "SHA256" 32
       assertEqual "canonical pss image" want out
       case rsaPssRecipeFor mid of
@@ -163,23 +147,23 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_SHA384_RSA_PKCS_PSS")
           hash = mustGeneratedId "CKM_SHA384"
           w = sizeOf (undefined :: CULong)
-      out <- allocaBytes pssNativeSize $ \p -> do
+      out <- allocaBytes (structSize pssStruct) $ \p -> do
         pokeByteOff p 0 (CULong hash)
         pokeByteOff p w (CULong 0x03)
         pokeByteOff p (2 * w) (CULong 48)
-        raw <- BS.packCStringLen (castPtr p, pssNativeSize)
-        normalizeMechParams mid p (fromIntegral pssNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize pssStruct)
+        normalizeMechParams mid p (fromIntegral (structSize pssStruct)) raw
       assertEqual "canonical pss image"
         (encodePssParams "SHA384" "SHA384" 48) out
   , testCase "pss unknown hash id passes through" $ do
       let mid = MechanismId (mustGeneratedId "CKM_RSA_PKCS_PSS")
           w = sizeOf (undefined :: CULong)
-      (raw, out) <- allocaBytes pssNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize pssStruct) $ \p -> do
         pokeByteOff p 0 (CULong 0xDEAD)
         pokeByteOff p w (CULong 0x02)
         pokeByteOff p (2 * w) (CULong 32)
-        raw <- BS.packCStringLen (castPtr p, pssNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral pssNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize pssStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize pssStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "pss short image passes through" $ do
@@ -195,13 +179,13 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen custom $ \(cp, clen) ->
-        allocaBytes kmacNativeSize $ \p -> do
+        allocaBytes (structSize kmacStruct) $ \p -> do
           pokeByteOff p 0 (CULong 7)
           pokeByteOff p w (CULong 32)
           pokeByteOff p (2 * w) (castPtr cp)
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral clen))
-          raw <- BS.packCStringLen (castPtr p, kmacNativeSize)
-          normalizeMechParams mid p (fromIntegral kmacNativeSize) raw
+          raw <- BS.packCStringLen (castPtr p, structSize kmacStruct)
+          normalizeMechParams mid p (fromIntegral (structSize kmacStruct)) raw
       let want = encodeKmacParams 7 32 custom
       assertEqual "canonical kmac image" want out
       case kmacRecipeFor mid of
@@ -211,28 +195,28 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId xckm_KMAC128
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes kmacNativeSize $ \p -> do
+      out <- allocaBytes (structSize kmacStruct) $ \p -> do
         pokeByteOff p 0 (CULong 7)
         pokeByteOff p w (CULong 32)
         pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, kmacNativeSize)
-        normalizeMechParams mid p (fromIntegral kmacNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize kmacStruct)
+        normalizeMechParams mid p (fromIntegral (structSize kmacStruct)) raw
       assertEqual "canonical image" (encodeKmacParams 7 32 BS.empty) out
   , testCase "kmac null custom with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes kmacNativeSize $ \p -> do
+      out <- allocaBytes (structSize kmacStruct) $ \p -> do
         pokeByteOff p 0 (CULong 7)
         pokeByteOff p w (CULong 32)
         pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * w + pw) (CULong 5)
-        normalizeKmacParams p (fromIntegral kmacNativeSize)
+        readStruct kmacStruct p (fromIntegral (structSize kmacStruct))
       assertEqual "refused" Nothing out
   , testCase "kmac short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 7 :: CULong)
-        normalizeKmacParams p 8
+        readStruct kmacStruct p 8
       assertEqual "refused" Nothing out
   , testCase "gcm native struct chases iv and aad" $ do
       let mid = MechanismId (mustGeneratedId "CKM_AES_GCM")
@@ -242,15 +226,15 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen iv $ \(ivp, ivlen) ->
         BS.useAsCStringLen aad $ \(aadp, aadlen) ->
-          allocaBytes gcmNativeSize $ \p -> do
+          allocaBytes (structSize gcmStruct) $ \p -> do
             pokeByteOff p 0 (castPtr ivp)
             pokeByteOff p pw (CULong (fromIntegral ivlen))
             pokeByteOff p (pw + w) (CULong (fromIntegral (ivlen * 8)))
             pokeByteOff p (pw + 2 * w) (castPtr aadp)
             pokeByteOff p (2 * pw + 2 * w) (CULong (fromIntegral aadlen))
             pokeByteOff p (2 * pw + 3 * w) (CULong 128)
-            raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
-            normalizeMechParams mid p (fromIntegral gcmNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize gcmStruct)
+            normalizeMechParams mid p (fromIntegral (structSize gcmStruct)) raw
       let want = encodeGcmParams iv aad 16
       assertEqual "canonical gcm image" want out
       case gcmRecipeFor mid of
@@ -265,15 +249,15 @@ spec = testGroup "native mechanism params"
       for_ [0, 12, 96, 128, maxBound] $ \bits -> do
        out <- BS.useAsCStringLen iv $ \(ivp, ivlen) ->
          BS.useAsCStringLen aad $ \(aadp, aadlen) ->
-           allocaBytes gcmNativeSize $ \p -> do
+           allocaBytes (structSize gcmStruct) $ \p -> do
              pokeByteOff p 0 (castPtr ivp)
              pokeByteOff p pw (CULong (fromIntegral ivlen))
              pokeByteOff p (pw + w) (CULong bits)
              pokeByteOff p (pw + 2 * w) (castPtr aadp)
              pokeByteOff p (2 * pw + 2 * w) (CULong (fromIntegral aadlen))
              pokeByteOff p (2 * pw + 3 * w) (CULong 128)
-             raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
-             normalizeMechParams mid p (fromIntegral gcmNativeSize) raw
+             raw <- BS.packCStringLen (castPtr p, structSize gcmStruct)
+             normalizeMechParams mid p (fromIntegral (structSize gcmStruct)) raw
        let want = encodeGcmParams iv aad 16
        assertEqual "canonical gcm image" want out
        case gcmRecipeFor mid of
@@ -285,15 +269,15 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen iv $ \(ivp, ivlen) ->
-          allocaBytes gcmNativeSize $ \p -> do
+          allocaBytes (structSize gcmStruct) $ \p -> do
             pokeByteOff p 0 (castPtr ivp)
             pokeByteOff p pw (CULong (fromIntegral ivlen))
             pokeByteOff p (pw + w) (CULong (fromIntegral (ivlen * 8)))
             pokeByteOff p (pw + 2 * w) (nullPtr :: Ptr Word8)
             pokeByteOff p (2 * pw + 2 * w) (CULong 0)
             pokeByteOff p (2 * pw + 3 * w) (CULong 128)
-            raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
-            normalizeMechParams mid p (fromIntegral gcmNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize gcmStruct)
+            normalizeMechParams mid p (fromIntegral (structSize gcmStruct)) raw
       let want = encodeGcmParams iv BS.empty 16
       assertEqual "canonical gmac image" want out
       case gmacRecipeFor mid of
@@ -303,15 +287,15 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_AES_GCM")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes gcmNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize gcmStruct) $ \p -> do
         pokeByteOff p 0 (nullPtr :: Ptr Word8)
         pokeByteOff p pw (CULong 0)
         pokeByteOff p (pw + w) (CULong 96)
         pokeByteOff p (pw + 2 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * pw + 2 * w) (CULong 0)
         pokeByteOff p (2 * pw + 3 * w) (CULong 128)
-        raw <- BS.packCStringLen (castPtr p, gcmNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral gcmNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize gcmStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize gcmStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "oaep native struct chases the label" $ do
@@ -321,14 +305,14 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen label $ \(lp, llen) ->
-        allocaBytes oaepNativeSize $ \p -> do
+        allocaBytes (structSize oaepStruct) $ \p -> do
           pokeByteOff p 0 (CULong hash)
           pokeByteOff p w (CULong 0x02)
           pokeByteOff p (2 * w) (CULong 0x01)
           pokeByteOff p (3 * w) (castPtr lp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral llen))
-          raw <- BS.packCStringLen (castPtr p, oaepNativeSize)
-          normalizeMechParams mid p (fromIntegral oaepNativeSize) raw
+          raw <- BS.packCStringLen (castPtr p, structSize oaepStruct)
+          normalizeMechParams mid p (fromIntegral (structSize oaepStruct)) raw
       let want = encodeOaepParams "SHA256" "SHA256" label
       assertEqual "canonical oaep image" want out
       case rsaOaepRecipeFor mid of
@@ -339,14 +323,14 @@ spec = testGroup "native mechanism params"
           hash = mustGeneratedId "CKM_SHA_1"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes oaepNativeSize $ \p -> do
+      out <- allocaBytes (structSize oaepStruct) $ \p -> do
         pokeByteOff p 0 (CULong hash)
         pokeByteOff p w (CULong 0x01)
         pokeByteOff p (2 * w) (CULong 0x01)
         pokeByteOff p (3 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (3 * w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, oaepNativeSize)
-        normalizeMechParams mid p (fromIntegral oaepNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize oaepStruct)
+        normalizeMechParams mid p (fromIntegral (structSize oaepStruct)) raw
       assertEqual "canonical oaep image"
         (encodeOaepParams "SHA_1" "SHA_1" BS.empty) out
   , testCase "oaep null label with length passes through" $ do
@@ -354,14 +338,14 @@ spec = testGroup "native mechanism params"
           hash = mustGeneratedId "CKM_SHA256"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes oaepNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize oaepStruct) $ \p -> do
         pokeByteOff p 0 (CULong hash)
         pokeByteOff p w (CULong 0x02)
         pokeByteOff p (2 * w) (CULong 0x01)
         pokeByteOff p (3 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (3 * w + pw) (CULong 7)
-        raw <- BS.packCStringLen (castPtr p, oaepNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral oaepNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize oaepStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize oaepStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "oaep non-data source passes through" $ do
@@ -369,14 +353,14 @@ spec = testGroup "native mechanism params"
           hash = mustGeneratedId "CKM_SHA256"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes oaepNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize oaepStruct) $ \p -> do
         pokeByteOff p 0 (CULong hash)
         pokeByteOff p w (CULong 0x02)
         pokeByteOff p (2 * w) (CULong 0x00)
         pokeByteOff p (3 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (3 * w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, oaepNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral oaepNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize oaepStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize oaepStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "non-struct mechanism is identity" $ do
@@ -389,11 +373,11 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_RC2_CBC")
           w = sizeOf (undefined :: CULong)
           iv = BS.pack [1, 2, 3, 4, 5, 6, 7, 8]
-      out <- allocaBytes rc2CbcNativeSize $ \p -> do
+      out <- allocaBytes (structSize rc2CbcStruct) $ \p -> do
         pokeByteOff p 0 (CULong 128)
         BS.useAsCStringLen iv $ \(cp, _) -> copyBytes (p `plusPtr` w) cp 8
-        raw <- BS.packCStringLen (castPtr p, rc2CbcNativeSize)
-        normalizeMechParams mid p (fromIntegral rc2CbcNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize rc2CbcStruct)
+        normalizeMechParams mid p (fromIntegral (structSize rc2CbcStruct)) raw
       let want = encodeRc2CbcParams 128 iv
       assertEqual "canonical rc2 image" want out
       case cipherRecipeFor mid of
@@ -401,10 +385,10 @@ spec = testGroup "native mechanism params"
         Just r -> assertEqual "recipe accepts" True (cipherParamsValid r out)
   , testCase "rc2-ecb word-only struct translates to canonical" $ do
       let mid = MechanismId (mustGeneratedId "CKM_RC2_ECB")
-      out <- allocaBytes rc2EcbNativeSize $ \p -> do
+      out <- allocaBytes (structSize rc2EcbStruct) $ \p -> do
         pokeByteOff p 0 (CULong 64)
-        raw <- BS.packCStringLen (castPtr p, rc2EcbNativeSize)
-        normalizeMechParams mid p (fromIntegral rc2EcbNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize rc2EcbStruct)
+        normalizeMechParams mid p (fromIntegral (structSize rc2EcbStruct)) raw
       let want = encodeRc2CbcParams 64 BS.empty
       assertEqual "canonical rc2 image" want out
       case cipherRecipeFor mid of
@@ -427,13 +411,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen shared $ \(sp, slen) ->
         BS.useAsCStringLen peer $ \(pp, plen) ->
-          allocaBytes ecdhNativeSize $ \p -> do
+          allocaBytes (structSize ecdhStruct) $ \p -> do
             pokeByteOff p 0 (CULong 0x01)
             pokeByteOff p w (CULong (fromIntegral slen))
             pokeByteOff p (2 * w) (castPtr sp)
             pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
             pokeByteOff p (3 * w + pw) (castPtr pp)
-            normalizeEcdhParams p (fromIntegral ecdhNativeSize)
+            readStruct ecdhStruct p (fromIntegral (structSize ecdhStruct))
       let want = encodeEcdhParams 0 shared peer
       assertEqual "canonical ecdh image" (Just want) out
       case (out, ecdhRecipeFor mid) of
@@ -445,29 +429,29 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
           peer = BS.replicate 65 0x04
       out <- BS.useAsCStringLen peer $ \(pp, plen) ->
-        allocaBytes ecdhNativeSize $ \p -> do
+        allocaBytes (structSize ecdhStruct) $ \p -> do
           pokeByteOff p 0 (CULong 0x02)
           pokeByteOff p w (CULong 0)
           pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
           pokeByteOff p (3 * w + pw) (castPtr pp)
-          normalizeEcdhParams p (fromIntegral ecdhNativeSize)
+          readStruct ecdhStruct p (fromIntegral (structSize ecdhStruct))
       assertEqual "selector" (Just (encodeEcdhParams 2 BS.empty peer)) out
   , testCase "ecdh null peer with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes ecdhNativeSize $ \p -> do
+      out <- allocaBytes (structSize ecdhStruct) $ \p -> do
         pokeByteOff p 0 (CULong 0x01)
         pokeByteOff p w (CULong 0)
         pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * w + pw) (CULong 65)
         pokeByteOff p (3 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeEcdhParams p (fromIntegral ecdhNativeSize)
+        readStruct ecdhStruct p (fromIntegral (structSize ecdhStruct))
       assertEqual "refused" Nothing out
   , testCase "ecdh short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x01 :: CULong)
-        normalizeEcdhParams p 8
+        readStruct ecdhStruct p 8
       assertEqual "refused" Nothing out
   , testCase "wrapcomp native struct chases shared, keeps strength" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ECDH_AES_KEY_WRAP")
@@ -475,12 +459,12 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen shared $ \(sp, slen) ->
-        allocaBytes wrapCompEcdhNativeSize $ \p -> do
+        allocaBytes (structSize wrapCompEcdhStruct) $ \p -> do
           pokeByteOff p 0 (CULong 192)
           pokeByteOff p w (CULong 0x01)
           pokeByteOff p (2 * w) (CULong (fromIntegral slen))
           pokeByteOff p (2 * w + pw) (castPtr sp)
-          normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
+          readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       let want = encodeWrapCompEcdhParams 0 shared 192
       assertEqual "canonical comp image" (Just want) out
       case (out, wrapCompEcdhRecipeFor mid) of
@@ -491,12 +475,12 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_ECDH_AES_KEY_WRAP")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes wrapCompEcdhNativeSize $ \p -> do
+      out <- allocaBytes (structSize wrapCompEcdhStruct) $ \p -> do
         pokeByteOff p 0 (CULong 128)
         pokeByteOff p w (CULong 0x03)
         pokeByteOff p (2 * w) (CULong 0)
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
+        readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       assertEqual "verbatim selector"
         (Just (encodeWrapCompEcdhParams 3 BS.empty 128)) out
       case (out, wrapCompEcdhRecipeFor mid) of
@@ -508,38 +492,38 @@ spec = testGroup "native mechanism params"
   , testCase "wrapcomp zero kdf refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes wrapCompEcdhNativeSize $ \p -> do
+      out <- allocaBytes (structSize wrapCompEcdhStruct) $ \p -> do
         pokeByteOff p 0 (CULong 128)
         pokeByteOff p w (CULong 0)
         pokeByteOff p (2 * w) (CULong 0)
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
+        readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       assertEqual "refused" Nothing out
   , testCase "wrapcomp null shared with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes wrapCompEcdhNativeSize $ \p -> do
+      out <- allocaBytes (structSize wrapCompEcdhStruct) $ \p -> do
         pokeByteOff p 0 (CULong 128)
         pokeByteOff p w (CULong 0x01)
         pokeByteOff p (2 * w) (CULong 9)
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
+        readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       assertEqual "refused" Nothing out
   , testCase "wrapcomp short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x01 :: CULong)
-        normalizeWrapCompEcdhParams p 8
+        readStruct wrapCompEcdhStruct p 8
       assertEqual "refused" Nothing out
   , testCase "wrapcomp off-set strength translates, recipe refuses" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ECDH_COF_AES_KEY_WRAP")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes wrapCompEcdhNativeSize $ \p -> do
+      out <- allocaBytes (structSize wrapCompEcdhStruct) $ \p -> do
         pokeByteOff p 0 (CULong 512)
         pokeByteOff p w (CULong 0x01)
         pokeByteOff p (2 * w) (CULong 0)
         pokeByteOff p (2 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeWrapCompEcdhParams p (fromIntegral wrapCompEcdhNativeSize)
+        readStruct wrapCompEcdhStruct p (fromIntegral (structSize wrapCompEcdhStruct))
       case (out, wrapCompEcdhRecipeFor mid) of
         (Just canon, Just r) ->
           assertEqual "recipe refuses" False (wrapCompEcdhParamsValid r canon)
@@ -549,16 +533,16 @@ spec = testGroup "native mechanism params"
           hash = mustGeneratedId "CKM_SHA256"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes oaepNativeSize $ \po -> do
+      out <- allocaBytes (structSize oaepStruct) $ \po -> do
         pokeByteOff po 0 (CULong hash)
         pokeByteOff po w (CULong 0x02)
         pokeByteOff po (2 * w) (CULong 0x01)
         pokeByteOff po (3 * w) (nullPtr :: Ptr Word8)
         pokeByteOff po (3 * w + pw) (CULong 0)
-        allocaBytes wrapCompRsaNativeSize $ \p -> do
+        allocaBytes (structSize wrapCompRsaStruct) $ \p -> do
           pokeByteOff p 0 (CULong 256)
           pokeByteOff p w (castPtr po)
-          normalizeWrapCompRsaParams p (fromIntegral wrapCompRsaNativeSize)
+          readStruct wrapCompRsaStruct p (fromIntegral (structSize wrapCompRsaStruct))
       let want = encodeWrapCompRsaParams "SHA256" "SHA256" BS.empty 256
       assertEqual "canonical comp image" (Just want) out
       case (out, wrapCompRsaRecipeFor mid) of
@@ -572,16 +556,16 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen label $ \(lp, llen) ->
-        allocaBytes oaepNativeSize $ \po -> do
+        allocaBytes (structSize oaepStruct) $ \po -> do
           pokeByteOff po 0 (CULong hash)
           pokeByteOff po w (CULong 0x01)
           pokeByteOff po (2 * w) (CULong 0x01)
           pokeByteOff po (3 * w) (castPtr lp)
           pokeByteOff po (3 * w + pw) (CULong (fromIntegral llen))
-          allocaBytes wrapCompRsaNativeSize $ \p -> do
+          allocaBytes (structSize wrapCompRsaStruct) $ \p -> do
             pokeByteOff p 0 (CULong 128)
             pokeByteOff p w (castPtr po)
-            normalizeWrapCompRsaParams p (fromIntegral wrapCompRsaNativeSize)
+            readStruct wrapCompRsaStruct p (fromIntegral (structSize wrapCompRsaStruct))
       let want = encodeWrapCompRsaParams "SHA_1" "SHA_1" label 128
       assertEqual "canonical comp image" (Just want) out
       case (out, wrapCompRsaRecipeFor mid) of
@@ -590,29 +574,29 @@ spec = testGroup "native mechanism params"
         _ -> fail "comp recipe or image missing"
   , testCase "wrapcomp-rsa null nested pointer refuses" $ do
       let w = sizeOf (undefined :: CULong)
-      out <- allocaBytes wrapCompRsaNativeSize $ \p -> do
+      out <- allocaBytes (structSize wrapCompRsaStruct) $ \p -> do
         pokeByteOff p 0 (CULong 256)
         pokeByteOff p w (nullPtr :: Ptr Word8)
-        normalizeWrapCompRsaParams p (fromIntegral wrapCompRsaNativeSize)
+        readStruct wrapCompRsaStruct p (fromIntegral (structSize wrapCompRsaStruct))
       assertEqual "refused" Nothing out
   , testCase "wrapcomp-rsa short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 256 :: CULong)
-        normalizeWrapCompRsaParams p 8
+        readStruct wrapCompRsaStruct p 8
       assertEqual "refused" Nothing out
   , testCase "wrapcomp-rsa unknown oaep hash refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes oaepNativeSize $ \po -> do
+      out <- allocaBytes (structSize oaepStruct) $ \po -> do
         pokeByteOff po 0 (CULong 0x99)
         pokeByteOff po w (CULong 0x02)
         pokeByteOff po (2 * w) (CULong 0x01)
         pokeByteOff po (3 * w) (nullPtr :: Ptr Word8)
         pokeByteOff po (3 * w + pw) (CULong 0)
-        allocaBytes wrapCompRsaNativeSize $ \p -> do
+        allocaBytes (structSize wrapCompRsaStruct) $ \p -> do
           pokeByteOff p 0 (CULong 256)
           pokeByteOff p w (castPtr po)
-          normalizeWrapCompRsaParams p (fromIntegral wrapCompRsaNativeSize)
+          readStruct wrapCompRsaStruct p (fromIntegral (structSize wrapCompRsaStruct))
       assertEqual "refused" Nothing out
   , testCase "encrypt-data cbc-16 struct chases iv and data" $ do
       let mid = MechanismId (mustGeneratedId "CKM_AES_CBC_ENCRYPT_DATA")
@@ -621,12 +605,12 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen dat $ \(dp, dlen) ->
         BS.useAsCStringLen iv $ \(ip, _) ->
-          allocaBytes (encryptDataCbcNativeSize 16) $ \p -> do
+          allocaBytes (structSize (encryptDataCbcStruct 16)) $ \p -> do
             copyBytes p ip 16
             pokeByteOff p 16 (castPtr dp :: Ptr Word8)
             pokeByteOff p (16 + pw) (CULong (fromIntegral dlen))
-            normalizeEncryptDataCbcParams 16 (castPtr p)
-              (fromIntegral (encryptDataCbcNativeSize 16))
+            readStruct (encryptDataCbcStruct 16) (castPtr p)
+              (fromIntegral (structSize (encryptDataCbcStruct 16)))
       assertEqual "canonical frame" (Just (iv <> dat)) out
       case (out, encryptDataRecipeFor mid) of
         (Just canon, Just r) ->
@@ -638,36 +622,36 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen dat $ \(dp, dlen) ->
         BS.useAsCStringLen iv $ \(ip, _) ->
-          allocaBytes (encryptDataCbcNativeSize 8) $ \p -> do
+          allocaBytes (structSize (encryptDataCbcStruct 8)) $ \p -> do
             copyBytes p ip 8
             pokeByteOff p 8 (castPtr dp :: Ptr Word8)
             pokeByteOff p (8 + pw) (CULong (fromIntegral dlen))
-            normalizeEncryptDataCbcParams 8 (castPtr p)
-              (fromIntegral (encryptDataCbcNativeSize 8))
+            readStruct (encryptDataCbcStruct 8) (castPtr p)
+              (fromIntegral (structSize (encryptDataCbcStruct 8)))
       assertEqual "canonical frame" (Just (iv <> dat)) out
   , testCase "encrypt-data null data with length refuses" $ do
       let pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes (encryptDataCbcNativeSize 16) $ \p -> do
+      out <- allocaBytes (structSize (encryptDataCbcStruct 16)) $ \p -> do
         pokeByteOff p 16 (nullPtr :: Ptr Word8)
         pokeByteOff p (16 + pw) (CULong 32)
-        normalizeEncryptDataCbcParams 16 (castPtr p)
-          (fromIntegral (encryptDataCbcNativeSize 16))
+        readStruct (encryptDataCbcStruct 16) (castPtr p)
+          (fromIntegral (structSize (encryptDataCbcStruct 16)))
       assertEqual "refused" Nothing out
   , testCase "encrypt-data short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x01 :: CULong)
-        normalizeEncryptDataCbcParams 16 (castPtr p) 8
+        readStruct (encryptDataCbcStruct 16) (castPtr p) 8
       assertEqual "refused" Nothing out
   , testCase "encrypt-data ecb struct chases the data" $ do
       let mid = MechanismId (mustGeneratedId "CKM_AES_ECB_ENCRYPT_DATA")
           dat = BS.replicate 32 0xda
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen dat $ \(dp, dlen) ->
-        allocaBytes encryptDataEcbNativeSize $ \p -> do
+        allocaBytes (structSize encryptDataEcbStruct) $ \p -> do
           pokeByteOff p 0 (castPtr dp :: Ptr Word8)
           pokeByteOff p pw (CULong (fromIntegral dlen))
-          normalizeEncryptDataEcbParams (castPtr p)
-            (fromIntegral encryptDataEcbNativeSize)
+          readStruct encryptDataEcbStruct (castPtr p)
+            (fromIntegral (structSize encryptDataEcbStruct))
       assertEqual "canonical data" (Just dat) out
       case (out, encryptDataRecipeFor mid) of
         (Just canon, Just r) ->
@@ -675,21 +659,21 @@ spec = testGroup "native mechanism params"
         _ -> fail "encrypt-data recipe or data missing"
   , testCase "encrypt-data ecb null data with length refuses" $ do
       let pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes encryptDataEcbNativeSize $ \p -> do
+      out <- allocaBytes (structSize encryptDataEcbStruct) $ \p -> do
         pokeByteOff p 0 (nullPtr :: Ptr Word8)
         pokeByteOff p pw (CULong 32)
-        normalizeEncryptDataEcbParams (castPtr p)
-          (fromIntegral encryptDataEcbNativeSize)
+        readStruct encryptDataEcbStruct (castPtr p)
+          (fromIntegral (structSize encryptDataEcbStruct))
       assertEqual "refused" Nothing out
   , testCase "encrypt-data ecb short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x01 :: CULong)
-        normalizeEncryptDataEcbParams (castPtr p) 8
+        readStruct encryptDataEcbStruct (castPtr p) 8
       assertEqual "refused" Nothing out
   , testCase "dh pkcs bare peer wraps canonical" $ do
       let mid = MechanismId (mustGeneratedId "CKM_DH_PKCS_DERIVE")
           peer = BS.replicate 256 0x09
-          out = normalizeDhPkcsParams peer
+          out = dhPkcsToCanonical peer
       assertEqual "canonical dh image" (Just (encodeDhParams 0 peer)) out
       case (out, dhRecipeFor mid) of
         (Just canon, Just r) ->
@@ -700,7 +684,7 @@ spec = testGroup "native mechanism params"
       -- frame must normalize to all 17 bytes, never `03`.
       let peer = BS.pack [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0x03]
       assertEqual "fixture width" 17 (BS.length peer)
-      case normalizeDhPkcsParams peer of
+      case dhPkcsToCanonical peer of
         Nothing -> fail "frame-shaped peer refused"
         Just canon ->
           assertEqual "whole peer preserved" (Just (0, peer)) (decodeDhParams canon)
@@ -710,8 +694,8 @@ spec = testGroup "native mechanism params"
         (decodeDhParams (encodeDhParams 0 peer))
   , testCase "dh pkcs empty refuses, overlong maps recipe-refused" $ do
       let mid = MechanismId (mustGeneratedId "CKM_DH_PKCS_DERIVE")
-      assertEqual "empty refused" Nothing (normalizeDhPkcsParams BS.empty)
-      case (normalizeDhPkcsParams (BS.replicate 4097 0x01), dhRecipeFor mid) of
+      assertEqual "empty refused" Nothing (dhPkcsToCanonical BS.empty)
+      case (dhPkcsToCanonical (BS.replicate 4097 0x01), dhRecipeFor mid) of
         (Just img, Just r) ->
           assertEqual "overlong refused by recipe" False (dhParamsValid r img)
         _ -> fail "overlong image or dh recipe missing"
@@ -725,13 +709,13 @@ spec = testGroup "native mechanism params"
           assertBool "escape parses as peer 2"
             (BS.length peer == 4081 && BS.last peer == 2)
         _ -> fail "escape fixture does not parse canonically"
-      case (normalizeDhPkcsParams esc, dhRecipeFor mid) of
+      case (dhPkcsToCanonical esc, dhRecipeFor mid) of
         (Just img, Just r) ->
           assertEqual "escape refused by recipe" False (dhParamsValid r img)
         _ -> fail "escape image or dh recipe missing"
   , testCase "dh pkcs 4096-byte leading-zero peer admitted whole" $ do
       let peer = BS.replicate 4096 0x00
-      case normalizeDhPkcsParams peer of
+      case dhPkcsToCanonical peer of
         Nothing -> fail "4096-byte peer refused"
         Just canon ->
           assertEqual "whole peer preserved" (Just (0, peer)) (decodeDhParams canon)
@@ -741,13 +725,13 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen peer $ \(pp, plen) ->
-        allocaBytes dhX942NativeSize $ \p -> do
+        allocaBytes (structSize dhX942Struct) $ \p -> do
           pokeByteOff p 0 (CULong 0x01)
           pokeByteOff p w (CULong 0)
           pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
           pokeByteOff p (3 * w + pw) (castPtr pp)
-          normalizeDhX942Params p (fromIntegral dhX942NativeSize)
+          readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
       let want = encodeDhParams 0 peer
       assertEqual "canonical dh image" (Just want) out
       case (out, dhRecipeFor mid) of
@@ -759,13 +743,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
           peer = BS.replicate 128 0x04
       out <- BS.useAsCStringLen peer $ \(pp, plen) ->
-        allocaBytes dhX942NativeSize $ \p -> do
+        allocaBytes (structSize dhX942Struct) $ \p -> do
           pokeByteOff p 0 (CULong 0x02)
           pokeByteOff p w (CULong 0)
           pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
           pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
           pokeByteOff p (3 * w + pw) (castPtr pp)
-          normalizeDhX942Params p (fromIntegral dhX942NativeSize)
+          readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
       assertEqual "refused" Nothing out
   , testCase "dh x942 non-empty shared refuses" $ do
       let w = sizeOf (undefined :: CULong)
@@ -774,47 +758,47 @@ spec = testGroup "native mechanism params"
           peer = BS.replicate 128 0x04
       out <- BS.useAsCStringLen shared $ \(sp, slen) ->
         BS.useAsCStringLen peer $ \(pp, plen) ->
-          allocaBytes dhX942NativeSize $ \p -> do
+          allocaBytes (structSize dhX942Struct) $ \p -> do
             pokeByteOff p 0 (CULong 0x01)
             pokeByteOff p w (CULong (fromIntegral slen))
             pokeByteOff p (2 * w) (castPtr sp)
             pokeByteOff p (2 * w + pw) (CULong (fromIntegral plen))
             pokeByteOff p (3 * w + pw) (castPtr pp)
-            normalizeDhX942Params p (fromIntegral dhX942NativeSize)
+            readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
       assertEqual "refused" Nothing out
   , testCase "dh x942 null peer with length refuses" $ do
       let w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes dhX942NativeSize $ \p -> do
+      out <- allocaBytes (structSize dhX942Struct) $ \p -> do
         pokeByteOff p 0 (CULong 0x01)
         pokeByteOff p w (CULong 0)
         pokeByteOff p (2 * w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * w + pw) (CULong 128)
         pokeByteOff p (3 * w + pw) (nullPtr :: Ptr Word8)
-        normalizeDhX942Params p (fromIntegral dhX942NativeSize)
+        readStruct dhX942Struct p (fromIntegral (structSize dhX942Struct))
       assertEqual "refused" Nothing out
   , testCase "dh x942 short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x01 :: CULong)
-        normalizeDhX942Params p 8
+        readStruct dhX942Struct p 8
       assertEqual "refused" Nothing out
   , testCase "eddsa pure native struct translates to canonical" $ do
       let mid = MechanismId (mustGeneratedId "CKM_EDDSA")
           w = sizeOf (undefined :: CULong)
           wa = alignment (undefined :: CULong)
           lenOff = ((1 + wa - 1) `div` wa) * wa
-      out <- allocaBytes eddsaNativeSize $ \p -> do
+      out <- allocaBytes (structSize eddsaStruct) $ \p -> do
         pokeByteOff p 0 (0 :: Word8)
         pokeByteOff p lenOff (CULong 0)
         pokeByteOff p (lenOff + w) (nullPtr :: Ptr Word8)
-        raw <- BS.packCStringLen (castPtr p, eddsaNativeSize)
-        normalizeMechParams mid p (fromIntegral eddsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize eddsaStruct)
+        normalizeMechParams mid p (fromIntegral (structSize eddsaStruct)) raw
       let want = encodeEddsaParams False BS.empty
       assertEqual "canonical eddsa image" want out
       case eddsaRecipeFor mid of
         Nothing -> fail "eddsa recipe missing"
         Just r -> assertEqual "recipe accepts" True (eddsaParamsValid r out)
-      assertEqual "native size" (lenOff + w + sizeOf (undefined :: Ptr Word8)) eddsaNativeSize
+      assertEqual "native size" (lenOff + w + sizeOf (undefined :: Ptr Word8)) (structSize eddsaStruct)
   , testCase "eddsa context struct translates, recipe accepts" $ do
       let mid = MechanismId (mustGeneratedId "CKM_EDDSA")
           ctx = "CTX" :: ByteString
@@ -822,12 +806,12 @@ spec = testGroup "native mechanism params"
           wa = alignment (undefined :: CULong)
           lenOff = ((1 + wa - 1) `div` wa) * wa
       out <- BS.useAsCStringLen ctx $ \(cp, clen) ->
-        allocaBytes eddsaNativeSize $ \p -> do
+        allocaBytes (structSize eddsaStruct) $ \p -> do
           pokeByteOff p 0 (0 :: Word8)
           pokeByteOff p lenOff (CULong (fromIntegral clen))
           pokeByteOff p (lenOff + w) (castPtr cp)
-          raw <- BS.packCStringLen (castPtr p, eddsaNativeSize)
-          normalizeMechParams mid p (fromIntegral eddsaNativeSize) raw
+          raw <- BS.packCStringLen (castPtr p, structSize eddsaStruct)
+          normalizeMechParams mid p (fromIntegral (structSize eddsaStruct)) raw
       assertEqual "canonical eddsa image" (encodeEddsaParams False ctx) out
       case eddsaRecipeFor mid of
         Nothing -> fail "eddsa recipe missing"
@@ -837,12 +821,12 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           wa = alignment (undefined :: CULong)
           lenOff = ((1 + wa - 1) `div` wa) * wa
-      out <- allocaBytes eddsaNativeSize $ \p -> do
+      out <- allocaBytes (structSize eddsaStruct) $ \p -> do
         pokeByteOff p 0 (1 :: Word8)
         pokeByteOff p lenOff (CULong 0)
         pokeByteOff p (lenOff + w) (nullPtr :: Ptr Word8)
-        raw <- BS.packCStringLen (castPtr p, eddsaNativeSize)
-        normalizeMechParams mid p (fromIntegral eddsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize eddsaStruct)
+        normalizeMechParams mid p (fromIntegral (structSize eddsaStruct)) raw
       assertEqual "canonical eddsa image"
         (encodeEddsaParams True BS.empty) out
       case eddsaRecipeFor mid of
@@ -853,12 +837,12 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           wa = alignment (undefined :: CULong)
           lenOff = ((1 + wa - 1) `div` wa) * wa
-      (raw, out) <- allocaBytes eddsaNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize eddsaStruct) $ \p -> do
         pokeByteOff p 0 (0 :: Word8)
         pokeByteOff p lenOff (CULong 7)
         pokeByteOff p (lenOff + w) (nullPtr :: Ptr Word8)
-        raw <- BS.packCStringLen (castPtr p, eddsaNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral eddsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize eddsaStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize eddsaStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "eddsa bad flag passes through" $ do
@@ -866,12 +850,12 @@ spec = testGroup "native mechanism params"
           w = sizeOf (undefined :: CULong)
           wa = alignment (undefined :: CULong)
           lenOff = ((1 + wa - 1) `div` wa) * wa
-      (raw, out) <- allocaBytes eddsaNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize eddsaStruct) $ \p -> do
         pokeByteOff p 0 (2 :: Word8)
         pokeByteOff p lenOff (CULong 0)
         pokeByteOff p (lenOff + w) (nullPtr :: Ptr Word8)
-        raw <- BS.packCStringLen (castPtr p, eddsaNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral eddsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize eddsaStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize eddsaStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "eddsa short image passes through" $ do
@@ -885,87 +869,87 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes mldsaNativeSize $ \p -> do
+      out <- allocaBytes (structSize signContextStruct) $ \p -> do
         pokeByteOff p 0 (CULong 0)
         pokeByteOff p w (nullPtr :: Ptr Word8)
         pokeByteOff p (w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-        normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
-      let want = encodeMldsaParams HedgePreferred BS.empty
+        raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+        normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
+      let want = encodeSignContext HedgePreferred BS.empty
       assertEqual "canonical mldsa image" want out
-      case mldsaRecipeFor mid of
+      case pqcSignRecipeFor mid of
         Nothing -> fail "mldsa recipe missing"
-        Just r -> assertEqual "recipe accepts" True (mldsaParamsValid r out)
-      assertEqual "native size" (2 * w + pw) mldsaNativeSize
+        Just r -> assertEqual "recipe accepts" True (pqcSignParamsValid r out)
+      assertEqual "native size" (2 * w + pw) (structSize signContextStruct)
   , testCase "mldsa context struct translates, recipe accepts" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           ctx = "CTX" :: ByteString
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen ctx $ \(cp, clen) ->
-        allocaBytes mldsaNativeSize $ \p -> do
+        allocaBytes (structSize signContextStruct) $ \p -> do
           pokeByteOff p 0 (CULong 0)
           pokeByteOff p w (castPtr cp)
           pokeByteOff p (w + pw) (CULong (fromIntegral clen))
-          raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-          normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
-      assertEqual "canonical mldsa image" (encodeMldsaParams HedgePreferred ctx) out
-      case mldsaRecipeFor mid of
+          raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+          normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
+      assertEqual "canonical mldsa image" (encodeSignContext HedgePreferred ctx) out
+      case pqcSignRecipeFor mid of
         Nothing -> fail "mldsa recipe missing"
-        Just r -> assertEqual "recipe accepts" True (mldsaParamsValid r out)
+        Just r -> assertEqual "recipe accepts" True (pqcSignParamsValid r out)
   , testCase "mldsa deterministic struct translates, recipe accepts" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      out <- allocaBytes mldsaNativeSize $ \p -> do
+      out <- allocaBytes (structSize signContextStruct) $ \p -> do
         pokeByteOff p 0 (CULong 2)
         pokeByteOff p w (nullPtr :: Ptr Word8)
         pokeByteOff p (w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-        normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+        normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
       assertEqual "canonical mldsa image"
-        (encodeMldsaParams HedgeDeterministic BS.empty) out
-      case mldsaRecipeFor mid of
+        (encodeSignContext HedgeDeterministic BS.empty) out
+      case pqcSignRecipeFor mid of
         Nothing -> fail "mldsa recipe missing"
-        Just r -> assertEqual "recipe accepts" True (mldsaParamsValid r out)
+        Just r -> assertEqual "recipe accepts" True (pqcSignParamsValid r out)
   , testCase "mldsa overlong context translates, recipe refuses" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           ctx = BS.replicate 256 0x41
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen ctx $ \(cp, clen) ->
-        allocaBytes mldsaNativeSize $ \p -> do
+        allocaBytes (structSize signContextStruct) $ \p -> do
           pokeByteOff p 0 (CULong 0)
           pokeByteOff p w (castPtr cp)
           pokeByteOff p (w + pw) (CULong (fromIntegral clen))
-          raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-          normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
-      assertEqual "canonical mldsa image" (encodeMldsaParams HedgePreferred ctx) out
-      case mldsaRecipeFor mid of
+          raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+          normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
+      assertEqual "canonical mldsa image" (encodeSignContext HedgePreferred ctx) out
+      case pqcSignRecipeFor mid of
         Nothing -> fail "mldsa recipe missing"
-        Just r -> assertEqual "recipe refuses" False (mldsaParamsValid r out)
+        Just r -> assertEqual "recipe refuses" False (pqcSignParamsValid r out)
   , testCase "mldsa null context with length passes through" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes mldsaNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize signContextStruct) $ \p -> do
         pokeByteOff p 0 (CULong 0)
         pokeByteOff p w (nullPtr :: Ptr Word8)
         pokeByteOff p (w + pw) (CULong 7)
-        raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "mldsa bad hedge passes through" $ do
       let mid = MechanismId (mustGeneratedId "CKM_ML_DSA")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes mldsaNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize signContextStruct) $ \p -> do
         pokeByteOff p 0 (CULong 3)
         pokeByteOff p w (nullPtr :: Ptr Word8)
         pokeByteOff p (w + pw) (CULong 0)
-        raw <- BS.packCStringLen (castPtr p, mldsaNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral mldsaNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize signContextStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize signContextStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "mldsa short image passes through" $ do
@@ -983,13 +967,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen ctr $ \(cp, _) ->
         BS.useAsCStringLen nonce $ \(np, _) ->
-          allocaBytes chachaStreamNativeSize $ \p -> do
+          allocaBytes (structSize chachaStreamStruct) $ \p -> do
             pokeByteOff p 0 (castPtr cp)
             pokeByteOff p pw (CULong 32)
             pokeByteOff p (pw + w) (castPtr np)
             pokeByteOff p (2 * pw + w) (CULong 96)
-            raw <- BS.packCStringLen (castPtr p, chachaStreamNativeSize)
-            normalizeMechParams mid p (fromIntegral chachaStreamNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize chachaStreamStruct)
+            normalizeMechParams mid p (fromIntegral (structSize chachaStreamStruct)) raw
       assertEqual "canonical stream image"
         (encodeChachaStreamParams 1 nonce) out
       case chachaRecipeFor mid of
@@ -999,13 +983,13 @@ spec = testGroup "native mechanism params"
       let mid = MechanismId (mustGeneratedId "CKM_CHACHA20")
           w = sizeOf (undefined :: CULong)
           pw = sizeOf (undefined :: Ptr Word8)
-      (raw, out) <- allocaBytes chachaStreamNativeSize $ \p -> do
+      (raw, out) <- allocaBytes (structSize chachaStreamStruct) $ \p -> do
         pokeByteOff p 0 (nullPtr :: Ptr Word8)
         pokeByteOff p pw (CULong 20)
         pokeByteOff p (pw + w) (nullPtr :: Ptr Word8)
         pokeByteOff p (2 * pw + w) (CULong 96)
-        raw <- BS.packCStringLen (castPtr p, chachaStreamNativeSize)
-        out <- normalizeMechParams mid p (fromIntegral chachaStreamNativeSize) raw
+        raw <- BS.packCStringLen (castPtr p, structSize chachaStreamStruct)
+        out <- normalizeMechParams mid p (fromIntegral (structSize chachaStreamStruct)) raw
         pure (raw, out)
       assertEqual "passthrough" raw out
   , testCase "chacha poly struct chases nonce and aad" $ do
@@ -1016,13 +1000,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen nonce $ \(np, nlen) ->
         BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes chachaPolyNativeSize $ \p -> do
+          allocaBytes (structSize chachaPolyStruct) $ \p -> do
             pokeByteOff p 0 (castPtr np)
             pokeByteOff p pw (CULong (fromIntegral nlen))
             pokeByteOff p (pw + w) (castPtr ap)
             pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, chachaPolyNativeSize)
-            normalizeMechParams mid p (fromIntegral chachaPolyNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
+            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
       case chachaRecipeFor mid of
@@ -1036,13 +1020,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen nonce $ \(np, _) ->
         BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes chachaPolyNativeSize $ \p -> do
+          allocaBytes (structSize chachaPolyStruct) $ \p -> do
             pokeByteOff p 0 (castPtr np)
             pokeByteOff p pw (CULong 96)
             pokeByteOff p (pw + w) (castPtr ap)
             pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, chachaPolyNativeSize)
-            normalizeMechParams mid p (fromIntegral chachaPolyNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
+            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
   , testCase "chacha poly off-12 nonce translates, recipe refuses" $ do
@@ -1053,13 +1037,13 @@ spec = testGroup "native mechanism params"
           pw = sizeOf (undefined :: Ptr Word8)
       out <- BS.useAsCStringLen nonce $ \(np, nlen) ->
         BS.useAsCStringLen aad $ \(ap, alen) ->
-          allocaBytes chachaPolyNativeSize $ \p -> do
+          allocaBytes (structSize chachaPolyStruct) $ \p -> do
             pokeByteOff p 0 (castPtr np)
             pokeByteOff p pw (CULong (fromIntegral nlen))
             pokeByteOff p (pw + w) (castPtr ap)
             pokeByteOff p (2 * pw + w) (CULong (fromIntegral alen))
-            raw <- BS.packCStringLen (castPtr p, chachaPolyNativeSize)
-            normalizeMechParams mid p (fromIntegral chachaPolyNativeSize) raw
+            raw <- BS.packCStringLen (castPtr p, structSize chachaPolyStruct)
+            normalizeMechParams mid p (fromIntegral (structSize chachaPolyStruct)) raw
       assertEqual "canonical poly image"
         (encodeChachaPolyParams nonce aad 16) out
       case chachaRecipeFor mid of
@@ -1093,17 +1077,17 @@ spec = testGroup "native mechanism params"
           ike1Mid = MechanismId (mustGeneratedId "CKM_IKE1_PRF_DERIVE")
           extMid = MechanismId (mustGeneratedId "CKM_IKE1_EXTENDED_DERIVE")
       outPlus <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ikePrfPlusNativeSize $ \p -> do
+        allocaBytes (structSize ikePrfPlusStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (0 :: Word8)
           pokeByteOff p (2 * w) (CULong 0)
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
-          normalizeIkePrfPlusParams p (fromIntegral ikePrfPlusNativeSize)
+          readStruct ikePrfPlusStruct p (fromIntegral (structSize ikePrfPlusStruct))
       check "prf+" plusMid outPlus (encodeIkeParams 4 0 0 0 seed BS.empty 0)
       outPrf <- BS.useAsCStringLen ni $ \(ip, ilen) ->
         BS.useAsCStringLen nr $ \(rp, rlen) ->
-          allocaBytes ikePrfNativeSize $ \p -> do
+          allocaBytes (structSize ikePrfStruct) $ \p -> do
             pokeByteOff p 0 (CULong prf)
             pokeByteOff p w (1 :: Word8)
             pokeByteOff p (w + 1) (0 :: Word8)
@@ -1112,11 +1096,11 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (3 * w + pw) (castPtr rp)
             pokeByteOff p (4 * w + pw) (CULong (fromIntegral rlen))
             pokeByteOff p (5 * w + pw) (CULong 0)
-            normalizeIkePrfParams p (fromIntegral ikePrfNativeSize)
+            readStruct ikePrfStruct p (fromIntegral (structSize ikePrfStruct))
       check "prf" prfMid outPrf (encodeIkeParams 4 1 0 0 ni nr 0)
       outIke1 <- BS.useAsCStringLen ckyi $ \(ip, ilen) ->
         BS.useAsCStringLen ckyr $ \(rp, rlen) ->
-          allocaBytes ike1PrfNativeSize $ \p -> do
+          allocaBytes (structSize ike1PrfStruct) $ \p -> do
             pokeByteOff p 0 (CULong prf)
             pokeByteOff p w (0 :: Word8)
             pokeByteOff p (2 * w) (CULong 405)
@@ -1126,16 +1110,16 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (5 * w + pw) (castPtr rp)
             pokeByteOff p (6 * w + pw) (CULong (fromIntegral rlen))
             pokeByteOff p (8 * w) (7 :: Word8)
-            normalizeIke1PrfParams p (fromIntegral ike1PrfNativeSize)
+            readStruct ike1PrfStruct p (fromIntegral (structSize ike1PrfStruct))
       check "ike1" ike1Mid outIke1 (encodeIkeParams 4 0 7 405 ckyi ckyr 0)
       outExt <- BS.useAsCStringLen extra $ \(ep, elen) ->
-        allocaBytes ike1ExtNativeSize $ \p -> do
+        allocaBytes (structSize ike1ExtStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (1 :: Word8)
           pokeByteOff p (2 * w) (CULong 405)
           pokeByteOff p (3 * w) (castPtr ep)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral elen))
-          normalizeIke1ExtParams p (fromIntegral ike1ExtNativeSize)
+          readStruct ike1ExtStruct p (fromIntegral (structSize ike1ExtStruct))
       check "ext" extMid outExt (encodeIkeParams 4 0 0 405 extra BS.empty 0)
   , testCase "ike key-carrying legs" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1144,16 +1128,16 @@ spec = testGroup "native mechanism params"
           seed = BS.pack [1 .. 32]
           lbl name got = assertEqual ("refused " ++ name) Nothing got
       seedKey <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ikePrfPlusNativeSize $ \p -> do
+        allocaBytes (structSize ikePrfPlusStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (1 :: Word8)
           pokeByteOff p (2 * w) (CULong 9)
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
-          normalizeIkePrfPlusParams p (fromIntegral ikePrfPlusNativeSize)
+          readStruct ikePrfPlusStruct p (fromIntegral (structSize ikePrfPlusStruct))
       lbl "seed-key" seedKey
       rekey <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ikePrfNativeSize $ \p -> do
+        allocaBytes (structSize ikePrfStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (0 :: Word8)
           pokeByteOff p (w + 1) (1 :: Word8)
@@ -1162,10 +1146,10 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (3 * w + pw) (castPtr sp)
           pokeByteOff p (4 * w + pw) (CULong (fromIntegral slen))
           pokeByteOff p (5 * w + pw) (CULong 7)
-          normalizeIkePrfParams p (fromIntegral ikePrfNativeSize)
+          readStruct ikePrfStruct p (fromIntegral (structSize ikePrfStruct))
       lbl "rekey" rekey
       prev <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ike1PrfNativeSize $ \p -> do
+        allocaBytes (structSize ike1PrfStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (1 :: Word8)
           pokeByteOff p (2 * w) (CULong 405)
@@ -1175,11 +1159,11 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (5 * w + pw) (castPtr sp)
           pokeByteOff p (6 * w + pw) (CULong (fromIntegral slen))
           pokeByteOff p (8 * w) (1 :: Word8)
-          normalizeIke1PrfParams p (fromIntegral ike1PrfNativeSize)
+          readStruct ike1PrfStruct p (fromIntegral (structSize ike1PrfStruct))
       assertEqual "prevkey translates"
         (Just (encodeIkeParams 4 0 1 405 seed seed 9)) prev
       noKeygxy <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ike1PrfNativeSize $ \p -> do
+        allocaBytes (structSize ike1PrfStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (0 :: Word8)
           pokeByteOff p (2 * w) (CULong 0)
@@ -1189,16 +1173,16 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (5 * w + pw) (castPtr sp)
           pokeByteOff p (6 * w + pw) (CULong (fromIntegral slen))
           pokeByteOff p (8 * w) (1 :: Word8)
-          normalizeIke1PrfParams p (fromIntegral ike1PrfNativeSize)
+          readStruct ike1PrfStruct p (fromIntegral (structSize ike1PrfStruct))
       lbl "missing-keygxy" noKeygxy
       mismatch <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ike1ExtNativeSize $ \p -> do
+        allocaBytes (structSize ike1ExtStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (0 :: Word8)
           pokeByteOff p (2 * w) (CULong 405)
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
-          normalizeIke1ExtParams p (fromIntegral ike1ExtNativeSize)
+          readStruct ike1ExtStruct p (fromIntegral (structSize ike1ExtStruct))
       lbl "flag-handle-mismatch" mismatch
   , testCase "ike non-0/1 flag byte refuses" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1206,18 +1190,18 @@ spec = testGroup "native mechanism params"
           prf = mustGeneratedId "CKM_SHA256_HMAC"
           seed = BS.pack [1 .. 32]
       out <- BS.useAsCStringLen seed $ \(sp, slen) ->
-        allocaBytes ikePrfPlusNativeSize $ \p -> do
+        allocaBytes (structSize ikePrfPlusStruct) $ \p -> do
           pokeByteOff p 0 (CULong prf)
           pokeByteOff p w (2 :: Word8)
           pokeByteOff p (2 * w) (CULong 0)
           pokeByteOff p (3 * w) (castPtr sp)
           pokeByteOff p (3 * w + pw) (CULong (fromIntegral slen))
-          normalizeIkePrfPlusParams p (fromIntegral ikePrfPlusNativeSize)
+          readStruct ikePrfPlusStruct p (fromIntegral (structSize ikePrfPlusStruct))
       assertEqual "refused" Nothing out
   , testCase "ike short image refuses" $ do
       out <- allocaBytes 8 $ \p -> do
         pokeByteOff p 0 (CULong 0x251 :: CULong)
-        normalizeIkePrfPlusParams p 8
+        readStruct ikePrfPlusStruct p 8
       assertEqual "refused" Nothing out
   , testCase "byte-op native params translate to canonical" $ do
       let pw = sizeOf (undefined :: Ptr Word8)
@@ -1231,45 +1215,45 @@ spec = testGroup "native mechanism params"
           keyMid = MechanismId (mustGeneratedId "CKM_CONCATENATE_BASE_AND_KEY")
           bdMid = MechanismId (mustGeneratedId "CKM_CONCATENATE_BASE_AND_DATA")
           extMid = MechanismId (mustGeneratedId "CKM_EXTRACT_KEY_FROM_KEY")
-      outKey <- allocaBytes byteOpsUlongNativeSize $ \p -> do
+      outKey <- allocaBytes (structSize concatKeyStruct) $ \p -> do
         pokeByteOff p 0 (CULong 405)
-        normalizeByteOpsConcatKeyParams p (fromIntegral byteOpsUlongNativeSize)
+        readStruct concatKeyStruct p (fromIntegral (structSize concatKeyStruct))
       check "concat-key" keyMid outKey (encodeByteOpsParams 405 0 BS.empty)
       outBD <- BS.useAsCStringLen blob $ \(dp, dlen) ->
-        allocaBytes byteOpsStringDataNativeSize $ \p -> do
+        allocaBytes (structSize stringDataStruct) $ \p -> do
           pokeByteOff p 0 (castPtr dp)
           pokeByteOff p pw (CULong (fromIntegral dlen))
-          normalizeByteOpsStringDataParams p (fromIntegral byteOpsStringDataNativeSize)
+          readStruct stringDataStruct p (fromIntegral (structSize stringDataStruct))
       check "concat-data" bdMid outBD (encodeByteOpsParams 0 0 blob)
-      outExt <- allocaBytes byteOpsUlongNativeSize $ \p -> do
+      outExt <- allocaBytes (structSize concatKeyStruct) $ \p -> do
         pokeByteOff p 0 (CULong 128)
-        normalizeByteOpsExtractParams p (fromIntegral byteOpsUlongNativeSize)
+        readStruct extractStruct p (fromIntegral (structSize concatKeyStruct))
       check "extract" extMid outExt (encodeByteOpsParams 0 128 BS.empty)
   , testCase "byte-op bad native params refuse" $ do
       let pw = sizeOf (undefined :: Ptr Word8)
           blob = BS.pack [1 .. 16]
-      zeroKey <- allocaBytes byteOpsUlongNativeSize $ \p -> do
+      zeroKey <- allocaBytes (structSize concatKeyStruct) $ \p -> do
         pokeByteOff p 0 (CULong 0)
-        normalizeByteOpsConcatKeyParams p (fromIntegral byteOpsUlongNativeSize)
+        readStruct concatKeyStruct p (fromIntegral (structSize concatKeyStruct))
       assertEqual "zero handle refused" Nothing zeroKey
       shortKey <- allocaBytes 4 $ \p -> do
         pokeByteOff p 0 (CULong 405)
-        normalizeByteOpsConcatKeyParams p 4
+        readStruct concatKeyStruct p 4
       assertEqual "short handle refused" Nothing shortKey
       shortSD <- BS.useAsCStringLen blob $ \(dp, dlen) ->
-        allocaBytes byteOpsStringDataNativeSize $ \p -> do
+        allocaBytes (structSize stringDataStruct) $ \p -> do
           pokeByteOff p 0 (castPtr dp)
           pokeByteOff p pw (CULong (fromIntegral dlen))
-          normalizeByteOpsStringDataParams p 8
+          readStruct stringDataStruct p 8
       assertEqual "short struct refused" Nothing shortSD
-      nullSD <- allocaBytes byteOpsStringDataNativeSize $ \p -> do
+      nullSD <- allocaBytes (structSize stringDataStruct) $ \p -> do
         pokeByteOff p 0 (nullPtr :: Ptr Word8)
         pokeByteOff p pw (CULong 16)
-        normalizeByteOpsStringDataParams p (fromIntegral byteOpsStringDataNativeSize)
+        readStruct stringDataStruct p (fromIntegral (structSize stringDataStruct))
       assertEqual "null data refused" Nothing nullSD
       shortExt <- allocaBytes 4 $ \p -> do
         pokeByteOff p 0 (CULong 0)
-        normalizeByteOpsExtractParams p 4
+        readStruct extractStruct p 4
       assertEqual "short offset refused" Nothing shortExt
   , testCase "key-material native structs translate to canonical" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1303,7 +1287,7 @@ spec = testGroup "native mechanism params"
       out10 <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
           withOut 16 $ \out ->
-            allocaBytes tlsKeyMatNativeSize $ \p -> do
+            allocaBytes (structSize tlsKeyMat10Struct) $ \p -> do
               pokeByteOff p 0 (CULong 0)
               pokeByteOff p w (CULong 128)
               pokeByteOff p (2 * w) (CULong 128)
@@ -1313,12 +1297,12 @@ spec = testGroup "native mechanism params"
               pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
               pokeByteOff p (7 * w) (CULong 32)
               pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-              normalizeTlsKeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+              readStruct tlsKeyMat10Struct p (fromIntegral (structSize tlsKeyMat10Struct))
       check "tls10" k10 out10 (encodeTlsKeyMatParams 0 0 16 16 cr sr) 2 16
       out12 <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
           withOut 16 $ \out ->
-            allocaBytes tls12KeyMatNativeSize $ \p -> do
+            allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
               pokeByteOff p 0 (CULong 160)
               pokeByteOff p w (CULong 128)
               pokeByteOff p (2 * w) (CULong 128)
@@ -1328,8 +1312,8 @@ spec = testGroup "native mechanism params"
               pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
               pokeByteOff p (7 * w) (CULong 32)
               pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-              pokeByteOff p tlsKeyMatNativeSize (CULong sha256)
-              normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+              pokeByteOff p (structSize tlsKeyMat10Struct) (CULong sha256)
+              readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       check "tls12" k12 out12 (encodeTlsKeyMatParams 4 20 16 16 cr sr) 4 16
   , testCase "key-material bad native structs refuse" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1344,7 +1328,7 @@ spec = testGroup "native mechanism params"
                     allocaBytes 16 $ \ivs -> do
                       pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
                       pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
-                      allocaBytes tls12KeyMatNativeSize $ \p -> do
+                      allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
                         pokeByteOff p 0 (CULong 0)
                         pokeByteOff p w (CULong 128)
                         pokeByteOff p (2 * w) (CULong 128)
@@ -1354,29 +1338,29 @@ spec = testGroup "native mechanism params"
                         pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
                         pokeByteOff p (7 * w) (CULong 32)
                         pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-                        pokeByteOff p tlsKeyMatNativeSize (CULong sha256)
+                        pokeByteOff p (structSize tlsKeyMat10Struct) (CULong sha256)
                         action p out
-      short <- build $ \p _ -> normalizeTls12KeyMatParams p 40
+      short <- build $ \p _ -> readStruct tlsKeyMat12Struct p 40
       assertEqual "short image refused" Nothing short
       nullOut <- build $ \p _ -> do
         pokeByteOff p (8 * w) (nullPtr :: Ptr Word8)
-        normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       assertEqual "null out refused" Nothing nullOut
       nullIv <- build $ \p out -> do
         pokeByteOff out (4 * w) (nullPtr :: Ptr Word8)
-        normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       assertEqual "null iv refused" Nothing nullIv
       expOut <- build $ \p _ -> do
         pokeByteOff p (3 * w) (1 :: Word8)
-        normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       assertEqual "export refused" Nothing expOut
       ragged <- build $ \p _ -> do
         pokeByteOff p (2 * w) (CULong 127)
-        normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       assertEqual "ragged size refused" Nothing ragged
       wildPrf <- build $ \p _ -> do
-        pokeByteOff p tlsKeyMatNativeSize (CULong 0x999)
-        normalizeTls12KeyMatParams p (fromIntegral tls12KeyMatNativeSize)
+        pokeByteOff p (structSize tlsKeyMat10Struct) (CULong 0x999)
+        readStruct tlsKeyMat12Struct p (fromIntegral (structSize tlsKeyMat12Struct))
       assertEqual "wild prf refused" Nothing wildPrf
   , testCase "key-safe native struct ignores the IV size" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1392,7 +1376,7 @@ spec = testGroup "native mechanism params"
                     allocaBytes 16 $ \ivs -> do
                       pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
                       pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
-                      allocaBytes tls12KeyMatNativeSize $ \p -> do
+                      allocaBytes (structSize tlsKeyMat12Struct) $ \p -> do
                         pokeByteOff p 0 (CULong 0)
                         pokeByteOff p w (CULong 128)
                         pokeByteOff p (2 * w) (CULong 128)
@@ -1402,7 +1386,7 @@ spec = testGroup "native mechanism params"
                         pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
                         pokeByteOff p (7 * w) (CULong 32)
                         pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-                        pokeByteOff p tlsKeyMatNativeSize (CULong sha256)
+                        pokeByteOff p (structSize tlsKeyMat10Struct) (CULong sha256)
                         action p out
           check name got = case got of
             Just (canon, slots) -> do
@@ -1416,12 +1400,12 @@ spec = testGroup "native mechanism params"
               assertEqual ("ivs " ++ name) 0 (kmsIvSLen slots)
             Nothing -> fail ("key-safe struct refused: " ++ name)
       buffered <- build $ \p _ ->
-        normalizeTls12KeySafeParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeySafeStruct p (fromIntegral (structSize tlsKeyMat12Struct))
       check "buffered iv128" buffered
       unbuffered <- build $ \p out -> do
         pokeByteOff out (4 * w) (nullPtr :: Ptr Word8)
         pokeByteOff out (5 * w) (nullPtr :: Ptr Word8)
-        normalizeTls12KeySafeParams p (fromIntegral tls12KeyMatNativeSize)
+        readStruct tlsKeySafeStruct p (fromIntegral (structSize tlsKeyMat12Struct))
       check "null iv128" unbuffered
   , testCase "ssl3 native structs translate to canonical" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1453,28 +1437,28 @@ spec = testGroup "native mechanism params"
       ver <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
           allocaBytes 2 $ \ver ->
-            allocaBytes ssl3MasterNativeSize $ \p -> do
+            allocaBytes (structSize ssl3MasterStruct) $ \p -> do
               pokeByteOff p 0 (castPtr cp :: Ptr Word8)
               pokeByteOff p w (CULong 28)
               pokeByteOff p (2 * w) (castPtr sp :: Ptr Word8)
               pokeByteOff p (3 * w) (CULong 28)
               pokeByteOff p (4 * w) (castPtr ver :: Ptr Word8)
-              normalizeSsl3MasterParams p (fromIntegral ssl3MasterNativeSize)
+              readStruct ssl3MasterStruct p (fromIntegral (structSize ssl3MasterStruct))
       checkMaster "versioned" mst ver
       noVer <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
-          allocaBytes ssl3MasterNativeSize $ \p -> do
+          allocaBytes (structSize ssl3MasterStruct) $ \p -> do
             pokeByteOff p 0 (castPtr cp :: Ptr Word8)
             pokeByteOff p w (CULong 28)
             pokeByteOff p (2 * w) (castPtr sp :: Ptr Word8)
             pokeByteOff p (3 * w) (CULong 28)
             pokeByteOff p (4 * w) (nullPtr :: Ptr Word8)
-            normalizeSsl3MasterParams p (fromIntegral ssl3MasterNativeSize)
+            readStruct ssl3MasterStruct p (fromIntegral (structSize ssl3MasterStruct))
       checkMaster "null version (dh)" mstDh noVer
       outKm <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
           withOut 16 $ \out ->
-            allocaBytes tlsKeyMatNativeSize $ \p -> do
+            allocaBytes (structSize tlsKeyMat10Struct) $ \p -> do
               pokeByteOff p 0 (CULong 128)
               pokeByteOff p w (CULong 128)
               pokeByteOff p (2 * w) (CULong 128)
@@ -1484,7 +1468,7 @@ spec = testGroup "native mechanism params"
               pokeByteOff p (6 * w) (castPtr sp :: Ptr Word8)
               pokeByteOff p (7 * w) (CULong 28)
               pokeByteOff p (8 * w) (castPtr out :: Ptr Word8)
-              normalizeSsl3KeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+              readStruct ssl3KeyMatStruct p (fromIntegral (structSize tlsKeyMat10Struct))
       case outKm of
         Just (canon, slots) -> do
           assertEqual "canonical keymat"
@@ -1509,7 +1493,7 @@ spec = testGroup "native mechanism params"
                     allocaBytes 16 $ \ivs -> do
                       pokeByteOff out (4 * w) (castPtr ivc :: Ptr Word8)
                       pokeByteOff out (5 * w) (castPtr ivs :: Ptr Word8)
-                      allocaBytes tlsKeyMatNativeSize $ \p -> do
+                      allocaBytes (structSize tlsKeyMat10Struct) $ \p -> do
                         pokeByteOff p 0 (CULong 128)
                         pokeByteOff p w (CULong 128)
                         pokeByteOff p (2 * w) (CULong 128)
@@ -1522,31 +1506,31 @@ spec = testGroup "native mechanism params"
                         action p out
       short <- BS.useAsCStringLen cr $ \(cp, _) ->
         BS.useAsCStringLen sr $ \(sp, _) ->
-          allocaBytes ssl3MasterNativeSize $ \p -> do
+          allocaBytes (structSize ssl3MasterStruct) $ \p -> do
             pokeByteOff p 0 (castPtr cp :: Ptr Word8)
             pokeByteOff p w (CULong 28)
             pokeByteOff p (2 * w) (castPtr sp :: Ptr Word8)
             pokeByteOff p (3 * w) (CULong 28)
             pokeByteOff p (4 * w) (nullPtr :: Ptr Word8)
-            normalizeSsl3MasterParams p 32
+            readStruct ssl3MasterStruct p 32
       assertEqual "short master refused" Nothing short
-      shortKm <- build $ \p _ -> normalizeSsl3KeyMatParams p 40
+      shortKm <- build $ \p _ -> readStruct ssl3KeyMatStruct p 40
       assertEqual "short keymat refused" Nothing shortKm
       nullOut <- build $ \p _ -> do
         pokeByteOff p (8 * w) (nullPtr :: Ptr Word8)
-        normalizeSsl3KeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+        readStruct ssl3KeyMatStruct p (fromIntegral (structSize tlsKeyMat10Struct))
       assertEqual "null out refused" Nothing nullOut
       nullIv <- build $ \p out -> do
         pokeByteOff out (4 * w) (nullPtr :: Ptr Word8)
-        normalizeSsl3KeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+        readStruct ssl3KeyMatStruct p (fromIntegral (structSize tlsKeyMat10Struct))
       assertEqual "null iv refused" Nothing nullIv
       exported <- build $ \p _ -> do
         pokeByteOff p (3 * w) (1 :: Word8)
-        normalizeSsl3KeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+        readStruct ssl3KeyMatStruct p (fromIntegral (structSize tlsKeyMat10Struct))
       assertEqual "export refused" Nothing exported
       ragged <- build $ \p _ -> do
         pokeByteOff p (2 * w) (CULong 127)
-        normalizeSsl3KeyMatParams p (fromIntegral tlsKeyMatNativeSize)
+        readStruct ssl3KeyMatStruct p (fromIntegral (structSize tlsKeyMat10Struct))
       assertEqual "ragged size refused" Nothing ragged
   , testCase "pbe native struct translates to canonical plus iv slot" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1557,21 +1541,21 @@ spec = testGroup "native mechanism params"
       got <- BS.useAsCStringLen pw $ \(pp, _) ->
         BS.useAsCStringLen salt $ \(sp, _) ->
           allocaBytes 8 $ \iv ->
-            allocaBytes pbeParamsNativeSize $ \p -> do
+            allocaBytes (structSize pbeStruct) $ \p -> do
               pokeByteOff p 0 (castPtr iv :: Ptr Word8)
               pokeByteOff p psz (castPtr pp :: Ptr Word8)
               pokeByteOff p (psz + w) (CULong 16)
               pokeByteOff p (psz + 2 * w) (castPtr sp :: Ptr Word8)
               pokeByteOff p (psz + 3 * w) (CULong 8)
               pokeByteOff p (psz + 4 * w) (CULong 1024)
-              normalizePbeParams p (fromIntegral pbeParamsNativeSize)
+              readStruct pbeStruct p (fromIntegral (structSize pbeStruct))
       case got of
         Just (canon, slot) -> do
           assertEqual "canonical" (encodePbeParams 1024 pw salt) canon
           case pbeRecipeFor mid of
             Just r -> assertEqual "recipe accepts" True (pbeParamsValid r canon)
             Nothing -> fail "pbe recipe missing"
-          assertBool "iv slot live" (slot /= nullPtr)
+          assertBool "iv slot live" (isJust slot)
         Nothing -> fail "pbe struct refused"
   , testCase "pbe bad native structs refuse" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1582,7 +1566,7 @@ spec = testGroup "native mechanism params"
             BS.useAsCStringLen pw $ \(pp, _) ->
               BS.useAsCStringLen salt $ \(sp, _) ->
                 allocaBytes 8 $ \iv ->
-                  allocaBytes pbeParamsNativeSize $ \p -> do
+                  allocaBytes (structSize pbeStruct) $ \p -> do
                     pokeByteOff p 0 (castPtr iv :: Ptr Word8)
                     pokeByteOff p psz (castPtr pp :: Ptr Word8)
                     pokeByteOff p (psz + w) (CULong 16)
@@ -1590,15 +1574,15 @@ spec = testGroup "native mechanism params"
                     pokeByteOff p (psz + 3 * w) (CULong 8)
                     pokeByteOff p (psz + 4 * w) (CULong 1024)
                     action p
-      short <- build $ \p -> normalizePbeParams p 40
+      short <- build $ \p -> readStruct pbeStruct p 40
       assertEqual "short image refused" Nothing short
       nullIv <- build $ \p -> do
         pokeByteOff p 0 (nullPtr :: Ptr Word8)
-        normalizePbeParams p (fromIntegral pbeParamsNativeSize)
-      assertEqual "null iv refused" Nothing nullIv
+        readStruct pbeStruct p (fromIntegral (structSize pbeStruct))
+      assertEqual "null iv gives no slot" (Just Nothing) (snd <$> nullIv)
       nullPw <- build $ \p -> do
         pokeByteOff p psz (nullPtr :: Ptr Word8)
-        normalizePbeParams p (fromIntegral pbeParamsNativeSize)
+        readStruct pbeStruct p (fromIntegral (structSize pbeStruct))
       assertEqual "null password refused" Nothing nullPw
   , testCase "pbe null-iv struct canonicalizes without a slot" $ do
       let w = sizeOf (undefined :: CULong)
@@ -1608,14 +1592,14 @@ spec = testGroup "native mechanism params"
           mid = MechanismId (mustGeneratedId "CKM_PBE_SHA1_RC4_128")
       got <- BS.useAsCStringLen pw $ \(pp, _) ->
         BS.useAsCStringLen salt $ \(sp, _) ->
-          allocaBytes pbeParamsNativeSize $ \p -> do
+          allocaBytes (structSize pbeStruct) $ \p -> do
             pokeByteOff p 0 (nullPtr :: Ptr Word8)
             pokeByteOff p psz (castPtr pp :: Ptr Word8)
             pokeByteOff p (psz + w) (CULong 16)
             pokeByteOff p (psz + 2 * w) (castPtr sp :: Ptr Word8)
             pokeByteOff p (psz + 3 * w) (CULong 8)
             pokeByteOff p (psz + 4 * w) (CULong 1024)
-            normalizePbeParamsMaybeIv p (fromIntegral pbeParamsNativeSize)
+            readStruct pbeStruct p (fromIntegral (structSize pbeStruct))
       case got of
         Just (canon, Nothing) -> do
           assertEqual "canonical" (encodePbeParams 1024 pw salt) canon
@@ -1714,7 +1698,7 @@ spec = testGroup "native mechanism params"
                       pokeByteOff p (2 * w) (castPtr dps :: Ptr Word8)
                       pokeByteOff p (2 * w + pw) (CULong 1)
                       pokeByteOff p (3 * w + pw) (castPtr dk :: Ptr Word8)
-                      normalizeSp800KdfParams Sp800Counter p 40
+                      readStruct (sp800Struct Sp800Counter) p 40
       case got of
         Just (blob, [slot]) -> do
           assertEqual "frame decodes" True
@@ -1736,7 +1720,7 @@ spec = testGroup "native mechanism params"
             pokeByteOff p (2 * w) (castPtr dps :: Ptr Word8)
             pokeByteOff p (2 * w + pw) (CULong 0)
             pokeByteOff p (3 * w + pw) (castPtr dk :: Ptr Word8)
-            normalizeSp800KdfParams Sp800Counter p 40
+            readStruct (sp800Struct Sp800Counter) p 40
       assertEqual "dangling refused" Nothing dangling
       -- Zero count with NULL chases clean with no slots.
       clean <- withProfile $ \dps ->
@@ -1746,7 +1730,7 @@ spec = testGroup "native mechanism params"
           pokeByteOff p (2 * w) (castPtr dps :: Ptr Word8)
           pokeByteOff p (2 * w + pw) (CULong 0)
           pokeByteOff p (3 * w + pw) (nullPtr :: Ptr Word8)
-          normalizeSp800KdfParams Sp800Counter p 40
+          readStruct (sp800Struct Sp800Counter) p 40
       case clean of
         Just (_, []) -> pure ()
         other -> fail ("clean chase off-shape: " ++ show (fmap (const ()) other))

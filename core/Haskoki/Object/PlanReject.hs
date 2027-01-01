@@ -10,7 +10,7 @@ module Haskoki.Object.PlanReject
 import Haskoki.Outcome
   ( PlanResult (..)
   , Rejection (..)
-  , StateDelta (..)
+  , refusal
   )
 import Haskoki.Types
   ( ReturnCode (..)
@@ -22,22 +22,8 @@ templateReject code why = Reject (templateRejection code why)
 
 -- | The rejection inside 'templateReject'.
 templateRejection :: ReturnCode -> String -> Rejection
-templateRejection code why = Rejection
-  { rejCode = code
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = [why]
-  , rejCause = Nothing
-  }
+templateRejection code why = refusal code [why]
 
 -- | An unresolvable-handle rejection.
 invalidHandle :: String -> PlanResult
-invalidHandle why = Reject Rejection
-  { rejCode = CKR_OBJECT_HANDLE_INVALID
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = [why]
-  , rejCause = Nothing
-  }
+invalidHandle why = Reject (refusal CKR_OBJECT_HANDLE_INVALID [why])

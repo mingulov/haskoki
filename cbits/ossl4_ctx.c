@@ -395,71 +395,50 @@ long hsk_ossl4_pkey_sign_out(EVP_PKEY_CTX *pctx, const unsigned char *in,
 
 /* --- one-shot digest ------------------------------------------------- */
 
+/* Start a digest. outsize sets the width of a digest that takes one
+ * (BLAKE2b); 0 keeps the digest's own. */
+static int digest_start(EVP_MD_CTX *mctx, const EVP_MD *md, int outsize)
+{
+    OSSL_PARAM params[2] = { OSSL_PARAM_END, OSSL_PARAM_END };
+
+    if (outsize > 0)
+        params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
+    return EVP_DigestInit_ex2(mctx, md, params);
+}
+
+/* A context that has taken in all of msg, or NULL. */
+static EVP_MD_CTX *digest_over(OSSL_LIB_CTX *ctx, const char *mdname,
+                               const char *propq, const unsigned char *msg,
+                               size_t msglen, int outsize)
+{
+    EVP_MD *md = EVP_MD_fetch(ctx, mdname, propq);
+    EVP_MD_CTX *mctx = md == NULL ? NULL : EVP_MD_CTX_new();
+
+    if (mctx != NULL && (!digest_start(mctx, md, outsize) ||
+                         (msglen > 0 && !EVP_DigestUpdate(mctx, msg, msglen)))) {
+        EVP_MD_CTX_free(mctx);
+        mctx = NULL;
+    }
+    EVP_MD_free(md); /* a started context holds its own reference */
+    return mctx;
+}
+
 long hsk_ossl4_digest(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
-                      const unsigned char *msg, size_t msglen,
+                      const unsigned char *msg, size_t msglen, int outsize,
                       unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_MD *md = NULL;
     EVP_MD_CTX *mctx = NULL;
     long rc = HSK_OSSL4_ERR_NATIVE;
 
     if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
-        (msg == NULL && msglen > 0))
+        (msg == NULL && msglen > 0) || outsize < 0 || outsize > 64)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    md = EVP_MD_fetch(ctx, mdname, propq);
-    if (md == NULL)
-        goto end;
-    mctx = EVP_MD_CTX_new();
-    if (mctx == NULL)
-        goto end;
-    if (!EVP_DigestInit_ex2(mctx, md, NULL))
-        goto end;
-    if (msglen > 0 && !EVP_DigestUpdate(mctx, msg, msglen))
-        goto end;
-    rc = hsk_ossl4_digest_final_out(mctx, out);
-
-end:
+    mctx = digest_over(ctx, mdname, propq, msg, msglen, outsize);
+    if (mctx != NULL)
+        rc = hsk_ossl4_digest_final_out(mctx, out);
     EVP_MD_CTX_free(mctx);
-    EVP_MD_free(md);
-    return rc;
-}
-
-/* --- sized one-shot digest ------------------------------------------- */
-
-long hsk_ossl4_digest_sized(OSSL_LIB_CTX *ctx, const char *mdname,
-                            const char *propq, const unsigned char *msg,
-                            size_t msglen, int outsize,
-                            unsigned char **out)
-{
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_MD *md = NULL;
-    EVP_MD_CTX *mctx = NULL;
-    OSSL_PARAM params[2];
-    long rc = HSK_OSSL4_ERR_NATIVE;
-
-    if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
-        (msg == NULL && msglen > 0) || outsize < 1 || outsize > 64)
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    md = EVP_MD_fetch(ctx, mdname, propq);
-    if (md == NULL)
-        goto end;
-    mctx = EVP_MD_CTX_new();
-    if (mctx == NULL)
-        goto end;
-    params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
-    params[1] = OSSL_PARAM_construct_end();
-    if (!EVP_DigestInit_ex2(mctx, md, params))
-        goto end;
-    if (msglen > 0 && !EVP_DigestUpdate(mctx, msg, msglen))
-        goto end;
-    rc = hsk_ossl4_digest_final_out(mctx, out);
-
-end:
-    EVP_MD_CTX_free(mctx);
-    EVP_MD_free(md);
     return rc;
 }
 
@@ -475,7 +454,6 @@ long hsk_ossl4_digest_xof(OSSL_LIB_CTX *ctx, const char *mdname,
                           unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    EVP_MD *md = NULL;
     EVP_MD_CTX *mctx = NULL;
     unsigned char *buf = NULL;
     long rc = HSK_OSSL4_ERR_NATIVE;
@@ -485,15 +463,8 @@ long hsk_ossl4_digest_xof(OSSL_LIB_CTX *ctx, const char *mdname,
         outsize > HSK_OSSL4_XOF_MAX)
         return HSK_OSSL4_ERR_BADPARAM;
 
-    md = EVP_MD_fetch(ctx, mdname, propq);
-    if (md == NULL)
-        goto end;
-    mctx = EVP_MD_CTX_new();
+    mctx = digest_over(ctx, mdname, propq, msg, msglen, 0);
     if (mctx == NULL)
-        goto end;
-    if (!EVP_DigestInit_ex2(mctx, md, NULL))
-        goto end;
-    if (msglen > 0 && !EVP_DigestUpdate(mctx, msg, msglen))
         goto end;
     buf = OPENSSL_malloc((size_t)outsize);
     if (buf == NULL) {
@@ -509,7 +480,6 @@ long hsk_ossl4_digest_xof(OSSL_LIB_CTX *ctx, const char *mdname,
 
 end:
     EVP_MD_CTX_free(mctx);
-    EVP_MD_free(md);
     return rc;
 }
 
@@ -518,11 +488,12 @@ end:
 hsk_ossl4_md_t *hsk_ossl4_digest_init_core(hsk_ossl4_test_gate_t *g,
                                            OSSL_LIB_CTX *ctx,
                                            const char *mdname,
-                                           const char *propq)
+                                           const char *propq, int outsize)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_md_t *h = NULL;
-    if (ctx == NULL || mdname == NULL || propq == NULL)
+    if (ctx == NULL || mdname == NULL || propq == NULL ||
+        outsize < 0 || outsize > 64)
         return NULL;
     h = OPENSSL_malloc(sizeof(*h));
     if (h == NULL)
@@ -534,7 +505,7 @@ hsk_ossl4_md_t *hsk_ossl4_digest_init_core(hsk_ossl4_test_gate_t *g,
     h->mctx = EVP_MD_CTX_new();
     if (h->mctx == NULL)
         goto fail;
-    if (!EVP_DigestInit_ex2(h->mctx, h->md, NULL))
+    if (!digest_start(h->mctx, h->md, outsize))
         goto fail;
     HSK_LIVE_INSERT(&hsk_test_digests, h, g);
     return h;
@@ -546,50 +517,9 @@ fail:
 }
 
 hsk_ossl4_md_t *hsk_ossl4_digest_init(OSSL_LIB_CTX *ctx, const char *mdname,
-                                     const char *propq)
+                                     const char *propq, int outsize)
 {
-    return hsk_ossl4_digest_init_core(NULL, ctx, mdname, propq);
-}
-
-hsk_ossl4_md_t *hsk_ossl4_digest_init_sized_core(
-    hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx, const char *mdname,
-    const char *propq, int outsize)
-{
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    hsk_ossl4_md_t *h = NULL;
-    OSSL_PARAM params[2];
-    if (ctx == NULL || mdname == NULL || propq == NULL ||
-        outsize < 1 || outsize > 64)
-        return NULL;
-    h = OPENSSL_malloc(sizeof(*h));
-    if (h == NULL)
-        return NULL;
-    h->mctx = NULL;
-    h->md = EVP_MD_fetch(ctx, mdname, propq);
-    if (h->md == NULL)
-        goto fail;
-    h->mctx = EVP_MD_CTX_new();
-    if (h->mctx == NULL)
-        goto fail;
-    params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
-    params[1] = OSSL_PARAM_construct_end();
-    if (!EVP_DigestInit_ex2(h->mctx, h->md, params))
-        goto fail;
-    HSK_LIVE_INSERT(&hsk_test_digests, h, g);
-    return h;
-fail:
-    EVP_MD_CTX_free(h->mctx);
-    EVP_MD_free(h->md);
-    OPENSSL_free(h);
-    return NULL;
-}
-
-hsk_ossl4_md_t *hsk_ossl4_digest_init_sized(OSSL_LIB_CTX *ctx,
-                                           const char *mdname,
-                                           const char *propq, int outsize)
-{
-    return hsk_ossl4_digest_init_sized_core(NULL, ctx, mdname, propq,
-                                            outsize);
+    return hsk_ossl4_digest_init_core(NULL, ctx, mdname, propq, outsize);
 }
 
 int hsk_ossl4_digest_update(hsk_ossl4_md_t *h, const unsigned char *msg,
@@ -668,16 +598,13 @@ void hsk_ossl4_digest_free(hsk_ossl4_md_t *h)
 
 /* Incremental ordinary HMAC over EVP_MAC. Oversized keys hash down
  * inside EVP_MAC_init per RFC 2104 section 2. */
-hsk_ossl4_hmac_t *hsk_ossl4_hmac_init(OSSL_LIB_CTX *ctx, const char *mdname,
-                                     const char *propq,
-                                     const unsigned char *key, size_t keylen)
+static hsk_ossl4_hmac_t *hmac_init_plain(OSSL_LIB_CTX *ctx, const char *mdname,
+                                         const char *propq,
+                                         const unsigned char *key,
+                                         size_t keylen)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_hmac_t *h = NULL;
     OSSL_PARAM params[2];
-    if (ctx == NULL || mdname == NULL || propq == NULL ||
-        (key == NULL && keylen > 0))
-        return NULL;
     h = OPENSSL_malloc(sizeof(*h));
     if (h == NULL)
         return NULL;
@@ -700,32 +627,6 @@ fail:
     EVP_MAC_free(h->mac);
     OPENSSL_free(h);
     return NULL;
-}
-
-long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
-                    const unsigned char *key, size_t keylen,
-                    const unsigned char *msg, size_t msglen,
-                    unsigned char **out)
-{
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
-    hsk_ossl4_hmac_t *h = NULL;
-    int urc;
-
-    if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
-        (key == NULL && keylen > 0) || (msg == NULL && msglen > 0))
-        return HSK_OSSL4_ERR_BADPARAM;
-
-    /* The one-shot shares the incremental core, so both spellings
-     * key, hash and encode identically by construction. */
-    h = hsk_ossl4_hmac_init(ctx, mdname, propq, key, keylen);
-    if (h == NULL)
-        return HSK_OSSL4_ERR_NATIVE;
-    urc = hsk_ossl4_hmac_update(h, msg, msglen);
-    if (urc != HSK_OSSL4_OK) {
-        hsk_ossl4_hmac_free(h);
-        return (long)urc;
-    }
-    return hsk_ossl4_hmac_final(h, out);
 }
 
 /* --- KMAC (EVP_MAC, exact output length, customization) ------------ */
@@ -859,14 +760,11 @@ static int sized_digest_2(EVP_MD *md, int outsize,
                           unsigned char *out, unsigned int *outlen)
 {
     EVP_MD_CTX *mctx = NULL;
-    OSSL_PARAM params[2];
     int ok = 0;
     mctx = EVP_MD_CTX_new();
     if (mctx == NULL)
         return 0;
-    params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
-    params[1] = OSSL_PARAM_construct_end();
-    if (!EVP_DigestInit_ex2(mctx, md, params))
+    if (!digest_start(mctx, md, outsize))
         goto end;
     if (alen > 0 && !EVP_DigestUpdate(mctx, a, alen))
         goto end;
@@ -886,22 +784,16 @@ end:
  * (oversized keys hash down through the sized digest), pre-feeds
  * the inner context with the ipad block, and retains the opad block
  * for the final. */
-hsk_ossl4_hmac_t *hsk_ossl4_hmac_init_sized(OSSL_LIB_CTX *ctx,
-                                           const char *mdname,
-                                           const char *propq,
-                                           const unsigned char *key,
-                                           size_t keylen, int outsize)
+static hsk_ossl4_hmac_t *hmac_init_sized(OSSL_LIB_CTX *ctx,
+                                         const char *mdname,
+                                         const char *propq,
+                                         const unsigned char *key,
+                                         size_t keylen, int outsize)
 {
-    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_hmac_t *h = NULL;
     unsigned char *kbuf = NULL;
-    OSSL_PARAM params[2];
     int block = 0;
     size_t i;
-
-    if (ctx == NULL || mdname == NULL || propq == NULL ||
-        (key == NULL && keylen > 0) || outsize < 1 || outsize > 64)
-        return NULL;
 
     h = OPENSSL_malloc(sizeof(*h));
     if (h == NULL)
@@ -943,9 +835,7 @@ hsk_ossl4_hmac_t *hsk_ossl4_hmac_init_sized(OSSL_LIB_CTX *ctx,
     h->inner = EVP_MD_CTX_new();
     if (h->inner == NULL)
         goto fail;
-    params[0] = OSSL_PARAM_construct_int(OSSL_DIGEST_PARAM_SIZE, &outsize);
-    params[1] = OSSL_PARAM_construct_end();
-    if (!EVP_DigestInit_ex2(h->inner, h->md, params))
+    if (!digest_start(h->inner, h->md, outsize))
         goto fail;
     /* Inner pass opens with the ipad block; updates extend it. */
     for (i = 0; i < h->block; i++)
@@ -959,6 +849,20 @@ fail:
         OPENSSL_clear_free(kbuf, h->block);
     hsk_ossl4_hmac_free(h);
     return NULL;
+}
+
+hsk_ossl4_hmac_t *hsk_ossl4_hmac_init(OSSL_LIB_CTX *ctx, const char *mdname,
+                                     const char *propq,
+                                     const unsigned char *key, size_t keylen,
+                                     int outsize)
+{
+    ERR_clear_error(); /* fresh queue; failures keep it for last_error */
+    if (ctx == NULL || mdname == NULL || propq == NULL ||
+        (key == NULL && keylen > 0) || outsize < 0 || outsize > 64)
+        return NULL;
+    return outsize > 0
+        ? hmac_init_sized(ctx, mdname, propq, key, keylen, outsize)
+        : hmac_init_plain(ctx, mdname, propq, key, keylen);
 }
 
 int hsk_ossl4_hmac_update(hsk_ossl4_hmac_t *h, const unsigned char *msg,
@@ -1046,11 +950,10 @@ void hsk_ossl4_hmac_free(hsk_ossl4_hmac_t *h)
     OPENSSL_clear_free(h, sizeof(*h));
 }
 
-long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
-                          const char *propq, const unsigned char *key,
-                          size_t keylen, const unsigned char *msg,
-                          size_t msglen, int outsize,
-                          unsigned char **out)
+long hsk_ossl4_hmac(OSSL_LIB_CTX *ctx, const char *mdname, const char *propq,
+                    const unsigned char *key, size_t keylen,
+                    const unsigned char *msg, size_t msglen, int outsize,
+                    unsigned char **out)
 {
     ERR_clear_error(); /* fresh queue; failures keep it for last_error */
     hsk_ossl4_hmac_t *h = NULL;
@@ -1058,13 +961,12 @@ long hsk_ossl4_hmac_sized(OSSL_LIB_CTX *ctx, const char *mdname,
 
     if (ctx == NULL || mdname == NULL || propq == NULL || out == NULL ||
         (key == NULL && keylen > 0) || (msg == NULL && msglen > 0) ||
-        outsize < 1 || outsize > 64)
+        outsize < 0 || outsize > 64)
         return HSK_OSSL4_ERR_BADPARAM;
 
     /* The one-shot shares the incremental core, so both spellings
      * key, hash and encode identically by construction. */
-    h = hsk_ossl4_hmac_init_sized(ctx, mdname, propq, key, keylen,
-                                 outsize);
+    h = hsk_ossl4_hmac_init(ctx, mdname, propq, key, keylen, outsize);
     if (h == NULL)
         return HSK_OSSL4_ERR_NATIVE;
     urc = hsk_ossl4_hmac_update(h, msg, msglen);

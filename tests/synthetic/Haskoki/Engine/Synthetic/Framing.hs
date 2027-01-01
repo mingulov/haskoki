@@ -8,13 +8,11 @@ module Haskoki.Engine.Synthetic.Framing
   , synthSigLength
   , synthEcdhWidth
   , synthDhWidth
-  , synthKeyContextVersion
   , fnv1a64
   , mix64
   , word64BE
   , word64LE
   , word32BE
-  , getWord32BE
   , frame
   , prfBytes
   , encodeMech
@@ -40,7 +38,7 @@ import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 import Data.Word (Word8, Word64)
 
-import Haskoki.Bytes (foldBE, u32be, u64be)
+import Haskoki.Bytes (u32be, u64be)
 import Haskoki.Engine.Backend
   ( DigestAlg (..)
   )
@@ -105,10 +103,6 @@ synthEcdhWidth = ecdhSecretWidthMax
 synthDhWidth :: Int
 synthDhWidth = dhSecretWidthMax
 
--- | Synthetic key-context format version (first context byte).
-synthKeyContextVersion :: Word8
-synthKeyContextVersion = 1
-
 -- Deterministic core: FNV-1a accumulation, splitmix64 expansion
 
 -- | FNV-1a 64-bit accumulation over domain-framed input.
@@ -134,9 +128,6 @@ word64LE w = BS.pack [byte s | s <- [0, 8 .. 56]]
 
 word32BE :: Int -> ByteString
 word32BE = u32be
-
-getWord32BE :: ByteString -> Int
-getWord32BE = fromInteger . foldBE
 
 -- | Length-prefixed framing so concatenated domains stay unambiguous.
 frame :: [ByteString] -> ByteString

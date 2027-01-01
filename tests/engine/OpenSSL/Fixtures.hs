@@ -41,7 +41,7 @@ import Haskoki.Engine.Backend
   , EcSpec (..)
   , EngineResult (..)
   , KemSpec (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   )
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 
@@ -122,7 +122,7 @@ loadFixtureFile name = findFixture
 mkEc :: String -> String -> EcSpec
 mkEc curve enc = EcSpec { ecCurve = curve, ecEncoding = enc }
 
-mkKem :: PqcKemAlg -> KemSpec
+mkKem :: KemAlg -> KemSpec
 mkKem a = KemSpec { kemAlg = a }
 
 -- | Change the last byte (always differs: +1 wraps on Word8). Replacing it

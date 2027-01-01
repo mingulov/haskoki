@@ -6,8 +6,6 @@
 -- rows) over a fresh deterministic Synthetic backend per mechanism,
 -- across parameter validity (empty vs malformed) and key presence
 -- (no key slot, missing key, present 'KeyBytes', present 'KeyDer').
--- 'KeyRefMaterial' is out of scope (needs a backend-imported
--- 'KeyRef'; covered by the import tests, not by dispatch).
 --
 -- Outcomes render via 'Show' with two stabilizations: 'GotBytes'
 -- renders length plus an FNV-1a-64 digest of the bytes (never the

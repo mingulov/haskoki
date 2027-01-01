@@ -14,8 +14,7 @@ import Haskoki.Model
 import Haskoki.Outcome
   ( DeltaOp (..)
   , PlanResult (..)
-  , PreparedCommit (..)
-  , StateDelta (..)
+  , success
   )
 import Haskoki.Session (admitCode, admitWritable)
 import Haskoki.Types
@@ -43,11 +42,4 @@ planDestroyObject model st h = case resolveHandle model h of
     | Left deny <- admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) (objectToken ost) ->
         templateReject (admitCode deny)
           "cannot destroy token objects here: read-only session or write-protected token"
-    | otherwise -> Immediate PreparedCommit
-        { pcCode = CKR_OK
-        , pcDelta = StateDelta [DeltaDestroyObject (osId ost)]
-        , pcPersist = []
-        , pcOutputs = []
-        , pcReleases = []
-        , pcReasons = ["destroyed object " ++ show (osId ost)]
-        }
+    | otherwise -> Immediate (success [DeltaDestroyObject (osId ost)] ["destroyed object " ++ show (osId ost)])

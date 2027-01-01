@@ -39,18 +39,14 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing)
 
 import Haskoki.Model
-  ( HandleBinding (..)
-  , Model (..)
+  ( Model (..)
   , ObjectState (..)
   , SessionState (..)
   , lookupObject
   , lookupSession
-  , lookupTokenAuth
   , liveRules
   , pinExpired
-  , sessionsOnSlot
   , slotRevision
-  , tokenProtected
   )
 import Haskoki.Outcome
   ( BackendFailure (..)
@@ -66,10 +62,11 @@ import Haskoki.Outcome
   , ResourceRelease (..)
   , RevisionDep (..)
   , StateDelta (..)
+  , refusal
+  , success
   )
 import Haskoki.Object
-  ( objectPrivate
-  , parseTemplate
+  ( parseTemplate
   , parseWanted
   , planCopyObject
   , planCreateObject
@@ -101,19 +98,13 @@ import Haskoki.Operation
   , activeRecover
   , activeSign
   , activeVerify
-  , cancelDropsPendingAuth
-  , cancelOperation
-  , cancelOps
-  , commonKey
   , denyOutcome
   , commonOf
   , hasAuthPendingOp
-  , hasSingleAuthPendingOp
   , initMessageOperation
   , initOperation
   , insertOp
   , keptCause
-  , liveResourceOf
   , lookupSingle
   , mergeFinishedOps
   , msgFamilyKind
@@ -137,7 +128,6 @@ import Haskoki.Operation.Cipher
   )
 import Haskoki.Operation.Codec
   ( cipherShapeFor
-  , decodeCancelInput
   , decodeInitInput
   , decodeMsgBegin
   , decodeMsgNext
@@ -203,34 +193,16 @@ import Haskoki.Rules (Rules (..))
 import Haskoki.Transition.InitPin
 import Haskoki.Transition.OpName
 import Haskoki.Transition.Publish
+import Haskoki.Transition.Refuse
+import Haskoki.Transition.Session
 import Haskoki.Session
-  ( ActiveLogin (..)
-  , AdmitDeny (..)
-  , EffectivePolicy (epMaxPinAttempts)
-  , LoginKind (..)
-  , LoginOutcome (..)
-  , PinCheck (..)
-  , SessionLogin (..)
-  , TokenAuth (taLogin, taPinChanged, taSoAttempts, taSoLocked, taUserAttempts, taUserLocked)
-  , admitCode
+  ( SessionLogin (..)
   , admitObjects
-  , admitSession
-  , admitWritable
-  , closeSessionAuth
-  , denyCode
-  , effectivePolicy
-  , locksAt
-  , loginAttempt
-  , logoutToken
-  , parseLoginArgs
-  , parseOpenArgs
-  , tokenAuthNew
   )
 import Haskoki.Types
   ( ExternalHandle
   , ReturnCode (..)
   , SessionId (..)
-  , SlotId (..)
   )
 
 -- | Plan one call against the model. Session-scoped functions with an
@@ -411,50 +383,7 @@ planCall configured model req = case reqFunction req of
         Nothing -> missingSession
         Just st -> k st
     okEmpty :: PreparedCommit
-    okEmpty = PreparedCommit
-      { pcCode = CKR_OK
-      , pcDelta = StateDelta []
-      , pcPersist = []
-      , pcOutputs = []
-      , pcReleases = []
-      , pcReasons = []
-      }
-
--- | Reject for an unknown session (shared by 'planCall' and
--- 'planDecoded'): no fabricated output, no mutation.
-missingSession :: PlanResult
-missingSession = Reject Rejection
-  { rejCode = CKR_SESSION_HANDLE_INVALID
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["unknown session"]
-  , rejCause = Nothing
-  }
-
--- | Reject malformed arguments (shared by 'planCall' and
--- 'planDecoded'): malformed requests never touch state.
-badArgs :: String -> PlanResult
-badArgs why = Reject Rejection
-  { rejCode = CKR_ARGUMENTS_BAD
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = [why]
-  , rejCause = Nothing
-  }
-
--- | Reject an admission denial (shared by 'planCall' and
--- 'planDecoded').
-admissionDenied :: AdmitDeny -> PlanResult
-admissionDenied deny = Reject Rejection
-  { rejCode = admitCode deny
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["admission denied: " ++ show deny]
-  , rejCause = Nothing
-  }
+    okEmpty = (success [] [])
 
 -- | Reject a function 'planCall' never plans: key-management
 -- functions are planned through dedicated decoded-args entries
@@ -466,21 +395,7 @@ admissionDenied deny = Reject Rejection
 -- reject loudly instead of crashing, changing no observable
 -- behavior.
 notPlannedHere :: FunctionId -> PlanResult
-notPlannedHere fid = Reject Rejection
-  { rejCode = CKR_FUNCTION_FAILED
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["not planned through planCall: " ++ show fid]
-  , rejCause = Nothing
-  }
-
--- | Run a decoded step against a known session id: unknown
--- sessions reject exactly as 'planCall' would.
-withSessionSid :: Model -> SessionId -> (SessionState -> PlanResult) -> PlanResult
-withSessionSid model sid k = case lookupSession model sid of
-  Nothing -> missingSession
-  Just st -> k st
+notPlannedHere fid = Reject (refusal CKR_FUNCTION_FAILED ["not planned through planCall: " ++ show fid])
 
 -- | Plan one decoded request: the domain payload arrives
 -- already decoded and validated, so this entry never parses
@@ -538,14 +453,7 @@ planDecoded configured model dreq = case dreq of
 
 -- | The refusal of a call while the user's PIN has to be changed.
 expired :: PlanResult
-expired = Reject Rejection
-  { rejCode = CKR_PIN_EXPIRED
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = ["the user PIN must be changed first"]
-  , rejCause = Nothing
-  }
+expired = Reject (refusal CKR_PIN_EXPIRED ["the user PIN must be changed first"])
 
 -- | Plan one init; the last argument completes the slot of an
 -- accepted one. See the 'DRInit' arm of 'planDecoded'.
@@ -558,28 +466,14 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
       let op = Req.initOperation ifunc
           func = initFunctionId ifunc
       in case cipherShapeArg op mech of
-        Nothing -> Reject Rejection
-          { rejCode = CKR_MECHANISM_INVALID
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["no cipher shape for mechanism"]
-          , rejCause = Nothing
-          }
+        Nothing -> Reject (refusal CKR_MECHANISM_INVALID ["no cipher shape for mechanism"])
         Just cshape ->
           let key = fmap (\h -> KeyPolicy h permits auth) mkey
               args = InitArgs op mech params key cshape recover
               env = OpEnv (rulesRegistry rules) (rulesCaps rules) model
               (ops', outcome) = initOperation env (ssOps st) st args
           in if ioCode outcome /= CKR_OK
-            then Reject Rejection
-              { rejCode = ioCode outcome
-              , rejOutputs = []
-              , rejDelta = StateDelta []
-              , rejReleases = []
-              , rejReasons = ioReasons outcome
-              , rejCause = Nothing
-              }
+            then Reject (refusal (ioCode outcome) (ioReasons outcome))
             else if op == OpDigest && isNothing (muRecipeFor mech)
               then Execute
                 (Reservation
@@ -590,14 +484,7 @@ planInit rules model sid ifunc mkey mech permits auth params recover complete =
                       (IntentBuffer 0) Nothing ops' st (ssOps st))
                   })
                 (EffectCrypto (FxDigestInit mech))
-              else Immediate PreparedCommit
-                { pcCode = CKR_OK
-                , pcDelta = StateDelta [DeltaSetSessionOps (ssId st) (complete ops')]
-                , pcPersist = []
-                , pcOutputs = []
-                , pcReleases = []
-                , pcReasons = ioReasons outcome
-                }
+              else Immediate (success [DeltaSetSessionOps (ssId st) (complete ops')] (ioReasons outcome))
 
 -- | Legacy-bytes compat for one classic init shape: the
 -- ONE decode of 'reqInput' for byte-carrying callers, then dispatch
@@ -609,558 +496,9 @@ planInitCompat rules model req ifunc st = case decodeInitInput (reqInput req) of
   Just (mech, permits, auth, params) ->
     planDecoded rules model (DRInit (ssId st) ifunc (reqHandle req) mech permits auth params)
 
--- | Plan OpenSession: decode @(slot, read-only)@ from the input,
--- admit against token presence, the session bound, and the SO/RO
--- exclusion, then commit the open immediately. The new session id is
--- allocated deterministically from the model counter.
-planOpenSession :: Rules -> Model -> Request -> PlanResult
-planOpenSession rules model req =
-  case parseOpenArgs (reqInput req) of
-    Nothing -> badArgs "malformed open-session arguments"
-    Just (slot, readOnly) ->
-      let mAuth = lookupTokenAuth model slot
-          openCount = Map.size (mSessions model)
-          -- Presence first, then write protection ("only read-only
-          -- sessions may be opened", section 5.6.1).
-          admitted = admitSession rules mAuth openCount readOnly
-            *> admitWritable (tokenProtected model slot) False (not readOnly)
-      in case admitted of
-        Left deny -> Reject Rejection
-          { rejCode = admitCode deny
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["admission denied: " ++ show deny]
-          , rejCause = Nothing
-          }
-        Right () ->
-          let sid = SessionId (mNextSession model)
-          in Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta [DeltaOpenSession sid slot readOnly]
-            , pcPersist = []
-            , pcOutputs = []
-            , pcReleases = []
-            , pcReasons = ["opened session " ++ show sid]
-            }
-
--- | Releases for the session's live backend contexts, if any
--- (closing a session mid-stream drains its contexts instead of
--- leaking them).
-streamReleases :: SessionOps -> [ResourceRelease]
-streamReleases ops =
-  [ ReleaseEngineResource rid
-  | kind <- [minBound .. maxBound]
-  , Just active <- [lookupSingle ops kind]
-  , Just rid <- [liveResourceOf (commonOf active)]
-  ]
-
--- | Plan CloseSession: remove the session and destroy its session
--- objects (ownership, not visibility, decides destruction); when it
--- is the last session on its slot, the token logs out
--- (last-session-close logout rule) in the same atomic delta.
-planCloseSession :: Model -> SessionState -> PlanResult
-planCloseSession model st =
-  let slot = ssSlot st
-      remaining = length (sessionsOnSlot model slot) - 1
-      closeOp = DeltaCloseSession (ssId st)
-      ops = case lookupTokenAuth model slot of
-        Nothing -> [closeOp]
-        Just auth -> closeOp : logoutOps
-          where
-            auth' = closeSessionAuth auth remaining
-            logoutOps
-              | auth' /= auth = [DeltaSetTokenAuth slot auth']
-              | otherwise = []
-      destroys =
-        [ DeltaDestroyObject oid
-        | (oid, ost) <- Map.toAscList (mObjects model)
-        , osOwner ost == Just (ssId st)
-        ]
-  in Immediate PreparedCommit
-    { pcCode = CKR_OK
-    , pcDelta = StateDelta (ops ++ destroys)
-    , pcPersist = []
-    , pcOutputs = []
-    , pcReleases = streamReleases (ssOps st)
-    , pcReasons = ["closed session " ++ show (ssId st)]
-    }
-
--- | Plan SessionCancel: decode the CKF_* selector mask and drop the
--- selected operations immediately (pure state transition, no engine
--- effect - the MCT recovery path depends on cancel clearing
--- CKR_OPERATION_ACTIVE). A cancelled live digest stream drains its
--- backend context, exactly as session close drains it; cancelling
--- an idle selection commits an empty delta. Cancelling the granted
--- operation invalidates the session's context grant (a grant for
--- one operation never authorizes the next); cancelling anything
--- else leaves it alone. Unknown sessions
--- reject (via 'withSession'); malformed flags refuse.
-planSessionCancel :: Request -> SessionState -> PlanResult
-planSessionCancel req st = case decodeCancelInput (reqInput req) of
-  Nothing -> badArgs "malformed session-cancel flags"
-  Just flags -> Immediate (cancelCommit st
-    (cancelOps flags (ssOps st))
-    (cancelDropsPendingAuth flags (ssOps st))
-    ("cancelled session operations: " ++ show flags))
-
--- | Plan the termination of one function's operation (an Init call
--- with a NULL mechanism). With none active nothing changes.
-planTerminate :: Model -> SessionId -> Operation -> PlanResult
-planTerminate model sid op = withSessionSid model sid $ \st ->
-  let before = ssOps st
-      after = cancelOperation op before
-  in Immediate (cancelCommit st after
-       (hasAuthPendingOp before && not (hasAuthPendingOp after))
-       ("terminated " ++ show op))
-
--- | Commit a session's surviving operations after a cancellation.
-cancelCommit :: SessionState -> SessionOps -> Bool -> String -> PreparedCommit
-cancelCommit st after dropsGrant why =
-  let before = ssOps st
-      delta = [DeltaSetSessionOps (ssId st) after | after /= before]
-      loginDelta = [DeltaSetSessionLogin (ssId st) LoginUser
-        | ssLogin st == LoginContextUser
-        , dropsGrant
-        ]
-  in PreparedCommit
-    { pcCode = CKR_OK
-    , pcDelta = StateDelta (delta ++ loginDelta)
-    , pcPersist = []
-    , pcOutputs = []
-    , pcReleases = retiredReleases before after
-    , pcReasons = [why]
-    }
-
--- | Plan Login: decode @(kind, principal, PIN verdict)@, run the
--- attempt, and commit. A denied attempt still persists its counter
--- movement (a rejection carrying a state delta); a token-wide grant
--- updates every session on the slot so a login through A is visible
--- through B, while a context grant touches only the calling session.
--- A context grant needs exactly one eligible active marked
--- operation on the calling session (binding by uniqueness), and a
--- context-PIN lockout while the user is logged in performs the full
--- logout transition rather than leaving ordinary login in place.
-planLogin :: Rules -> Model -> Request -> SessionState -> PlanResult
-planLogin rules model req st =
-  case parseLoginArgs (reqInput req) of
-    Nothing -> badArgs "malformed login arguments"
-    Just (kind, mName, pin) ->
-      let slot = ssSlot st
-      in case lookupTokenAuth model slot of
-        Nothing -> Reject Rejection
-          { rejCode = CKR_TOKEN_NOT_PRESENT
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["no token in slot"]
-          , rejCause = Nothing
-          }
-        Just auth ->
-          let roExists = any ssReadOnly (sessionsOnSlot model slot)
-          in case loginAttempt rules auth roExists
-              (hasSingleAuthPendingOp (ssOps st)) kind mName pin of
-            LoginDenied deny auth'
-              | contextLockout kind auth' ->
-                  let (authOut, _) = logoutToken auth'
-                      (lops, lrels) = logoutTransition model slot authOut
-                  in Reject Rejection
-                    { rejCode = denyCode deny
-                    , rejOutputs = []
-                    , rejDelta = StateDelta lops
-                    , rejReleases = lrels
-                    , rejReasons = ["login denied: " ++ show deny]
-                    , rejCause = Nothing
-                    }
-              | otherwise -> Reject Rejection
-              { rejCode = denyCode deny
-              , rejOutputs = []
-              , rejDelta = StateDelta (counterOps slot auth auth')
-              , rejReleases = []
-              , rejReasons = ["login denied: " ++ show deny]
-              , rejCause = Nothing
-              }
-            LoginGranted auth' granted ->
-              let others = case kind of
-                    LoginAsContext -> [ssId st]
-                    _ -> map ssId (sessionsOnSlot model slot)
-                  ops = DeltaSetTokenAuth slot auth'
-                    : map (`DeltaSetSessionLogin` granted) others
-              in Immediate PreparedCommit
-                { pcCode = CKR_OK
-                , pcDelta = StateDelta ops
-                , pcPersist = []
-                , pcOutputs = []
-                , pcReleases = []
-                , pcReasons = ["login granted: " ++ show kind]
-                }
-  where
-    counterOps slot before after
-      | before /= after = [DeltaSetTokenAuth slot after]
-      | otherwise = []
-    -- A context-PIN lockout while the user is logged in performs
-    -- the full logout transition (PKCS #11 3.2 section 4.10): the
-    -- locked role must not leave ordinary login in place.
-    contextLockout :: LoginKind -> TokenAuth -> Bool
-    contextLockout kind auth' =
-      kind == LoginAsContext
-        && taLogin auth' == Just AuthUser
-        && taUserLocked auth'
-
--- | Plan Logout: clear the token login, return every session on
--- the slot to public, delete every handle bound to a live
--- private object on the slot, destroy every private session object
--- on the slot (PKCS #11 3.2 section 5.6.10 - token objects and
--- public session objects survive), and retire every cached
--- operation bound to a private key on the slot
--- ('retirePrivateKeyOps'). Invalidated handles never resurrect: a
--- later login mints fresh bindings through discovery, and only for
--- objects that survived. Logging out a public token rejects with
--- 'CKR_USER_NOT_LOGGED_IN' and no mutation.
-planLogout :: Model -> SessionState -> PlanResult
-planLogout model st =
-  let slot = ssSlot st
-  in case lookupTokenAuth model slot of
-    Nothing -> Reject Rejection
-      { rejCode = CKR_TOKEN_NOT_PRESENT
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["no token in slot"]
-      , rejCause = Nothing
-      }
-    Just auth -> case logoutToken auth of
-      (_, False) -> Reject Rejection
-        { rejCode = CKR_USER_NOT_LOGGED_IN
-        , rejOutputs = []
-        , rejDelta = StateDelta []
-        , rejReleases = []
-        , rejReasons = ["token not logged in"]
-        , rejCause = Nothing
-        }
-      (auth', True) ->
-        let (ops, releases) = logoutTransition model slot auth'
-        in Immediate PreparedCommit
-          { pcCode = CKR_OK
-          , pcDelta = StateDelta ops
-          , pcPersist = []
-          , pcOutputs = []
-          , pcReleases = releases
-          , pcReasons = ["logout"]
-          }
-
--- | The full logout transition for a slot from an already-cleared
--- token auth: public sessions, deleted private handles, destroyed
--- private session objects, and retired private-key operations
--- (plus the live-stream releases retirement strands). Shared by
--- 'planLogout' and context-PIN lockout ('planLogin').
-logoutTransition :: Model -> SlotId -> TokenAuth -> ([DeltaOp], [ResourceRelease])
-logoutTransition model slot auth' =
-  let sessions = sessionsOnSlot model slot
-      retired s = retirePrivateKeyOps model (ssOps s)
-      ops = DeltaSetTokenAuth slot auth'
-        : map ((`DeltaSetSessionLogin` LoginPublic) . ssId) sessions
-        ++ map DeltaUnbindHandle (privateHandlesOnSlot model slot)
-        ++ [ DeltaSetSessionOps (ssId s) (retired s)
-           | s <- sessions, retired s /= ssOps s
-           ]
-        ++ [ DeltaDestroyObject oid
-           | (oid, ost) <- Map.toAscList (mObjects model)
-           , osSlot ost == slot
-           , objectPrivate ost
-           , isJust (osOwner ost)
-           ]
-      releases = concat
-        [ retiredReleases (ssOps s) (retired s)
-        | s <- sessions
-        ]
-  in (ops, releases)
-
--- | Plan InitToken: the pure half of token reinitialization -
--- fresh authentication state ('tokenAuthNew': public, epoch
--- zero, counters zero, nothing locked) plus the destruction of
--- every object on the slot. Handles bound to destroyed objects
--- go with them in 'publishDelta', so no
--- invalidated handle can resurrect. The durable half (token-row
--- replacement with the bumped generation and new label, owned
--- job drops, the new SO credential) commits alongside this
--- delta on the FFI's gate-held path; the new PIN bytes never
--- ride the request.
---
--- Authorization rides the request as the FFI's old-PIN verdict
--- (the SetPIN precedent: @so:ok|bad@, never the PIN bytes).
--- A bare slot argument is a first initialization - the token
--- carries no SO PIN yet, so there is nothing to check against
--- - and plans the wipe. A good verdict plans the wipe; a bad
--- verdict consumes one SO strike, exactly like a wrong SO
--- login (the reinit check is an authorization oracle, not a
--- free guess): the refusal carries the bumped SO counter and
--- locks deterministically at the policy limit, while objects
--- and every other auth half survive untouched. A locked SO
--- denies a bad verdict with @CKR_PIN_LOCKED@ and an empty
--- delta (the login/SetPIN locked-first order: a locked role
--- consumes nothing); the good verdict still grants through
--- the lock. The token check precedes the verdict either way:
--- a missing token reports @CKR_TOKEN_NOT_PRESENT@, since
--- there is no existing PIN to check against. A granted reinit
--- clears locks as part of the fresh-auth reset - presenting
--- the SO PIN authorizes the reset, which is the locked-SO
--- recovery path (besides the offline @store unlock@ repair,
--- no other call clears an SO lock).
---
--- Precondition: zero sessions on the slot. The FFI enforces it
--- (a snapshot pre-check plus a gate-held re-check, both
--- answering the FFI-owned @CKR_SESSION_EXISTS@): the core has
--- no slot universe for that code, the slot-scoped FFI
--- precedent, so the planner takes the precondition as given.
--- With zero sessions the login is necessarily already clear
--- (last-session-close logout), but the plan overwrites with
--- fresh state unconditionally rather than asserting it.
-planInitToken :: Rules -> Model -> Request -> PlanResult
-planInitToken rules model req =
-  case parseInitTokenArgs (reqInput req) of
-    Nothing -> badArgs "malformed init-token arguments"
-    Just (slot, verdict) -> case lookupTokenAuth model slot of
-      Nothing -> Reject Rejection
-        { rejCode = CKR_TOKEN_NOT_PRESENT
-        , rejOutputs = []
-        , rejDelta = StateDelta []
-        , rejReleases = []
-        , rejReasons = ["no token in slot"]
-        , rejCause = Nothing
-        }
-      -- Before the PIN: a refused call must not cost an attempt.
-      Just _
-        | Left deny <- admitWritable (tokenProtected model slot) False True ->
-            Reject (writeProtected deny)
-      Just auth -> case verdict of
-        Just PinIncorrect
-          | taSoLocked auth -> Reject Rejection
-              { rejCode = CKR_PIN_LOCKED
-              , rejOutputs = []
-              , rejDelta = StateDelta []
-              , rejReleases = []
-              , rejReasons = ["SO PIN mismatch: reinit refused; role locked"]
-              , rejCause = Nothing
-              }
-          | otherwise ->
-              let limit = epMaxPinAttempts (effectivePolicy rules)
-                  n' = taSoAttempts auth + 1
-                  code = if locksAt limit n' then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
-                  auth' = auth { taSoAttempts = n', taSoLocked = locksAt limit n' }
-              in Reject Rejection
-                { rejCode = code
-                , rejOutputs = []
-                , rejDelta = StateDelta [DeltaSetTokenAuth slot auth']
-                , rejReleases = []
-                , rejReasons = ["SO PIN mismatch: reinit refused"]
-                , rejCause = Nothing
-                }
-        _ ->
-          let destroys =
-                [ DeltaDestroyObject oid
-                | (oid, ost) <- Map.toAscList (mObjects model)
-                , osSlot ost == slot
-                ]
-          in Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta (DeltaSetTokenAuth slot tokenAuthNew : destroys)
-            , pcPersist = []
-            , pcOutputs = []
-            , pcReleases = []
-            , pcReasons = ["token reinitialized"]
-            }
-
--- | Decode InitToken arguments: @slot=\<nat\>@ with an
--- optional @,so:ok|bad@ reinit verdict (the FFI's old-PIN
--- check outcome; absent on a first initialization).
-parseInitTokenArgs :: BS.ByteString -> Maybe (SlotId, Maybe PinCheck)
-parseInitTokenArgs bs = case BC8.split ',' bs of
-  [slotPart] -> (, Nothing) <$> parseSlotPart slotPart
-  [slotPart, verdictPart] ->
-    (,) <$> parseSlotPart slotPart <*> (Just <$> parseVerdict verdictPart)
-  _ -> Nothing
-  where
-    parseSlotPart part = do
-      rest <- BS.stripPrefix (BC8.pack "slot=") part
-      SlotId <$> parseNat rest
-    parseVerdict part
-      | part == BC8.pack "so:ok" = Just PinCorrect
-      | part == BC8.pack "so:bad" = Just PinIncorrect
-      | otherwise = Nothing
-
--- | Parse a non-negative decimal integer; rejects empty and
--- non-digit input (the 'Haskoki.Session' reader precedent,
--- which this module cannot reuse: it is not exported).
-parseNat :: BS.ByteString -> Maybe Int
-parseNat bs
-  | BS.null bs = Nothing
-  | BC8.all (`elem` ['0' .. '9']) bs =
-      case BC8.readInt bs of
-        Just (n, rest) | BS.null rest, n >= 0 -> Just n
-        _ -> Nothing
-  | otherwise = Nothing
-
--- | Plan SetPIN: the session's role changes its own PIN. The
--- request reuses the login-argument shape (@user:ok|bad@,
--- @so:ok|bad@: role plus the FFI's old-PIN verdict - never the
--- PIN bytes); a context kind refuses (a one-operation grant
--- never changes credentials). The role comes from the SESSION
--- state, exactly like the reference state machine: a
--- read/write SO session changes the SO PIN, while a
--- read/write public, user, or context-acting-for-user session
--- changes the user PIN (the old PIN authenticates, so no
--- login is required); a read-only session refuses with
--- 'CKR_SESSION_READ_ONLY'. Check order: read-only first,
--- then the kind must agree with the session role (a
--- contradiction refuses with 'CKR_ARGUMENTS_BAD' - the FFI
--- never sends one), then a locked role denies with
--- 'CKR_PIN_LOCKED' (consuming nothing), then the verdict
--- decides. A wrong
--- old PIN bumps the role counter and locks deterministically
--- at the policy limit (a SetPIN strike counts exactly like a
--- login strike); a correct old PIN resets the role counter
--- (never unlocking a locked role - unreachable here, since
--- locked denies above). The new PIN bytes commit as the
--- durable credential fragment alongside this delta. Sessions
--- stay logged in: a PIN change, granted or denied, never logs
--- the token out.
-planSetPin :: Rules -> Model -> Request -> SessionState -> PlanResult
-planSetPin rules model req st =
-  case parseLoginArgs (reqInput req) of
-    Nothing -> badArgs "malformed set-pin arguments"
-    Just (kind, _, pin) -> case kind of
-      LoginAsContext -> badArgs "context sessions never change PINs"
-      _ ->
-        let slot = ssSlot st
-        in case lookupTokenAuth model slot of
-          Nothing -> Reject Rejection
-            { rejCode = CKR_TOKEN_NOT_PRESENT
-            , rejOutputs = []
-            , rejDelta = StateDelta []
-            , rejReleases = []
-            , rejReasons = ["no token in slot"]
-            , rejCause = Nothing
-            }
-          Just auth ->
-            let limit = epMaxPinAttempts (effectivePolicy rules)
-                kindIsSO = case kind of
-                  LoginAsSO -> True
-                  _ -> False
-                (roleLocked, roleAttempts) = case kind of
-                  LoginAsSO -> (taSoLocked auth, taSoAttempts auth)
-                  _ -> (taUserLocked auth, taUserAttempts auth)
-            in case admitWritable (tokenProtected model (ssSlot st)) (ssReadOnly st) True of
-              Left deny -> Reject Rejection
-                { rejCode = admitCode deny
-                , rejOutputs = []
-                , rejDelta = StateDelta []
-                , rejReleases = []
-                , rejReasons = ["set-pin denied: " ++ show deny]
-                , rejCause = Nothing
-                }
-              Right () -> if kindIsSO /= (ssLogin st == LoginSO)
-                then badArgs "set-pin role contradicts the session login"
-                else if roleLocked
-                  then Reject Rejection
-                    { rejCode = CKR_PIN_LOCKED
-                    , rejOutputs = []
-                    , rejDelta = StateDelta []
-                    , rejReleases = []
-                    , rejReasons = ["set-pin denied: role locked"]
-                    , rejCause = Nothing
-                    }
-                  else case pin of
-                    PinIncorrect ->
-                      let n' = roleAttempts + 1
-                          code = if locksAt limit n' then CKR_PIN_LOCKED else CKR_PIN_INCORRECT
-                          auth' = case kind of
-                            LoginAsSO -> auth
-                              { taSoAttempts = n', taSoLocked = locksAt limit n' }
-                            _ -> auth
-                              { taUserAttempts = n', taUserLocked = locksAt limit n' }
-                      in Reject Rejection
-                        { rejCode = code
-                        , rejOutputs = []
-                        , rejDelta = StateDelta [DeltaSetTokenAuth slot auth']
-                        , rejReleases = []
-                        , rejReasons = ["set-pin denied: old PIN incorrect"]
-                        , rejCause = Nothing
-                        }
-                    PinCorrect ->
-                      let auth' = case kind of
-                            LoginAsSO -> auth { taSoAttempts = 0 }
-                            _ -> auth { taUserAttempts = 0, taPinChanged = True }
-                          ops = [DeltaSetTokenAuth slot auth' | auth' /= auth]
-                      in Immediate PreparedCommit
-                        { pcCode = CKR_OK
-                        , pcDelta = StateDelta ops
-                        , pcPersist = []
-                        , pcOutputs = []
-                        , pcReleases = []
-                        , pcReasons = ["PIN changed"]
-                        }
-
--- | Handles bound to live private objects on a slot, ascending.
-privateHandlesOnSlot :: Model -> SlotId -> [ExternalHandle]
-privateHandlesOnSlot model slot =
-  [ h
-  | (h, b) <- Map.toAscList (mHandles model)
-  , Just ost <- [Map.lookup (hbObject b) (mObjects model)]
-  , osSlot ost == slot
-  , objectPrivate ost
-  ]
-
--- | Retire the cached operations a logout strands: every slot bound
--- to a private key object drops (its staged output retires with it
--- - staged bytes live in the same slot), as does every slot whose
--- key no longer resolves to a live object (destroy leaves 'ssOps'
--- intact, and staged recalls deliver without key resolution, so an
--- unresolvable key fails closed - its original classification is
--- unknowable and its staged bytes may be sensitive). Unkeyed
--- operations (digest) and live public-key operations survive: logout
--- ends private-key use, nothing else.
-retirePrivateKeyOps :: Model -> SessionOps -> SessionOps
-retirePrivateKeyOps model ops =
-  foldr removeSingle ops [ kind | kind <- [minBound .. maxBound], killSingle kind ]
-  where
-    killSingle kind = case lookupSingle ops kind of
-      Just active -> killKey (commonOf active)
-      Nothing -> False
-    killKey sc = case commonKey sc of
-      Just oid -> case Map.lookup oid (mObjects model) of
-        Just ost -> objectPrivate ost
-        Nothing -> True
-      Nothing -> False
-
--- | Releases for the live backend contexts retirement strands:
--- every dropped slot holding a live digest or HMAC context drains
--- with the commit, as the retired slot no longer references it
--- ('planSessionCancel', logout). Slots that survive keep theirs:
--- their finishers already released what they consumed.
-retiredReleases :: SessionOps -> SessionOps -> [ResourceRelease]
-retiredReleases before after =
-  [ ReleaseEngineResource rid
-  | kind <- [minBound .. maxBound]
-  , Just active <- [lookupSingle before kind]
-  , isNothing (lookupSingle after kind)
-  , Just rid <- [liveResourceOf (commonOf active)]
-  ]
-
 -- ---------------------------------------------------------------------------
 -- Operation routing
 -- ---------------------------------------------------------------------------
-
--- | Reject a malformed routed call. Malformed requests never touch state.
-rejectArgs :: String -> PlanResult
-rejectArgs why = Reject Rejection
-  { rejCode = CKR_ARGUMENTS_BAD
-  , rejOutputs = []
-  , rejDelta = StateDelta []
-  , rejReleases = []
-  , rejReasons = [why]
-  , rejCause = Nothing
-  }
 
 -- | The single byte output region a data call must describe.
 singleOutput :: Request -> Maybe (String, OutputIntent)
@@ -1196,7 +534,7 @@ planOutput
   -> SessionState
   -> PlanResult
 planOutput req kind step st = case singleOutput req of
-  Nothing -> rejectArgs "data calls need exactly one byte output region"
+  Nothing -> badArgs "data calls need exactly one byte output region"
   Just _ -> planData req kind step st
 
 -- | 'planOutput' for one-shot and final calls: when the slot holds
@@ -1214,7 +552,7 @@ planRetryable
   -> SessionState
   -> PlanResult
 planRetryable req kind step retry st = case singleOutput req of
-  Nothing -> rejectArgs "data calls need exactly one byte output region"
+  Nothing -> badArgs "data calls need exactly one byte output region"
   Just (_, intent)
     | stagedOneShotOnFinal (reqFunction req) kind (ssOps st) ->
         let ops' = removeSingle kind (ssOps st)
@@ -1369,29 +707,15 @@ packStep req st kind ops' st' outcome
   | otherwise = case soEffects outcome of
       [] -> case soPlan outcome of
         Just plan -> case planToOutputs plan of
-          Just outs -> Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta (opsDelta ++ loginDelta)
-            , pcPersist = []
-            , pcOutputs = outs
+          Just outs -> Immediate (success (opsDelta ++ loginDelta) (soReasons outcome))
+            { pcOutputs = outs
             , pcReleases = soReleases outcome
-            , pcReasons = soReasons outcome
             }
-          Nothing -> Reject Rejection
-            { rejCode = CKR_GENERAL_ERROR
-            , rejOutputs = []
-            , rejDelta = StateDelta (opsDelta ++ loginDelta)
-            , rejReleases = []
-            , rejReasons = ["unencodable output plan"]
-            , rejCause = Nothing
+          Nothing -> Reject (refusal CKR_GENERAL_ERROR ["unencodable output plan"])
+            { rejDelta = StateDelta (opsDelta ++ loginDelta)
             }
-        Nothing -> Immediate PreparedCommit
-          { pcCode = CKR_OK
-          , pcDelta = StateDelta (opsDelta ++ loginDelta)
-          , pcPersist = []
-          , pcOutputs = []
-          , pcReleases = soReleases outcome
-          , pcReasons = soReasons outcome
+        Nothing -> Immediate (success (opsDelta ++ loginDelta) (soReasons outcome))
+          { pcReleases = soReleases outcome
           }
       [fx] -> case singleOutput req of
         -- Silent steps (digest init/update, HMAC streaming
@@ -1414,14 +738,10 @@ packStep req st kind ops' st' outcome
                     (IntentBuffer 0) Nothing ops' st'' (ssOps st))
                 })
               (EffectCrypto fx)
-          | otherwise -> Reject Rejection
-              { rejCode = CKR_ARGUMENTS_BAD
-              , rejOutputs = []
-              , rejDelta = StateDelta (opsDelta ++ loginDelta)
-              , rejReleases = soReleases outcome
-              , rejReasons = ["data calls need exactly one byte output region"]
-              , rejCause = Nothing
-              }
+          | otherwise -> Reject (refusal CKR_ARGUMENTS_BAD ["data calls need exactly one byte output region"])
+            { rejDelta = StateDelta (opsDelta ++ loginDelta)
+            , rejReleases = soReleases outcome
+            }
         Just (name, intent) -> Execute
           (Reservation
             { resOperation = opName (reqFunction req)
@@ -1431,13 +751,8 @@ packStep req st kind ops' st' outcome
                 (retriedInput req) ops' st'' (ssOps st))
             })
           (EffectCrypto fx)
-      _ -> Reject Rejection
-        { rejCode = CKR_GENERAL_ERROR
-        , rejOutputs = []
-        , rejDelta = StateDelta (opsDelta ++ loginDelta)
-        , rejReleases = []
-        , rejReasons = ["planner emitted multiple effects"]
-        , rejCause = Nothing
+      _ -> Reject (refusal CKR_GENERAL_ERROR ["planner emitted multiple effects"])
+        { rejDelta = StateDelta (opsDelta ++ loginDelta)
         }
   where
     opsDelta = stepOpsDelta st ops'
@@ -1448,13 +763,9 @@ packStep req st kind ops' st' outcome
 -- stale-grant fixup, shared by 'packStep' and request-less aborts
 -- ('planMessageAbort').
 denyStep :: SessionState -> SessionState -> SessionOps -> StepOutcome -> PlanResult
-denyStep st st' ops' outcome = Reject Rejection
-  { rejCode = soCode outcome
-  , rejOutputs = []
-  , rejDelta = StateDelta (stepOpsDelta st ops' ++ stepLoginDelta st st'')
+denyStep st st' ops' outcome = Reject (refusal (soCode outcome) (soReasons outcome))
+  { rejDelta = StateDelta (stepOpsDelta st ops' ++ stepLoginDelta st st'')
   , rejReleases = soReleases outcome
-  , rejReasons = soReasons outcome
-  , rejCause = Nothing
   }
   where
     st'' = invalidateStaleGrant ops' st'
@@ -1504,46 +815,25 @@ cipherShapeArg o m
 -- classic counterpart, recording the message operation tag.
 planMessageInit :: Rules -> Model -> Request -> MsgFamily -> SessionState -> PlanResult
 planMessageInit rules model req fam st = case decodeInitInput (reqInput req) of
-  Nothing -> rejectArgs "malformed init arguments"
+  Nothing -> badArgs "malformed init arguments"
   Just (mech, permits, auth, params) ->
     let cop = msgFamilyOp fam
     in case cipherShapeArg cop mech of
-      Nothing -> Reject Rejection
-        { rejCode = CKR_MECHANISM_INVALID
-        , rejOutputs = []
-        , rejDelta = StateDelta []
-        , rejReleases = []
-        , rejReasons = ["no cipher shape for mechanism"]
-        , rejCause = Nothing
-        }
+      Nothing -> Reject (refusal CKR_MECHANISM_INVALID ["no cipher shape for mechanism"])
       Just cshape ->
         let key = fmap (\h -> KeyPolicy h permits auth) (reqHandle req)
             args = InitArgs cop mech params key cshape Nothing
             env = OpEnv (rulesRegistry rules) (rulesCaps rules) model
             (ops', outcome) = initMessageOperation fam env (ssOps st) st args
         in if ioCode outcome == CKR_OK
-          then Immediate PreparedCommit
-            { pcCode = CKR_OK
-            , pcDelta = StateDelta [DeltaSetSessionOps (ssId st) ops']
-            , pcPersist = []
-            , pcOutputs = []
-            , pcReleases = []
-            , pcReasons = ioReasons outcome
-            }
-          else Reject Rejection
-            { rejCode = ioCode outcome
-            , rejOutputs = []
-            , rejDelta = StateDelta []
-            , rejReleases = []
-            , rejReasons = ioReasons outcome
-            , rejCause = Nothing
-            }
+          then Immediate (success [DeltaSetSessionOps (ssId st) ops'] (ioReasons outcome))
+          else Reject (refusal (ioCode outcome) (ioReasons outcome))
 
 -- | Plan a message-begin: decode the per-message parameters and open
 -- the inner message.
 planMsgBegin :: Request -> MsgFamily -> SessionState -> PlanResult
 planMsgBegin req fam st = case decodeMsgBegin (reqInput req) of
-  Nothing -> rejectArgs "malformed message-begin arguments"
+  Nothing -> badArgs "malformed message-begin arguments"
   Just b -> planData req (msgFamilyKind fam)
     (\ops s -> planMessageBegin ops s fam b) st
 
@@ -1551,7 +841,7 @@ planMsgBegin req fam st = case decodeMsgBegin (reqInput req) of
 -- executing when the message concludes with output.
 planMsgNext :: Request -> MsgFamily -> SessionState -> PlanResult
 planMsgNext req fam st = case decodeMsgNext fam (reqInput req) of
-  Nothing -> rejectArgs "malformed message-next arguments"
+  Nothing -> badArgs "malformed message-next arguments"
   Just n -> planRetryable req (msgFamilyKind fam)
     (\ops s -> planMessageNext ops s fam n) (retryMsgNextFor fam n) st
 
@@ -1559,7 +849,7 @@ planMsgNext req fam st = case decodeMsgNext fam (reqInput req) of
 -- executing its single effect.
 planMsgOneShot :: Request -> MsgFamily -> SessionState -> PlanResult
 planMsgOneShot req fam st = case decodeMsgOneShot fam (reqInput req) of
-  Nothing -> rejectArgs "malformed one-shot message arguments"
+  Nothing -> badArgs "malformed one-shot message arguments"
   Just o -> planRetryable req (msgFamilyKind fam)
     (\ops s -> planMessageOneShot ops s fam "" o) (retryMsgOneShotFor fam o) st
 
@@ -1586,13 +876,8 @@ finishEffect
   -> Either Rejection PreparedCommit
 finishEffect _rules model res result =
   case reservationStale model res of
-    Just stale -> Left Rejection
-      { rejCode = CKR_GENERAL_ERROR
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = staleReleases result
-      , rejReasons = ["stale reservation: " ++ show stale]
-      , rejCause = Nothing
+    Just stale -> Left (refusal CKR_GENERAL_ERROR ["stale reservation: " ++ show stale])
+      { rejReleases = staleReleases result
       }
     Nothing -> case resStep res of
       Nothing -> legacy result
@@ -1600,35 +885,17 @@ finishEffect _rules model res result =
   where
     legacy :: EngineResult -> Either Rejection PreparedCommit
     legacy (EngineFail f) = Left (failureRejection f)
-    legacy (EngineOkBytes bs) = Right PreparedCommit
-      { pcCode = CKR_OK
-      , pcDelta = StateDelta []
-      , pcPersist = []
-      , pcOutputs = []
-      , pcReleases = []
-      , pcReasons = ["engine ok: " ++ show (BS.length bs) ++ " bytes"]
-      }
+    legacy (EngineOkBytes bs) = Right (success [] ["engine ok: " ++ show (BS.length bs) ++ " bytes"])
     legacy (EngineOkValid v) = Left (failureRejection
       (BackendBadParam "finish" ("verdict without a crypto step: " ++ show v)))
-    legacy (EngineOkResource rid) = Right PreparedCommit
-      { pcCode = CKR_OK
-      , pcDelta = StateDelta []
-      , pcPersist = []
-      , pcOutputs = []
+    legacy (EngineOkResource rid) = Right (success [] ["engine resource: " ++ show rid])
+      { pcOutputs = []
       -- Attach the rid (the stale-orphan precedent) -
       -- the commit-application site drains it instead of leaking it.
       , pcReleases = [ReleaseEngineResource rid]
-      , pcReasons = ["engine resource: " ++ show rid]
       }
     failureRejection :: BackendFailure -> Rejection
-    failureRejection f = Rejection
-      { rejCode = CKR_GENERAL_ERROR
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["backend failure: " ++ show f]
-      , rejCause = Nothing
-      }
+    failureRejection f = refusal CKR_GENERAL_ERROR ["backend failure: " ++ show f]
 
 -- | Releases for a stale finish: a resource answer whose
 -- reservation went stale is an orphan the backend allocated but no
@@ -1660,14 +927,9 @@ finishStep model step result = case runFinisher step (toCrypto result) of
         , pcReasons = soReasons outcome
         }
     Nothing
-      | soCode outcome == CKR_OK -> Right PreparedCommit
-          { pcCode = CKR_OK
-          , pcDelta = StateDelta (stepDelta ops'')
-          , pcPersist = []
-          , pcOutputs = []
-          , pcReleases = soReleases outcome
-          , pcReasons = soReasons outcome
-          }
+      | soCode outcome == CKR_OK -> Right (success (stepDelta ops'') (soReasons outcome))
+        { pcReleases = soReleases outcome
+        }
       | otherwise -> Left (stepRejection (soCode outcome) ops''
           (soReleases outcome) (soReasons outcome)
           (keptCause (csFunction step) (toCrypto result) (soCode outcome)))
@@ -1675,12 +937,9 @@ finishStep model step result = case runFinisher step (toCrypto result) of
     noteCall ops = case csInput step of
       Just input -> noteStagedCall (csKind step) input (ssOps (csSession step)) ops
       Nothing -> ops
-    stepRejection code ops'' releases reasons cause = Rejection
-      { rejCode = code
-      , rejOutputs = []
-      , rejDelta = StateDelta (stepDelta ops'')
+    stepRejection code ops'' releases reasons cause = (refusal code reasons)
+      { rejDelta = StateDelta (stepDelta ops'')
       , rejReleases = releases
-      , rejReasons = reasons
       , rejCause = cause
       }
     stepDelta ops'' =

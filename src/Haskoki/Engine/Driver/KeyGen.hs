@@ -13,23 +13,24 @@ module Haskoki.Engine.Driver.KeyGen
   , mlKemAlg
   , mlDsaAlg
   , slhDsaAlg
-  , toPqcKem
   ) where
 
 import Data.Bits (popCount, xor)
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as BC8
 import Data.ByteString (ByteString)
+import Data.List (find)
 
 import Haskoki.Engine.Backend
   ( EngineResult (..)
   , KeyMaterial (..)
-  , PqcKemAlg (..)
   , PqcSigAlg (..)
+  , keyMaterialBytes
   )
-import Haskoki.Engine.Driver.Common (keyBytesOf)
+import Haskoki.Der (mldsaTable, slhdsaTable)
 import Haskoki.Engine.Driver.Result (toCryptoError)
-import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
-import Haskoki.Operation.Kem (KemAlg (..))
+import Haskoki.Operation.Effect (CryptoResult (..))
+import Haskoki.Operation.Kem (KemAlg, kemAlgNum, parameterSetName)
 import Haskoki.Operation.KeyManagement (encodeKeyPair)
 
 -- | Parity keygen answers: the backend mints random bytes and the
@@ -60,52 +61,22 @@ toPrefixedPair prefix (EngineOk (priv, mPub)) = toKeyPair (EngineOk (prefixMat p
 toPrefixedPair _ (EngineFail err) = GotCryptoError (toCryptoError err)
 
 -- | Keygen answers: the framed private half plus the optional public
--- half. A backend reference (rather than owned material) cannot
--- cross to the object store and fails loudly.
+-- half.
 toKeyPair :: EngineResult (KeyMaterial, Maybe KeyMaterial) -> CryptoResult
-toKeyPair (EngineOk (priv, mPub)) = case (keyBytesOf priv, traverse keyBytesOf mPub) of
-  (Just p, Just q) -> GotBytes (encodeKeyPair p q)
-  _ -> GotCryptoError (CryptoFailed "driver: keygen returned an unexportable reference")
 toKeyPair (EngineFail err) = GotCryptoError (toCryptoError err)
+toKeyPair (EngineOk (priv, mPub)) =
+  GotBytes (encodeKeyPair (keyMaterialBytes priv) (fmap keyMaterialBytes mPub))
 
--- | ML-KEM parameter-set numbers onto backend algorithms.
-mlKemAlg :: Int -> Maybe PqcKemAlg
-mlKemAlg n = case n of
-  512 -> Just ML_KEM_512
-  768 -> Just ML_KEM_768
-  1024 -> Just ML_KEM_1024
-  _ -> Nothing
+-- | The ML-KEM set of a parameter-set number.
+mlKemAlg :: Int -> Maybe KemAlg
+mlKemAlg n = find ((== n) . kemAlgNum) [minBound .. maxBound]
 
--- | ML-DSA parameter-set ids (@CKP_ML_DSA_44\/65\/87@) onto
--- backend algorithms.
-mlDsaAlg :: Int -> Maybe PqcSigAlg
-mlDsaAlg n = case n of
-  1 -> Just ML_DSA_44
-  2 -> Just ML_DSA_65
-  3 -> Just ML_DSA_87
-  _ -> Nothing
+-- | The ML-DSA and SLH-DSA sets of a @CKA_PARAMETER_SET@ value.
+mlDsaAlg, slhDsaAlg :: Int -> Maybe PqcSigAlg
+mlDsaAlg = setOfCkp mldsaTable
+slhDsaAlg = setOfCkp slhdsaTable
 
--- | SLH-DSA parameter-set ids (@CKP_SLH_DSA_*@) onto backend
--- algorithms.
-slhDsaAlg :: Int -> Maybe PqcSigAlg
-slhDsaAlg n = case n of
-  1 -> Just SLH_DSA_SHA2_128s
-  2 -> Just SLH_DSA_SHAKE_128s
-  3 -> Just SLH_DSA_SHA2_128f
-  4 -> Just SLH_DSA_SHAKE_128f
-  5 -> Just SLH_DSA_SHA2_192s
-  6 -> Just SLH_DSA_SHAKE_192s
-  7 -> Just SLH_DSA_SHA2_192f
-  8 -> Just SLH_DSA_SHAKE_192f
-  9 -> Just SLH_DSA_SHA2_256s
-  10 -> Just SLH_DSA_SHAKE_256s
-  11 -> Just SLH_DSA_SHA2_256f
-  12 -> Just SLH_DSA_SHAKE_256f
-  _ -> Nothing
-
--- | Planner KEM sets onto backend algorithms.
-toPqcKem :: KemAlg -> PqcKemAlg
-toPqcKem alg = case alg of
-  KemMl512 -> ML_KEM_512
-  KemMl768 -> ML_KEM_768
-  KemMl1024 -> ML_KEM_1024
+setOfCkp :: [(ByteString, ByteString, Int, Int, Int, Int)] -> Int -> Maybe PqcSigAlg
+setOfCkp table n =
+  find (\alg -> BC8.pack (parameterSetName alg) `elem` [ name | (name, _, _, _, _, ckp) <- table, ckp == n ])
+    [minBound .. maxBound]

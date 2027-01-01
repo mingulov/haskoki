@@ -322,27 +322,12 @@ int hsk_ossl4_env_load_gated(hsk_ossl4_test_gate_t *g, hsk_ossl4_env_t *env,
 hsk_ossl4_md_t *hsk_ossl4_digest_init_gated(hsk_ossl4_test_gate_t *g,
                                            OSSL_LIB_CTX *ctx,
                                            const char *mdname,
-                                           const char *propq)
+                                           const char *propq, int outsize)
 {
     hsk_ossl4_md_t *h;
     if (hsk_test_gate_consume_alloc_fail(g))
         return NULL;
-    h = hsk_ossl4_digest_init_core(g, ctx, mdname, propq);
-    if (h != NULL)
-        hsk_ossl4_test_gate_note_digest(g, 1);
-    return h;
-}
-
-hsk_ossl4_md_t *hsk_ossl4_digest_init_sized_gated(hsk_ossl4_test_gate_t *g,
-                                                 OSSL_LIB_CTX *ctx,
-                                                 const char *mdname,
-                                                 const char *propq,
-                                                 int outsize)
-{
-    hsk_ossl4_md_t *h;
-    if (hsk_test_gate_consume_alloc_fail(g))
-        return NULL;
-    h = hsk_ossl4_digest_init_sized_core(g, ctx, mdname, propq, outsize);
+    h = hsk_ossl4_digest_init_core(g, ctx, mdname, propq, outsize);
     if (h != NULL)
         hsk_ossl4_test_gate_note_digest(g, 1);
     return h;
@@ -351,22 +336,11 @@ hsk_ossl4_md_t *hsk_ossl4_digest_init_sized_gated(hsk_ossl4_test_gate_t *g,
 long hsk_ossl4_digest_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,
                            const char *mdname, const char *propq,
                            const unsigned char *msg, size_t msglen,
-                           unsigned char **out)
+                           int outsize, unsigned char **out)
 {
     if (hsk_test_gate_consume_alloc_fail(g))
         return HSK_OSSL4_ERR_NOMEM;
-    return hsk_ossl4_digest(ctx, mdname, propq, msg, msglen, out);
-}
-
-long hsk_ossl4_digest_sized_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,
-                                 const char *mdname, const char *propq,
-                                 const unsigned char *msg, size_t msglen,
-                                 int outsize, unsigned char **out)
-{
-    if (hsk_test_gate_consume_alloc_fail(g))
-        return HSK_OSSL4_ERR_NOMEM;
-    return hsk_ossl4_digest_sized(ctx, mdname, propq, msg, msglen, outsize,
-                                 out);
+    return hsk_ossl4_digest(ctx, mdname, propq, msg, msglen, outsize, out);
 }
 
 long hsk_ossl4_digest_xof_gated(hsk_ossl4_test_gate_t *g, OSSL_LIB_CTX *ctx,

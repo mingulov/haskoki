@@ -22,7 +22,7 @@ import Haskoki.Engine.Driver.Gmac (gmacFor)
 import Haskoki.Engine.Driver.Hmac (hmacSpecFor, isHmacMech)
 import Haskoki.Engine.Driver.Hotp (hotpFor, isHotpMech)
 import Haskoki.Engine.Driver.Kmac (isKmacMech, kmacSpecFor)
-import Haskoki.Engine.Driver.MlDsa (isMldsaMech, mldsaRefusalFor, mldsaSpecFor)
+import Haskoki.Engine.Driver.PqcSign (isPqcSignMech, pqcSignRefusalFor, pqcSignSpecFor)
 import Haskoki.Engine.Driver.Poly1305 (isPoly1305Mech, poly1305MacFor)
 import Haskoki.Engine.Driver.Result (toBytes, toVerifyBool, toVerifyUnit)
 import Haskoki.Engine.Driver.Rsa
@@ -35,7 +35,6 @@ import Haskoki.Engine.Driver.Rsa
   , rsaX509SigFor
   , rsaX931SigFor
   )
-import Haskoki.Engine.Driver.SlhDsa (isSlhdsaMech, slhdsaRefusalFor, slhdsaSpecFor)
 import Haskoki.Engine.Driver.Ssl3 (isSsl3MacMech, ssl3MacFor)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Registry (MechanismId)
@@ -73,8 +72,7 @@ signerFor env mech params = asum
   , perKey isEcdsaMech ecdsaSpecFor ecdsaRefusal
   , perKey isDsaMech (\m p _ -> dsaSpecFor m p) dsaRefusal
   , perKey isEddsaMech eddsaSpecFor eddsaRefusal
-  , perKey isMldsaMech mldsaSpecFor (mldsaRefusalFor mech)
-  , perKey isSlhdsaMech slhdsaSpecFor (slhdsaRefusalFor mech)
+  , perKey isPqcSignMech pqcSignSpecFor (pqcSignRefusalFor mech)
   ]
   where
     -- Parameters that do not fit refuse before the key is looked up.

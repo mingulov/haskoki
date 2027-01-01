@@ -124,9 +124,8 @@ import Haskoki.Recipe.Ssl3
   , ssl3ParamsValid
   , ssl3RecipeFor
   )
-import Haskoki.Recipe.MlDsa (mldsaParamsValid, mldsaRecipeFor)
+import Haskoki.Recipe.PqcSign (pqcSignParamsValid, pqcSignRecipeFor)
 import Haskoki.Recipe.MuGen (MuRecipe, decodeMuParams, muParamsValid, muRecipeFor)
-import Haskoki.Recipe.SlhDsa (slhdsaParamsValid, slhdsaRecipeFor)
 import Haskoki.Recipe.Otp (hotpParamsValid, hotpRecipeFor)
 import Haskoki.Recipe.RsaOaep (rsaOaepParamsValid, rsaOaepRecipeFor)
 import Haskoki.Recipe.RsaPkcs1 (rsaPkcs1ParamsValid, rsaPkcs1RecipeFor)
@@ -493,14 +492,10 @@ checkMechParams args
   , not (eddsaParamsValid r (iaParams args)) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
         "EdDSA mechanism parameters rejected by the recipe")
-  | Just r <- mldsaRecipeFor (iaMech args)
-  , not (mldsaParamsValid r (iaParams args)) =
+  | Just r <- pqcSignRecipeFor (iaMech args)
+  , not (pqcSignParamsValid r (iaParams args)) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "ML-DSA mechanism parameters rejected by the recipe")
-  | Just r <- slhdsaRecipeFor (iaMech args)
-  , not (slhdsaParamsValid r (iaParams args)) =
-      Left (mkDeny CKR_MECHANISM_PARAM_INVALID
-        "SLH-DSA mechanism parameters rejected by the recipe")
+        "ML-DSA or SLH-DSA mechanism parameters rejected by the recipe")
   | Just r <- cmacRecipeFor (iaMech args)
   , not (cmacParamsValid r (iaParams args)) =
       Left (mkDeny CKR_MECHANISM_PARAM_INVALID

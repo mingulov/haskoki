@@ -151,13 +151,13 @@ caseKemLengthQuery = withSynth $ \answer -> do
   st <- getSession m0
   (m1, pubH, _) <- genKemPair answer m0 st
   let before = Map.size (mObjects m1)
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 secretTmpl IntentNull of
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 secretTmpl IntentNull of
     KeyImmediate (Immediate c) -> do
       assertEqual "query code" CKR_OK (pcCode c)
       assertEqual "query publishes nothing" (StateDelta []) (pcDelta c)
       assertEqual "query answers the ct length"
         [NativeOutput (RegionBytes "ciphertext" IntentNull)
-          (encodeValue (ValULong (fromIntegral (kemCtLen KemMl768))))]
+          (encodeValue (ValULong (fromIntegral (kemCtLen ML_KEM_768))))]
         (pcOutputs c)
       m2 <- expectRight (publishDelta m1 (pcDelta c))
       assertEqual "no key created" before (Map.size (mObjects m2))
@@ -169,9 +169,9 @@ caseKemEncaps = withSynth $ \answer -> do
   st <- getSession m0
   (m1, pubH, _) <- genKemPair answer m0 st
   let before = Map.size (mObjects m1)
-      ctLen = kemCtLen KemMl768
+      ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
-  (ct1, h) <- case planKemEncaps m1 st mlKemMech pubH KemMl768 secretTmpl intent of
+  (ct1, h) <- case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 secretTmpl intent of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -194,7 +194,7 @@ caseKemEncaps = withSynth $ \answer -> do
       pure (ct, hh)
     other -> assertFailure ("encaps plan is not an effect: " ++ show other) >> undefined
   -- Deterministic test engine: the same key encapsulates the same bytes.
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 secretTmpl intent of
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 secretTmpl intent of
     KeyEffect pw fx -> do
       res <- answer m1 fx
       c <- finishCommit m1 st pw res 1
@@ -212,8 +212,8 @@ caseKemEncapsShort = withSynth $ \answer -> do
   st <- getSession m0
   (m1, pubH, _) <- genKemPair answer m0 st
   let before = Map.size (mObjects m1)
-      ctLen = kemCtLen KemMl768
-  case planKemEncaps m1 st mlKemMech pubH KemMl768 secretTmpl (IntentBuffer 100) of
+      ctLen = kemCtLen ML_KEM_768
+  case planKemEncaps m1 st mlKemMech pubH ML_KEM_768 secretTmpl (IntentBuffer 100) of
     KeyImmediate (Reject r) -> do
       assertEqual "short code" CKR_BUFFER_TOO_SMALL (rejCode r)
       assertEqual "short publishes nothing" (StateDelta []) (rejDelta r)

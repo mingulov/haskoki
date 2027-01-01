@@ -28,7 +28,8 @@ import Haskoki.Engine.Backend
   , CryptoBackend (..)
   , DigestAlg (..)
   , EngineResult (..)
-  , KeyMaterial (..)
+  , KeyMaterial
+  , keyMaterialBytes
   )
 import Haskoki.Engine.Driver.Result (toCryptoError)
 import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
@@ -74,7 +75,7 @@ runMuGen env ex mkey input = case muTR ex of
     | BS.length tr == muTrLen -> finalize tr
     | otherwise -> bad "driver: mu TR is not 64 bytes"
   Nothing -> case mkey of
-    Just mat -> case keyDer mat >>= mldsaSpkiFields of
+    Just mat -> case mldsaSpkiFields (keyMaterialBytes mat) of
       Just (_, pk) -> do
         r <- digestXof env D_SHAKE256 pk muTrLen
         case r of
@@ -82,16 +83,13 @@ runMuGen env ex mkey input = case muTR ex of
           EngineOk tr
             | BS.length tr == muTrLen -> finalize tr
             | otherwise -> bad "driver: mu TR squeeze is not 64 bytes"
-      Nothing -> case keyDer mat >>= mldsaPrivateExpanded of
+      Nothing -> case mldsaPrivateExpanded (keyMaterialBytes mat) of
         Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
           "mu key is not a well-formed ML-DSA key"))
         Just expanded -> finalize (BS.take muTrLen (BS.drop 64 expanded))
     Nothing -> pure (GotCryptoError (CryptoBadKey "driver"
       "mu binds no key for the handle leg"))
   where
-    keyDer (KeyBytes b) = Just b
-    keyDer (KeyDer b) = Just b
-    keyDer _ = Nothing
     finalize tr = do
       let prefix = tr <> BS.singleton 0
             <> BS.singleton (fromIntegral (BS.length (muCtx ex)))

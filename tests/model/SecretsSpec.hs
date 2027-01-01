@@ -17,7 +17,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase)
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.Engine.Backend (KeyMaterial (..), KeyRef (..))
+import Haskoki.Engine.Backend (KeyMaterial (..))
 import Haskoki.Model (Model (..), ObjectState (..), emptyModel)
 import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.KeyManagement
@@ -58,7 +58,6 @@ spec = testGroup "Secrets discipline"
   [ testCase "attr value redacted" caseAttrValue
   , testCase "key material bytes redacted" caseKeyBytes
   , testCase "key material DER redacted" caseKeyDer
-  , testCase "key reference shown (control)" caseKeyRefShown
   , testCase "object state redacted" caseObjectState
   , testCase "model redacted" caseModel
   , testCase "pending object redacted" casePendingObject
@@ -111,12 +110,6 @@ caseKeyDer = do
   let s = show (KeyDer keyCanary)
   assertAbsent "key DER" keyCanaryStr s
   assertMarker "key DER" s
-
-caseKeyRefShown :: IO ()
-caseKeyRefShown =
-  assertBool "key ref hidden"
-    ("RSA-2048" `isInfixOf`
-      show (KeyRefMaterial (KeyRef (EngineResourceId 7) "RSA-2048")))
 
 seededObject :: ObjectState
 seededObject = ObjectState

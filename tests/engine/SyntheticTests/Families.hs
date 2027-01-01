@@ -55,7 +55,7 @@ import Haskoki.Engine.Backend
   , KeyGenSpec (..)
   , KeyMaterial (..)
   , OaepParams (..)
-  , PqcKemAlg (..)
+  , KemAlg (..)
   , RsaCipherParams (..)
   , PqcSigAlg (..)
   , SigSpec (..)

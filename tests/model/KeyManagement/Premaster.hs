@@ -352,13 +352,13 @@ caseKemAllowedMechanisms = withSynth $ \answer -> do
   (m2, pubOtherH, privOtherH) <- genPair m1
     (kemPubTmpl ++ [(AttrAllowedMechanisms, otherList)])
     (kemPrivTmpl ++ [(AttrAllowedMechanisms, otherList)])
-  let ctLen = kemCtLen KemMl768
+  let ctLen = kemCtLen ML_KEM_768
       intent = IntentBuffer (fromIntegral ctLen)
-  case planKemEncaps m2 st mlKemMech pubOtherH KemMl768 secretTmpl intent of
+  case planKemEncaps m2 st mlKemMech pubOtherH ML_KEM_768 secretTmpl intent of
     KeyDenied (KeyDeny code _) ->
       assertEqual "unlisted encaps" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("unlisted encaps must deny, got: " ++ show other)
-  ct <- case planKemEncaps m2 st mlKemMech pubListedH KemMl768 secretTmpl intent of
+  ct <- case planKemEncaps m2 st mlKemMech pubListedH ML_KEM_768 secretTmpl intent of
     KeyEffect pw fx -> do
       res <- answer m2 fx
       c <- finishCommit m2 st pw res 1
@@ -366,11 +366,11 @@ caseKemAllowedMechanisms = withSynth $ \answer -> do
         (NativeOutput (RegionBytes "ciphertext" _) ct0 : _) -> pure ct0
         _ -> assertFailure "no ciphertext output" >> undefined
     other -> assertFailure ("listed encaps must plan, got: " ++ show other) >> undefined
-  case planKemDecaps m2 st mlKemMech privOtherH KemMl768 ct secretTmpl of
+  case planKemDecaps m2 st mlKemMech privOtherH ML_KEM_768 ct secretTmpl of
     KeyDenied (KeyDeny code _) ->
       assertEqual "unlisted decaps" CKR_KEY_FUNCTION_NOT_PERMITTED code
     other -> assertFailure ("unlisted decaps must deny, got: " ++ show other)
-  case planKemDecaps m2 st mlKemMech privListedH KemMl768 ct secretTmpl of
+  case planKemDecaps m2 st mlKemMech privListedH ML_KEM_768 ct secretTmpl of
     KeyEffect _ _ -> pure ()
     other -> assertFailure ("listed decaps must plan, got: " ++ show other)
 

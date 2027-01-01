@@ -294,8 +294,8 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
   -- KEM outputs take the same default: the encaps and decaps
   -- secrets read false.
   (m5, kemPubH, kemPrivH) <- genKemPair answer m4 st
-  let ctLen = kemCtLen KemMl768
-  (m6, kemSecH, kemCt) <- case planKemEncaps m5 st mlKemMech kemPubH KemMl768 secretTmpl
+  let ctLen = kemCtLen ML_KEM_768
+  (m6, kemSecH, kemCt) <- case planKemEncaps m5 st mlKemMech kemPubH ML_KEM_768 secretTmpl
       (IntentBuffer (fromIntegral ctLen)) of
     KeyEffect pw fx -> do
       res <- answer m5 fx
@@ -309,7 +309,7 @@ caseDeriveDefaultsFalse = withSynth $ \answer -> do
     other -> assertFailure ("encaps plan is not an effect: " ++ show other) >> undefined
   assertViewFalse "kem-secret" m6 kemSecH
   assertReadFalse "kem-secret" m6 st kemSecH
-  (m7, kemDecH) <- case planKemDecaps m6 st mlKemMech kemPrivH KemMl768 kemCt secretTmpl of
+  (m7, kemDecH) <- case planKemDecaps m6 st mlKemMech kemPrivH ML_KEM_768 kemCt secretTmpl of
     KeyEffect pw fx -> do
       res <- answer m6 fx
       c <- finishCommit m6 st pw res 1

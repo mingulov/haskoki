@@ -36,7 +36,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (Sp800Exec (..), Sp800Prf (..), sp800ParamsFor)
-import Haskoki.FFI.NativeParams (sp800StructToCanonical)
+import Haskoki.FFI.NativeParams (sp800ToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -235,13 +235,13 @@ caseStruct = do
   let input = sp800FrameInput 32 32 oracleFixed
       iv = BS.pack [0 .. 15]
   assertEqual "hmac prf" (Just (encodeSp800Params (Sp800Params 4 iv input)))
-    (sp800StructToCanonical ckm_SHA256_HMAC input iv)
+    (sp800ToCanonical ckm_SHA256_HMAC input iv)
   assertEqual "general names the same prf" (Just oracleFrame)
-    (sp800StructToCanonical ckm_SHA256_HMAC_GENERAL input BS.empty)
+    (sp800ToCanonical ckm_SHA256_HMAC_GENERAL input BS.empty)
   assertEqual "aes-cmac prf" (Just (encodeSp800Params (Sp800Params 14 BS.empty input)))
-    (sp800StructToCanonical ckm_AES_CMAC input BS.empty)
-  assertEqual "rsa is no prf" Nothing (sp800StructToCanonical ckm_SHA256_RSA_PKCS input BS.empty)
-  assertEqual "unserved hmac is no prf" Nothing (sp800StructToCanonical ckm_MD2_HMAC input BS.empty)
+    (sp800ToCanonical ckm_AES_CMAC input BS.empty)
+  assertEqual "rsa is no prf" Nothing (sp800ToCanonical ckm_SHA256_RSA_PKCS input BS.empty)
+  assertEqual "unserved hmac is no prf" Nothing (sp800ToCanonical ckm_MD2_HMAC input BS.empty)
 
 -- planDerive pins (light model harness: one secret base key + handle)
 -- ---------------------------------------------------------------------------

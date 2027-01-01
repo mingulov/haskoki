@@ -247,6 +247,7 @@ module Haskoki.FFI.Standard
 import Haskoki.FFI.Standard.Wrap
 import Haskoki.FFI.Notify
 import Haskoki.FFI.Standard.Instance
+import Haskoki.FFI.Standard.Store
 import Haskoki.FFI.Standard.Pure
 import Haskoki.FFI.Standard.Async
 import Haskoki.FFI.Standard.Publish

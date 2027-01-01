@@ -53,6 +53,7 @@ module Haskoki.Session
     -- * Request-argument codecs
   , parseOpenArgs
   , parseLoginArgs
+  , parseNat
   ) where
 
 import Data.ByteString (ByteString)

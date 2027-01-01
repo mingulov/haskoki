@@ -26,7 +26,7 @@ static void live_1000_run(hsk_ossl4_test_gate_t *g, long n, int check)
         return;
     }
     for (i = 0; i < n; i++) {
-        h[i] = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "");
+        h[i] = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "", 0);
         if (h[i] == NULL) {
             g_reason = "init";
             free(h);
@@ -71,7 +71,7 @@ static void credit_run(hsk_ossl4_test_gate_t *g, int bogus)
     hsk_ossl4_md_t *h[N];
     int i;
     for (i = 0; i < N; i++) {
-        h[i] = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "");
+        h[i] = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "", 0);
         if (h[i] == NULL) {
             g_reason = "init";
             return;
@@ -120,17 +120,17 @@ static void case_address_reuse(void)
     hsk_ossl4_md_t *a, *b;
     long before, hits0;
     REQ(g1 != NULL && g2 != NULL, "gate");
-    a = hsk_ossl4_digest_init_gated(g1, g_lib, "SHA256", "");
+    a = hsk_ossl4_digest_init_gated(g1, g_lib, "SHA256", "", 0);
     REQ(a != NULL, "warm-init");
     hsk_ossl4_digest_free(a);
     before = mark_live();
-    a = hsk_ossl4_digest_init_gated(g1, g_lib, "SHA256", "");
+    a = hsk_ossl4_digest_init_gated(g1, g_lib, "SHA256", "", 0);
     REQ(a != NULL, "init-a");
     hits0 = trk_stash_hits;
     if (!g_noarm)
         trk_reuse_target = a;
     hsk_ossl4_digest_free(a);
-    b = hsk_ossl4_digest_init_gated(g2, g_lib, "SHA256", "");
+    b = hsk_ossl4_digest_init_gated(g2, g_lib, "SHA256", "", 0);
     REQ(b != NULL, "init-b");
     g_seam = (b == a && trk_stash_hits == hits0 + 1);
     REQ(g_seam, "seam-not-fired");
@@ -152,7 +152,7 @@ static void case_address_reuse(void)
 static void copy_fault_run(hsk_ossl4_test_gate_t *g, int arm, int measure)
 {
     unsigned char *out = NULL;
-    long rc = hsk_ossl4_digest_gated(g, g_lib, "SHA256", "", abc, 3, &out);
+    long rc = hsk_ossl4_digest_gated(g, g_lib, "SHA256", "", abc, 3, 0, &out);
     if (rc != 32 || out == NULL) {
         g_reason = "digest-gated";
         return;
@@ -250,7 +250,7 @@ static void final_fault_run(hsk_ossl4_test_gate_t *g, int arm, int check)
 {
     unsigned char *out = NULL;
     long rc;
-    hsk_ossl4_md_t *h = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "");
+    hsk_ossl4_md_t *h = hsk_ossl4_digest_init_gated(g, g_lib, "SHA256", "", 0);
     if (h == NULL || hsk_ossl4_digest_update(h, abc, 3) != 0) {
         g_reason = "init-update";
         return;
@@ -1069,7 +1069,7 @@ static void case_canary_selftest(void)
 
 static void case_exit_gate(void)
 {
-    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "");
+    hsk_ossl4_md_t *h = hsk_ossl4_digest_init(g_lib, "SHA256", "", 0);
     REQ(h != NULL, "init");
     hsk_ossl4_digest_free(h);
     hsk_ossl4_digest_free(h); /* a second free: counted, never destroyed */

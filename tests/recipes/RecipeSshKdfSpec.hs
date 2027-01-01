@@ -16,7 +16,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Engine.Backend (DigestAlg (..))
 import Haskoki.Engine.Driver (SshExec (..), sshParamsFor)
-import Haskoki.FFI.NativeParams (sshKdfStructToCanonical)
+import Haskoki.FFI.NativeParams (sshKdfToCanonical)
 import Haskoki.Model
   ( HandleBinding (..)
   , Model (..)
@@ -366,14 +366,14 @@ caseNative :: IO ()
 caseNative = do
   assertEqual "valid struct"
     (Just encFrame)
-    (sshKdfStructToCanonical (unMechanismId (MechanismId ckm_SHA256)) 3 h32 s32)
+    (sshKdfToCanonical (unMechanismId (MechanismId ckm_SHA256)) 3 h32 s32)
   assertEqual "selector F"
     (Just (encodeSshKdfParams 7 6 h32 s32))
-    (sshKdfStructToCanonical (unMechanismId (MechanismId ckm_SHA3_256)) 6 h32 s32)
+    (sshKdfToCanonical (unMechanismId (MechanismId ckm_SHA3_256)) 6 h32 s32)
   assertBool "foreign hash refused"
-    (sshKdfStructToCanonical ckm_AES_ECB 3 h32 s32 == Nothing)
+    (sshKdfToCanonical ckm_AES_ECB 3 h32 s32 == Nothing)
   assertBool "foreign selector refused"
-    (sshKdfStructToCanonical (unMechanismId (MechanismId ckm_SHA256)) 7 h32 s32 == Nothing)
+    (sshKdfToCanonical (unMechanismId (MechanismId ckm_SHA256)) 7 h32 s32 == Nothing)
   assertBool "over-ceiling H refused"
-    (sshKdfStructToCanonical (unMechanismId (MechanismId ckm_SHA256)) 3
+    (sshKdfToCanonical (unMechanismId (MechanismId ckm_SHA256)) 3
       (BS.replicate (maxSshKdfInput + 1) 1) s32 == Nothing)

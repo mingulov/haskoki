@@ -94,19 +94,13 @@ import Haskoki.Output (verdictPlan)
 import Haskoki.Recipe.RsaPss (rsaPssRawInputLen)
 import Haskoki.Recipe.RsaX931 (X931Refusal (..), rsaX931RawRefusal)
 import Haskoki.Recipe.Dsa (dsaRawFloorFor)
-import Haskoki.Recipe.MlDsa
-  ( MldsaMode (..)
-  , MldsaRecipe (..)
-  , decodeMldsaPrehashParams
-  , mldsaRecipeFor
+import Haskoki.Recipe.PqcSign
+  ( PqcSignMode (..)
+  , PqcSignRecipe (..)
+  , decodeHashSignContext
+  , pqcSignRecipeFor
   )
 import Haskoki.Recipe.Otp (encodeOtpSignatureInfo, hotpRecipeFor)
-import Haskoki.Recipe.SlhDsa
-  ( SlhdsaMode (..)
-  , SlhdsaRecipe (..)
-  , decodeSlhdsaPrehashParams
-  , slhdsaRecipeFor
-  )
 import Haskoki.Operation.Prehash (prehashOfCkm, prehashOutLen)
 import Haskoki.Recipe.Hmac (hmacRecipeFor)
 import Haskoki.Recipe.Kmac (kmacRecipeFor)
@@ -200,24 +194,20 @@ prehashLenDeny sc len
 
 -- | ML-DSA over a caller-computed mu: 64 bytes, single part.
 isMuMech :: MechanismId -> Bool
-isMuMech mech = fmap rmlMode (mldsaRecipeFor mech) == Just MlDsaMu
+isMuMech mech = pqcModeOf mech == Just PqcMu
+
+pqcModeOf :: MechanismId -> Maybe PqcSignMode
+pqcModeOf = fmap psMode . pqcSignRecipeFor
 
 -- | The generic hash id for a slot's (mechanism, params), if the
 -- mechanism is a generic pre-hash row with a well-formed
 -- struct ('Nothing' otherwise - params validated at init, so
 -- malformed images pass through to the driver's refusal).
 genericHashId :: MechanismId -> ByteString -> Maybe Word64
-genericHashId mech params = case mldsaRecipeFor mech of
-  Just r | rmlMode r == MlDsaGeneric ->
-    case decodeMldsaPrehashParams params of
-      Just (_, _, hashId) -> Just hashId
-      Nothing -> Nothing
-  _ -> case slhdsaRecipeFor mech of
-    Just r | rslMode r == SlhDsaGeneric ->
-      case decodeSlhdsaPrehashParams params of
-        Just (_, _, hashId) -> Just hashId
-        Nothing -> Nothing
-    _ -> Nothing
+genericHashId mech params
+  | pqcModeOf mech == Just PqcGeneric =
+      (\(_, _, hashId) -> hashId) <$> decodeHashSignContext params
+  | otherwise = Nothing
 
 -- | Sign input-length denials: the raw-DSA floor plus the
 -- generic pre-hash width (mutually exclusive by mechanism, so
@@ -231,14 +221,7 @@ signLenDeny sc input = case rawFloorDeny sc input of
 -- only per spec Tables 283/293 prose): multipart updates
 -- refuse.
 isGenericPrehashMech :: MechanismId -> Bool
-isGenericPrehashMech mech = mlGeneric || slhGeneric || isMuMech mech
-  where
-    mlGeneric = case mldsaRecipeFor mech of
-      Just r -> rmlMode r == MlDsaGeneric
-      Nothing -> False
-    slhGeneric = case slhdsaRecipeFor mech of
-      Just r -> rslMode r == SlhDsaGeneric
-      Nothing -> False
+isGenericPrehashMech mech = pqcModeOf mech `elem` [Just PqcGeneric, Just PqcMu]
 
 -- | The active plain (non-recovery) operation in a sign/verify slot.
 withPlainSlot :: SessionOps -> SlotKind -> Either StepDeny SlotCommon

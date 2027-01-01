@@ -59,6 +59,8 @@ import Haskoki.Outcome
   , PreparedCommit (..)
   , Rejection (..)
   , StateDelta (..)
+  , refusal
+  , success
   )
 import Haskoki.Recipe.Pbe (pbeDesParity)
 import Haskoki.Recipe.RsaX509 (x509Tail)
@@ -296,27 +298,15 @@ finishWork rules model st pw res
           ("pbe answer lengths " ++ show (BS.length mat) ++ "+"
             ++ show (BS.length iv) ++ " mismatch " ++ show keyLen ++ "+8")
     _ -> internal "pbe answer is not a key/iv pair"
-  (PwBlobOut region _, GotBytes bs) -> Immediate PreparedCommit
-    { pcCode = CKR_OK
-    , pcDelta = StateDelta []
-    , pcPersist = []
-    , pcOutputs = [NativeOutput (RegionBytes region IntentNull) bs]
-    , pcReleases = []
-    , pcReasons = ["wrapped blob ready"]
+  (PwBlobOut region _, GotBytes bs) -> Immediate (success [] ["wrapped blob ready"])
+    { pcOutputs = [NativeOutput (RegionBytes region IntentNull) bs]
     }
   -- An authenticated unwrap answers the key itself.
   (PwUnwrap po WrapAuthenticated, GotBytes bs) ->
     publishUnwrap bs po
   (PwUnwrap po WrapOrdinary, GotBytes bs) -> case unpadPkcs7 16 bs of
     Just mat -> publishUnwrap mat po
-    Nothing -> Reject Rejection
-      { rejCode = CKR_WRAPPED_KEY_INVALID
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["unwrap padding check failed"]
-      , rejCause = Nothing
-      }
+    Nothing -> Reject (refusal CKR_WRAPPED_KEY_INVALID ["unwrap padding check failed"])
   -- RSA unwrap answers raw key material (the asymmetric padding
   -- is consumed by the backend): no PKCS#7 framing to strip.
   (PwUnwrapRaw po, GotBytes bs) ->
@@ -328,28 +318,14 @@ finishWork rules model st pw res
         publishUnwrap (dropZeroPadding width bs) po
     | otherwise -> case cutPaddedSecret width (poAttrs po) bs of
         Right mat -> publishUnwrap mat po
-        Left code -> Reject Rejection
-          { rejCode = code
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["no key length for "
-              ++ show (BS.length bs) ++ " unwrapped bytes"]
-          , rejCause = Nothing
-          }
+        Left code -> Reject (refusal code ["no key length for "
+              ++ show (BS.length bs) ++ " unwrapped bytes"])
   -- KW-PKCS7 answers the padded image: strip the 8-quantum
   -- framing (a corrupt pad is WRAPPED_KEY_INVALID, like the
   -- CBC path, and publishes nothing).
   (PwUnwrapPad8 po, GotBytes bs) -> case unpadPkcs7 8 bs of
     Just mat -> publishUnwrap mat po
-    Nothing -> Reject Rejection
-      { rejCode = CKR_WRAPPED_KEY_INVALID
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["unwrap padding check failed"]
-      , rejCause = Nothing
-      }
+    Nothing -> Reject (refusal CKR_WRAPPED_KEY_INVALID ["unwrap padding check failed"])
   -- X.509 unwrap answers a full k-block; the key is the trailing
   -- value_len bytes (the length the unwrap template named).
   (PwUnwrapTail po k n, GotBytes bs) -> case x509Tail k n bs of
@@ -430,13 +406,8 @@ finishWork rules model st pw res
   (_, GotUnit) -> internal "unit answer to key management"
   (w, ans@(GotCryptoError e)) ->
     let code = interpretError (workFunction w) (TyCrypto e)
-    in Reject Rejection
-      { rejCode = code
-      , rejOutputs = []
-      , rejDelta = StateDelta []
-      , rejReleases = []
-      , rejReasons = ["driver: " ++ show e]
-      , rejCause = keptCause (workFunction w) ans code
+    in Reject (refusal code ["driver: " ++ show e])
+      { rejCause = keptCause (workFunction w) ans code
       }
   where
     admitted
@@ -512,18 +483,11 @@ finishWork rules model st pw res
             Left (code, msg) -> rejectOf (KeyDeny code msg)
             Right attrs -> publish1 po { poAttrs = attrs } [] ["unwrapped private key"]
       | typeLenOk && valueLenOk = publish1 (storeMaterial mat po) [] ["unwrapped key"]
-      | otherwise = Reject Rejection
-          { rejCode = CKR_WRAPPED_KEY_LEN_RANGE
-          , rejOutputs = []
-          , rejDelta = StateDelta []
-          , rejReleases = []
-          , rejReasons = ["unwrapped material length "
+      | otherwise = Reject (refusal CKR_WRAPPED_KEY_LEN_RANGE ["unwrapped material length "
               ++ show (BS.length mat) ++ " mismatches key type "
               ++ show (Map.lookup AttrKeyType (poAttrs po))
               ++ " or the template length "
-              ++ show (Map.lookup AttrValueLen (poAttrs po))]
-          , rejCause = Nothing
-          }
+              ++ show (Map.lookup AttrValueLen (poAttrs po))])
       where
         -- The unwrapped material must fit the template's key
         -- domain, like a derived target: unknown types keep the

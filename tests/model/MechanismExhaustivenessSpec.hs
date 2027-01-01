@@ -87,8 +87,7 @@ import Haskoki.Recipe.Chacha20
 import Haskoki.Recipe.Cipher (BlockCipherRecipe (..), cipherRecipeFor, encodeCtrParams, encodeRc2CbcParams)
 import Haskoki.Recipe.Eddsa (encodeEddsaParams)
 import Haskoki.Operation.Prehash (PrehashDigest (..), prehashCkm)
-import Haskoki.Recipe.MlDsa (MldsaHedge (..), encodeMldsaParams, encodeMldsaPrehashParams)
-import Haskoki.Recipe.SlhDsa (SlhdsaHedge (..), encodeSlhdsaParams, encodeSlhdsaPrehashParams)
+import Haskoki.Recipe.PqcSign (Hedge (..), encodeSignContext, encodeHashSignContext)
 import Haskoki.Recipe.Gcm (encodeGcmParams, gcmRecipeFor)
 import Haskoki.Recipe.Hmac (encodeMacGeneral)
 import Haskoki.Recipe.Otp (encodeHotpParams)
@@ -317,12 +316,12 @@ paramsFor codec mid = case codec of
   "no-params/1" -> Right BS.empty
   "sig-encoding/1" -> Right BS.empty
   "eddsa-params/1" -> Right (encodeEddsaParams False BS.empty)
-  "mldsa-params/1" -> Right (encodeMldsaParams HedgePreferred BS.empty)
+  "mldsa-params/1" -> Right (encodeSignContext HedgePreferred BS.empty)
   "mldsa-prehash-params/1" -> Right
-    (encodeMldsaPrehashParams HedgePreferred BS.empty (prehashCkm PH_SHA256))
-  "slhdsa-params/1" -> Right (encodeSlhdsaParams SlhPreferred BS.empty)
+    (encodeHashSignContext HedgePreferred BS.empty (prehashCkm PH_SHA256))
+  "slhdsa-params/1" -> Right (encodeSignContext HedgePreferred BS.empty)
   "slhdsa-prehash-params/1" -> Right
-    (encodeSlhdsaPrehashParams SlhPreferred BS.empty (prehashCkm PH_SHA256))
+    (encodeHashSignContext HedgePreferred BS.empty (prehashCkm PH_SHA256))
   "mac-general/1" -> Right (encodeMacGeneral 8)
   "pss-params/1" -> case rsaPssRecipeFor mid of
     Just r ->

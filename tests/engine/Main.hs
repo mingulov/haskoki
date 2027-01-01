@@ -19,7 +19,6 @@ import qualified NotificationsEngineSpec
 import qualified OpenSSLSpec
 import qualified OperationSmokeSpec
 import qualified RoutingE2ESpec
-import qualified SnapshotEngineSpec
 import qualified SyntheticSpec
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -50,7 +49,6 @@ main = do
     , OpenSSLSpec.spec
     , OperationSmokeSpec.spec
     , RoutingE2ESpec.spec
-    , SnapshotEngineSpec.spec
     , AsyncEngineSpec.spec
     , AsyncSurfaceSpec.spec envLock
     , DetachedEngineSpec.spec envLock

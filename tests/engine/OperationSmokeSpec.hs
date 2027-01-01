@@ -23,6 +23,7 @@ import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
+import NativeContexts (assertDigestGone)
 
 import HexBytes (hex)
 import EngineVectors (aes256Ct, aes256Iv, aes256Key, aes256Pt, hmacKey1, hmacMsg1, hmacOut1, longMsg, sha256Long)
@@ -40,9 +41,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , KeyGenSpec (..)
   , MacSpec (..)
-  , ResourceSaveability (..)
   , SigSpec (..)
-  , UnsaveableReason (..)
   )
 import Haskoki.Engine.Driver (KeyResolver, drainReleases, runEffect)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
@@ -606,8 +605,7 @@ caseSha256Slot = withBackend $ \env -> do
       assertEqual "final releases the stream"
         [ReleaseEngineResource rid] (soReleases fin)
       drainReleases env (soReleases fin)
-      gone <- resourceSaveability env rid
-      assertEqual "stream drained" (ResourceUnsaveable (UnsaveableGone rid)) gone
+      assertDigestGone "stream drained" env rid
     other -> assertFailure ("expected one consume effect, got " ++ show other)
 
 -- | The streamed primitive is byte-identical to the

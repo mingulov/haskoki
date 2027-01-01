@@ -14,7 +14,6 @@ module Haskoki.Engine.Driver.Common
   ( KeyResolver
   , withKey
   , unsupported
-  , keyBytesOf
   , compSpec
   , runPubFromPriv
   , digestOfStem
@@ -30,6 +29,7 @@ module Haskoki.Engine.Driver.Common
 import Data.Bits ((.|.), xor)
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
+import Data.List (find)
 import qualified Data.Text as T
 
 import Haskoki.Engine.Backend
@@ -41,6 +41,7 @@ import Haskoki.Engine.Backend
   , EngineResult (..)
   , KeyMaterial (..)
   , PqcSigAlg (..)
+  , parameterSetName
   )
 import Haskoki.Bytes (u32be)
 import Haskoki.Engine.Driver.Result (toCryptoError)
@@ -50,23 +51,7 @@ import Haskoki.Types (ObjectId)
 
 -- | Engine level names onto backend algorithms.
 levelOfName :: T.Text -> Maybe PqcSigAlg
-levelOfName name = case T.unpack name of
-  "ML-DSA-44" -> Just ML_DSA_44
-  "ML-DSA-65" -> Just ML_DSA_65
-  "ML-DSA-87" -> Just ML_DSA_87
-  "SLH-DSA-SHA2-128s" -> Just SLH_DSA_SHA2_128s
-  "SLH-DSA-SHA2-128f" -> Just SLH_DSA_SHA2_128f
-  "SLH-DSA-SHA2-192s" -> Just SLH_DSA_SHA2_192s
-  "SLH-DSA-SHA2-192f" -> Just SLH_DSA_SHA2_192f
-  "SLH-DSA-SHA2-256s" -> Just SLH_DSA_SHA2_256s
-  "SLH-DSA-SHA2-256f" -> Just SLH_DSA_SHA2_256f
-  "SLH-DSA-SHAKE-128s" -> Just SLH_DSA_SHAKE_128s
-  "SLH-DSA-SHAKE-128f" -> Just SLH_DSA_SHAKE_128f
-  "SLH-DSA-SHAKE-192s" -> Just SLH_DSA_SHAKE_192s
-  "SLH-DSA-SHAKE-192f" -> Just SLH_DSA_SHAKE_192f
-  "SLH-DSA-SHAKE-256s" -> Just SLH_DSA_SHAKE_256s
-  "SLH-DSA-SHAKE-256f" -> Just SLH_DSA_SHAKE_256f
-  _ -> Nothing
+levelOfName name = find ((== T.unpack name) . parameterSetName) [minBound .. maxBound]
 
 -- | Resolve a bound key object to backend key material. 'Nothing'
 -- means the object is unknown to the caller (reported as
@@ -102,15 +87,6 @@ x963Kdf env alg z info n = go 1 0 []
 -- the row (COF over EC only; X over Montgomery is plain).
 compSpec :: WrapCompEcdhRecipe -> EcdhSpec
 compSpec r = if wceCofactor r then EcdhCofactor else EcdhPlain
-
--- | Raw bytes out of key material (DER halves and byte seeds;
--- backend references carry no bytes here). Arms are explicit so a
--- future 'KeyMaterial' constructor fails at compile time instead
--- of silently mapping to 'Nothing'.
-keyBytesOf :: KeyMaterial -> Maybe ByteString
-keyBytesOf (KeyBytes b) = Just b
-keyBytesOf (KeyDer b) = Just b
-keyBytesOf (KeyRefMaterial _) = Nothing
 
 -- | Pub-from-priv extraction: the backend answers the DER
 -- SPKI for the base half (any material shape the backend
