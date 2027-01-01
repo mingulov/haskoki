@@ -11,12 +11,18 @@
  * Both are everyday calls, which a sandbox does not forbid. An answer
  * other than EFAULT counts as "there". Nothing is there below one page:
  * these are numbers, and a word at NULL would mean "no mask".
+ *
+ * valgrind checks the arguments of system calls too. It would report each
+ * question about a fresh buffer as an error of the client, so under
+ * valgrind there are no questions: it names a false address itself.
  */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <linux/futex.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -37,13 +43,25 @@ static int can_write(uintptr_t at) {
          errno != EFAULT;
 }
 
+/* valgrind preloads a library of its own into each process it runs. */
+static int under_valgrind(void) {
+  static atomic_int known; /* 0 not asked, 1 no, 2 yes */
+  int is = atomic_load_explicit(&known, memory_order_relaxed);
+  if (is == 0) {
+    const char *preloaded = getenv("LD_PRELOAD");
+    is = preloaded != NULL && strstr(preloaded, "/vgpreload_") != NULL ? 2 : 1;
+    atomic_store_explicit(&known, is, memory_order_relaxed);
+  }
+  return is == 2;
+}
+
 /* Every page can be read; the first and the last can also be written, if
  * that is asked. To write to more would take memory for a large buffer with
  * a short result. */
 static int there(const void *p, uint64_t size, int (*at_the_ends)(uintptr_t)) {
   uintptr_t at = (uintptr_t)p, last = at + size - 1;
   int kept = errno, good;
-  if (size == 0) return 1;
+  if (size == 0 || under_valgrind()) return 1;
   good = p != NULL && last >= at && at_the_ends(at) &&
          (at / STEP == last / STEP || at_the_ends(last));
   /* A longer claim is good when its start and its end are. */

@@ -17,6 +17,7 @@ Stores of 0.9 open without a migration, and 0.9 opens a store that 0.10 wrote.
   be written when it has to be, answers `CKR_ARGUMENTS_BAD`, also inside templates.
   Inside the parameters of a mechanism it is `CKR_MECHANISM_PARAM_INVALID`, or
   `CKR_ARGUMENTS_BAD` in `C_DeriveKey`. A callback has to point to code. 0.9 crashed.
+  Under valgrind addresses are not checked: valgrind reports a false one itself.
   What the module cannot see is a length that is too long for its buffer while the memory
   after it belongs to your program too, and a callback that points to other code.
 - **Async jobs on your pace.** `async_pending_polls` in the control file says how many

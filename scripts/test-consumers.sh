@@ -318,6 +318,17 @@ if [ "$RUN_PROBE" = "1" ]; then
   fi
 fi
 
+# The answer about an address of the caller, with and without valgrind:
+# that is decided once per process, before the module's first call.
+if [ "$RUN_PROBE" = "1" ]; then
+  MEMORY_BIN="$TMPD/caller_memory_probe"
+  ec=0
+  cc -std=c11 -O2 -Wall -Wextra -Werror -Icbits -Ispec/vendor -o "$MEMORY_BIN" \
+    tests/c/caller_memory_probe.c cbits/caller_memory.c && "$MEMORY_BIN" || ec=$?
+  echo "child exit: caller_memory_probe $ec"
+  [ "$ec" -eq 0 ] || FAILURES="$FAILURES caller_memory_probe(exit $ec)"
+fi
+
 # RTS mid-init fork probe: interposes hs_init_ghc (the binary exports
 # its own, hence -rdynamic) to park the winning thread inside init
 # while a mid-init fork child must refuse every surface and a loser
