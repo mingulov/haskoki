@@ -92,6 +92,7 @@ spec :: TestTree
 spec = testGroup "admission bounds"
   [ testCase "create: B+1 refused with CKR_DEVICE_MEMORY" caseCreateBound
   , testCase "copy: refused at a full store" caseCopyBound
+  , testCase "a full store still names the template error" caseTemplateFirst
   , testCase "keygen: refused at a full store" caseKeygenBound
   , testCase "keypair: pair needs room for two" caseKeypairCount
   , testCase "unwrap: refused at a full store" caseUnwrapBound
@@ -201,6 +202,21 @@ caseCreateBound = do
     Immediate pc -> assertFailure
       ("9th create committed (unbounded): " ++ show (pcCode pc))
     Execute _ _ -> assertFailure "9th create executed (impossible)"
+
+-- | The template error wins over the full store, as in key generation.
+caseTemplateFirst :: IO ()
+caseTemplateFirst = do
+  (sid, m1) <- openSession rulesB seeded
+  (h, m2) <- createOne rulesB m1 sid
+  mFull <- fillObjects rulesB sid 7 m2
+  let code fun handle t =
+        case planCall rulesB mFull (mkRequest fun (Just sid)) { reqHandle = handle, reqInput = encodeTemplate t } of
+          Reject rej -> Just (rejCode rej)
+          _ -> Nothing
+  assertEqual "create without a class" (Just CKR_TEMPLATE_INCOMPLETE)
+    (code F_CreateObject Nothing [(AttrLabel, ValBytes "a")])
+  assertEqual "copy with two labels" (Just CKR_TEMPLATE_INCONSISTENT)
+    (code F_CopyObject (Just h) [(AttrLabel, ValBytes "a"), (AttrLabel, ValBytes "b")])
 
 caseCopyBound :: IO ()
 caseCopyBound = do

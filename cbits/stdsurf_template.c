@@ -23,41 +23,41 @@ static void put_u64le(uint8_t *dst, uint64_t v) {
   }
 }
 
-int haskoki_std_pack_template(const void *tmpl, unsigned long count,
-                              uint8_t **out, uint64_t *out_len) {
+unsigned long haskoki_std_pack_template(const void *tmpl, unsigned long count,
+                                        uint8_t **out, uint64_t *out_len) {
   const CK_ATTRIBUTE_PTR attrs = (const CK_ATTRIBUTE_PTR)tmpl;
   uint64_t total = 8;
   uint8_t *buf = NULL;
   uint8_t *p = NULL;
   unsigned long i = 0;
   if (out == NULL || out_len == NULL) {
-    return -1;
+    return CKR_ARGUMENTS_BAD;
   }
   *out = NULL;
   *out_len = 0;
   if (count > HASKOKI_STD_TEMPLATE_MAX_ATTRS) {
-    return -1;
+    return CKR_ARGUMENTS_BAD;
   }
   if (count > 0 && tmpl == NULL) {
-    return -1;
+    return CKR_ARGUMENTS_BAD;
   }
   for (i = 0; i < count; i++) {
     uint64_t vlen = 0;
     if (attrs[i].pValue == NULL_PTR && attrs[i].ulValueLen != 0) {
-      return -1;
+      return CKR_ARGUMENTS_BAD;
     }
     if (attrs[i].ulValueLen > STD_VALUE_MAX) {
-      return -1;
+      return CKR_ARGUMENTS_BAD;
     }
     vlen = (uint64_t)attrs[i].ulValueLen;
     if (total > (uint64_t)STD_FRAME_MAX - 16U - vlen) {
-      return -1;
+      return CKR_ARGUMENTS_BAD;
     }
     total += 16U + vlen;
   }
   buf = (uint8_t *)malloc((size_t)total);
   if (buf == NULL) {
-    return -1;
+    return CKR_HOST_MEMORY;
   }
   p = buf;
   put_u64le(p, (uint64_t)count);
@@ -73,5 +73,5 @@ int haskoki_std_pack_template(const void *tmpl, unsigned long count,
   }
   *out = buf;
   *out_len = total;
-  return 0;
+  return CKR_OK;
 }

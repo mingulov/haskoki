@@ -14,6 +14,7 @@ import Control.Concurrent.STM
   )
 import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BC8
+import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64)
 import Haskoki.Runtime.Async
@@ -294,8 +295,7 @@ commitDetach dc table jid eff view execState body = do
                     puts = case mSup of
                       Nothing -> [rec]
                       Just (_, oldRec) -> [rec, oldRec { jrState = JobCanceled }]
-                    delta = emptyDelta { sdPutJobs = puts }
-                res <- storeCommit (dcStore dc) delta
+                (delta, res) <- commitMakingRoom dc emptyDelta { sdPutJobs = puts }
                 case res of
                   Committed -> do
                     case mSup of
@@ -308,6 +308,29 @@ commitDetach dc table jid eff view execState body = do
                     pure (DetachStore err)
                   CommitUnknown err ->
                     reconcileDetach dc view pid (fmap fst mSup) delta err
+
+-- | Commit, and when the store is full drop the older half of the
+-- finished jobs and try once more, with the delta that was tried last.
+-- Nothing else removes a finished record, so without this a store
+-- refuses every detach once it has seen 'limMaxJobs' of them.
+commitMakingRoom :: DetachCtx -> StoreDelta -> IO (StoreDelta, CommitResult)
+commitMakingRoom dc delta = do
+  res <- storeCommit (dcStore dc) delta
+  case res of
+    NotCommitted (StoreLimit _) -> do
+      eJobs <- storeLoadJobs (dcStore dc)
+      case either (const []) finished eJobs of
+        [] -> pure (delta, res)
+        old -> do
+          let smaller = delta { sdDropJobs = take (max 1 (length old `div` 2)) old }
+          (,) smaller <$> storeCommit (dcStore dc) smaller
+    _ -> pure (delta, res)
+  where
+    putting = map jrPersistentId (sdPutJobs delta)
+    finished jobs = sort
+      [ jrPersistentId j | j <- jobs
+      , jrState j `elem` [JobDelivered, JobCanceled, JobFailed]
+      , jrPersistentId j `notElem` putting ]
 
 -- | Resolve the superseded id (when this live job was joined) and
 -- load its record, BEFORE the insert commits, so the insert and the

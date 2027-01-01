@@ -10,9 +10,11 @@ module Haskoki.Runtime.Toml
   , TomlKey
   , Toml (..)
   , parseTomlText
+  , tomlText
   ) where
 
 import Data.Char (isDigit, isSpace)
+import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 
@@ -32,6 +34,20 @@ data Toml = Toml
     -- ^ In the order of the file, empty ones too.
   , tomlValues :: !(Map TomlKey TomlVal)
   } deriving (Eq, Show)
+
+-- | A value as the file has it; 'parseTomlText' reads it back.
+tomlText :: TomlVal -> String
+tomlText v = case v of
+  TInt n -> show n
+  TBool b -> if b then "true" else "false"
+  TStr s -> "\"" ++ concatMap escaped s ++ "\""
+  TArr ss -> "[" ++ intercalate ", " (map (tomlText . TStr) ss) ++ "]"
+  where
+    escaped c = case c of
+      '"' -> "\\\""
+      '\\' -> "\\\\"
+      '\n' -> "\\n"
+      _ -> [c]
 
 -- | The text from here on, and the number of its first line.
 data Rest = Rest !Int String

@@ -27,9 +27,12 @@
 #   consumer_processes  several processes on one SQLite store: objects,
 #                       PINs, C_InitToken, detached jobs, first creation,
 #                       and a load in which one process is killed
-#   consumer_rts_caps   capability-count legs against the built module:
+#   consumer_rts_caps   how the built module starts the runtime:
 #                       GHCRTS=-N4 and unsafe GHCRTS=-A8m must both
-#                       yield one capability with the host surviving
+#                       yield one capability with the host surviving, and
+#                       the signal handlers of the host stay in place
+#   consumer_memory     the peak memory of a large digest and of a long
+#                       key derivation
 #   consumer_rts_race   concurrent first-call race against the built
 #                       module: 8 barrier-released threads make their
 #                       first native call (haskoki_async_open) at once,

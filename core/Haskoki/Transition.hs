@@ -497,13 +497,9 @@ withSessionSid model sid k = case lookupSession model sid of
 planDecoded :: Rules -> Model -> DecodedRequest -> PlanResult
 planDecoded configured model dreq = case dreq of
   DRCreateObject sid tmpl -> unexpired sid $ \st ->
-    case admitObjects rules (Map.size (mObjects model)) 1 of
-      Left deny -> admissionDenied deny
-      Right () -> planCreateObject model st tmpl
+    oneMore (planCreateObject model st tmpl)
   DRCopyObject sid h tmpl -> unexpired sid $ \st ->
-    case admitObjects rules (Map.size (mObjects model)) 1 of
-      Left deny -> admissionDenied deny
-      Right () -> planCopyObject model st h tmpl
+    oneMore (planCopyObject model st h tmpl)
   DRFindObjects sid tmpl -> withSessionSid model sid $ \st ->
     planFindObjects rules model st tmpl
   DRGetAttributeValue sid h wanted -> withSessionSid model sid $ \st ->
@@ -535,6 +531,12 @@ planDecoded configured model dreq = case dreq of
     -- Calls that start using the token under the user's login.
     unexpired sid act = withSessionSid model sid $ \st ->
       if pinExpired model st then expired else act st
+    -- Room for one more object, asked last: an error of the call
+    -- itself goes before a full store.
+    oneMore plan = case plan of
+      Reject _ -> plan
+      _ -> either admissionDenied (const plan)
+        (admitObjects rules (Map.size (mObjects model)) 1)
     keepSignature sig ops = case lookupSingle ops SlotVerify of
       Just active ->
         insertOp (setCommon active (setSignature sig (commonOf active))) ops

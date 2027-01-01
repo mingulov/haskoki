@@ -22,7 +22,7 @@ import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Ctl (CtlExit (..), ctlHelp, runCtl)
 import Haskoki.Ctl.Json (Json (..), renderJson)
-import Haskoki.Runtime.Config (Config (..), TraceCfg (..), defaultConfig, loadConfigFile)
+import Haskoki.Runtime.Config (Config (..), TraceCfg (..), defaultConfig, loadConfigFile, settings)
 
 spec :: TestTree
 spec = testGroup "Haskoki-ctl"
@@ -143,6 +143,10 @@ caseConfigInit = do
       Left err -> assertFailure ("starter file must load: " ++ show err)
       Right cfg -> assertEqual "starter loads to the defaults"
         defaultConfig { cfgTrace = (cfgTrace defaultConfig) { tcPath = dir </> "haskoki-{pid}.jsonl" } } cfg
+    -- Loading cannot tell a setting that the file leaves out.
+    body <- readFile outPath
+    assertEqual "top-level settings that the file does not show" []
+      [key | ("", key) <- settings, not (any ((key ++ " = ") `isPrefixOf`) (lines body))]
 
 -- | @capabilities --json@ renders the same fields as the text report
 -- as one JSON object (stable key order, byte-identical reruns).

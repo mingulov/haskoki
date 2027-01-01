@@ -154,9 +154,10 @@ CK_RV std_GenerateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (ulCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
-                                &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
+                                &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -204,16 +205,18 @@ CK_RV std_GenerateKeyPair(CK_SESSION_HANDLE hSession,
   if (ulPrivateKeyAttributeCount > 0 && pPrivateKeyTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pPublicKeyTemplate,
+  rv = haskoki_std_pack_template(pPublicKeyTemplate,
                                 (unsigned long)ulPublicKeyAttributeCount,
-                                &pubFrame, &pubLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+                                &pubFrame, &pubLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
-  if (haskoki_std_pack_template(pPrivateKeyTemplate,
+  rv = haskoki_std_pack_template(pPrivateKeyTemplate,
                                 (unsigned long)ulPrivateKeyAttributeCount,
-                                &privFrame, &privLen) != 0) {
+                                &privFrame, &privLen);
+  if (rv != CKR_OK) {
     free(pubFrame);
-    return CKR_ARGUMENTS_BAD;
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1092,9 +1095,10 @@ CK_RV std_UnwrapKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1181,9 +1185,10 @@ CK_RV std_UnwrapKeyAuthenticated(
   if (ulAssociatedDataLen > 0 && pAssociatedData == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1227,9 +1232,10 @@ CK_RV std_EncapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
   if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1272,9 +1278,10 @@ CK_RV std_DecapsulateKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism
   if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1490,9 +1497,10 @@ static CK_RV std_derive_opaque(CK_SESSION_HANDLE hSession,
   if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -1555,9 +1563,10 @@ CK_RV std_DeriveKey(CK_SESSION_HANDLE hSession, CK_MECHANISM_PTR pMechanism,
   if (ulAttributeCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
-                                &frame, &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulAttributeCount,
+                                &frame, &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {

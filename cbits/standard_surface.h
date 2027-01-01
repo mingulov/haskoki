@@ -35,13 +35,13 @@ void haskoki_std_shutdown(void);
 
 /* Pack a caller template into a flat frame. tmpl is a
  * CK_ATTRIBUTE_PTR in the caller's spelling (NULL iff count is 0).
- * Returns 0 with (*out, *out_len) holding a malloc'd frame the
- * caller frees; returns nonzero (arguments bad) with outputs
- * untouched on: NULL out-words, count past the bound, NULL array
- * with nonzero count, NULL value with nonzero length, any value
+ * Returns CKR_OK with (*out, *out_len) holding a malloc'd frame the
+ * caller frees, CKR_HOST_MEMORY when that malloc fails, and
+ * CKR_ARGUMENTS_BAD on: NULL out-words, count past the bound, NULL
+ * array with nonzero count, NULL value with nonzero length, any value
  * past 16 MiB, or a frame total past the 16 MiB input bound plus
  * record headers. */
-int haskoki_std_pack_template(const void *tmpl, unsigned long count,
-                              uint8_t **out, uint64_t *out_len);
+unsigned long haskoki_std_pack_template(const void *tmpl, unsigned long count,
+                                        uint8_t **out, uint64_t *out_len);
 
 #endif /* HASKOKI_STANDARD_SURFACE_H */

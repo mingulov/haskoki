@@ -108,7 +108,8 @@ import Haskoki.FFI.Standard
   )
 import Haskoki.Model (Model (..), SessionState (..), lookupSession)
 import Haskoki.Operation
-  ( CryptoEffect (..)
+  ( CryptoCause (..)
+  , CryptoEffect (..)
   , CryptoError (..)
   , CryptoResult (..)
   , DigestStream (..)
@@ -127,8 +128,10 @@ import Haskoki.Outcome
   ( EffectRequest (..)
   , PlanResult (..)
   , PreparedCommit (..)
+  , Rejection (..)
   , Reservation (..)
   , ResourceRelease (..)
+  , StateDelta (..)
   )
 import qualified Haskoki.Outcome as O
 import Haskoki.Output (maxOutputBytes)
@@ -181,6 +184,7 @@ import Haskoki.Runtime.Storage (JobRecord (..), Store (..), StoreError (..))
 import Haskoki.Runtime.Lifecycle
   ( Env
   , defaultInitArgs
+  , emitEnvRejectionCause
   , initialize
   , invalidateSession
   , newEnv
@@ -209,6 +213,7 @@ spec :: MVar () -> TestTree
 spec envLock = testGroup "Async engine"
   [ testCase "planned digest completes shaped with KAT bytes" (counted "m3-async-engine" "planned-digest-completes-shaped-with-kat-bytes" caseDigestShaped)
   , testCase "driven kept failure emits one cause row" (counted "m3-async-engine" "driven-kept-failure-emits-one-cause-row" caseDriveEmitsKeptCauseOnce)
+  , testCase "a rejection cause is written at once" (counted "m3-async-engine" "a-rejection-cause-is-written-at-once" caseRejectionCauseWritten)
   , testCase "hmac sign completes with RFC 4231 bytes" (counted "m3-async-engine" "hmac-sign-completes-with-rfc-4231-bytes" caseHmacSign)
   , testCase "call mismatch refused before the engine runner" (counted "m3-async-engine" "call-mismatch-refused-before-the-engine-runner" caseCallMismatchEngine)
   , testCase "new return codes pin to header values" (counted "m3-async-engine" "new-return-codes-pin-to-header-values" caseRvPins)
@@ -390,7 +395,7 @@ caseDriveEmitsKeptCauseOnce = withBackend $ \be -> do
     PollTerminal (TermFailed code _) ->
       assertEqual "terminal code" CKR_GENERAL_ERROR code
     other -> assertFailure ("expected terminal failure, got: " ++ show other)
-  _ <- drainTracer tr
+  -- No drain here: a program that never finalizes must find the row.
   ls <- reverse <$> readIORef rows
   assertEqual "one cause row" 1 (length ls)
   case ls of
@@ -407,9 +412,25 @@ caseDriveEmitsKeptCauseOnce = withBackend $ \be -> do
     other -> assertFailure ("expected terminal again, got: " ++ show other)
   (del, _) <- newCapture
   _ <- completeJob env table JobDigest j0 del (drainOne be)
-  _ <- drainTracer tr
   ls2 <- reverse <$> readIORef rows
   assertEqual "still one row" 1 (length ls2)
+
+-- The synchronous twin of the row above.
+caseRejectionCauseWritten :: IO ()
+caseRejectionCauseWritten = do
+  (env, _) <- openSessionEnv
+  rows <- newIORef (0 :: Int)
+  tr <- newTracer 64 (\_ -> modifyIORef' rows (+ 1) >> pure (Right ())) False
+  setEnvTracer env tr
+  emitEnvRejectionCause env Rejection
+    { rejCode = CKR_GENERAL_ERROR
+    , rejOutputs = []
+    , rejDelta = StateDelta []
+    , rejReleases = []
+    , rejReasons = []
+    , rejCause = Just (CryptoCause F_SignFinal (CryptoFailed "boom"))
+    }
+  readIORef rows >>= assertEqual "one cause row, without a drain" 1
 
 caseHmacSign :: IO ()
 caseHmacSign = withBackend $ \be -> do

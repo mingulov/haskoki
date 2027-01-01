@@ -92,5 +92,7 @@ spec = testGroup "Detached jobs"
   , testCase "ambiguous re-detach reconciles present and retires" (counted "m5-detached-jobs" "ambiguous-re-detach-reconciles-present-and-retires" caseRedetachAmbiguousPresent)
   , testCase "refused re-detach commit preserves the live job" (counted "m5-detached-jobs" "refused-re-detach-commit-preserves-the-live-job" caseRedetachCommitRefused)
   , testCase "superseded load failure burns no id" (counted "m5-detached-jobs" "superseded-load-failure-burns-no-id" caseSupersededLoadBurnsNoId)
+  , testCase "a full job table drops its oldest finished record" (counted "m5-detached-jobs" "a-full-job-table-drops-its-oldest-finished-record" caseFullJobStoreMakesRoom)
+  , testCase "a full table of open jobs still refuses" (counted "m5-detached-jobs" "a-full-table-of-open-jobs-still-refuses" caseFullJobStoreKeepsOpenJobs)
   , testCase "joined poll of a terminal job marks the observed fate" (counted "m5-detached-jobs" "joined-poll-of-a-terminal-job-marks-the-observed-fate" caseJoinedPollTerminalMarks)
   ]

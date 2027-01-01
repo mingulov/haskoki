@@ -703,9 +703,10 @@ CK_RV std_CreateObject(CK_SESSION_HANDLE hSession,
   if (ulCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
-                                &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
+                                &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -738,9 +739,10 @@ CK_RV std_CopyObject(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
   if (ulCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
-                                &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
+                                &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -771,9 +773,10 @@ CK_RV std_SetAttributeValue(CK_SESSION_HANDLE hSession,
   if (ulCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
-                                &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
+                                &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {
@@ -934,9 +937,10 @@ CK_RV std_FindObjectsInit(CK_SESSION_HANDLE hSession,
   if (ulCount > 0 && pTemplate == NULL_PTR) {
     return CKR_ARGUMENTS_BAD;
   }
-  if (haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
-                                &frameLen) != 0) {
-    return CKR_ARGUMENTS_BAD;
+  rv = haskoki_std_pack_template(pTemplate, (unsigned long)ulCount, &frame,
+                                &frameLen);
+  if (rv != CKR_OK) {
+    return rv;
   }
   inst = stdsurf_resolve(&rv);
   if (inst == 0) {

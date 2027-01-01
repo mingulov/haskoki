@@ -1,0 +1,117 @@
+/* tests/c/consumer_memory.c - large calls keep the host small.
+ *
+ * The peak of the process (VmHWM) may grow by a few copies of the
+ * input, not by a multiple of it, and not with the iteration count of
+ * a key derivation. Peak memory only: no time is measured.
+ *
+ * Compile with -Ispec/vendor. Part of scripts/test-consumers.sh.
+ * Usage: consumer_memory <path-to-libhaskoki.so>
+ */
+#define _POSIX_C_SOURCE 200809L
+
+#define CK_PTR *
+#define CK_DECLARE_FUNCTION(returnType, name) returnType name
+#define CK_DECLARE_FUNCTION_POINTER(returnType, name) returnType(*name)
+#define CK_CALLBACK_FUNCTION(returnType, name) returnType(*name)
+#include "pkcs11.h"
+
+#include "prelude.h"
+
+#define MIB (1024UL * 1024UL)
+
+static int g_failures = 0;
+
+static long peak_mib(void) {
+  char line[256];
+  long kib = -1;
+  FILE *f = fopen("/proc/self/status", "r");
+  while (f && fgets(line, sizeof line, f))
+    if (strncmp(line, "VmHWM:", 6) == 0)
+      kib = atol(line + 6);
+  if (f)
+    fclose(f);
+  return kib / 1024;
+}
+
+static void digest_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s,
+                       CK_BYTE *input) {
+  CK_MECHANISM m = {CKM_SHA256, NULL_PTR, 0};
+  CK_BYTE out[32];
+  CK_ULONG len = sizeof out;
+  long before = peak_mib();
+  CHECK(f->C_DigestInit(s, &m) == CKR_OK, "digest init");
+  CHECK(f->C_Digest(s, input, 16 * MIB, out, &len) == CKR_OK,
+        "digest of 16 MiB in one call");
+  CHECK(peak_mib() - before < 64, "the digest needs less than 64 MiB");
+}
+
+static void pbkdf2_leg(CK_FUNCTION_LIST_3_2_PTR f, CK_SESSION_HANDLE s) {
+  static const CK_BYTE want[4] = {0x44, 0xdb, 0xa7, 0x58};
+  CK_PKCS5_PBKD2_PARAMS2 p;
+  CK_MECHANISM m = {CKM_PKCS5_PBKD2, &p, sizeof p};
+  CK_OBJECT_CLASS cls = CKO_SECRET_KEY;
+  CK_KEY_TYPE type = CKK_GENERIC_SECRET;
+  CK_ULONG width = 32;
+  CK_BBOOL yes = CK_TRUE, no = CK_FALSE;
+  CK_BYTE value[32];
+  CK_ATTRIBUTE tmpl[] = {{CKA_CLASS, &cls, sizeof cls},
+                         {CKA_KEY_TYPE, &type, sizeof type},
+                         {CKA_VALUE_LEN, &width, sizeof width},
+                         {CKA_SENSITIVE, &no, sizeof no},
+                         {CKA_PRIVATE, &no, sizeof no},
+                         {CKA_EXTRACTABLE, &yes, sizeof yes}};
+  CK_ATTRIBUTE get = {CKA_VALUE, value, sizeof value};
+  CK_OBJECT_HANDLE key = 0;
+  long before = peak_mib();
+  memset(&p, 0, sizeof p);
+  p.saltSource = CKZ_SALT_SPECIFIED;
+  p.pSaltSourceData = (void *)"saltsalt";
+  p.ulSaltSourceDataLen = 8;
+  p.iterations = 200000;
+  p.prf = CKP_PKCS5_PBKD2_HMAC_SHA256;
+  p.pPassword = (CK_UTF8CHAR_PTR) "password";
+  p.ulPasswordLen = 8;
+  CHECK(f->C_GenerateKey(s, &m, tmpl, 6, &key) == CKR_OK,
+        "PBKDF2 with 200000 iterations");
+  CHECK(f->C_GetAttributeValue(s, key, &get, 1) == CKR_OK &&
+            memcmp(value, want, sizeof want) == 0,
+        "PBKDF2 gives the known key");
+  CHECK(peak_mib() - before < 32, "PBKDF2 needs less than 32 MiB");
+}
+
+int main(int argc, char **argv) {
+  CK_C_GetInterface get;
+  CK_INTERFACE_PTR face = NULL_PTR;
+  CK_FUNCTION_LIST_3_2_PTR f;
+  CK_VERSION v = {3, 2};
+  CK_SESSION_HANDLE s = 0;
+  CK_BYTE *input = calloc(16, MIB);
+  char cfg[256];
+  void *handle;
+
+  if (argc != 2 || !input) {
+    fprintf(stderr, "usage: %s <libhaskoki.so>\n", argv[0]);
+    return 2;
+  }
+  memset(input, 0x5a, 16 * MIB);
+  hsk_write_config(cfg, sizeof cfg, "memory", HSK_DEFAULT_CONFIG,
+                   sizeof(HSK_DEFAULT_CONFIG) - 1);
+  handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  get = handle ? (CK_C_GetInterface)dlsym(handle, "C_GetInterface") : NULL;
+  if (!get || get((CK_UTF8CHAR_PTR) "PKCS 11", &v, &face, 0) != CKR_OK) {
+    fprintf(stderr, "no 3.2 interface\n");
+    return 2;
+  }
+  f = (CK_FUNCTION_LIST_3_2_PTR)face->pFunctionList;
+  CHECK(f->C_Initialize(NULL_PTR) == CKR_OK, "C_Initialize");
+  CHECK(f->C_OpenSession(hsk_pick_slot(f), CKF_SERIAL_SESSION, NULL_PTR,
+                         NULL_PTR, &s) == CKR_OK,
+        "session opens");
+  pbkdf2_leg(f, s);
+  digest_leg(f, s, input);
+  CHECK(f->C_Finalize(NULL_PTR) == CKR_OK, "C_Finalize");
+  unlink(cfg);
+  free(input);
+  printf("%s: consumer_memory\n", g_failures == 0 ? "PASS" : "FAIL");
+  return g_failures == 0 ? 0 : 1;
+}

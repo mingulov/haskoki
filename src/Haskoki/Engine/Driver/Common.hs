@@ -153,7 +153,7 @@ unsupported e = GotCryptoError (CryptoUnsupported "driver" (show e))
 
 -- | Byte-wise xor (block pairs by construction).
 xorB :: ByteString -> ByteString -> ByteString
-xorB a b = BS.pack (BS.zipWith xor a b)
+xorB = BS.packZipWith xor
 
 -- | CMAC 10* padding of a short last block.
 padBlock :: Int -> ByteString -> ByteString

@@ -118,7 +118,7 @@ fields :: Config -> [(String, Json)]
 fields cfg =
   [ ("interfaces", names supportedInterfaces)
   , ("storage", JObj
-      [ ("kind", JStr (if scKind storage == StorageSQLite then "sqlite" else "memory"))
+      [ ("kind", JStr (storageKindName (scKind storage)))
       , ("path", maybe JNull JStr (scPath storage)) ])
   , ("limits", JObj
       [ ("sessions", number (limSessions (cfgLimits cfg)))

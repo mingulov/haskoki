@@ -17,8 +17,7 @@ module Haskoki.FFI.Decode
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.Word (Word8, Word64)
-import Foreign.Marshal.Array (peekArray)
-import Foreign.Ptr (Ptr, nullPtr)
+import Foreign.Ptr (Ptr, castPtr, nullPtr)
 
 import Haskoki.Request (OutputIntent (..))
 
@@ -52,4 +51,4 @@ decodeInputBytes ptr len
       if len == 0
         then pure (Right BS.empty)
         else pure (Left (DecodeNullInput len))
-  | otherwise = Right . BS.pack <$> peekArray (fromIntegral len) ptr
+  | otherwise = Right <$> BS.packCStringLen (castPtr ptr, fromIntegral len)

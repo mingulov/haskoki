@@ -12,6 +12,7 @@ overrides are the config path and the trace destination
 -}
 module Haskoki.Runtime.Config
   ( StorageKind (..)
+  , storageKindName
   , StorageCfg (..)
   , TraceCfg (..)
   , ControlCfg (..)
@@ -22,6 +23,7 @@ module Haskoki.Runtime.Config
   , renderConfigError
   , TomlKey
   , settings
+  , renderConfig
   , removedSettings
   , supportedInterfaces
   , defaultConfig
@@ -48,7 +50,7 @@ import qualified Data.ByteString as BS
 import Data.Char (isAscii, isDigit)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Control.Monad (when)
-import Data.List (find, isPrefixOf, nub, (\\))
+import Data.List (find, intercalate, isPrefixOf, nub, (\\))
 import qualified Data.Map.Strict as Map
 import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe, isJust)
@@ -69,7 +71,7 @@ import Haskoki.Session
   , policyPinMaxLen
   , policyPinMinLen
   )
-import Haskoki.Runtime.Toml (Toml (..), TomlKey, TomlVal (..), parseTomlText)
+import Haskoki.Runtime.Toml (Toml (..), TomlKey, TomlVal (..), parseTomlText, tomlText)
 import Haskoki.Types (TokenId (..), paddedCollision, redactShown)
 
 -- ---------------------------------------------------------------------------
@@ -81,6 +83,10 @@ data StorageKind
   = StorageMemory
   | StorageSQLite
   deriving (Eq, Show)
+
+storageKindName :: StorageKind -> String
+storageKindName StorageMemory = "memory"
+storageKindName StorageSQLite = "sqlite"
 
 -- | @[storage]@ section. SQLite mode requires an explicit path: the
 -- provider never silently shares a storage directory.
@@ -250,28 +256,47 @@ slotsRemovable :: Config -> Bool
 slotsRemovable cfg = ccTestEnabled ctl || isJust (ccFile ctl)
   where ctl = cfgControl cfg
 
--- | Every setting. @docs/configuration.md@ has one table row for each.
-settings :: [TomlKey]
-settings =
-  [ ("", "schema_version")
-  , ("", "write_protected")
-  , ("", "experimental_mechanisms")
-  , ("", "pin_change_required")
-  , ("", "protected_auth")
-  , ("", "pin_tries")
-  , ("", "refuse_example_pins")
-  , ("storage", "kind")
-  , ("storage", "path")
-  , ("tokens", "labels")
-  , ("tokens", "so_pins")
-  , ("tokens", "user_pins")
-  , ("tokens", "token_ids")
-  , ("limits", "sessions")
-  , ("limits", "objects")
-  , ("control", "file")
-  , ("trace", "enabled")
-  , ("trace", "path")
+-- | Every setting, and how the file writes its value ('Nothing': the
+-- file leaves it out). @docs/configuration.md@ has one table row for each.
+settingTable :: [(TomlKey, Config -> Maybe TomlVal)]
+settingTable =
+  [ (("", "schema_version"), int . cfgSchemaVersion)
+  , (("", "write_protected"), flag . cfgWriteProtected)
+  , (("", "experimental_mechanisms"), flag . cfgExperimentalMechanisms)
+  , (("", "pin_change_required"), flag . cfgPinChangeRequired)
+  , (("", "protected_auth"), flag . cfgProtectedAuth)
+  , (("", "pin_tries"), int . cfgPinTries)
+  , (("", "refuse_example_pins"), flag . cfgRefuseExamplePins)
+  , (("storage", "kind"), Just . TStr . storageKindName . scKind . cfgStorage)
+  , (("storage", "path"), fmap TStr . scPath . cfgStorage)
+  , (("tokens", "labels"), tokens (\(label, _, _) -> label))
+  , (("tokens", "so_pins"), tokens (\(_, so, _) -> so))
+  , (("tokens", "user_pins"), tokens (\(_, _, user) -> user))
+  , (("tokens", "token_ids"), fmap (TArr . map (show . unTokenId)) . cfgTokenIds)
+  , (("limits", "sessions"), int . limSessions . cfgLimits)
+  , (("limits", "objects"), int . limObjects . cfgLimits)
+  , (("control", "file"), fmap TStr . ccFile . cfgControl)
+  , (("trace", "enabled"), flag . tcEnabled . cfgTrace)
+  , (("trace", "path"), Just . TStr . tcPath . cfgTrace)
   ]
+  where
+    int = Just . TInt . toInteger
+    flag = Just . TBool
+    tokens field cfg = case tcEntries (cfgTokens cfg) of
+      [] -> Nothing
+      entries -> Just (TArr (map field entries))
+
+settings :: [TomlKey]
+settings = map fst settingTable
+
+-- | The configuration as a file that 'parseConfig' reads back.
+renderConfig :: Config -> String
+renderConfig cfg = intercalate "\n"
+  [ unlines (["[" ++ section ++ "]" | not (null section)] ++ rows)
+  | section <- nub (map fst settings)
+  , let rows = [ key ++ " = " ++ tomlText v
+               | ((s, key), value) <- settingTable, s == section, Just v <- [value cfg] ]
+  , not (null rows) ]
 
 -- | Which values of a removed setting still load.
 data Accepts = Anything | OneOf [TomlVal] | MembersOf [String]
@@ -328,14 +353,6 @@ oldSpelling :: TomlKey -> TomlVal -> Maybe String
 oldSpelling ("", "profile") (TStr "restricted") = Just "refuse_example_pins = true"
 oldSpelling ("control", "test_enabled") (TBool True) = Just "control.file"
 oldSpelling _ _ = Nothing
-
--- | A value as the file has it.
-tomlText :: TomlVal -> String
-tomlText v = case v of
-  TInt n -> show n
-  TBool b -> if b then "true" else "false"
-  TStr s -> show s
-  TArr ss -> show ss
 
 -- | The assignments of a file that has only known sections.
 parseToml :: String -> Either ConfigError (Map TomlKey TomlVal)

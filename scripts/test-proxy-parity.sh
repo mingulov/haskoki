@@ -193,11 +193,12 @@ SCEN_LIST=$(
 # process, not the consumer's, so their assertions have no proxied
 # meaning. Their direct legs run in the explicit blocks after group
 # R and must pass; there is no upstream proxy issue to cite, so
-# none is a DIRECT_ONLY entry. Only test-consumers.sh runs these two:
+# none is a DIRECT_ONLY entry. Only test-consumers.sh runs these three:
 # consumer_openssl_conf looks at the libraries that the module loads into
 # its own process, and consumer_processes loads the module in many
-# processes on one store, while behind the proxy there is one process.
-RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c')
+# processes on one store, while behind the proxy there is one process;
+# consumer_memory reads the peak of its own process.
+RUN_LIST=$(printf '%s\n' "$SCEN_LIST" | grep -vx 'tests/c/consumer_policy_metadata.c' | grep -vx 'tests/c/consumer_rts_caps.c' | grep -vx 'tests/c/consumer_rts_race.c' | grep -vx 'tests/c/consumer_openssl_conf.c' | grep -vx 'tests/c/consumer_processes.c' | grep -vx 'tests/c/consumer_memory.c')
 POLICY_SCEN=tests/c/consumer_policy_metadata.c
 [ -f "$POLICY_SCEN" ] || fail "policy consumer missing"
 [ "$(printf '%s\n' "$SCEN_LIST" | grep -cx "$POLICY_SCEN")" -eq 1 ] \

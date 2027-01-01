@@ -240,8 +240,9 @@ pbkdf2 env prf iters salt pwd outLen = case digestOutLen prf of
       case u1 of
         EngineFail err -> pure (EngineFail err)
         EngineOk u -> mix (iters - 1) u u
-    mix 0 acc _ = pure (EngineOk acc)
-    mix k acc prev = do
+    -- A lazy sum would keep every iteration in memory.
+    mix 0 !acc _ = pure (EngineOk acc)
+    mix k !acc prev = do
       u <- prfOf prev
       case u of
         EngineFail err -> pure (EngineFail err)

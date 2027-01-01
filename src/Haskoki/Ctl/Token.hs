@@ -51,6 +51,7 @@ import Haskoki.Ctl.Args
 import Haskoki.Ctl.Look (pristinePath)
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Catalog (homeCatalogEntry)
+import Haskoki.Runtime.Toml (TomlVal (TArr), tomlText)
 import Haskoki.Session (checkPinLength, effectivePolicy)
 import Haskoki.Types (padLabel32, paddedCollision)
 
@@ -354,8 +355,7 @@ configText p = unlines
   ]
   where
     pins which = [if null label then "" else which p | label <- pLabels p]
-    list xs = "[" ++ foldr1 (\x acc -> x ++ ", " ++ acc) (map quoted xs) ++ "]"
-    quoted s = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) s ++ "\""
+    list = tomlText . TArr
 
 shellQuote :: String -> String
 shellQuote s = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"

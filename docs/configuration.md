@@ -76,7 +76,10 @@ arrays of strings and comments. An array can go over several lines and end with
 a comma. A setting or a section that is there twice is an error.
 
 Not configurable: a template has at most 64 attributes of at most 4 MiB each,
-and one call takes at most 16 MiB of input.
+and one call takes at most 16 MiB of input. A SQLite store has at most 4096
+objects, whatever `limits.objects` says, 256 KiB in one object and 16 MiB in
+all; then a write fails with `CKR_DEVICE_MEMORY`. It keeps 256 detached jobs:
+a new one replaces the oldest that are finished.
 
 ## A blank token
 

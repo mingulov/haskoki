@@ -80,6 +80,18 @@
 
 static int g_failures = 0;
 
+/* Out-of-memory leg: the next allocation of exactly this size fails.
+ * The module's malloc calls resolve to this definition. */
+static size_t g_fail_size = 0;
+extern void *__libc_malloc(size_t n);
+void *malloc(size_t n) {
+  if (g_fail_size != 0 && n == g_fail_size) {
+    g_fail_size = 0;
+    return NULL;
+  }
+  return __libc_malloc(n);
+}
+
 /* Topology-scoped checks (mirrors consumer_streaming.c): per-table
  * scenario lines carry "crypto:" and 3.1-discovery lines "invent:",
  * so the parity script excludes exactly the lines that legitimately
@@ -718,6 +730,16 @@ int main(int argc, char **argv) {
                                          0, NULL_PTR, 0, &hkey);
     CHECKM(rv == CKR_ARGUMENTS_BAD,
            "routed unwrap-key-authenticated refuses args (3.2)");
+    {
+      /* One attribute of 54321 bytes: a frame of 8 + 16 + 54321. */
+      static CK_BYTE label[54321];
+      CK_ATTRIBUTE big = { CKA_LABEL, label, sizeof(label) };
+      g_fail_size = 8 + 16 + sizeof(label);
+      rv = legacy->C_FindObjectsInit(0xFFFFFFFFUL, &big, 1);
+      CHECKM(g_fail_size == 0 && rv == CKR_HOST_MEMORY,
+             "a template that finds no memory reports it (legacy)");
+      g_fail_size = 0;
+    }
     rv = legacy->C_GetObjectSize(0xFFFFFFFFUL, 0xFFFFFFFFUL, &outlen);
     CHECKM(rv == CKR_SESSION_HANDLE_INVALID,
            "routed get-object-size refuses session (legacy)");

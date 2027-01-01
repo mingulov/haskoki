@@ -85,7 +85,8 @@ import Control.Concurrent.STM
   , writeTVar
   )
 import Control.Exception (bracket, bracket_, mask, mask_, onException)
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
+import Data.Maybe (isJust)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 
@@ -101,7 +102,7 @@ import Haskoki.Model
   )
 import Haskoki.Outcome
   ( ModelFault (..)
-  , Rejection
+  , Rejection (..)
   , Reservation (..)
   , ResourceRelease
   , RevisionDep
@@ -265,15 +266,14 @@ setEnvTracer :: Env -> Tracer -> IO ()
 setEnvTracer env tr = atomically (writeTVar (envTracer env) (Just tr))
 
 -- | Emit a rejection's kept-general-error cause through the
--- environment's tracer, if any. Call after publish and resource
+-- environment's tracer, if any, and write it out: a program that
+-- never finalizes has the row too. Call after publish and resource
 -- release; a traceless env or a causeless rejection emits
 -- nothing.
 emitEnvRejectionCause :: Env -> Rejection -> IO ()
-emitEnvRejectionCause env rej = do
+emitEnvRejectionCause env rej = when (isJust (rejCause rej)) $ do
   mTr <- readTVarIO (envTracer env)
-  case mTr of
-    Just tr -> emitRejectionCause tr rej
-    Nothing -> pure ()
+  forM_ mTr $ \tr -> emitRejectionCause tr rej >> drainTracer tr
 
 -- | Drain the environment's tracer, if any. Close paths call
 -- this after calls quiesce; best effort (drain failures are

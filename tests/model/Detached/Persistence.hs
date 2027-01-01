@@ -25,6 +25,8 @@ module Detached.Persistence
   , caseRedetachAmbiguousPresent
   , caseRedetachCommitRefused
   , caseSupersededLoadBurnsNoId
+  , caseFullJobStoreMakesRoom
+  , caseFullJobStoreKeepsOpenJobs
   ) where
 
 import Control.Concurrent
@@ -95,10 +97,12 @@ import Haskoki.Runtime.Storage
   , Store (..)
   , StoreDelta (..)
   , StoreError (..)
+  , StoreLimits (..)
   , StoreStats (..)
   , TokenRecord (..)
   , defaultLimits
   , emptyDelta
+  , noFaults
   , scriptedFaults
   )
 import Haskoki.Runtime.Storage.Memory
@@ -1161,6 +1165,65 @@ caseSupersededLoadBurnsNoId = do
   p <- pollJob (countingRunner runs) (lgEnv gen) table JobDigest jA
   assertEqual "old handle still live" PollReady p
   storeClose backing
+
+-- | A world whose store holds at most three job records, filled with
+-- the given states under the ids 1, 2 and 3 (the id counter follows).
+fullJobWorld :: [JobExecState] -> IO Store
+fullJobWorld states = do
+  (world, first) <- mkWorld
+  recs <- mapM (\st -> do
+    pid <- storeReserveJobId first >>= either (assertFailure . show) pure
+    pure JobRecord
+      { jrPersistentId = pid
+      , jrToken = tokHome
+      , jrTokenGeneration = Generation 0
+      , jrFunction = "C_Digest"
+      , jrState = st
+      , jrBody = JobPending "digest" BS.empty
+      , jrReport = Nothing
+      , jrFlip = False
+      , jrFlipRule = Nothing
+      }) states
+  storeCommit first emptyDelta { sdPutJobs = recs } >>= assertEqual "jobs seated" Committed
+  storeClose first
+  openMemoryStoreWith world defaultLimits { limMaxJobs = length states } noFaults
+    >>= either (assertFailure . show) pure
+
+-- Finished job records stay stored, so a token that lives long enough
+-- fills the job table. A further detach then drops the oldest finished
+-- records; jobs that can still be joined stay.
+caseFullJobStoreMakesRoom :: IO ()
+caseFullJobStoreMakesRoom = do
+  store <- fullJobWorld [JobQueued, JobDelivered, JobFailed]
+  gen <- openLiveGen
+  dc <- mkDetached store
+  j0 <- startDigestJob gen "abc" 32 2
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
+  assertEqual "detach on a full job table" (DetachOk 4) out
+  jobs <- loadJobs store
+  assertEqual "the oldest finished record made room"
+    [(1, JobQueued), (3, JobFailed), (4, JobQueued)]
+    [(jrPersistentId j, jrState j) | j <- jobs]
+  storeClose store
+
+-- With nothing finished to drop the limit still refuses, and the live
+-- job and the stored jobs stay as they were.
+caseFullJobStoreKeepsOpenJobs :: IO ()
+caseFullJobStoreKeepsOpenJobs = do
+  store <- fullJobWorld [JobQueued, JobReady]
+  gen <- openLiveGen
+  dc <- mkDetached store
+  j0 <- startDigestJob gen "abc" 32 1
+  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
+  case out of
+    DetachStore (StoreLimit _) -> pure ()
+    other -> assertFailure ("expected the job limit, got " ++ show other)
+  jobs <- loadJobs store
+  assertEqual "open jobs stay" [1, 2] (map jrPersistentId jobs)
+  runs <- newIORef 0
+  p <- pollJob (countingRunner runs) (lgEnv gen) (lgTable gen) JobDigest j0
+  assertEqual "the live job goes on" PollReady p
+  storeClose store
 
 -- A joined poll that observes an already-terminal job marks the
 -- observed fate, not just failures: a job canceled outside the

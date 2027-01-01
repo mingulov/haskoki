@@ -34,6 +34,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import Control.Monad (void)
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import Data.Word (Word64)
@@ -69,7 +70,7 @@ import Haskoki.Outcome
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Request (FunctionId (..), OutputRegion (..))
 import Haskoki.Runtime.Lifecycle (Env, checkReservation, envRules, envTracer, publish, snapshotModel)
-import Haskoki.Runtime.Trace (emitKeptJobFailure)
+import Haskoki.Runtime.Trace (drainTracer, emitKeptJobFailure)
 import Haskoki.Runtime.Usdt (Disposition (..), JobPhase (..),
   newUsdtOpId)
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
@@ -374,7 +375,7 @@ driveJob run env table jid job
         "stepJob EvFail breached its contract"))
 
 -- | Emit a driven crypto failure's kept cause through the env
--- tracer, if the cell kept it general. Called once per job:
+-- tracer, if the cell kept it general, and write it out. Called once per job:
 -- only the driving poll reaches the failure branch (terminal
 -- jobs short-circuit; later polls and completes observe).
 emitDriveCause :: Env -> AsyncTable -> JobId -> FunctionId -> CryptoError -> ReturnCode -> IO ()
@@ -383,7 +384,7 @@ emitDriveCause env table jid fid err code =
     Just cause -> do
       mTr <- readTVarIO (envTracer env)
       case mTr of
-        Just tr -> emitKeptJobFailure tr (asyncTableId table) jid cause
+        Just tr -> emitKeptJobFailure tr (asyncTableId table) jid cause >> void (drainTracer tr)
         Nothing -> pure ()
     Nothing -> pure ()
 

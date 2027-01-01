@@ -7,13 +7,16 @@ exact call.
 {-# LANGUAGE OverloadedStrings #-}
 module OutputSpec (spec) where
 
+import Control.Exception (evaluate)
 import qualified Data.ByteString as BS
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.Word (Word32, Word64, Word8)
 import Foreign.C.Types (CULong (..))
 import Foreign.Marshal.Alloc (alloca, allocaBytes)
+import Foreign.Marshal.Utils (fillBytes)
 import Foreign.Ptr (Ptr, nullPtr, plusPtr)
 import Foreign.Storable (peek, poke)
+import System.Mem (getAllocationCounter)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
@@ -446,6 +449,19 @@ caseDecodeInput = do
   huge <- decodeInputBytes (nullPtr :: Ptr Word8) (maxInputBytes + 1)
   assertEqual "over-bound rejected before dereference"
     (Left (DecodeTooLarge (maxInputBytes + 1))) huge
+  -- One copy of the input, not a list of boxed bytes: the RTS counter
+  -- is exact, so this holds on any machine.
+  allocaBytes mib $ \ptr -> do
+    fillBytes ptr filler mib
+    before <- getAllocationCounter
+    decoded <- decodeInputBytes ptr (fromIntegral mib)
+    _ <- evaluate (either (const 0) BS.length decoded)
+    after <- getAllocationCounter
+    assertBool "a large input is copied once"
+      (before - after < 2 * fromIntegral mib)
+
+mib :: Int
+mib = 1024 * 1024
 
 canary :: Word8
 canary = 0xC3

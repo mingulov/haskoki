@@ -86,7 +86,7 @@ import Haskoki.Runtime.Live.Functions
   , outputFunctions
   , slotlessFunctions
   )
-import Haskoki.Runtime.Toml (Toml (..), TomlVal (..), parseTomlText)
+import Haskoki.Runtime.Toml (Toml (..), TomlVal (..), parseTomlText, tomlText)
 
 -- ---------------------------------------------------------------------------
 -- Settings
@@ -502,12 +502,12 @@ renderLive s = unlines (table s
     line :: LiveSettings -> LiveKey -> [String]
     line t (LiveKey key _ kind get _) = [key ++ " = " ++ text kind v | Just v <- [get t]]
     text :: Kind a -> a -> String
-    text kind v = case kind of
-      Flag -> if v then "true" else "false"
-      Number _ -> show v
-      Range _ _ -> show v
-      Entries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
-      NonEmptyEntries _ write -> "[" ++ intercalate ", " (map (show . write) v) ++ "]"
+    text kind v = tomlText (case kind of
+      Flag -> TBool v
+      Number _ -> TInt (toInteger v)
+      Range _ _ -> TInt (toInteger v)
+      Entries _ write -> TArr (map write v)
+      NonEmptyEntries _ write -> TArr (map write v))
 
 -- | Replace one setting from command-line text, above the slot tables
 -- or in one of them. A list takes its entries separated by commas; an
