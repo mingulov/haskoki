@@ -195,8 +195,8 @@ publishPending model _st pos = do
 -- 'PendingWork' shape accepts exactly the effects whose answers
 -- its finisher can consume (see 'finishWork'); generation pairs
 -- additionally check the framed 'GenArgs' (single-key vs
--- pair-key). Execution sites ('runKeyPlan', the async drive)
--- refuse incoherent pairs BEFORE running any effect; the
+-- pair-key). The execution site ('runKeyPlan') refuses
+-- incoherent pairs BEFORE running any effect; the
 -- planners below produce only coherent pairs (the suite proves
 -- it), and 'finishWork' keeps its answer-shape defenses as
 -- defense in depth. Wrap pairs additionally match the carried

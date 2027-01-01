@@ -19,7 +19,7 @@ import Data.ByteString (ByteString)
 import qualified Data.Map.Strict as Map
 import Data.Unique (newUnique)
 import Data.Word (Word64)
-import Haskoki.CallWork (checkedCallWork)
+import Haskoki.CallWork (CallWork, checkedCallWork)
 import Haskoki.Model (Model (..), SessionState (..), lookupSession, lookupTokenAuth)
 import Haskoki.Operation
   ( InitArgs (..)
@@ -30,20 +30,10 @@ import Haskoki.Operation
   , kindOccupied
   )
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement
-  ( KeyDeny (..)
-  , KeyPlan (..)
-  , PendingObject (..)
-  , PendingWork (..)
-  , planGenerateKey
-  , planGenerateKeyPair
-  )
 import Haskoki.Outcome
   ( EffectRequest (..)
   , PlanResult (..)
   , Rejection (..)
-  , Reservation (..)
-  , RevisionDep (..)
   )
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Recipe.Digest (digestRecipeFor, drOutLen)
@@ -56,7 +46,6 @@ import Haskoki.Request
   )
 import Haskoki.Runtime.Async
   ( AsyncTable
-  , AsyncWork (..)
   , JobFunction (..)
   , JobRequest (..)
   , JobSnapState (..)
@@ -109,7 +98,8 @@ import Haskoki.Runtime.Detached.Recipes
 -- identity, the target session, and the NEW caller storage capacity.
 data JoinRequest = JoinRequest
   { jqPid :: !Word64
-  , jqFunction :: !JobFunction
+  , jqFunction :: !(Maybe JobFunction)
+    -- ^ 'Nothing' for a name that no job has (key generation)
   , jqSession :: !SessionId
   , jqCapacity :: !Word64
   } deriving (Eq, Show)
@@ -121,7 +111,7 @@ data JoinRequest = JoinRequest
 data JoinOutcome
   = JoinOk !JobId
   | JoinUnknown
-  | JoinWrongFunction { jwExpected :: !JobFunction, jwGot :: !JobFunction }
+  | JoinWrongFunction { jwExpected :: !JobFunction, jwGot :: !(Maybe JobFunction) }
   | JoinUnknownVersion { juRecipe :: !String }
   | JoinStaleGeneration { jgRecord :: !Generation, jgCurrent :: !Generation }
   | JoinBadSession
@@ -279,7 +269,7 @@ checkFunction :: JoinRequest -> JobRecord -> IO (Maybe JoinOutcome)
 checkFunction req rec = case nameJobFunction (S.jrFunction rec) of
   Nothing -> pure (Just (JoinUnknownVersion (S.jrFunction rec)))
   Just recFunc
-    | recFunc /= jqFunction req ->
+    | Just recFunc /= jqFunction req ->
         pure (Just (JoinWrongFunction recFunc (jqFunction req)))
     | otherwise -> pure Nothing
 
@@ -354,8 +344,8 @@ joinBody dc env table req rec recFunc st = case jrBody rec of
   JobPending name params -> case decodeRecipe name params of
     Nothing -> pure (JoinUnknownVersion name)
     Just recipe
-      | recipeFunction recipe /= recFunc ->
-          pure (JoinWrongFunction recFunc (recipeFunction recipe))
+      | rcFunc recipe /= recFunc ->
+          pure (JoinWrongFunction recFunc (Just (rcFunc recipe)))
       | otherwise -> joinRecipe dc env table req st recFunc recipe Nothing
   JobResult code body
     | code /= CKR_OK -> do
@@ -364,16 +354,10 @@ joinBody dc env table req rec recFunc st = case jrBody rec of
     | otherwise -> case decodeResultBody body of
         Nothing -> pure (JoinUnknownVersion "haskoki-result/v1")
         Just (recipe, result)
-          | recipeFunction recipe /= recFunc ->
-              pure (JoinWrongFunction recFunc (recipeFunction recipe))
+          | rcFunc recipe /= recFunc ->
+              pure (JoinWrongFunction recFunc (Just (rcFunc recipe)))
           | otherwise ->
               joinRecipe dc env table req st recFunc recipe (Just result)
-
--- | A recipe's function family.
-recipeFunction :: Recipe -> JobFunction
-recipeFunction (RecipeCall f _ _ _) = f
-recipeFunction RecipeGenKey {} = JobGenKey
-recipeFunction RecipeGenKeyPair {} = JobGenKeyPair
 
 -- | Capacity check (BEFORE attaching anything), atomic claim,
 -- recipe replay against the current model, live start, and claim
@@ -456,7 +440,7 @@ joinClaimed dc env table req st recFunc recipe mSeed =
                     { jrSession = jqSession req
                     , jrFunction = recFunc
                     , jrWork = work
-                    , jrTicks = recipeTicks recipe
+                    , jrTicks = rcTicks recipe
                     , jrCapacity = jqCapacity req
                     }
               -- Masked: a kill must not land between the STM
@@ -501,31 +485,16 @@ pendingNeed :: Recipe -> Word64
 pendingNeed r@(RecipeCall _ _ _ (FxDigest mech _)) =
   case digestRecipeFor mech of
     Just dr -> fromIntegral (drOutLen dr)
-    Nothing -> recipeCapacity r
-pendingNeed r = recipeCapacity r
-
--- | A recipe's original attached capacity (the conservative need
--- for non-digest recipes: the replayed result may run up to its
--- first bound).
-recipeCapacity :: Recipe -> Word64
-recipeCapacity (RecipeCall _ _ cap _) = cap
-recipeCapacity (RecipeGenKey _ cap _ _ _) = cap
-recipeCapacity (RecipeGenKeyPair _ cap _ _ _ _ _) = cap
-
--- | A recipe's remaining schedule.
-recipeTicks :: Recipe -> Int
-recipeTicks (RecipeCall _ ticks _ _) = ticks
-recipeTicks (RecipeGenKey ticks _ _ _ _) = ticks
-recipeTicks (RecipeGenKeyPair ticks _ _ _ _ _ _) = ticks
+    Nothing -> rcCapacity r
+pendingNeed r = rcCapacity r
 
 -- | Replay a recipe against the current model: re-plan the original
 -- submission for a FRESH reservation and refuse anything that does
 -- not reproduce the detached effect exactly (mechanism, key,
 -- params, input). A free digest slot is seeded from the recipe's
 -- own mechanism first, so a fresh session needs no prior
--- C_DigestInit. Session-owned template objects remap to the
--- joining session; old handles are never trusted.
-replanRecipe :: Rules -> Model -> SessionState -> JobFunction -> Recipe -> Either String AsyncWork
+-- C_DigestInit.
+replanRecipe :: Rules -> Model -> SessionState -> JobFunction -> Recipe -> Either String CallWork
 replanRecipe rules m st recFunc recipe = case recipe of
   RecipeCall func _ _ fx
     | func == recFunc -> case (recFunc, callInput fx) of
@@ -533,35 +502,8 @@ replanRecipe rules m st recFunc recipe = case recipe of
         (JobDigest, Just input) -> replanCall F_Digest input fx
         _ -> Left "recipe/function incoherence"
     | otherwise -> Left "recipe/function incoherence"
-  RecipeGenKey _ _ fx tmpl owned
-    | recFunc == JobGenKey -> case fx of
-        FxGenerateKey mech params _ ->
-          replanKey fx (planGenerateKey st mech params (Map.toList tmpl)) $ \work -> case work of
-            PwGenerateKey k -> Just (PwGenerateKey k { poOwner = joinOwner owned })
-            _ -> Nothing
-        _ -> Left "recipe/function incoherence"
-    | otherwise -> Left "recipe/function incoherence"
-  RecipeGenKeyPair _ _ fx pub priv pubOwned privOwned
-    | recFunc == JobGenKeyPair -> case fx of
-        FxGenerateKey mech _ _ ->
-          replanKey fx (planGenerateKeyPair st mech (Map.toList pub) (Map.toList priv)) $ \work ->
-            case work of
-              PwGeneratePair pubK privK -> Just (PwGeneratePair
-                pubK { poOwner = joinOwner pubOwned } privK { poOwner = joinOwner privOwned })
-              _ -> Nothing
-        _ -> Left "recipe/function incoherence"
-    | otherwise -> Left "recipe/function incoherence"
   where
     sid = ssId st
-    -- | The plan made again, when it gives the detached effect.
-    replanKey fx plan owned = case plan of
-      KeyEffect work fx' -> case owned work of
-        Nothing -> Left "key plan shape drift"
-        Just work'
-          | fx' == fx -> Right (WorkKey (joinReservation st) work' fx')
-          | otherwise -> Left "key plan does not reproduce the detached effect"
-      KeyDenied d -> Left ("key plan denied: " ++ kdReason d)
-      KeyImmediate _ -> Left "key plan is immediate"
     -- | The replayable input of a call effect (digest\/sign only).
     callInput :: CryptoEffect -> Maybe ByteString
     callInput (FxDigest _ input) = Just input
@@ -574,7 +516,7 @@ replanRecipe rules m st recFunc recipe = case recipe of
     -- as coherent call work (unreachable through the planner -
     -- every produced execution checks - so a mismatch here is an
     -- internal breach, refused loudly with no job submitted).
-    replanCall :: FunctionId -> ByteString -> CryptoEffect -> Either String AsyncWork
+    replanCall :: FunctionId -> ByteString -> CryptoEffect -> Either String CallWork
     replanCall fid input fx = case seedJoinSlot fx of
       Left reason -> Left reason
       Right seeded ->
@@ -585,7 +527,7 @@ replanRecipe rules m st recFunc recipe = case recipe of
             | fx' /= fx -> Left "session operation does not match the detached recipe"
             | otherwise -> case checkedCallWork sid res (EffectCrypto fx') of
                 Left mm -> Left ("re-planned call work is incoherent: " ++ show mm)
-                Right cw -> Right (WorkCall cw)
+                Right cw -> Right cw
           Reject rej -> Left ("plan rejected: " ++ show (rejCode rej))
           Immediate _ -> Left "plan is immediate (operation is not pending on this session)"
     -- | Seed a free digest slot from the recipe's own mechanism so a
@@ -610,13 +552,3 @@ replanRecipe rules m st recFunc recipe = case recipe of
                    Map.insert sid (st { ssOps = ops' }) (mSessions m) })
                  else Left ("join seed init denied: " ++ unwords (ioReasons outcome))
       _ -> Right m
-    -- | Remap a session-owned template object to the joining
-    -- session; token objects keep no owner.
-    joinOwner :: Bool -> Maybe SessionId
-    joinOwner True = Just sid
-    joinOwner False = Nothing
-
--- | A fresh reservation pinning the joining session's revisions.
-joinReservation :: SessionState -> Reservation
-joinReservation st = Reservation "async-join"
-  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing Nothing

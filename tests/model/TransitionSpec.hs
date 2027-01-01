@@ -136,8 +136,8 @@ import Haskoki.Registry
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async (JobFunction (..))
-import Haskoki.Operation.KeyManagement (GenArgs (..), aesKeyGenMech, encodeGenArgs)
-import Haskoki.Runtime.Detached (Recipe (..), decodeRecipe, encodeRecipe)
+import Haskoki.Runtime.Detached
+  (Recipe (..), codeFunction, decodeRecipe, encodeRecipe)
 import Haskoki.Session (SessionLogin (..), TokenAuth (..), tokenAuthNew)
 import Haskoki.Transition
   ( finishEffect
@@ -201,7 +201,7 @@ spec = testGroup "model transitions"
   , testCase "encrypt one-shot cannot take staged final output" caseEncryptOneShotCannotTakeFinalStaged
   , testCase "encrypt final cannot take staged one-shot output" caseEncryptFinalCannotTakeOneShotStaged
   , testCase "durable recipes roundtrip exactly" caseRecipeRoundtrips
-  , testCase "a 0.9 AES generation recipe reads as today's" caseRecipeOldAes
+  , testCase "stored key-generation recipes do not read" caseRecipeOldKeys
   ]
 
 caseUnbindHandle :: IO ()
@@ -1761,22 +1761,13 @@ caseStagedRetriesOnOwnFunction = do
 -- symmetric drift that moves the encoder and decoder together.
 caseRecipeRoundtrips :: IO ()
 caseRecipeRoundtrips = do
-  mapM_ check [rCall, rKey, rPair]
+  check rCall
   assertEqual "unknown recipe name refuses" Nothing
     (decodeRecipe "haskoki-call/v9" (snd (encodeRecipe rCall)))
   checkGolden "call" goldenCall rCall
-  checkGolden "genkey" goldenKey rKey
-  checkGolden "genkeypair" goldenPair rPair
   where
-    tmpl = Map.fromList [(AttrClass, ValULong 4)]
     rCall = RecipeCall JobDigest 3 64
       (FxDigest (MechanismId 0x250) (BS.pack [0x61, 0x62, 0x63]))
-    rKey = RecipeGenKey 3 64
-      (FxGenerateKey (MechanismId 0x1082) (BS.pack [0x67]) (BS.pack [0x61]))
-      tmpl True
-    rPair = RecipeGenKeyPair 3 64
-      (FxGenerateKey (MechanismId 0x1082) (BS.pack [0x67]) (BS.pack [0x61]))
-      tmpl tmpl True False
     check r = assertEqual ("roundtrip " ++ show r) (Just r)
       (uncurry decodeRecipe (encodeRecipe r))
     checkGolden tag want r =
@@ -1784,18 +1775,22 @@ caseRecipeRoundtrips = do
       in assertEqual ("golden " ++ tag) want (name, BS.unpack body)
     goldenCall = ("haskoki-call/v1",
       [ 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xd1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x50, 0x00, 0x00, 0x00, 0x03, 0x61, 0x62, 0x63 ])
+
+-- | A 0.9 store can hold a key-generation record (function codes 3
+-- and 4). It reads like any other record that has no recipe.
+caseRecipeOldKeys :: IO ()
+caseRecipeOldKeys = do
+  mapM_ refused [goldenKey, goldenPair]
+  -- The codes 3 and 4 stay free: a call recipe with one does not read.
+  mapM_ (\code -> refused ("haskoki-call/v1",
+    [code, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xd1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x50, 0x00, 0x00, 0x00, 0x00]))
+    [3, 4]
+  assertEqual "code 3" Nothing (codeFunction 3)
+  assertEqual "code 4" Nothing (codeFunction 4)
+  where
+    refused (name, body) =
+      assertEqual name Nothing (decodeRecipe name (BS.pack body))
     goldenKey = ("haskoki-genkey/v1",
       [ 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x6b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x82, 0x00, 0x00, 0x00, 0x01, 0x67, 0x00, 0x00, 0x00, 0x01, 0x61, 0x01, 0x00, 0x00, 0x00, 0x1c, 0x7b, 0x22, 0x63, 0x6c, 0x61, 0x73, 0x73, 0x22, 0x3a, 0x22, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x34, 0x22, 0x7d ])
     goldenPair = ("haskoki-genkeypair/v1",
       [ 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x6b, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x82, 0x00, 0x00, 0x00, 0x01, 0x67, 0x00, 0x00, 0x00, 0x01, 0x61, 0x01, 0x00, 0x00, 0x00, 0x00, 0x1c, 0x7b, 0x22, 0x63, 0x6c, 0x61, 0x73, 0x73, 0x22, 0x3a, 0x22, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x34, 0x22, 0x7d, 0x00, 0x00, 0x00, 0x1c, 0x7b, 0x22, 0x63, 0x6c, 0x61, 0x73, 0x73, 0x22, 0x3a, 0x22, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x34, 0x22, 0x7d ])
-
--- | Haskoki 0.9 wrote the length of an AES key under a tag of its own. A
--- stored job must read as the same work that the planner makes now, or
--- the job cannot be joined after an update.
-caseRecipeOldAes :: IO ()
-caseRecipeOldAes =
-  assertEqual "AES recipe" (Just (recipe (encodeGenArgs (GenBytes 32))))
-    (uncurry decodeRecipe (encodeRecipe (recipe (BS.pack [0, 32]))))
-  where
-    recipe args = RecipeGenKey 3 64
-      (FxGenerateKey aesKeyGenMech BS.empty args) (Map.fromList [(AttrClass, ValULong 4)]) True

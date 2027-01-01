@@ -3,9 +3,7 @@
 module Haskoki.Runtime.Async.Jobs
   ( JobFunction (..)
   , jobExactFid
-  , AsyncWork (..)
   , workEffect
-  , workReservation
   , JobRequest (..)
   , StartDeny (..)
   , denyCode
@@ -27,10 +25,6 @@ import Haskoki.CallWork
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
   , CryptoResult (..)
-  )
-import Haskoki.Operation.KeyManagement
-  ( PendingWork (..)
-  , workFunction
   )
 import Haskoki.Outcome
   ( CryptoStep (..)
@@ -58,8 +52,6 @@ import Haskoki.Runtime.Async.Completion
 data JobFunction
   = JobSign
   | JobDigest
-  | JobGenKey
-  | JobGenKeyPair
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Family representative for async error attribution: the
@@ -72,48 +64,27 @@ jobFunctionToFid :: JobFunction -> FunctionId
 jobFunctionToFid func = case func of
   JobSign -> F_Sign
   JobDigest -> F_Digest
-  JobGenKey -> F_GenerateKey
-  JobGenKeyPair -> F_GenerateKeyPair
 
 -- | Exact error attribution for a job: checked call work carries
 -- its pinned step (phase-exact function, e.g. a final step
--- attributes as the final entry, not the family head); key work
--- carries its 'PendingWork' shape. Unstepped call work (possible
--- on unchecked submit paths) falls back to the family head.
+-- attributes as the final entry, not the family head). Unstepped
+-- call work (possible on unchecked submit paths) falls back to the
+-- family head.
 jobExactFid :: Job -> FunctionId
-jobExactFid job = case jbWork job of
-  WorkCall w -> case resStep (callWorkReservation w) of
-    Just step -> csFunction step
-    Nothing -> jobFunctionToFid (jbFunction job)
-  WorkKey _ pw _ -> workFunction pw
-
--- | One planned unit of async work: the reservation that guards its
--- commit plus the effect the drive step runs. 'WorkCall' finishes
--- through the call finisher; 'WorkKey' through the key finisher.
-data AsyncWork
-  = WorkCall !CallWork
-  | WorkKey !Reservation !PendingWork !CryptoEffect
-  deriving (Eq, Show)
+jobExactFid job = case resStep (callWorkReservation (jbWork job)) of
+  Just step -> csFunction step
+  Nothing -> jobFunctionToFid (jbFunction job)
 
 -- | The effect a drive step runs for a job.
-workEffect :: AsyncWork -> CryptoEffect
-workEffect (WorkCall w) = case callWorkEffect w of EffectCrypto fx -> fx
-workEffect (WorkKey _ _ fx) = fx
-
--- | The reservation that guards a job's commit. The drive step
--- refuses to run against stale revisions; the complete step
--- re-validates through its finisher before publishing.
-workReservation :: AsyncWork -> Reservation
-workReservation (WorkCall w) = callWorkReservation w
-workReservation (WorkKey res _ _) = res
+workEffect :: CallWork -> CryptoEffect
+workEffect w = case callWorkEffect w of EffectCrypto fx -> fx
 
 -- | A submit request: session, function, planned work, polls before
--- runnable, and attached byte-payload capacity (bounds byte
--- results; handle results carry no byte payload).
+-- runnable, and attached byte-payload capacity.
 data JobRequest = JobRequest
   { jrSession :: !SessionId
   , jrFunction :: !JobFunction
-  , jrWork :: !AsyncWork
+  , jrWork :: !CallWork
   , jrTicks :: !Int
   , jrCapacity :: !Word64
   } deriving (Eq, Show)
@@ -194,7 +165,7 @@ data JobState
 data Job = Job
   { jbSession :: !SessionId
   , jbFunction :: !JobFunction
-  , jbWork :: !AsyncWork
+  , jbWork :: !CallWork
   , jbCapacity :: !Word64
   , jbState :: !JobState
   , jbEpoch :: !Word64

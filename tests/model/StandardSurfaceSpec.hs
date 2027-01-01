@@ -164,13 +164,13 @@ spec = testGroup "Standard surface"
 caseAsyncFunctionNames :: IO ()
 caseAsyncFunctionNames = do
   forM_
-    [ ("C_Sign", JobSign), ("C_SignInit", JobSign)
-    , ("C_SignUpdate", JobSign), ("C_SignFinal", JobSign)
-    , ("C_SignRecover", JobSign), ("C_SignRecoverInit", JobSign)
-    , ("C_Digest", JobDigest), ("C_DigestInit", JobDigest)
-    , ("C_DigestUpdate", JobDigest), ("C_DigestFinal", JobDigest)
-    , ("C_DigestKey", JobDigest)
-    , ("C_GenerateKey", JobGenKey), ("C_GenerateKeyPair", JobGenKeyPair)
+    [ ("C_Sign", Just JobSign), ("C_SignInit", Just JobSign)
+    , ("C_SignUpdate", Just JobSign), ("C_SignFinal", Just JobSign)
+    , ("C_SignRecover", Just JobSign), ("C_SignRecoverInit", Just JobSign)
+    , ("C_Digest", Just JobDigest), ("C_DigestInit", Just JobDigest)
+    , ("C_DigestUpdate", Just JobDigest), ("C_DigestFinal", Just JobDigest)
+    , ("C_DigestKey", Just JobDigest)
+    , ("C_GenerateKey", Nothing), ("C_GenerateKeyPair", Nothing)
     ] $
     \(name, function) -> do
       result <- decodeBytes (BS.snoc name 0)
@@ -189,11 +189,11 @@ caseAsyncFunctionNames = do
       result <- decodeBytes bytes
       assertEqual label (Left CKR_ARGUMENTS_BAD) result
   result <- decodeBytes "C_Digest\0junk"
-  assertEqual "first NUL ends the name" (Right JobDigest) result
+  assertEqual "first NUL ends the name" (Right (Just JobDigest)) result
   where
     -- Allocate exactly the supplied bytes, including only the first NUL
     -- for the valid names above. Protected-page checks belong to a later slice.
-    decodeBytes :: ByteString -> IO (Either ReturnCode JobFunction)
+    decodeBytes :: ByteString -> IO (Either ReturnCode (Maybe JobFunction))
     decodeBytes bytes = allocaBytes (BS.length bytes) $ \ptr -> do
       pokeArray ptr (BS.unpack bytes)
       either Left matchAsyncFunctionFamily <$> readAsyncFunctionName ptr
@@ -252,8 +252,6 @@ caseAsyncBindingLookup = do
     (lookupStdAsyncBinding (SessionId 2) JobSign bindings)
   assertEqual "no other session fallback" Nothing
     (lookupStdAsyncBinding (SessionId 3) JobDigest bindings)
-  assertEqual "no key-generation binding" Nothing
-    (lookupStdAsyncBinding (SessionId 1) JobGenKey bindings)
   assertEqual "empty bindings" Nothing
     (lookupStdAsyncBinding (SessionId 1) JobDigest (Map.empty :: Map.Map (SessionId, JobFunction) ByteString))
 

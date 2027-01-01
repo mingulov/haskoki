@@ -84,7 +84,6 @@ import Haskoki.Runtime.Async
   , Delivery (..)
   , JobFunction (..)
   , JobRequest (..)
-  , AsyncWork (..)
   , PollOutcome (..)
   , StartDeny (..)
   , TerminalState (..)
@@ -114,7 +113,6 @@ import Haskoki.Runtime.Trace (newTracer)
 import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
-  , ExternalHandle (..)
   , JobId
   , SessionId (..)
   , ObjectId (..)
@@ -210,7 +208,7 @@ caseDigestShaped = withBackend $ \be -> do
   let req = JobRequest
         { jrSession = ssId st
         , jrFunction = JobDigest
-        , jrWork = WorkCall cw
+        , jrWork = cw
         , jrTicks = 1
         , jrCapacity = 32
         }
@@ -256,7 +254,7 @@ caseDriveEmitsKeptCauseOnce = withBackend $ \be -> do
   let req = JobRequest
         { jrSession = ssId st
         , jrFunction = JobDigest
-        , jrWork = WorkCall cw
+        , jrWork = cw
         , jrTicks = 1
         , jrCapacity = 32
         }
@@ -313,7 +311,7 @@ caseHmacSign = withBackend $ \be -> do
       req = JobRequest
         { jrSession = ssId st
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-hmac-sign" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "async-hmac-sign" [] Nothing Nothing)
             (EffectCrypto (FxSign (MechanismId 0x251)
               (Just (ObjectId 7)) BS.empty "Hi There")))
         , jrTicks = 1
@@ -365,7 +363,7 @@ caseCallMismatchEngine = withBackend $ \be -> do
   let run fx = do
         modifyIORef' runs (+ 1)
         runEffect be (const Nothing) fx
-  control <- submit (WorkCall cwGood)
+  control <- submit (cwGood)
   j0 <- case control of
     Right j -> pure j
     Left deny -> assertFailure ("coherent submit refused: " ++ show deny)
@@ -375,7 +373,7 @@ caseCallMismatchEngine = withBackend $ \be -> do
   assertEqual "control ran once" 1 nRuns
   before <- tableStats table
   let bad fx = do
-        r <- submit (WorkCall (mkFixtureCallWork res (EffectCrypto fx)))
+        r <- submit ((mkFixtureCallWork res (EffectCrypto fx)))
         assertEqual ("refused: " ++ show fx) (Left StartIncompatibleWork) r
   -- Sign, verdict, message, feed, and allocation shapes against a
   -- digest reservation (the verdict and allocation shapes trip the
@@ -391,7 +389,7 @@ caseCallMismatchEngine = withBackend $ \be -> do
   assertEqual "refusals consume nothing" before after
   nRuns2 <- readIORef runs
   assertEqual "refusals ran nothing" 1 nRuns2
-  control2 <- submit (WorkCall cwGood)
+  control2 <- submit (cwGood)
   case control2 of
     Right _ -> pure ()
     Left deny -> assertFailure ("second coherent submit refused: " ++ show deny)
@@ -606,7 +604,7 @@ caseJobCloseOneKeepsOther = bracket (snd <$> homeStore) storeClose $ \store ->
       mapM_ initDigestOn [ctxA, ctxB]
       pid <- submitDetached ctxA
       assertEqual "persistent id" 1 pid
-      jid <- joinAsync ctxB JobDigest pid 32 >>= either (assertFailure . show) pure
+      jid <- joinAsync ctxB (Just JobDigest) pid 32 >>= either (assertFailure . show) pure
       active ctxB pid jid
       pure pid
     dcB <- ctxDetach ctxB
@@ -631,7 +629,7 @@ caseJobCloseOneKeepsOther = bracket (snd <$> homeStore) storeClose $ \store ->
 caseJobJoinRace :: IO ()
 caseJobJoinRace = withTwoCtx $ \ctxA ctxB pid -> do
   outs <- race2 "join racer"
-    (joinAsync ctxA JobDigest pid 32) (joinAsync ctxB JobDigest pid 32)
+    (joinAsync ctxA (Just JobDigest) pid 32) (joinAsync ctxB (Just JobDigest) pid 32)
   (ctxW, jid) <- case outs of
     (Right j, Left rv) | rv == rvActive -> pure (ctxA, j)
     (Left rv, Right j) | rv == rvActive -> pure (ctxB, j)
@@ -658,24 +656,6 @@ caseSinkShapes = do
     assertEqual "payload" "ab" out
     rest <- peekArray 2 (pV `plusPtr` 2 :: Ptr Word8)
     assertEqual "tail canary" [0xA5, 0xA5] rest
-  -- One-handle completion lands the handle; value bytes stay canary.
-  withStruct 4 $ \(pS, pV) -> do
-    pokeCompletion pS (CompOneHandle (ExternalHandle 7))
-    o1 <- readField pS offObject
-    o2 <- readField pS offObject2
-    len <- readField pS offValueLen
-    assertEqual "hObject" (CULong 7) o1
-    assertEqual "hAdditional" (CULong 0) o2
-    assertEqual "length zero" (CULong 0) len
-    assertCanaryBuf "value canary" pV 4
-  -- Two-handle completion lands both handles.
-  withStruct 4 $ \(pS, pV) -> do
-    pokeCompletion pS (CompTwoHandles (ExternalHandle 3) (ExternalHandle 9))
-    o1 <- readField pS offObject
-    o2 <- readField pS offObject2
-    assertEqual "hObject" (CULong 3) o1
-    assertEqual "hAdditional" (CULong 9) o2
-    assertCanaryBuf "value canary" pV 4
   -- Sizing poke writes the length only.
   withStruct 4 $ \(pS, pV) -> do
     pokeNeed pS 32

@@ -71,7 +71,6 @@ import Haskoki.Request
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
-  , AsyncWork (..)
   , CompleteOutcome (..)
   , Completion (..)
   , Delivery (..)
@@ -157,7 +156,7 @@ digestRequest gen input cap ticks = do
       pure JobRequest
         { jrSession = sid
         , jrFunction = JobDigest
-        , jrWork = WorkCall cw
+        , jrWork = cw
         , jrTicks = ticks
         , jrCapacity = cap
         }
@@ -303,7 +302,7 @@ mkTwoCtx = do
 digestJoin :: Word64 -> SessionId -> JoinRequest
 digestJoin pid sid = JoinRequest
   { jqPid = pid
-  , jqFunction = JobDigest
+  , jqFunction = Just JobDigest
   , jqSession = sid
   , jqCapacity = 32
   }

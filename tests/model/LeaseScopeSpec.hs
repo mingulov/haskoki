@@ -74,7 +74,6 @@ import Haskoki.Outcome (EffectRequest (..), Reservation (..))
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Runtime.Async
   ( AsyncTable
-  , AsyncWork (..)
   , CancelOutcome (..)
   , JobFunction (..)
   , JobRequest (..)
@@ -132,7 +131,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "lease-scope" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "lease-scope" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -343,7 +342,7 @@ caseRivalTableJoinRefuses = do
     other -> assertFailure ("A detach failed: " ++ show other)
   eJoinA <- joinJob dc env tableA JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 64
     }
@@ -373,7 +372,7 @@ caseRivalTableJoinRefuses = do
   mRival <- timeout 10000000
     (joinJob dc env tableB JoinRequest
       { jqPid = pid
-      , jqFunction = JobDigest
+      , jqFunction = Just JobDigest
       , jqSession = sid
       , jqCapacity = 64
       })

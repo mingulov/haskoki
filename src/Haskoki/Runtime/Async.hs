@@ -80,14 +80,12 @@ Publication\/Delivery Contract (reconciles Standard
   rejection, AND on faulted publish (releases free resources that
   exist independent of the commit; frees are idempotent takes).
 * Delivery failure: recoverable (R6) - the job stays 'Ready' and
-  the retry re-finishes; op-state retries re-land and deliver,
-  keygen retries mint fresh handles (first-published set
-  orphaned - documented caveat).
+  the retry re-finishes; op-state retries re-land and deliver.
 -}
 module Haskoki.Runtime.Async
   ( -- * Jobs and functions
     JobFunction (..)
-  , AsyncWork (..)
+  , workEffect
   , JobRequest (..)
   , StartDeny (..)
   , denyCode

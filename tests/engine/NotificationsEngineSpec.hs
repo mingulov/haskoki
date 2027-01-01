@@ -178,7 +178,7 @@ assertCapacity8 :: StdInstance -> Assertion
 assertCapacity8 std = do
   let table = siAsyncTable std
       sid = SessionId 919
-      req = JobRequest sid JobSign (WorkCall (mkFixtureCallWork (Reservation "T-N02" [] Nothing Nothing)
+      req = JobRequest sid JobSign ((mkFixtureCallWork (Reservation "T-N02" [] Nothing Nothing)
               (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "abc")))) 2 64
   enableAsyncSession table sid
   accepted <- replicateM 8 (startFixtureJob table req)

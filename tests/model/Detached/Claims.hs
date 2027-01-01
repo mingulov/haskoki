@@ -150,7 +150,7 @@ caseRetireCancels = do
   DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   let req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = ssId (lgSession gen)
         , jqCapacity = 32
         }
@@ -189,7 +189,7 @@ caseRetireScopedKeepsOther = do
   DetachOk pid2 <- detachJob dcA (lgTable gen) j1 JobDigest noDetachEffect
   let joinOn dc table pid = joinJob dc (lgEnv gen) table JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sid
         , jqCapacity = 32
         }
@@ -260,7 +260,7 @@ caseRetireRollsBackClaim = do
   _ <- forkIO $ do
     r <- try (joinJob dc (lgEnv gen) table JoinRequest
       { jqPid = pid
-      , jqFunction = JobDigest
+      , jqFunction = Just JobDigest
       , jqSession = sid
       , jqCapacity = 32
       })
@@ -304,7 +304,7 @@ caseRetireRollsBackClaim = do
   -- still joins the untouched record and delivers exactly once.
   again <- joinJob dc (lgEnv gen) table JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -315,7 +315,7 @@ caseRetireRollsBackClaim = do
   enableAsyncSession tableB sid
   JoinOk j1 <- joinJob dc (lgEnv gen) tableB JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -354,7 +354,7 @@ caseRetiredTableRefusesLateClaim = do
   DetachOk pid2 <- detachJob dc (lgTable gen) j1 JobDigest noDetachEffect
   let joinOn table pid = joinJob dc (lgEnv gen) table JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sid
         , jqCapacity = 32
         }

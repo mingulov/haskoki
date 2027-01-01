@@ -72,8 +72,6 @@ module Haskoki.Runtime.Detached
     -- * Recipes (pointer-free pending records)
   , Recipe (..)
   , recipeNameCall
-  , recipeNameGenKey
-  , recipeNameGenKeyPair
   , encodeRecipe
   , decodeRecipe
   , jobFunctionName

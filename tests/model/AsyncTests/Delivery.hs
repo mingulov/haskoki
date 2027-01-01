@@ -4,15 +4,12 @@
 module AsyncTests.Delivery
   ( caseWrongFunction
   , caseDrainAfterPublish
-  , caseGenKey
-  , caseGenKeyPair
   , caseCapacity
   , caseBadCapacity
   , caseSyncStaysSync
   , caseShortBuffer
   , caseDriveStale
   , caseCompleteStale
-  , caseHandleNoBuffer
   , caseClosedSession
   , caseCancelDuringDrive
   , caseConcurrentWinner
@@ -43,7 +40,6 @@ import Data.IORef
   , modifyIORef'
   , writeIORef
   )
-import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Test.Tasty.HUnit
   ( assertBool
@@ -56,32 +52,18 @@ import System.Mem (performMajorGC)
 import System.Mem.Weak (Weak, deRefWeak, mkWeak)
 
 import OwnershipCounters (assertZero)
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
-import Haskoki.CallWork (mkFixtureCallWork)
+import Haskoki.CallWork (checkedCallWork, mkFixtureCallWork)
 import Haskoki.Model
-  ( Model (..)
-  , SessionState (..)
+  ( SessionState (..)
   , lookupSession
   , initialOpRevs
   )
-import Haskoki.Object (encodeHandle)
 import Haskoki.Operation
   ( CryptoEffect (..)
   , CryptoResult (..)
   , StepOutcome (..)
   )
 import Haskoki.Operation.Cipher (finishCipherUpdate, planCipherUpdate)
-import Haskoki.Operation.KeyManagement
-  ( KeyPlan (..)
-  , PendingObject (..)
-  , PendingWork (..)
-  , aesKeyGenMech
-  , encodeKeyPair
-  , keyBytesOf
-  , planGenerateKey
-  , planGenerateKeyPair
-  )
-import Haskoki.Operation.Kem (mlKemKeyPairGenMech)
 import Haskoki.Operation.State
   ( CipherDir (..)
   , CipherSpec (..)
@@ -125,7 +107,6 @@ import Haskoki.Runtime.Async
   , JobRequest (..)
   , JobSnapState (..)
   , JobView (..)
-  , AsyncWork (..)
   , PollOutcome (..)
   , CancelOutcome (..)
   , StartDeny (..)
@@ -163,7 +144,6 @@ import Haskoki.Runtime.Lifecycle
 import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
-  , ExternalHandle (..)
   , Generation (..)
   , JobId (..)
   , Pkcs11Version (..)
@@ -194,7 +174,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -290,81 +270,6 @@ caseDrainAfterPublish = do
   assertEqual "losers drain nothing" [] gotLate
   where
     sha256Mech = MechanismId 0x250
-
-caseGenKey :: IO ()
-caseGenKey = do
-  (env, m0, st) <- openEnvSession
-  table <- newAsyncTable 8
-  enableAsyncSession table (ssId st)
-  cap <- newCapture
-  let del = captureDelivery 9 cap
-      pre = mNextHandle m0
-      privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let req = JobRequest
-        { jrSession = ssId st
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation st "async-genkey") pw fx
-        , jrTicks = 1
-        , jrCapacity = 9
-        }
-  Right j0 <- startJob table req
-  p <- pollJob (\_ -> pure (GotBytes (encodeKeyPair privMat Nothing))) env table JobGenKey j0
-  assertEqual "genkey ready" PollReady p
-  c <- completeJob env table JobGenKey j0 del (\_ -> pure ())
-  wantH <- case c of
-    CompleteDelivered (CompOneHandle h) -> pure h
-    other -> assertFailure ("expected one-handle delivery, got " ++ show other)
-  assertEqual "handle allocates from the model counter" (ExternalHandle pre) wantH
-  assertWrites "one-handle frame"
-    cap [BS.pack [0x02] <> encodeHandle wantH]
-  m1 <- snapshotModel env
-  case lookupSession m1 (ssId st) of
-    Nothing -> assertFailure "session lost"
-    Just _ -> pure ()
-  let found = Map.elems (mObjects m1)
-  assertEqual "one object published" 1 (length found)
-  case found of
-    [o] -> assertEqual "stored material" (Just privMat) (keyBytesOf o)
-    _ -> assertFailure "expected exactly one object"
-
-caseGenKeyPair :: IO ()
-caseGenKeyPair = do
-  (env, m0, st) <- openEnvSession
-  table <- newAsyncTable 8
-  enableAsyncSession table (ssId st)
-  cap <- newCapture
-  let del = captureDelivery 17 cap
-      pre = mNextHandle m0
-      privMat = BS.replicate 32 0x50
-      pubMat = BS.replicate 16 0x55
-  (pw, fx) <- case planGenerateKeyPair st mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkeypair is not an effect: " ++ show other)
-  let req = JobRequest
-        { jrSession = ssId st
-        , jrFunction = JobGenKeyPair
-        , jrWork = WorkKey (keyReservation st "async-genkeypair") pw fx
-        , jrTicks = 1
-        , jrCapacity = 17
-        }
-  Right j0 <- startJob table req
-  let run _ = pure (GotBytes (encodeKeyPair privMat (Just pubMat)))
-  p <- pollJob run env table JobGenKeyPair j0
-  assertEqual "genkeypair ready" PollReady p
-  c <- completeJob env table JobGenKeyPair j0 del (\_ -> pure ())
-  (pubH, privH) <- case c of
-    CompleteDelivered (CompTwoHandles a b) -> pure (a, b)
-    other -> assertFailure ("expected two-handle delivery, got " ++ show other)
-  assertEqual "public handle" (ExternalHandle pre) pubH
-  assertEqual "private handle" (ExternalHandle (pre + 1)) privH
-  assertWrites "two-handle frame"
-    cap [BS.pack [0x03] <> encodeHandle pubH <> encodeHandle privH]
-  m1 <- snapshotModel env
-  let found = Map.elems (mObjects m1)
-  assertEqual "two objects published" 2 (length found)
 
 -- ---------------------------------------------------------------------------
 -- Submit-time capacity, sync isolation
@@ -506,7 +411,7 @@ pinnedSignRequest :: SessionState -> Int -> Word64 -> JobRequest
 pinnedSignRequest st ticks cap = JobRequest
   { jrSession = ssId st
   , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork (keyReservation st "async-sign-pinned")
+  , jrWork = (mkFixtureCallWork (keyReservation st "async-sign-pinned")
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = cap
@@ -613,38 +518,6 @@ caseCompleteStale = do
   _ <- pure m0
   pure ()
 
-caseHandleNoBuffer :: IO ()
-caseHandleNoBuffer = do
-  -- Handle completions carry no byte payload: zero buffer capacity
-  -- and minimal attached capacity still deliver exactly once.
-  (env, _, st) <- openEnvSession
-  table <- newAsyncTable 8
-  enableAsyncSession table (ssId st)
-  cap <- newCapture
-  let nobuf = captureDelivery 0 cap
-      privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let req = JobRequest
-        { jrSession = ssId st
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation st "async-genkey-nobuf") pw fx
-        , jrTicks = 1
-        , jrCapacity = 1
-        }
-  Right j0 <- startJob table req
-  let run _ = pure (GotBytes (encodeKeyPair privMat Nothing))
-  PollReady <- pollJob run env table JobGenKey j0
-  c <- completeJob env table JobGenKey j0 nobuf (\_ -> pure ())
-  case c of
-    CompleteDelivered (CompOneHandle _) -> pure ()
-    other -> assertFailure ("expected key delivery, got " ++ show other)
-  needed <- readIORef (capNeeded cap)
-  assertEqual "no sizing for handles" [] needed
-  m2 <- snapshotModel env
-  assertEqual "published exactly once" 1 (Map.size (mObjects m2))
-
 closeRequest :: SessionId -> Request
 closeRequest sid = Request Pkcs11_3_2 F_CloseSession (Just sid) Nothing BS.empty []
 
@@ -652,40 +525,41 @@ caseClosedSession :: IO ()
 caseClosedSession = do
   (env, _, st) <- openEnvSession
   table <- newAsyncTable 8
-  enableAsyncSession table (ssId st)
+  let sid = ssId st
+  enableAsyncSession table sid
+  seatDigest env sid (MechanismId 0x250) (EngineResourceId 21)
   cap <- newCapture
-  let del = captureDelivery 9 cap
-      privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let req = JobRequest
-        { jrSession = ssId st
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation st "async-genkey-close") pw fx
-        , jrTicks = 1
-        , jrCapacity = 9
-        }
-  Right j0 <- startJob table req
-  let run _ = pure (GotBytes (encodeKeyPair privMat Nothing))
-  PollReady <- pollJob run env table JobGenKey j0
+  let del = captureDelivery 64 cap
+  m0 <- snapshotModel env
+  work <- case planCall defaultRules m0
+      (Request Pkcs11_3_2 F_Digest (Just sid) Nothing "abc"
+        [RegionBytes "d" (IntentBuffer 64)]) of
+    Execute res eff | Right w <- checkedCallWork sid res eff -> pure w
+    other -> assertFailure ("digest did not plan: " ++ show other)
+  Right j0 <- startJob table JobRequest
+    { jrSession = sid
+    , jrFunction = JobDigest
+    , jrWork = work
+    , jrTicks = 1
+    , jrCapacity = 64
+    }
+  PollReady <- pollJob (\_ -> pure (GotBytes (BS.replicate 32 0xAB)))
+    env table JobDigest j0
   -- Close the session between drive and complete.
   m1 <- snapshotModel env
-  case planCall defaultRules m1 (closeRequest (ssId st)) of
+  case planCall defaultRules m1 (closeRequest sid) of
     Immediate pc -> do
       pr <- publish env (pcDelta pc)
       case pr of
         Right () -> pure ()
         Left f -> assertFailure ("close publish failed: " ++ show f)
     other -> assertFailure ("close did not plan: " ++ show other)
-  c <- completeJob env table JobGenKey j0 del (\_ -> pure ())
+  c <- completeJob env table JobDigest j0 del (\_ -> pure ())
   case c of
     CompleteAlready (TermFailed code _) ->
       assertEqual "closed-session code" CKR_GENERAL_ERROR code
     other -> assertFailure ("expected closed-session failure, got " ++ show other)
   assertWrites "closed session writes nothing" cap []
-  m2 <- snapshotModel env
-  assertEqual "nothing published" 0 (Map.size (mObjects m2))
 
 caseCancelDuringDrive :: IO ()
 caseCancelDuringDrive = do
@@ -892,7 +766,7 @@ bigDigestRequest :: SessionId -> Int -> ByteString -> JobRequest
 bigDigestRequest sid ticks input = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-digest-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) input)))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -1031,7 +905,7 @@ caseByteAccountingFields = do
       fxReq fx = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "field-probe" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] Nothing Nothing)
             (EffectCrypto fx))
         , jrTicks = 1
         , jrCapacity = 64
@@ -1059,23 +933,6 @@ caseByteAccountingFields = do
   bEmptyDigest <- canceledBytes
     (fxReq (FxDigest (MechanismId 0x250) BS.empty))
   assertEqual "empty payloads price identically" bEmptyDigest bConsume
-  -- Template bytes: one entry each, so the per-entry allowance
-  -- cancels and the delta is pure payload.
-  let keyReq tmpl = JobRequest
-        { jrSession = sid1
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey
-            (Reservation "field-probe" [] Nothing Nothing)
-            (PwGenerateKey (PendingObject tmpl Nothing (SlotId 0)))
-            (FxGenerateKey (MechanismId 0x108) BS.empty BS.empty)
-        , jrTicks = 1
-        , jrCapacity = 64
-        }
-      tmpl1 = Map.singleton AttrLabel (ValBytes (BS.replicate 1024 0x41))
-      tmpl2 = Map.singleton AttrLabel (ValBytes (BS.replicate 2048 0x41))
-  bTmpl1 <- canceledBytes (keyReq tmpl1)
-  bTmpl2 <- canceledBytes (keyReq tmpl2)
-  assertEqual "template bytes priced" (4 * 1024) (bTmpl2 - bTmpl1)
   -- Completion payloads: 64-byte vs 128-byte stub answers.
   -- Both sides share one roomy request shape (attached capacity
   -- 256 covers the 128-byte delivery), so only the payload varies.
@@ -1124,7 +981,7 @@ caseByteAccountingFields = do
       snapReq ops = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "field-probe" [] Nothing (Just (CryptoStep
+        , jrWork = (mkFixtureCallWork (Reservation "field-probe" [] Nothing (Just (CryptoStep
               F_Sign SlotSign "" (IntentBuffer 0) Nothing ops (snapSession ops) ops)))
             (EffectCrypto base))
         , jrTicks = 1
@@ -1335,7 +1192,7 @@ caseCipherSlicesIndependent = do
   let snapReq = JobRequest
         { jrSession = sid1
         , jrFunction = JobDigest
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "tail-snap" [] Nothing (Just (CryptoStep
+        , jrWork = (mkFixtureCallWork (Reservation "tail-snap" [] Nothing (Just (CryptoStep
               F_Encrypt SlotEncrypt "tail" (IntentBuffer 0) Nothing opsE
               (st { ssOps = opsE }) opsE)))
             (EffectCrypto (FxCipher DirEncrypt (MechanismId 0x251) Nothing BS.empty "tail")))

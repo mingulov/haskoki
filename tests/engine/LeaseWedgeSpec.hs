@@ -84,8 +84,7 @@ import Haskoki.Operation (CryptoEffect (..))
 import Haskoki.Outcome (EffectRequest (..), Reservation (..))
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , DetachLease
+  ( DetachLease
   , JobFunction (..)
   , JobRequest (..)
   , abortDetach
@@ -111,7 +110,7 @@ digestRequest :: SessionId -> Int -> JobRequest
 digestRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "lease-wedge" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "lease-wedge" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64

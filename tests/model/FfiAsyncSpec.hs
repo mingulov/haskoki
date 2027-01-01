@@ -35,7 +35,7 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
 import AsyncContexts
-import Haskoki.FFI.Async (AsyncCtx (..), abandonAsync, cancelAsync, joinAsync, liveAsyncJobs, submitAsync)
+import Haskoki.FFI.Async (AsyncCtx (..), abandonAsync, cancelAsync, joinAsync, liveAsyncJobs)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.FFI.Standard
   ( StdAcquisition (..)
@@ -78,7 +78,6 @@ spec = testGroup "FFI acquisition"
   , acquisition "std open oversize catalog is NULL" caseStdOversize
   , acquisition "std failed open does not poison the next" caseStdNonPoison
   , acquisition "std async kill aborts the open (none swallowed)" caseStdAsyncSlow
-  , acquisition "submit under a key function refuses without allocating" caseSubmitKeyFunctionRefuses
   , acquisition "join publishes a live job" caseJoinPublishes
   , acquisition "kill during a join rolls the claim back" caseJoinKillRollsBack
   , testGroup "standalone ownership"
@@ -196,15 +195,6 @@ caseStdAsyncSlow = do
 -- Jobs of a session context
 -- ---------------------------------------------------------------------------
 
-caseSubmitKeyFunctionRefuses :: IO ()
-caseSubmitKeyFunctionRefuses = withBareCtx $ \ctx -> do
-  initDigestOn ctx
-  before <- tableStats (acTable ctx)
-  submitAsync ctx JobGenKey "abc" 32 1
-    >>= assertEqual "key-function submit refuses" (Left (rvOf CKR_ARGUMENTS_BAD))
-  tableStats (acTable ctx) >>= assertEqual "refusal consumes nothing" before
-  liveCount ctx >>= assertZero "live_handles" "no job admitted"
-
 caseJoinPublishes :: IO ()
 caseJoinPublishes = withHome $ \store -> withStoreCtx store $ \ctx -> do
   initDigestOn ctx
@@ -232,7 +222,7 @@ caseJoinKillRollsBack = withHome $ \store -> withStoreCtx store $ \ctx -> do
   done <- newEmptyMVar
   setJoinTestHook dc (putMVar entered () >> takeMVar proceed)
   joiner <- forkIO $ do
-    r <- try (joinAsync ctx JobDigest pid 32)
+    r <- try (joinAsync ctx (Just JobDigest) pid 32)
     putMVar done (r :: Either SomeException (Either CULong JobId))
   timeout 10000000 (takeMVar entered)
     >>= maybe (assertFailure "joiner never entered the claim window") pure
@@ -405,7 +395,7 @@ joinsOnceAfterReopen open pid =
     withStoreCtx store $ \ctx -> do
       initDigestOn ctx
       jid <- joinDigest ctx pid
-      joinAsync ctx JobDigest pid 32
+      joinAsync ctx (Just JobDigest) pid 32
         >>= assertEqual "second join refused" (Left (rvOf CKR_OPERATION_ACTIVE))
       dc <- ctxDetach ctx
       inspectAttachment dc pid >>= assertEqual "rejoined attachment active" (Just (AvActive jid))
@@ -414,7 +404,7 @@ withHome :: (Store -> IO a) -> IO a
 withHome = bracket (snd <$> homeStore) storeClose
 
 joinDigest :: AsyncCtx -> Word64 -> IO JobId
-joinDigest ctx pid = joinAsync ctx JobDigest pid 32
+joinDigest ctx pid = joinAsync ctx (Just JobDigest) pid 32
   >>= either (\rv -> assertFailure ("join refused: " ++ show rv)) pure
 
 rowStates :: Store -> Word64 -> IO [JobExecState]

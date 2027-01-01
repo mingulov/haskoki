@@ -18,13 +18,10 @@ spec = testGroup "Attached async"
   , testCase "completion codecs round-trip all three shapes" (counted "m7-attached-async" "completion-codecs-round-trip-all-three-shapes" caseCodecRoundTrip)
   , testCase "completion decode rejects adversarial frames" (counted "m7-attached-async" "completion-decode-rejects-adversarial-frames" caseCodecAdversarial)
   , testCase "wrong-function polling rejected; job intact" (counted "m7-attached-async" "wrong-function-polling-rejected-job-intact" caseWrongFunction)
-  , testCase "one-handle job delivers a generated key" (counted "m7-attached-async" "one-handle-job-delivers-a-generated-key" caseGenKey)
-  , testCase "two-handle job delivers a generated pair" (counted "m7-attached-async" "two-handle-job-delivers-a-generated-pair" caseGenKeyPair)
   , testCase "over-capacity refuses before pending" (counted "m7-attached-async" "over-capacity-refuses-before-pending" caseCapacity)
   , testCase "attached capacity bounds enforced at submit" (counted "m7-attached-async" "attached-capacity-bounds-enforced-at-submit" caseBadCapacity)
   , testCase "sync sessions stay synchronous under async storm" (counted "m7-attached-async" "sync-sessions-stay-synchronous-under-async-storm" caseSyncStaysSync)
   , testCase "short buffers size without delivering or re-running" (counted "m7-attached-async" "short-buffers-size-without-delivering-or-re-running" caseShortBuffer)
-  , testCase "handle completions need no byte buffer" (counted "m7-attached-async" "handle-completions-need-no-byte-buffer" caseHandleNoBuffer)
   , testCase "stale drive fails before running the effect" (counted "m7-attached-async" "stale-drive-fails-before-running-the-effect" caseDriveStale)
   , testCase "stale complete fails without publishing" (counted "m7-attached-async" "stale-complete-fails-without-publishing" caseCompleteStale)
   , testCase "complete of a closed session fails cleanly" (counted "m7-attached-async" "complete-of-a-closed-session-fails-cleanly" caseClosedSession)
@@ -53,8 +50,6 @@ spec = testGroup "Attached async"
     , testCase "fixture admission submits the same unstepped work" (counted "m7-checked-submission" "fixture-admission-submits-the-same-unstepped-work" caseFixtureAdmitsUnstepped)
     , testCase "sign work submitted under digest refuses" (counted "m7-checked-submission" "sign-work-submitted-under-digest-refuses" caseOuterSignUnderDigestRefused)
     , testCase "digest work submitted under sign refuses" (counted "m7-checked-submission" "digest-work-submitted-under-sign-refuses" caseOuterDigestUnderSignRefused)
-    , testCase "call work submitted under key functions refuses" (counted "m7-checked-submission" "call-work-submitted-under-key-functions-refuses" caseOuterCallUnderKeyRefused)
-    , testCase "key work submitted under call functions refuses" (counted "m7-checked-submission" "key-work-submitted-under-call-functions-refuses" caseOuterKeyUnderCallRefused)
     , testCase "real planner pairs still submit first try" (counted "m7-checked-submission" "real-planner-pairs-still-submit-first-try" caseRealPlansSubmitFirstTry)
     ]
   ]

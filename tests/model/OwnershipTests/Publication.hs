@@ -4,7 +4,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 module OwnershipTests.Publication
   ( caseFaultedPublishDrains
-  , caseKeygenDeliveryRetry
   , caseFeedUnitShape
   , caseVerifyVerdict
   , caseCallCompletionIn
@@ -20,10 +19,7 @@ module OwnershipTests.Publication
 
 import qualified Data.ByteString as BS
 import Control.Exception
-  ( SomeException
-  , bracket
-  , throwIO
-  , try
+  ( bracket
   )
 import Data.IORef
   ( modifyIORef'
@@ -52,7 +48,6 @@ import Test.Tasty.HUnit
 
 import OwnershipCounters (assertCensusZero)
 import Haskoki.FFI.Guards (rvOf)
-import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import qualified Haskoki.Engine.Backend as B
 import Haskoki.Engine.Driver (runEffect)
 import Haskoki.Engine.Synthetic (Synthetic (..))
@@ -70,14 +65,6 @@ import Haskoki.Model
   ( Model (..)
   , SessionState (..)
   )
-import Haskoki.Operation.KeyManagement
-  ( KeyPlan (..)
-  , aesKeyGenMech
-  , ckkAes
-  , ckoSecretKey
-  , encodeKeyPair
-  , planGenerateKey
-  )
 import Haskoki.Operation (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Outcome
   ( DeltaOp (..)
@@ -85,7 +72,6 @@ import Haskoki.Outcome
   , NativeOutput (..)
   , Reservation (..)
   , ResourceRelease (..)
-  , RevisionDep (..)
   , StateDelta (..)
   )
 import Haskoki.Registry (MechanismId (..))
@@ -93,11 +79,9 @@ import Haskoki.Request (OutputIntent (..), OutputRegion (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.CallWork (mkFixtureCallWork)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , CancelOutcome (..)
+  ( CancelOutcome (..)
   , CompleteOutcome (..)
   , Completion (..)
-  , Delivery (..)
   , JobFunction (..)
   , JobRequest (..)
   , PollOutcome (..)
@@ -115,7 +99,6 @@ import Haskoki.Runtime.Async
   , newAsyncTable
   , pollJob
   , startFixtureJob
-  , startJob
   , tableStats
   )
 import Haskoki.Runtime.Detached
@@ -150,7 +133,6 @@ import Haskoki.Runtime.Storage
   )
 import Haskoki.Types
   ( EngineResourceId (..)
-  , ExternalHandle (..)
   , ObjectId (..)
   , ReturnCode (..)
   , SessionId (..)
@@ -207,72 +189,6 @@ caseFaultedPublishDrains = do
   assertEqual "sink untouched" [] gotWrites
   gotNeeded <- readIORef needed
   assertEqual "no sizing report" [] gotNeeded
-
--- | Delivery-failure pin for handle completions: a throwing
--- sink on a keygen job leaves 'Ready'; the retry re-finishes
--- against the fresh model, mints FRESH handles (the finisher
--- allocates from the live counters), and delivers exactly once.
--- The first-published set is orphaned (published, never delivered)
--- - the documented keygen delivery-failure caveat.
-caseKeygenDeliveryRetry :: IO ()
-caseKeygenDeliveryRetry = do
-  (env, m0, st) <- openEnvSession
-  table <- newAsyncTable 8
-  let sid = ssId st
-  enableAsyncSession table sid
-  let pre = mNextHandle m0
-      privMat = BS.replicate 32 0x4B
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let req = JobRequest
-        { jrSession = sid
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation st "async-genkey") pw fx
-        , jrTicks = 1
-        , jrCapacity = 9
-        }
-  Right j0 <- startJob table req
-  p <- pollJob (\_ -> pure (GotBytes (encodeKeyPair privMat Nothing)))
-    env table JobGenKey j0
-  assertEqual "genkey ready" PollReady p
-  let flaky = Delivery
-        { dCapacity = 9
-        , dWrite = \_ -> throwIO (userError "sink boom")
-        , dReportNeeded = \_ -> pure ()
-        }
-  r <- try (completeJob env table JobGenKey j0 flaky (\_ -> pure ()))
-    :: IO (Either SomeException CompleteOutcome)
-  case r of
-    Left _ -> pure ()
-    Right oc -> assertFailure ("expected sink throw, got " ++ show oc)
-  (writes, needed) <- newCapture
-  c2 <- completeJob env table JobGenKey j0
-    (captureDelivery 9 writes needed) (\_ -> pure ())
-  wantH <- case c2 of
-    CompleteDelivered (CompOneHandle h) -> pure h
-    other -> assertFailure ("retry must deliver, got " ++ show other)
-  assertEqual "retry mints fresh handles" (ExternalHandle (pre + 1)) wantH
-  got <- readIORef writes
-  assertEqual "exactly one delivery write" 1 (length got)
-  m1 <- snapshotModel env
-  assertEqual "first set orphaned, second delivered"
-    2 (length (Map.elems (mObjects m1)))
-
-keyReservation :: SessionState -> String -> Reservation
-keyReservation st op = Reservation op
-  [DepSession (ssId st) (ssRevision st) (ssGeneration st)] Nothing Nothing
-
-aesTmpl :: Int -> [(AttributeType, AttributeValue)]
-aesTmpl n =
-  [ (AttrClass, ValULong ckoSecretKey)
-  , (AttrKeyType, ValULong ckkAes)
-  , (AttrValueLen, ValULong (fromIntegral n))
-  , (AttrToken, ValBool False)
-  , (AttrPrivate, ValBool True)
-  , (AttrSensitive, ValBool True)
-  , (AttrExtractable, ValBool True)
-  ]
 
 -- | S5a IN-matrix: zero outputs deliver the engine bytes (legacy
 -- commits); exactly one 'RegionBytes' output delivers its bytes.
@@ -389,7 +305,7 @@ digestHandRequest :: SessionId -> Int -> JobRequest
 digestHandRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobDigest
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "m5-claim-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "m5-claim-test" [] Nothing Nothing)
       (EffectCrypto (FxDigest (MechanismId 0x250) "abc")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -447,7 +363,7 @@ caseScopedRetireExactlyOnce = do
   DetachOk pid2 <- detachJob dc tableS s1 JobDigest noDetachEffect
   let joinOn dcJ table pid = joinJob dcJ env table JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sid
         , jqCapacity = 64
         }
@@ -494,7 +410,7 @@ caseRivalRefusalPreservesOwner = do
   DetachOk pid <- detachJob dc tableS s0 JobDigest noDetachEffect
   let joinOn table = joinJob dc env table JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sid
         , jqCapacity = 64
         }

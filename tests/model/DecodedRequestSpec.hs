@@ -24,7 +24,6 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.List (isInfixOf)
 import Data.Either (isLeft, isRight)
-import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
 import Foreign.C.Types (CULong (..))
@@ -75,7 +74,7 @@ import Haskoki.FFI.Standard
   , parseTemplateFrame
   )
 import Haskoki.Operation.Codec (decodeInitInput, encodeInitInput)
-import Haskoki.Operation (CipherDir (..), CryptoEffect (..), CryptoResult (..))
+import Haskoki.Operation (CipherDir (..), CryptoEffect (..))
 import Haskoki.Operation.Effect (DenyDetail (..), StepDeny (..), mkDeny)
 import Haskoki.Operation.KeyManagement
   ( GenArgs (..)
@@ -107,20 +106,15 @@ import Haskoki.Request
   )
 import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , JobFunction (..)
+  ( JobFunction (..)
   , JobRequest (..)
-  , PollOutcome (..)
   , StartDeny (..)
-  , TerminalState (..)
   , effectHoldable
   , enableAsyncSession
   , newAsyncTable
-  , pollJob
   , startFixtureJob
   , startJob
   )
-import Haskoki.Runtime.Lifecycle (newEnv)
 import Haskoki.Runtime.Storage (decodeReturnCode, encodeReturnCode)
 import Haskoki.Session (AdmitDeny (..), SessionLogin (..), admitCode, admitPrivate, admitWritable)
 import Haskoki.Transition (planCall, planDecoded, publishDelta)
@@ -173,7 +167,6 @@ spec = testGroup "Decoded requests"
     , testCase "Holdability battery" caseHoldableBattery
     , testCase "Pair-coherence battery" casePairBattery
     , testCase "Pending-work wrap attribution" caseWorkFunctionAttribution
-    , testCase "Mismatched pair refused before execution" caseDriveRefusesMismatch
     , testCase "Decoded digest init checks coherently" caseDecodedInitChecks
     , testCase "Planned allocation submit stays refused" casePlannedAllocRefused
     ]
@@ -988,7 +981,7 @@ caseSubmitRefusesInit = do
   let jr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "construct" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "construct" [] Nothing Nothing)
             (EffectCrypto (FxDigestInit sha256Mech)))
         , jrTicks = 1
         , jrCapacity = 64
@@ -997,17 +990,16 @@ caseSubmitRefusesInit = do
   assertEqual "misconstructed submit refused" (Left StartIncompatibleWork) r
 
 -- | Coherent jobs still submit (guard against over-refusal): a
--- bytes job with a bytes effect, and a key job with a
--- planner-produced pair.
+-- bytes job with a bytes effect.
 caseSubmitAcceptsCoherent :: IO ()
 caseSubmitAcceptsCoherent = do
   table <- newAsyncTable 8
-  (sid, m0) <- openSession defaultRules seeded
+  (sid, _) <- openSession defaultRules seeded
   enableAsyncSession table sid
   let signJr = JobRequest
         { jrSession = sid
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork (Reservation "construct-sign" [] Nothing Nothing)
+        , jrWork = (mkFixtureCallWork (Reservation "construct-sign" [] Nothing Nothing)
             (EffectCrypto (FxSign hmacMech Nothing BS.empty "hello")))
         , jrTicks = 1
         , jrCapacity = 64
@@ -1016,21 +1008,6 @@ caseSubmitAcceptsCoherent = do
   case rSign of
     Right _ -> pure ()
     Left deny -> assertFailure ("fixture sign submit refused: " ++ show deny)
-  st <- sessionOf m0 sid
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let keyJr = JobRequest
-        { jrSession = sid
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (Reservation "construct-key" [] Nothing Nothing) pw fx
-        , jrTicks = 1
-        , jrCapacity = 64
-        }
-  rKey <- startJob table keyJr
-  case rKey of
-    Right _ -> pure ()
-    Left deny -> assertFailure ("coherent key submit refused: " ++ show deny)
 
 -- | Look up a session (fails the test when absent).
 sessionOf :: Model -> SessionId -> IO SessionState
@@ -1150,45 +1127,6 @@ caseWorkFunctionAttribution = do
   assertEqual "authenticated unwrap" F_UnwrapKeyAuthenticated
     (workFunction (PwUnwrap po WrapAuthenticated))
 
--- | A pair that is holdable but finisher-incoherent submits, then
--- is refused BEFORE execution: the drive terminalizes loudly and
--- the runner never fires (count stays zero).
-caseDriveRefusesMismatch :: IO ()
-caseDriveRefusesMismatch = do
-  table <- newAsyncTable 8
-  env <- newEnv defaultRules
-  (sid, m0) <- openSession defaultRules seeded
-  enableAsyncSession table sid
-  st <- sessionOf m0 sid
-  (pw, _) <- case planGenerateKey st aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 _ -> pure (pw0, ())
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  -- Holdable (bytes-producing) but finisher-incoherent: a wrap
-  -- answer is not framed key material.
-  let fx = FxWrap (MechanismId 0x1082) Nothing BS.empty "padded-material!!"
-      jr = JobRequest
-        { jrSession = sid
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (Reservation "construct-b" [] Nothing Nothing) pw fx
-        , jrTicks = 1
-        , jrCapacity = 64
-        }
-  rSub <- startJob table jr
-  jid <- case rSub of
-    Right j -> pure j
-    Left deny -> assertFailure ("holdable submit refused: " ++ show deny)
-  fired <- newIORef (0 :: Int)
-  let counting _fx = do
-        atomicModifyIORef' fired (\n -> (n + 1, ()))
-        pure (GotBytes "should-never-run")
-  out <- pollJob counting env table JobGenKey jid
-  case out of
-    PollTerminal (TermFailed code _) ->
-      assertEqual "drive refusal code" CKR_GENERAL_ERROR code
-    other -> assertFailure ("mismatched drive not refused: " ++ show other)
-  n <- readIORef fired
-  assertEqual "runner never fired" 0 n
-
 -- | A decoded digest init plans an Execute that checks coherently:
 -- the decoded producer pins the init step the construction
 -- contract expects.
@@ -1218,7 +1156,7 @@ casePlannedAllocRefused = do
       r <- startJob table JobRequest
         { jrSession = sid
         , jrFunction = JobDigest
-        , jrWork = WorkCall cw
+        , jrWork = cw
         , jrTicks = 1
         , jrCapacity = 64
         }

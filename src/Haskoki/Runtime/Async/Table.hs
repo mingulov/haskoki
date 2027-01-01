@@ -72,8 +72,6 @@ import Haskoki.Runtime.Async.Completion
 jobFunctionFunc :: JobFunction -> FunctionId
 jobFunctionFunc JobDigest = F_Digest
 jobFunctionFunc JobSign = F_Sign
-jobFunctionFunc JobGenKey = F_GenerateKey
-jobFunctionFunc JobGenKeyPair = F_GenerateKeyPair
 
 -- | Emit one job_state event for a committed transition. Skipped
 -- when the job carries no op id (allocation failed at accept).

@@ -1,4 +1,3 @@
-{-# LANGUAGE OrPatterns #-}
 {- | Async job lifecycle operations.
 -}
 module Haskoki.Runtime.Async.Operations
@@ -37,35 +36,28 @@ import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import Data.Word (Word64)
 import Haskoki.CallWork
-  ( callWorkEffect
+  ( CallWork
+  , callWorkEffect
   , callWorkReservation
   , callWorkSlot
   , checkedCallWork
   )
-import Haskoki.Model (lookupSession)
-import Haskoki.Object (decodeHandle)
 import Haskoki.Operation (SlotKind (..), TypedError (..), interpretError, keptCause)
 import Haskoki.Operation.Effect
   ( CryptoError
   , CryptoResult (..)
   )
-import Haskoki.Operation.KeyManagement
-  ( PendingWork (..)
-  , finishWork
-  , keyPairCompatible
-  )
 import Haskoki.Outcome
   ( NativeOutput (..)
-  , PlanResult (..)
   , PreparedCommit (..)
   , Rejection (..)
-  , Reservation (..)
+  , Reservation
   , ResourceRelease
   , StateDelta (..)
   )
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Request (FunctionId (..), OutputRegion (..))
-import Haskoki.Runtime.Lifecycle (Env, checkReservation, envRules, envTracer, publish, snapshotModel)
+import Haskoki.Runtime.Lifecycle (Env, checkReservation, envTracer, publish, snapshotModel)
 import Haskoki.Runtime.Trace (drainTracer, emitKeptJobFailure)
 import Haskoki.Runtime.Usdt (Disposition (..), JobPhase (..),
   newUsdtOpId)
@@ -177,26 +169,21 @@ startJobChecked table req initial checkCoherence
 -- | Submit-time call-work admissibility: the carried triple must
 -- re-check under the submitting session (step presence, step/session
 -- identity, the function/slot family, effect compatibility - first
--- failure reports, before any id is consumed). Key pairs keep their
--- existing contract: submit admits them and the drive refuses
--- incoherent ones ('pairRefusal'), unchanged.
-callWorkAdmissible :: SessionId -> AsyncWork -> Bool
-callWorkAdmissible sid (WorkCall w) =
+-- failure reports, before any id is consumed).
+callWorkAdmissible :: SessionId -> CallWork -> Bool
+callWorkAdmissible sid w =
   case checkedCallWork sid (callWorkReservation w) (callWorkEffect w) of
     Right _ -> True
     Left _ -> False
-callWorkAdmissible _ (WorkKey {}) = True
 
--- | Whether a job does what its function says: single keys belong to
--- 'JobGenKey' and pairs to 'JobGenKeyPair'. A mismatch between the work and
--- its effect is found when the job runs.
-jobFunctionCoherent :: JobFunction -> AsyncWork -> Bool
-jobFunctionCoherent function work = case (function, work) of
-  (JobSign, WorkCall w) -> callWorkSlot w == Just SlotSign
-  (JobDigest, WorkCall w) -> callWorkSlot w == Just SlotDigest
-  (JobGenKey, WorkKey _ (PwGenerateKey _; PwGenerateKeyIv _ _) _) -> True
-  (JobGenKeyPair, WorkKey _ (PwGeneratePair _ _) _) -> True
-  _ -> False
+-- | Whether a job does what its function says. A mismatch between the
+-- work and its effect is found when the job runs.
+jobFunctionCoherent :: JobFunction -> CallWork -> Bool
+jobFunctionCoherent function w = callWorkSlot w == Just slot
+  where
+    slot = case function of
+      JobSign -> SlotSign
+      JobDigest -> SlotDigest
 
 -- | Poll a job. A wrong-function poll is refused with the job
 -- untouched; a correct-function poll on a pending job counts down,
@@ -226,9 +213,8 @@ pollJob run env table func jid = withJobLock table jid PollUnknown $ \job ->
         JobReady _ -> pure PollReady
         JobTerminal t -> pure (PollTerminal t)
 
--- | Drive a runnable job: refuse finisher-incoherent key pairs
--- ('pairRefusal') and stale revisions without running the
--- effect, else claim running, run the effect outside STM, then
+-- | Drive a runnable job: refuse stale revisions without running
+-- the effect, else claim running, run the effect outside STM, then
 -- hold the owned result (ready) or record the failure. Bytes hold;
 -- anything else fails loudly, never silently.
 --
@@ -238,25 +224,9 @@ pollJob run env table func jid = withJobLock table jid PollUnknown $ \job ->
 -- terminalizes the job and answers 'PollTerminal'; an async kill
 -- terminalizes first, then rethrows (cancellation preserved after
 -- cleanup). Never a permanently running job.
--- | The pre-execution refusal for a finisher-incoherent key
--- pair, if any. Call work checks at submit instead
--- ('callWorkAdmissible', before any id is consumed), so every
--- call job tabled through normal submission already coheres by
--- drive time; key work refuses here through 'keyPairCompatible'
--- before any effect runs. Both 'Show' instances redact secrets.
-pairRefusal :: AsyncWork -> Maybe String
-pairRefusal (WorkKey _ pw fx)
-  | not (keyPairCompatible pw fx) =
-      Just ("internal: incoherent key pair cannot execute: " ++ show pw ++ " / " ++ show fx)
-pairRefusal _ = Nothing
-
 driveJob :: EffectRunner -> Env -> AsyncTable -> JobId -> Job -> IO PollOutcome
-driveJob run env table jid job
-  | Just msg <- pairRefusal (jbWork job) =
-      failDrive (EvFail CKR_GENERAL_ERROR msg) (jbState job) (jbEpoch job)
-        (TermFailed CKR_GENERAL_ERROR msg)
-  | otherwise = do
-  stale <- checkReservation env (workReservation (jbWork job))
+driveJob run env table jid job = do
+  stale <- checkReservation env (callWorkReservation (jbWork job))
   case stale of
     Just dep ->
       let msg = "stale reservation: " ++ show dep
@@ -359,10 +329,8 @@ completeJob env table func jid del release =
         JobTerminal t -> pure (CompleteAlready t)
         JobPending n -> pure (CompletePending n)
         JobRunning -> pure (CompletePending 0)
-        JobReady h | isBytesLike h -> case jbWork job of
-          WorkCall w -> callComplete env table jid job del
-            (callWorkReservation w) h release
-          WorkKey _ pw _ -> keyComplete env table jid job del pw h release
+        JobReady h | isBytesLike h -> callComplete env table jid job del
+          (callWorkReservation (jbWork job)) h release
         -- A held non-bytes result is a data-shape failure, not a
         -- transition decision: the shape is read here, the failure
         -- commits through 'stepJob' against the current record.
@@ -385,14 +353,9 @@ completeJob env table func jid del release =
     heldTag _ (GotResource _) = "resource"
     heldTag fid (GotCryptoError e) = show (interpretError fid (TyCrypto e))
 
--- | The byte-payload length a completion would deliver: the raw
--- bytes for 'CompBytes', zero for handle shapes (handles land in
--- the result struct's handle fields, never in a byte buffer - only
--- @ulValue@ sizes, like @CK_ASYNC_DATA@).
+-- | The byte-payload length a completion would deliver.
 deliveryNeed :: Completion -> Word64
 deliveryNeed (CompBytes bs) = fromIntegral (BS.length bs)
-deliveryNeed (CompOneHandle _) = 0
-deliveryNeed (CompTwoHandles _ _) = 0
 
 -- | The bytes of a held answer, 'Nothing' for any other answer.
 heldBytesLike :: CryptoResult -> Maybe ByteString
@@ -479,10 +442,8 @@ commitAndTryDeliver env table jid job del delta releases release completion = do
 -- partially delivers): 2+ outputs of any regions (no per-function
 -- join semantics exist - concatenate? first-wins? per-region
 -- routing? - and no async-path finisher emits them);
--- 'RegionHandle' on call paths (handles complete only via key
--- paths: 'keyCompletion' admits 1 handle for 'JobGenKey', 2 for
--- 'JobGenKeyPair'); 'RegionScalar'\/'RegionNested' anywhere (the
--- completion codec encodes bytes + 1\/2 handles only). Rationale:
+-- 'RegionHandle', 'RegionScalar'\/'RegionNested' anywhere (the
+-- completion codec encodes bytes only). Rationale:
 -- one delivery carries exactly one payload shape; adding rebind
 -- would need a producer (none exists), per-family join semantics
 -- (specified nowhere), and a multi-shape completion plus FFI
@@ -543,45 +504,6 @@ failJob table jid job code reason =
       pure (CompleteAlready (TermFailed code reason))
     Left _ -> pure (CompleteAlready (TermFailed CKR_GENERAL_ERROR
       "stepJob EvFail breached its contract"))
-
--- | Complete a key job: finish the held answer against a fresh
--- model snapshot, validate the handle shape BEFORE publishing, then
--- commit-then-deliver. A gone session, a finisher rejection, or a
--- shape mismatch fails with nothing published and nothing written.
-keyComplete
-  :: Env -> AsyncTable -> JobId -> Job -> Delivery
-  -> PendingWork -> CryptoResult -> (ResourceRelease -> IO ())
-  -> IO CompleteOutcome
-keyComplete env table jid job del pw held release = do
-  m <- snapshotModel env
-  case lookupSession m (jbSession job) of
-    Nothing -> failJob table jid job
-      CKR_GENERAL_ERROR "async session is gone"
-    Just st -> case finishWork (envRules env) m st pw held of
-      Immediate pc -> case keyCompletion (jbFunction job) (pcOutputs pc) of
-        Nothing -> failJob table jid job CKR_GENERAL_ERROR
-          "key completion shape mismatch"
-        Just completion ->
-          commitAndTryDeliver env table jid job del
-            (pcDelta pc) (pcReleases pc) release completion
-      Reject rej -> do
-        _ <- publish env (rejDelta rej)
-        mapM_ release (rejReleases rej)
-        failJob table jid job (rejCode rej)
-          (unwords (rejReasons rej))
-      Execute _ _ -> failJob table jid job CKR_GENERAL_ERROR
-        "key finisher emitted an effect"
-
--- | Read a key completion out of a finisher's outputs: exactly one
--- handle for 'JobGenKey', exactly two for 'JobGenKeyPair'. Anything
--- else is an internal mismatch the caller reports loudly.
-keyCompletion :: JobFunction -> [NativeOutput] -> Maybe Completion
-keyCompletion JobGenKey [NativeOutput (RegionHandle _) bs] =
-  CompOneHandle <$> decodeHandle bs
-keyCompletion JobGenKeyPair
-  [NativeOutput (RegionHandle _) b1, NativeOutput (RegionHandle _) b2] =
-    CompTwoHandles <$> decodeHandle b1 <*> decodeHandle b2
-keyCompletion _ _ = Nothing
 
 -- | Cancel a job: any live state goes terminal-canceled with no
 -- engine work past the cancel and no sink contact. Terminal jobs

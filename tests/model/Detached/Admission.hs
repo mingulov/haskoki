@@ -82,8 +82,7 @@ import Haskoki.Request
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , CancelOutcome (..)
+  ( CancelOutcome (..)
   , CompleteOutcome (..)
   , Completion (..)
   , Delivery (..)
@@ -364,15 +363,15 @@ caseJoinWrongFunction = do
   let sidB = ssId (lgSession genB)
   bad <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobSign
+    , jqFunction = Just JobSign
     , jqSession = sidB
     , jqCapacity = 32
     }
   assertEqual "wrong-function join refused"
-    (JoinWrongFunction JobDigest JobSign) bad
+    (JoinWrongFunction JobDigest (Just JobSign)) bad
   good <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sidB
     , jqCapacity = 32
     }
@@ -398,7 +397,7 @@ caseJoinShort = do
   let sidB = ssId (lgSession genB)
   short <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sidB
     , jqCapacity = 8
     }
@@ -412,7 +411,7 @@ caseJoinShort = do
     other -> assertFailure ("expected one record, got " ++ show other)
   good <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sidB
     , jqCapacity = 32
     }
@@ -441,7 +440,7 @@ caseJoinActualCapacity = forM_ [32, 64] $ \original -> do
       tag = "original " ++ show original
   short <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sidB
     , jqCapacity = 31
     }
@@ -454,7 +453,7 @@ caseJoinActualCapacity = forM_ [32, 64] $ \original -> do
     other -> assertFailure ("expected one record, got " ++ show other)
   good <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sidB
     , jqCapacity = 32
     }
@@ -494,7 +493,7 @@ caseJoinFirstWins = do
   let sidB = ssId (lgSession genB)
       req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sidB
         , jqCapacity = 32
         }
@@ -549,7 +548,7 @@ caseJoinStaleGeneration = do
   dcB <- mkDetached storeB
   stale <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession genB)
     , jqCapacity = 32
     }
@@ -580,7 +579,7 @@ caseJoinStaleGeneration = do
     Committed -> do
       genOut <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
         { jqPid = 41
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = ssId (lgSession genB)
         , jqCapacity = 32
         }
@@ -613,13 +612,34 @@ caseJoinUnknownVersion = do
     other -> assertFailure ("hand-commit failed: " ++ show other)
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = 7
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
   assertEqual "unknown version refused" (JoinUnknownVersion "bogus/v9") out
   jobs <- loadJobs store
   assertEqual "record intact" 1 (length jobs)
+  -- A 0.9 store can hold a key-generation record. It is refused like
+  -- the record above, whichever function asks for it.
+  let old = rec { jrFunction = "genkey"
+                , jrBody = JobPending "haskoki-genkey/v1" "xx" }
+      olds = [ old { jrPersistentId = 8 }
+             , old { jrPersistentId = 9, jrFunction = "genkeypair"
+                   , jrBody = JobPending "haskoki-genkeypair/v1" "xx" } ]
+  res8 <- storeCommit store emptyDelta { sdPutJobs = olds }
+  case res8 of
+    Committed -> pure ()
+    other -> assertFailure ("hand-commit failed: " ++ show other)
+  forM_ [(pid, name, func) | (pid, name) <- [(8, "genkey"), (9, "genkeypair")]
+        , func <- [Just JobDigest, Just JobSign, Nothing]] $
+    \(pid, name, func) -> do
+      got <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
+        { jqPid = pid
+        , jqFunction = func
+        , jqSession = ssId (lgSession gen)
+        , jqCapacity = 32
+        }
+      assertEqual name (JoinUnknownVersion name) got
   storeClose store
 
 -- Join validates the target session (exists, home slot, async) and
@@ -635,7 +655,7 @@ caseJoinSessionCapacity = do
   -- Unknown session.
   badSess <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = SessionId 999
     , jqCapacity = 32
     }
@@ -654,7 +674,7 @@ caseJoinSessionCapacity = do
     other -> assertFailure ("second open did not plan: " ++ show other)
   syncOnly <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid2
     , jqCapacity = 32
     }
@@ -662,7 +682,7 @@ caseJoinSessionCapacity = do
   -- Zero capacity.
   zeroCap <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 0
     }
@@ -670,7 +690,7 @@ caseJoinSessionCapacity = do
   -- Unknown persistent id.
   unknownPid <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = 12345
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -734,14 +754,14 @@ caseJoinFreshSession = do
   -- Delivered records never rejoin.
   againP <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pidP
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession genB)
     , jqCapacity = 32
     }
   assertEqual "pending never rejoins" (JoinTerminal JobDelivered) againP
   againR <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pidR
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession genB)
     , jqCapacity = 32
     }
@@ -754,7 +774,7 @@ caseJoinFreshOne :: DetachCtx -> LiveGen -> Word64 -> SessionId -> IO JobId
 caseJoinFreshOne dc gen pid sid = do
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -779,7 +799,7 @@ caseJoinMismatchedInit = do
   wrong <- openSecondSessionMech sha512Mech gen
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId wrong
     , jqCapacity = 32
     }
@@ -794,7 +814,7 @@ caseJoinMismatchedInit = do
   assertEqual "no reverse entry after refused replan" Nothing rev
   retry <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
@@ -851,7 +871,7 @@ caseJoinAuthRequired = do
   DetachOk pid <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
@@ -863,7 +883,7 @@ caseJoinAuthRequired = do
     Left f -> assertFailure ("session login failed: " ++ show f)
   retry <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
@@ -890,7 +910,7 @@ caseSeededValidates = do
   let badReq = JobRequest
         { jrSession = sid
         , jrFunction = JobDigest
-        , jrWork = WorkCall cw
+        , jrWork = cw
         , jrTicks = 0
         , jrCapacity = 0
         }
@@ -939,7 +959,7 @@ caseJoinRaceTwoSessions = do
           takeMVar go
           r <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
             { jqPid = pid
-            , jqFunction = JobDigest
+            , jqFunction = Just JobDigest
             , jqSession = sid
             , jqCapacity = 32
             }
@@ -1010,7 +1030,7 @@ caseJoinRaceTwoTables = do
         takeMVar go
         r <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
           { jqPid = pid1
-          , jqFunction = JobDigest
+          , jqFunction = Just JobDigest
           , jqSession = ssId (lgSession gen)
           , jqCapacity = 32
           }
@@ -1030,7 +1050,7 @@ caseJoinRaceTwoTables = do
   -- collides numerically and must still resolve per table.
   outL <- joinJob dc (lgEnv genL) (lgTable genL) JoinRequest
     { jqPid = pid2
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession genL)
     , jqCapacity = 32
     }
@@ -1089,7 +1109,7 @@ caseJoinStartRefusalRollsBack = do
   assertEqual "table full" 1 live0
   out <- joinJob dc (lgEnv gen) table JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -1107,7 +1127,7 @@ caseJoinStartRefusalRollsBack = do
   assertEqual "filler canceled" CancelOk cout
   JoinOk j1 <- joinJob dc (lgEnv gen) table JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -1149,7 +1169,7 @@ caseJoinInterruptionRollsBack = do
   joinerTid <- forkIO $ do
     r <- try (joinJob dc (lgEnv gen) table JoinRequest
       { jqPid = pid
-      , jqFunction = JobDigest
+      , jqFunction = Just JobDigest
       , jqSession = sid
       , jqCapacity = 32
       })
@@ -1194,7 +1214,7 @@ caseJoinInterruptionRollsBack = do
   setJoinTestHook dc (pure ())
   JoinOk j1 <- joinJob dc (lgEnv gen) table JoinRequest
     { jqPid = pid
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = sid
     , jqCapacity = 32
     }
@@ -1290,7 +1310,7 @@ caseStaleIdNeverReused = do
   assertEqual "mark kept across reset" 2 pid2
   stale <- joinJob dcB (lgEnv genB) (lgTable genB) JoinRequest
     { jqPid = pid1
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession genB)
     , jqCapacity = 32
     }
@@ -1410,7 +1430,7 @@ startSignJob gen input cap ticks = do
       let jr = JobRequest
             { jrSession = sid
             , jrFunction = JobSign
-            , jrWork = WorkCall cw
+            , jrWork = cw
             , jrTicks = ticks
             , jrCapacity = cap
             }

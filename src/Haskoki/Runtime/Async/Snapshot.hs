@@ -20,6 +20,7 @@ module Haskoki.Runtime.Async.Snapshot
   , withDetachLease
   ) where
 
+import Haskoki.CallWork (CallWork)
 import Control.Concurrent.MVar
   (MVar, putMVar, takeMVar, tryTakeMVar)
 import Control.Concurrent.STM
@@ -73,7 +74,7 @@ data JobSnapState
   deriving (Eq)
 
 -- | 'Show' redacts held result bytes: a ready snapshot
--- may hold a ready-but-unfinished keygen answer, so 'SnapReady'
+-- may hold a ready-but-unfinished answer, so 'SnapReady'
 -- renders its kind and length only ('redactShown'). All other
 -- states render normally. Explicit inspection pattern-matches
 -- the exported constructors (never 'Show').
@@ -89,7 +90,7 @@ instance Show JobSnapState where
 -- plain data: no locks, no pointers, safe to persist from.
 data JobSnapshot = JobSnapshot
   { jsFunction :: !JobFunction
-  , jsWork :: !AsyncWork
+  , jsWork :: !CallWork
   , jsState :: !JobSnapState
   , jsCapacity :: !Word64
   , jsSession :: !SessionId
@@ -102,7 +103,7 @@ jobSnapshotFunction :: JobSnapshot -> JobFunction
 jobSnapshotFunction = jsFunction
 
 -- | The planned work (the recipe source).
-jobSnapshotWork :: JobSnapshot -> AsyncWork
+jobSnapshotWork :: JobSnapshot -> CallWork
 jobSnapshotWork = jsWork
 
 -- | The copied execution state.

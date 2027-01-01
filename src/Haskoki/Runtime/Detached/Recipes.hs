@@ -3,8 +3,6 @@
 module Haskoki.Runtime.Detached.Recipes
   ( Recipe (..)
   , recipeNameCall
-  , recipeNameGenKey
-  , recipeNameGenKeyPair
   , jobFunctionName
   , nameJobFunction
   , functionCode
@@ -17,31 +15,16 @@ module Haskoki.Runtime.Detached.Recipes
 
 import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
-import qualified Data.ByteString.Char8 as BC8
-import Data.Map.Strict (Map)
-import qualified Data.Map.Strict as Map
 import Data.Word (Word64, Word8)
-import Haskoki.Attribute (AttributeType, AttributeValue, historyAttrs)
 import Haskoki.Bytes (prefixed, takePrefixed, takeU32be, takeW64be, u32be, u64be)
-import Haskoki.CallWork (callWorkEffect)
+import Haskoki.CallWork (CallWork, callWorkEffect)
 import Haskoki.Operation.Effect (CryptoEffect (..))
-import Haskoki.Operation.KeyManagement
-  ( GenArgs (..)
-  , PendingObject (..)
-  , PendingWork (..)
-  , encodeGenArgs
-  )
 import Haskoki.Outcome
   ( EffectRequest (..)
   )
 import Haskoki.Registry (MechanismId (..))
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , JobFunction (..)
-  )
-import Haskoki.Runtime.Storage
-  ( decodeAttrsDoc
-  , encodeAttrsDoc
+  ( JobFunction (..)
   )
 import Haskoki.Types
   ( ObjectId (..)
@@ -62,59 +45,34 @@ data Recipe
       , rcCapacity :: !Word64
       , rcEffect :: !CryptoEffect
       }
-  | RecipeGenKey
-      { rkTicks :: !Int
-      , rkCapacity :: !Word64
-      , rkEffect :: !CryptoEffect
-      , rkTemplate :: !(Map AttributeType AttributeValue)
-      , rkSessionOwned :: !Bool
-      }
-  | RecipeGenKeyPair
-      { rkpTicks :: !Int
-      , rkpCapacity :: !Word64
-      , rkpEffect :: !CryptoEffect
-      , rkpPub :: !(Map AttributeType AttributeValue)
-      , rkpPriv :: !(Map AttributeType AttributeValue)
-      , rkpPubOwned :: !Bool
-      , rkpPrivOwned :: !Bool
-      }
   deriving (Eq, Show)
 
 -- | Pending-recipe names (versioned; unknown names reject on join).
-recipeNameCall, recipeNameGenKey, recipeNameGenKeyPair :: String
+recipeNameCall :: String
 recipeNameCall = "haskoki-call/v1"
-recipeNameGenKey = "haskoki-genkey/v1"
-recipeNameGenKeyPair = "haskoki-genkeypair/v1"
 
 -- | Durable function names for @jrFunction@.
 jobFunctionName :: JobFunction -> String
 jobFunctionName JobSign = "sign"
 jobFunctionName JobDigest = "digest"
-jobFunctionName JobGenKey = "genkey"
-jobFunctionName JobGenKeyPair = "genkeypair"
 
 -- | Parse a durable function name.
 nameJobFunction :: String -> Maybe JobFunction
 nameJobFunction "sign" = Just JobSign
 nameJobFunction "digest" = Just JobDigest
-nameJobFunction "genkey" = Just JobGenKey
-nameJobFunction "genkeypair" = Just JobGenKeyPair
 nameJobFunction _ = Nothing
 
 -- | Function codes in recipe params (explicit, stable: append-only).
 -- They match the FFI poller codes by convention, not by import.
+-- 3 and 4 were key generation; never use them again.
 functionCode :: JobFunction -> Word64
 functionCode JobSign = 1
 functionCode JobDigest = 2
-functionCode JobGenKey = 3
-functionCode JobGenKeyPair = 4
 
 -- | Parse a recipe function code.
 codeFunction :: Word64 -> Maybe JobFunction
 codeFunction 1 = Just JobSign
 codeFunction 2 = Just JobDigest
-codeFunction 3 = Just JobGenKey
-codeFunction 4 = Just JobGenKeyPair
 codeFunction _ = Nothing
 
 -- | Encode a recipe to its (name, params) record body. Encoding is
@@ -127,23 +85,6 @@ encodeRecipe r = case r of
       <> u32be ticks
       <> u64be (fromIntegral cap)
       <> encodeEffect fx
-    )
-  RecipeGenKey ticks cap fx tmpl owned ->
-    ( recipeNameGenKey
-    , u32be ticks
-      <> u64be (fromIntegral cap)
-      <> encodeEffect fx
-      <> BS.pack [if owned then 1 else 0]
-      <> prefixed (BC8.pack (encodeAttrsDoc tmpl))
-    )
-  RecipeGenKeyPair ticks cap fx pub priv pubOwned privOwned ->
-    ( recipeNameGenKeyPair
-    , u32be ticks
-      <> u64be (fromIntegral cap)
-      <> encodeEffect fx
-      <> BS.pack [if pubOwned then 1 else 0, if privOwned then 1 else 0]
-      <> prefixed (BC8.pack (encodeAttrsDoc pub))
-      <> prefixed (BC8.pack (encodeAttrsDoc priv))
     )
   where
     codeByte :: JobFunction -> Word8
@@ -168,48 +109,13 @@ decodeRecipe name bs
           , rcEffect = fx
           }
       Nothing -> Nothing
-  | name == recipeNameGenKey = do
-      (ticks, rest0) <- takeU32be bs
-      (cap, rest1) <- takeW64be rest0
-      (fx, rest2) <- takeEffect rest1
-      (owned, rest3) <- takeFlag rest2
-      (doc, rest4) <- takePrefixed rest3
-      guardEmpty rest4
-      tmpl <- decodeAttrsDoc (BC8.unpack doc)
-      pure RecipeGenKey
-        { rkTicks = fromIntegral ticks
-        , rkCapacity = cap
-        , rkEffect = fx
-        , rkTemplate = tmpl
-        , rkSessionOwned = owned
-        }
-  | name == recipeNameGenKeyPair = do
-      (ticks, rest0) <- takeU32be bs
-      (cap, rest1) <- takeW64be rest0
-      (fx, rest2) <- takeEffect rest1
-      (pubOwned, rest3) <- takeFlag rest2
-      (privOwned, rest4) <- takeFlag rest3
-      (pubDoc, rest5) <- takePrefixed rest4
-      (privDoc, rest6) <- takePrefixed rest5
-      guardEmpty rest6
-      pub <- decodeAttrsDoc (BC8.unpack pubDoc)
-      priv <- decodeAttrsDoc (BC8.unpack privDoc)
-      pure RecipeGenKeyPair
-        { rkpTicks = fromIntegral ticks
-        , rkpCapacity = cap
-        , rkpEffect = fx
-        , rkpPub = pub
-        , rkpPriv = priv
-        , rkpPubOwned = pubOwned
-        , rkpPrivOwned = privOwned
-        }
   | otherwise = Nothing
 
--- | Effect shapes with a detach recipe: one-shot digest, one-shot
--- sign, and key generation. Every other shape (cipher, verify,
--- message, wrap, derive, KEM, and the digest stream steps, which
--- name live backend contexts) has no async submission path in this
--- facility and no recipe.
+-- | Effect shapes with a detach recipe: one-shot digest and one-shot
+-- sign. Every other shape (cipher, verify, message, wrap, derive,
+-- key generation, KEM, and the digest stream steps, which name live
+-- backend contexts) has no async submission path in this facility
+-- and no recipe.
 encodeEffect :: CryptoEffect -> ByteString
 encodeEffect fx = case fx of
   FxDigest (MechanismId m) input ->
@@ -217,8 +123,6 @@ encodeEffect fx = case fx of
   FxSign (MechanismId m) key params input ->
     BS.pack [0x51] <> u64be (fromIntegral m) <> encodeKey key
       <> prefixed params <> prefixed input
-  FxGenerateKey (MechanismId m) params input ->
-    BS.pack [0x6B] <> u64be (fromIntegral m) <> prefixed params <> prefixed input
   _ -> BS.pack [0x00]
 
 -- | Strict effect decode; tag @0x00@ and unknown tags reject.
@@ -234,19 +138,7 @@ takeEffect bs = case BS.uncons bs of
     (params, rest3) <- takePrefixed rest2
     (input, rest4) <- takePrefixed rest3
     pure (FxSign (MechanismId m) key params input, rest4)
-  Just (0x6B, rest0) -> do
-    (m, rest1) <- takeW64be rest0
-    (params, rest2) <- takePrefixed rest1
-    (input, rest3) <- takePrefixed rest2
-    pure (FxGenerateKey (MechanismId m) params (todaysGenArgs input), rest3)
   _ -> Nothing
-
--- | Haskoki 0.9 wrote the length of an AES key under tag 0, and that of
--- other secret keys as 'GenBytes'; now all of them are 'GenBytes'.
-todaysGenArgs :: ByteString -> ByteString
-todaysGenArgs input = case BS.unpack input of
-  [0, n] -> encodeGenArgs (GenBytes (fromIntegral n))
-  _ -> input
 
 -- | Optional logical key reference: @0x00@ = none, @0x01@ + u64be id.
 encodeKey :: Maybe ObjectId -> ByteString
@@ -264,13 +156,6 @@ takeKey bs = case BS.uncons bs of
       else Just (Just (ObjectId (fromIntegral n)), rest')
   _ -> Nothing
 
--- | Strict one-byte flag decode (@0x00@\/@0x01@ only).
-takeFlag :: ByteString -> Maybe (Bool, ByteString)
-takeFlag bs = case BS.uncons bs of
-  Just (0x00, rest) -> Just (False, rest)
-  Just (0x01, rest) -> Just (True, rest)
-  _ -> Nothing
-
 -- | Reject trailing bytes.
 guardEmpty :: ByteString -> Maybe ()
 guardEmpty rest
@@ -283,41 +168,11 @@ guardEmpty rest
 -- | Build a recipe from live planned work, or 'Nothing' when the
 -- work shape has no async recipe (not every 'CryptoEffect' is an
 -- async function of this facility).
-recipeFromWork :: JobFunction -> AsyncWork -> Int -> Word64 -> Maybe Recipe
-recipeFromWork func work ticks cap = case work of
-  WorkCall w -> case callWorkEffect w of
-    EffectCrypto fx -> case fx of
-      FxDigest {} -> Just RecipeCall
-        { rcFunc = func, rcTicks = ticks, rcCapacity = cap, rcEffect = fx }
-      FxSign {} -> Just RecipeCall
-        { rcFunc = func, rcTicks = ticks, rcCapacity = cap, rcEffect = fx }
-      _ -> Nothing
-  WorkKey _ pw fx -> case (pw, fx) of
-    (PwGenerateKey k, FxGenerateKey {}) -> Just RecipeGenKey
-      { rkTicks = ticks
-      , rkCapacity = cap
-      , rkEffect = fx
-      , rkTemplate = stripDerived (poAttrs k)
-      , rkSessionOwned = ownedOf k
-      }
-    (PwGeneratePair pub priv, FxGenerateKey {}) -> Just RecipeGenKeyPair
-      { rkpTicks = ticks
-      , rkpCapacity = cap
-      , rkpEffect = fx
-      , rkpPub = stripDerived (poAttrs pub)
-      , rkpPriv = stripDerived (poAttrs priv)
-      , rkpPubOwned = ownedOf pub
-      , rkpPrivOwned = ownedOf priv
-      }
+recipeFromWork :: JobFunction -> CallWork -> Int -> Word64 -> Maybe Recipe
+recipeFromWork func w ticks cap = case callWorkEffect w of
+  EffectCrypto fx -> case fx of
+    FxDigest {} -> Just RecipeCall
+      { rcFunc = func, rcTicks = ticks, rcCapacity = cap, rcEffect = fx }
+    FxSign {} -> Just RecipeCall
+      { rcFunc = func, rcTicks = ticks, rcCapacity = cap, rcEffect = fx }
     _ -> Nothing
-  where
-    ownedOf :: PendingObject -> Bool
-    ownedOf k = case poOwner k of
-      Nothing -> False
-      Just _ -> True
-    -- | Derived rows never persist in a recipe: rejoin replays the
-    -- template through the planner, which re-derives them
-    -- deterministically (replaying stamped rows would refuse, as
-    -- caller templates may not carry history).
-    stripDerived :: Map.Map AttributeType AttributeValue -> Map.Map AttributeType AttributeValue
-    stripDerived = flip (foldr Map.delete) historyAttrs

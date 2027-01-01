@@ -23,23 +23,17 @@ import Control.Exception
 import qualified Data.ByteString as BS
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Haskoki.Attribute (AttributeValue (..))
 import Haskoki.CallWork
-  ( callWorkEffect
+  ( CallWork
   , callWorkReservation
   )
 import Haskoki.Model (SessionState (..))
 import Haskoki.Operation.Effect
   ( CryptoEffect (..)
   )
-import Haskoki.Operation.KeyManagement
-  ( PendingObject (..)
-  , PendingWork (..)
-  )
 import Haskoki.Operation.State (sessionOpsBytes)
 import Haskoki.Outcome
   ( CryptoStep (..)
-  , EffectRequest (..)
   , Reservation (..)
   )
 import Haskoki.Runtime.Usdt (Disposition (..), JobPhase (..))
@@ -193,13 +187,10 @@ tombstoneBytes job =
   + stateBytes (jbState job)
 
 -- | Retained bytes of a job's planned work: the reservation plus
--- the effect (call work), plus key-template bytes (key work).
-workBytes :: AsyncWork -> Int
-workBytes (WorkCall w) = case callWorkEffect w of
-  EffectCrypto fx ->
-    reservationBytes (callWorkReservation w) + effectBytes fx
-workBytes (WorkKey res pw fx) =
-  reservationBytes res + pendingWorkBytes pw + effectBytes fx
+-- the effect.
+workBytes :: CallWork -> Int
+workBytes w =
+  reservationBytes (callWorkReservation w) + effectBytes (workEffect w)
 
 -- | Exact payload bytes of an effect: the summed length of every
 -- 'ByteString' field of every constructor. Arms marked [H] are
@@ -276,48 +267,6 @@ stepBytes (Just step) = retainedStringBytes (csName step)
   + sessionOpsBytes (csOps step)
   + sessionOpsBytes (ssOps (csSession step))
 
--- | Retained bytes of key-pending work: template attribute bytes
--- per pending object, plus the blob region name. Exhaustive over
--- all thirteen shapes (no wildcard) for the same fail-closed
--- reason as 'effectBytes'.
-pendingWorkBytes :: PendingWork -> Int
-pendingWorkBytes (PwGeneratePair pub priv) =
-  pendingObjectBytes pub + pendingObjectBytes priv
-pendingWorkBytes (PwGenerateKey key) = pendingObjectBytes key
-pendingWorkBytes (PwGenerateKeyIv key _) = pendingObjectBytes key
-pendingWorkBytes (PwEncaps secret _ _) = pendingObjectBytes secret
-pendingWorkBytes (PwDecaps secret) = pendingObjectBytes secret
-pendingWorkBytes (PwBlobOut region _) = retainedStringBytes region
-pendingWorkBytes (PwUnwrap key _) = pendingObjectBytes key
-pendingWorkBytes (PwUnwrapRaw key) = pendingObjectBytes key
-pendingWorkBytes (PwUnwrapZeros key _) = pendingObjectBytes key
-pendingWorkBytes (PwUnwrapPad8 key) = pendingObjectBytes key
-pendingWorkBytes (PwUnwrapTail key _ _) = pendingObjectBytes key
-pendingWorkBytes (PwDerive keys _) = sum (map pendingObjectBytes keys)
-pendingWorkBytes (PwDeriveIv keys _ _) = sum (map pendingObjectBytes keys)
-pendingWorkBytes (PwDerivePub key _) = pendingObjectBytes key
-
--- | Retained bytes of one pending template object: exact
--- attribute payload bytes plus a 128-byte structural allowance
--- per template entry covering its fixed scalar words (the map
--- node, the attribute key, and the value record - roughly 96
--- bytes worst case, with margin). Entry counts are
--- attacker-influenced (up to @maxTemplateEntries@ entries of up
--- to @maxAttributeBytes@ each), so the allowance scales per
--- entry rather than hiding in 'perTombstoneOverhead'.
-pendingObjectBytes :: PendingObject -> Int
-pendingObjectBytes po = templateEntryStructural * Map.size (poAttrs po)
-  + sum [attrValueBytes v | v <- Map.elems (poAttrs po)]
-  where
-    templateEntryStructural = 128
-
--- | Exact payload bytes of one attribute value (scalars carry no
--- bytes).
-attrValueBytes :: AttributeValue -> Int
-attrValueBytes (ValBool _) = 0
-attrValueBytes (ValULong _) = 0
-attrValueBytes (ValBytes bs) = BS.length bs
-
 -- | Retained bytes of a job's execution state. Only terminal
 -- states pin bytes (the delivery or the failure render); live
 -- states are transient and count-capped (see 'retainedBytes'),
@@ -330,24 +279,15 @@ stateBytes _ = 0
 -- or the failure render priced by 'retainedStringBytes'. Every
 -- reachable failure site renders a short literal or a small
 -- structured render (stale-revision, backend-error, and
--- contract-breach texts); the sole data-dependent render (the
--- defense-in-depth incoherent-key-pair diagnostic, which shows
--- the effect and templates) duplicates already-measured bytes
--- and cannot fire on production paths short of a planner
--- coherence bug (FFI submits call work only; the join path
--- replays planner-reproduced effects).
+-- contract-breach texts).
 terminalBytes :: TerminalState -> Int
 terminalBytes (TermDelivered c) = completionBytes c
 terminalBytes TermCanceled = 0
 terminalBytes (TermFailed _ why) = retainedStringBytes why
 
--- | Exact payload bytes of a completion: byte length for bytes
--- completions, exact 8-byte frame sizes for handle completions
--- (see 'encodeHandle').
+-- | Exact payload bytes of a completion.
 completionBytes :: Completion -> Int
 completionBytes (CompBytes bs) = BS.length bs
-completionBytes (CompOneHandle _) = 8
-completionBytes (CompTwoHandles _ _) = 16
 
 -- | Drop oldest-first terminal tombstones until BOTH retention
 -- bounds hold: at most 'maxRetainedTombstones' tombstones AND at

@@ -90,8 +90,6 @@ spec = testGroup "Ownership"
   , testGroup "publication contract"
     [ testCase "faulted publish drains releases, fails terminal, sink untouched"
         (guarded "faulted-publish-drains" caseFaultedPublishDrains)
-    , testCase "keygen delivery failure retries with fresh handles"
-        (guarded "keygen-delivery-retry" caseKeygenDeliveryRetry)
     ]
   , testGroup "typed driver"
     [ testCase "feed answer keeps unit shape"

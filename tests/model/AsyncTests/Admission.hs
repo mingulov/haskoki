@@ -10,8 +10,6 @@ module AsyncTests.Admission
   , caseFixtureAdmitsUnstepped
   , caseOuterSignUnderDigestRefused
   , caseOuterDigestUnderSignRefused
-  , caseOuterCallUnderKeyRefused
-  , caseOuterKeyUnderCallRefused
   , caseRealPlansSubmitFirstTry
   , caseFirstTest
   , caseCancelWins
@@ -53,13 +51,6 @@ import Haskoki.Operation
   , CryptoResult (..)
   )
 import Haskoki.Operation.Codec (encodeInitInput)
-import Haskoki.Operation.KeyManagement
-  ( KeyPlan (..)
-  , aesKeyGenMech
-  , planGenerateKey
-  , planGenerateKeyPair
-  )
-import Haskoki.Operation.Kem (mlKemKeyPairGenMech)
 import Haskoki.Operation.State
   ( CipherDir (..)
   , OpAuth (..)
@@ -96,7 +87,6 @@ import Haskoki.Runtime.Async
   , JobFunction (..)
   , JobRequest (..)
   , JobView (..)
-  , AsyncWork (..)
   , PollOutcome (..)
   , CancelOutcome (..)
   , StartDeny (..)
@@ -257,7 +247,7 @@ caseCallMismatchRefused = do
             r <- startJob table JobRequest
               { jrSession = sid
               , jrFunction = JobSign
-              , jrWork = WorkCall (mkFixtureCallWork res (EffectCrypto fx))
+              , jrWork = (mkFixtureCallWork res (EffectCrypto fx))
               , jrTicks = 1
               , jrCapacity = 64
               }
@@ -276,7 +266,7 @@ caseCallMismatchRefused = do
   rSlot <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork wrongSlot (EffectCrypto fxSign))
+    , jrWork = (mkFixtureCallWork wrongSlot (EffectCrypto fxSign))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -285,7 +275,7 @@ caseCallMismatchRefused = do
   rLeg <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork noLeg (EffectCrypto fxSign))
+    , jrWork = (mkFixtureCallWork noLeg (EffectCrypto fxSign))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -299,7 +289,7 @@ caseCallMismatchRefused = do
   goodReal <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwGood
+    , jrWork = cwGood
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -319,7 +309,7 @@ caseCallSessionRefused = do
   r <- startJob table JobRequest
     { jrSession = other
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork res (EffectCrypto fx))
+    , jrWork = (mkFixtureCallWork res (EffectCrypto fx))
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -339,7 +329,7 @@ caseLegacyUnsteppedAdmitted = do
   r <- startFixtureJob table JobRequest
     { jrSession = sid1
     , jrFunction = JobSign
-    , jrWork = WorkCall (mkFixtureCallWork (Reservation "legacy-blind" [] Nothing Nothing)
+    , jrWork = (mkFixtureCallWork (Reservation "legacy-blind" [] Nothing Nothing)
         (EffectCrypto (FxGenerateKey (MechanismId 0x1082) BS.empty "genargs")))
     , jrTicks = 1
     , jrCapacity = 64
@@ -413,7 +403,7 @@ caseSubmitUnsteppedRefused = do
         r <- startJob table JobRequest
           { jrSession = sid
           , jrFunction = JobSign
-          , jrWork = WorkCall (mkFixtureCallWork resBad effBad)
+          , jrWork = (mkFixtureCallWork resBad effBad)
           , jrTicks = 1
           , jrCapacity = 64
           }
@@ -440,7 +430,7 @@ caseSubmitUnsteppedRefused = do
   Right jid <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwGood
+    , jrWork = cwGood
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -459,7 +449,7 @@ caseFixtureAdmitsUnstepped = do
       req resBad effBad = JobRequest
         { jrSession = sid1
         , jrFunction = JobSign
-        , jrWork = WorkCall (mkFixtureCallWork resBad effBad)
+        , jrWork = (mkFixtureCallWork resBad effBad)
         , jrTicks = 1
         , jrCapacity = 64
         }
@@ -499,7 +489,7 @@ caseOuterSignUnderDigestRefused = do
   r <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobDigest
-    , jrWork = WorkCall cwGood
+    , jrWork = cwGood
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -518,7 +508,7 @@ caseOuterSignUnderDigestRefused = do
   Right jid <- startJob table JobRequest
     { jrSession = dsid
     , jrFunction = JobDigest
-    , jrWork = WorkCall cwD
+    , jrWork = cwD
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -543,7 +533,7 @@ caseOuterDigestUnderSignRefused = do
   r <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwGood
+    , jrWork = cwGood
     , jrTicks = 1
     , jrCapacity = 64
     }
@@ -562,116 +552,11 @@ caseOuterDigestUnderSignRefused = do
   Right jid <- startJob table JobRequest
     { jrSession = ssid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwS
+    , jrWork = cwS
     , jrTicks = 1
     , jrCapacity = 64
     }
   assertEqual "sign pair takes the first id" (JobId next0) jid
-  _ <- cancelJob table jid
-  controlFixtureDrives table env sid runs cap
-  (liveEnd, _, _) <- tableStats table
-  assertZero "live_jobs" "refusals table no live jobs" liveEnd
-
-caseOuterCallUnderKeyRefused :: IO ()
-caseOuterCallUnderKeyRefused = do
-  (env, _, st) <- openEnvSession
-  table <- newAsyncTable 8
-  let sid = ssId st
-  enableAsyncSession table sid
-  (psid, res, fxSign) <- realSignPlan
-  -- The plan pins its own session: enable it too, so the inner
-  -- session check passes and only the outer gate fires.
-  enableAsyncSession table psid
-  runs <- newIORef (0 :: Int)
-  cap <- newCapture
-  let del = captureDelivery 64 cap
-  before <- tableStats table
-  cwGood <- case checkedCallWork psid res (EffectCrypto fxSign) of
-    Right c -> pure c
-    Left mm -> assertFailure ("real pair must check: " ++ show mm)
-  let checkOuter func = do
-        r <- startJob table JobRequest
-          { jrSession = psid
-          , jrFunction = func
-          , jrWork = WorkCall cwGood
-          , jrTicks = 1
-          , jrCapacity = 64
-          }
-        assertEqual ("call under key refused: " ++ show func)
-          (Left StartIncompatibleWork) r
-  mapM_ checkOuter [JobGenKey, JobGenKeyPair]
-  after <- tableStats table
-  assertEqual "refusals consume nothing" before after
-  let (_, _, next0) = before
-  assertRefusalsUnknown table env [JobGenKey, JobGenKeyPair] next0 runs del
-  assertEqual "runner never fired" 0 =<< readIORef runs
-  assertEqual "sink never written" [] =<< writesOf cap
-  (pw, fx) <- case planGenerateKey st aesKeyGenMech
-      BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  Right jid <- startJob table JobRequest
-    { jrSession = sid
-    , jrFunction = JobGenKey
-    , jrWork = WorkKey (keyReservation st "outer-control-genkey") pw fx
-    , jrTicks = 1
-    , jrCapacity = 9
-    }
-  assertEqual "key pair takes the first id" (JobId next0) jid
-  _ <- cancelJob table jid
-  controlFixtureDrives table env sid runs cap
-  (liveEnd, _, _) <- tableStats table
-  assertZero "live_jobs" "refusals table no live jobs" liveEnd
-
-caseOuterKeyUnderCallRefused :: IO ()
-caseOuterKeyUnderCallRefused = do
-  (env, _, st) <- openEnvSession
-  table <- newAsyncTable 8
-  let sid = ssId st
-  enableAsyncSession table sid
-  runs <- newIORef (0 :: Int)
-  cap <- newCapture
-  let del = captureDelivery 64 cap
-  (pw1, fx1) <- case planGenerateKey st aesKeyGenMech
-      BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair st
-      mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkeypair is not an effect: " ++ show other)
-  before <- tableStats table
-  let bad func work tag = do
-        r <- startJob table JobRequest
-          { jrSession = sid
-          , jrFunction = func
-          , jrWork = work
-          , jrTicks = 1
-          , jrCapacity = 17
-          }
-        assertEqual ("refused: " ++ tag) (Left StartIncompatibleWork) r
-      key1 = WorkKey (keyReservation st "outer-key-1") pw1 fx1
-      keyP = WorkKey (keyReservation st "outer-key-p") pwP fxP
-  bad JobSign key1 "single key under sign"
-  bad JobDigest key1 "single key under digest"
-  bad JobSign keyP "pair under sign"
-  bad JobGenKey keyP "pair under single-key function"
-  bad JobGenKeyPair key1 "single key under pair function"
-  after <- tableStats table
-  assertEqual "refusals consume nothing" before after
-  let (_, _, next0) = before
-  assertRefusalsUnknown table env [JobSign, JobDigest, JobGenKey, JobGenKeyPair]
-    next0 runs del
-  assertEqual "runner never fired" 0 =<< readIORef runs
-  assertEqual "sink never written" [] =<< writesOf cap
-  Right jid <- startJob table JobRequest
-    { jrSession = sid
-    , jrFunction = JobGenKey
-    , jrWork = key1
-    , jrTicks = 1
-    , jrCapacity = 17
-    }
-  assertEqual "key pair takes the first id" (JobId next0) jid
   _ <- cancelJob table jid
   controlFixtureDrives table env sid runs cap
   (liveEnd, _, _) <- tableStats table
@@ -691,54 +576,23 @@ caseRealPlansSubmitFirstTry = do
   Right jS <- startJob table JobRequest
     { jrSession = ssid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwS
+    , jrWork = cwS
     , jrTicks = 1
     , jrCapacity = 64
     }
   Right jD <- startJob table JobRequest
     { jrSession = dsid
     , jrFunction = JobDigest
-    , jrWork = WorkCall cwD
+    , jrWork = cwD
     , jrTicks = 1
     , jrCapacity = 64
     }
   assertEqual "call pairs take the first ids" [JobId 0, JobId 1] [jS, jD]
-  (env, _, st) <- openEnvSession
-  ktable <- newAsyncTable 8
-  let ksid = ssId st
-  enableAsyncSession ktable ksid
-  (pw1, fx1) <- case planGenerateKey st aesKeyGenMech
-      BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  (pwP, fxP) <- case planGenerateKeyPair st
-      mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkeypair is not an effect: " ++ show other)
-  Right jK <- startJob ktable JobRequest
-    { jrSession = ksid
-    , jrFunction = JobGenKey
-    , jrWork = WorkKey (keyReservation st "first-try-genkey") pw1 fx1
-    , jrTicks = 1
-    , jrCapacity = 9
-    }
-  Right jKP <- startJob ktable JobRequest
-    { jrSession = ksid
-    , jrFunction = JobGenKeyPair
-    , jrWork = WorkKey (keyReservation st "first-try-genkeypair") pwP fxP
-    , jrTicks = 1
-    , jrCapacity = 17
-    }
-  assertEqual "key pairs take the first ids" [JobId 0, JobId 1] [jK, jKP]
   _ <- cancelJob table jS
   _ <- cancelJob table jD
-  _ <- cancelJob ktable jK
-  _ <- cancelJob ktable jKP
   (liveC, _, _) <- tableStats table
-  (liveK, _, _) <- tableStats ktable
-  assertZero "live_jobs" "first-try case leaves no live jobs" (liveC + liveK)
-  _ <- pure (env, table, ktable)
-  pure ()
+  assertZero "live_jobs" "first-try case leaves no live jobs" liveC
+
 
 caseFirstTest :: IO ()
 caseFirstTest = do
@@ -802,7 +656,7 @@ caseCancelWins = do
   Right j0 <- startJob table JobRequest
     { jrSession = sid
     , jrFunction = JobSign
-    , jrWork = WorkCall cwGood
+    , jrWork = cwGood
     , jrTicks = 5
     , jrCapacity = 64
     }
@@ -884,7 +738,7 @@ caseDriveError = do
   assertWrites "verdict failure writes nothing" cap []
 
 -- ---------------------------------------------------------------------------
--- Completion codecs, wrong-function polling, handle jobs
+-- Completion codecs, wrong-function polling
 -- ---------------------------------------------------------------------------
 
 caseCodecRoundTrip :: IO ()
@@ -895,18 +749,6 @@ caseCodecRoundTrip = do
   assertEqual "short bytes frame"
     (BS.pack [0x01, 0x00, 0x00, 0x00, 0x03] <> "abc")
     (encodeCompletion (CompBytes "abc"))
-  let h7 = ExternalHandle 7
-      frame1 = BS.pack [0x02] <> encodeHandle h7
-  assertEqual "one-handle golden" 9 (BS.length frame1)
-  assertEqual "one-handle encodes" frame1 (encodeCompletion (CompOneHandle h7))
-  assertEqual "one-handle decodes" (Just (CompOneHandle h7)) (decodeCompletion frame1)
-  let h3 = ExternalHandle 3
-      h9 = ExternalHandle 9
-      frame2 = BS.pack [0x03] <> encodeHandle h3 <> encodeHandle h9
-  assertEqual "two-handle golden" 17 (BS.length frame2)
-  assertEqual "two-handle encodes" frame2 (encodeCompletion (CompTwoHandles h3 h9))
-  assertEqual "two-handle decodes"
-    (Just (CompTwoHandles h3 h9)) (decodeCompletion frame2)
   assertEqual "empty bytes accepted"
     (Just (CompBytes BS.empty))
     (decodeCompletion (BS.pack [0x01, 0x00, 0x00, 0x00, 0x00]))

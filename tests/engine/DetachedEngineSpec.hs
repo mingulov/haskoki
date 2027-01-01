@@ -70,15 +70,7 @@ import Haskoki.Model
   , lookupObject
   , lookupTokenAuth
   )
-import Haskoki.Object (encodeHandle)
 import Haskoki.Operation (CryptoEffect (..), CryptoResult (..))
-import Haskoki.Operation.KeyManagement
-  ( KeyPlan (..)
-  , aesKeyGenMech
-  , planGenerateKey
-  , planGenerateKeyPair
-  )
-import Haskoki.Operation.Kem (mlKemKeyPairGenMech)
 import Haskoki.Outcome (PlanResult (..), ResourceRelease (..))
 import Haskoki.Output (maxOutputBytes)
 import Haskoki.Registry (MechanismId (..))
@@ -90,8 +82,7 @@ import Haskoki.Request
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , CompleteOutcome (..)
+  ( CompleteOutcome (..)
   , Completion (..)
   , JobFunction (..)
   , JobRequest (..)
@@ -144,7 +135,6 @@ import Haskoki.Session (tokenAuthNew)
 import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( EngineResourceId (..)
-  , ExternalHandle (..)
   , Generation (..)
   , JobId (..)
   , ObjectId (..)
@@ -155,15 +145,12 @@ import Haskoki.Types
   )
 import DetachedWorld
 import SessionEnv (seatDigest)
-import KeyTemplates (aesTmpl, kemPubTmpl, kemPrivTmpl, keyReservation)
 import Haskoki.Runtime.Trace (newTracer)
 
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Detached engine"
   [ testCase "synthetic digest detaches and rejoins" caseSynthDigest
   , testCase "synthetic hmac sign refuses detach, delivers attached" caseSynthSign
-  , testCase "synthetic genkey detaches; rejoin mints fresh" caseSynthGenKey
-  , testCase "synthetic genkeypair detaches and rejoins" caseSynthGenKeyPair
   , testCase "OpenSSL4: a live native digest completes with KAT bytes" caseNativeLiveComplete
   , testCase "SQLite file store survives close and reopen" caseSQLiteReopen
   , testCase "durable job docs carry no addresses" caseNoAddresses
@@ -232,7 +219,7 @@ startPlannedCall gen jfunc fid input cap ticks = do
       let jr = JobRequest
             { jrSession = sid
             , jrFunction = jfunc
-            , jrWork = WorkCall cw
+            , jrWork = cw
             , jrTicks = ticks
             , jrCapacity = cap
             }
@@ -253,7 +240,7 @@ joinOk :: DetachCtx -> LiveGen -> Word64 -> JobFunction -> Word64 -> IO JobId
 joinOk dc gen pid func cap = do
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = pid
-    , jqFunction = func
+    , jqFunction = Just func
     , jqSession = ssId (lgSession gen)
     , jqCapacity = cap
     }
@@ -336,87 +323,6 @@ caseSynthSign = withSynth $ \be -> do
   got <- readIORef writes
   assertEqual "exactly one write" 1 (length got)
   storeClose store
-
--- Synthetic AES keygen: detach pending, restart, rejoin (the
--- session-owned template remaps to the joining session), and deliver
--- a FRESH handle minted by the current provider generation.
-caseSynthGenKey :: IO ()
-caseSynthGenKey = withSynth $ \be -> do
-  let run fx = runEffect be keyResolver fx
-  (world, storeA) <- mkWorld
-  genA <- openLiveGen
-  dcA <- mkDetached storeA
-  (pw, fx) <- case planGenerateKey (lgSession genA) aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let reqA = JobRequest
-        { jrSession = ssId (lgSession genA)
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation (lgSession genA) "detach-genkey") pw fx
-        , jrTicks = 1
-        , jrCapacity = 9
-        }
-  Right j0 <- startJob (lgTable genA) reqA
-  pid <- detachOk dcA genA j0 JobGenKey
-  storeB <- reopenWorld world storeA
-  genB <- openLiveGen
-  dcB <- mkDetached storeB
-  j1 <- joinOk dcB genB pid JobGenKey 9
-  av <- inspectAttachment dcB pid
-  assertEqual "attach recorded" (Just (AvActive j1)) av
-  driveReady run genB JobGenKey j1
-  (del, writes) <- captureWrites 9
-  jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobGenKey j1 del
-    (drainOne be)
-  assertEqual "mark clean" Nothing (jcMarkError jc)
-  h <- case jcOutcome jc of
-    CompleteDelivered (CompOneHandle x) -> pure x
-    other -> assertFailure ("expected one-handle delivery, got " ++ show other)
-  -- Fresh generation, fresh counter: the handle is minted here, not
-  -- restored from the old process's table.
-  assertEqual "fresh handle" (ExternalHandle 1) h
-  got <- readIORef writes
-  assertEqual "one-handle frame" [BS.pack [0x02] <> encodeHandle h] got
-  storeClose storeB
-
--- Synthetic ML-KEM pair generation across a detach boundary.
-caseSynthGenKeyPair :: IO ()
-caseSynthGenKeyPair = withSynth $ \be -> do
-  let run fx = runEffect be keyResolver fx
-  (world, storeA) <- mkWorld
-  genA <- openLiveGen
-  dcA <- mkDetached storeA
-  (pw, fx) <- case planGenerateKeyPair (lgSession genA)
-    mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkeypair is not an effect: " ++ show other)
-  let reqA = JobRequest
-        { jrSession = ssId (lgSession genA)
-        , jrFunction = JobGenKeyPair
-        , jrWork = WorkKey (keyReservation (lgSession genA) "detach-genkeypair") pw fx
-        , jrTicks = 1
-        , jrCapacity = 17
-        }
-  Right j0 <- startJob (lgTable genA) reqA
-  pid <- detachOk dcA genA j0 JobGenKeyPair
-  storeB <- reopenWorld world storeA
-  genB <- openLiveGen
-  dcB <- mkDetached storeB
-  j1 <- joinOk dcB genB pid JobGenKeyPair 17
-  driveReady run genB JobGenKeyPair j1
-  (del, writes) <- captureWrites 17
-  jc <- completeJoined dcB (lgEnv genB) (lgTable genB) JobGenKeyPair j1 del
-    (drainOne be)
-  assertEqual "mark clean" Nothing (jcMarkError jc)
-  (pubH, privH) <- case jcOutcome jc of
-    CompleteDelivered (CompTwoHandles a b) -> pure (a, b)
-    other -> assertFailure ("expected two-handle delivery, got " ++ show other)
-  assertEqual "fresh public handle" (ExternalHandle 1) pubH
-  assertEqual "fresh private handle" (ExternalHandle 2) privH
-  got <- readIORef writes
-  assertEqual "two-handle frame"
-    [BS.pack [0x03] <> encodeHandle pubH <> encodeHandle privH] got
-  storeClose storeB
 
 -- An OpenSSL4-backed live job completes through the detach
 -- context with exact KAT bytes.
@@ -539,31 +445,6 @@ caseNoAddresses = withSynth $ \be -> do
   case outSign of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected sign unsaveable, got " ++ show other)
-  (pwK, fxK) <- case planGenerateKey (lgSession gen) aesKeyGenMech BS.empty (aesTmpl 32) of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkey is not an effect: " ++ show other)
-  let reqK = JobRequest
-        { jrSession = ssId (lgSession gen)
-        , jrFunction = JobGenKey
-        , jrWork = WorkKey (keyReservation (lgSession gen) "scan-genkey") pwK fxK
-        , jrTicks = 1
-        , jrCapacity = 9
-        }
-  Right jKey <- startJob (lgTable gen) reqK
-  _ <- detachOk dc gen jKey JobGenKey
-  (pwP, fxP) <- case planGenerateKeyPair (lgSession gen)
-    mlKemKeyPairGenMech kemPubTmpl kemPrivTmpl of
-    KeyEffect pw0 fx0 -> pure (pw0, fx0)
-    other -> assertFailure ("genkeypair is not an effect: " ++ show other)
-  let reqP = JobRequest
-        { jrSession = ssId (lgSession gen)
-        , jrFunction = JobGenKeyPair
-        , jrWork = WorkKey (keyReservation (lgSession gen) "scan-genkeypair") pwP fxP
-        , jrTicks = 1
-        , jrCapacity = 17
-        }
-  Right jPair <- startJob (lgTable gen) reqP
-  _ <- detachOk dc gen jPair JobGenKeyPair
   -- Plus one ready result.
   jReady <- startPlannedCall gen JobDigest F_Digest "ready" 32 1
   driveReady run gen JobDigest jReady
@@ -571,7 +452,7 @@ caseNoAddresses = withSynth $ \be -> do
   eDocs <- storeInspect store
   docs <- either (assertFailure . show) pure eDocs
   let jobDocs = [d | d <- docs, docTable d == "detached_jobs"]
-  assertEqual "four job documents" 4 (length jobDocs)
+  assertEqual "two job documents" 2 (length jobDocs)
   let wantKeys =
         [ "body"
         , "format_version"
@@ -588,7 +469,7 @@ caseNoAddresses = withSynth $ \be -> do
   let bodies = map jrBody jobs
       pending = [() | JobPending {} <- bodies]
       results = [() | JobResult {} <- bodies]
-  assertEqual "three recipes" 3 (length pending)
+  assertEqual "one recipe" 1 (length pending)
   assertEqual "one result" 1 (length results)
   storeClose store
   where
@@ -623,7 +504,7 @@ withHomeStore :: (Store -> IO a) -> IO a
 withHomeStore = bracket (snd <$> homeStore) storeClose
 
 joinDigest :: AsyncCtx -> Word64 -> IO JobId
-joinDigest ctx pid = joinAsync ctx JobDigest pid 32
+joinDigest ctx pid = joinAsync ctx (Just JobDigest) pid 32
   >>= either (\rv -> assertFailure ("join refused: " ++ show rv)) pure
 
 rowStates :: Store -> Word64 -> IO [JobExecState]
@@ -735,16 +616,22 @@ caseJobNoStore = withBareCtx $ \ctx -> do
   jid <- submitDigest ctx "abc" 32 1
   detachAsync ctx JobDigest jid noDetachEffect
     >>= assertEqual "detach without store" (Left rvStateUnsaveable)
-  joinAsync ctx JobDigest 1 32 >>= assertEqual "join without store" (Left rvGeneral)
+  joinAsync ctx (Just JobDigest) 1 32 >>= assertEqual "join without store" (Left rvGeneral)
   pollAsync ctx JobDigest jid >>= assertEqual "job still live" rvOK
 
 -- Unknown ids and wrong functions are typed, and the durable job
 -- survives them.
 caseJobJoinRefusals :: IO ()
 caseJobJoinRefusals = withHomeStore $ \store -> withDigestCtx store $ \ctx -> do
-  joinAsync ctx JobDigest 77 32 >>= assertEqual "unknown pid" (Left rvSavedInvalid)
+  joinAsync ctx (Just JobDigest) 77 32 >>= assertEqual "unknown pid" (Left rvSavedInvalid)
   pid <- submitDetached ctx
-  joinAsync ctx JobSign pid 32 >>= assertEqual "wrong function" (Left rvBad)
+  joinAsync ctx (Just JobSign) pid 32 >>= assertEqual "wrong function" (Left rvBad)
+  -- A key-generation name has no job: it finds none, and a job of
+  -- another function is not its job.
+  joinAsync ctx Nothing 77 32
+    >>= assertEqual "key name, unknown pid" (Left rvSavedInvalid)
+  joinAsync ctx Nothing pid 32
+    >>= assertEqual "key name, digest job" (Left rvBad)
   liveCount ctx >>= assertEqual "refusals admit nothing" 0
   _ <- joinDigest ctx pid
   liveCount ctx >>= assertEqual "retry joins" 1
@@ -760,12 +647,12 @@ caseJobPollFailed = withHomeStore $ \store -> withDigestCtx store $ \other -> do
     jid <- joinDigest owner pid
     invalidateSession (acEnv owner) (acSession owner)
     pollAsync owner JobDigest jid >>= assertEqual "poll fails general" rvGeneral
-    joinAsync other JobDigest pid 32
+    joinAsync other (Just JobDigest) pid 32
       >>= assertEqual "other context sees failed, not active" (Left rvGeneral)
     rowStates store pid >>= assertEqual "durable failed" [JobFailed]
     pure pid
   withDigestCtx store $ \later ->
-    joinAsync later JobDigest pid 32
+    joinAsync later (Just JobDigest) pid 32
       >>= assertEqual "later join sees failed, not canceled" (Left rvGeneral)
 
 -- Provider reinit reloads token metadata and token objects from the
@@ -986,7 +873,7 @@ caseAsyncJoinBoundary envLock = do
       wc <- surfaceView inst wrongSlot
       tv <- surfaceView inst target
       forM_ [wc { acDetach = Just dc }, tv { acSession = SessionId 999999 }] $ \view -> do
-        joinAsync view JobDigest (fromIntegral pid) 32
+        joinAsync view (Just JobDigest) (fromIntegral pid) 32
           >>= assertEqual "session validation" (Left (rvOf CKR_SESSION_HANDLE_INVALID))
         liveCount view >>= assertEqual "refused join admits nothing" 0
       -- A fresh target joins without a prior C_DigestInit (#92);
@@ -1132,7 +1019,7 @@ caseAsyncReadyJoinCapacity envLock = do
       surfaceRV "public short capacity" CKR_BUFFER_TOO_SMALL (surfaceJoin ctx target pid out short)
       surfaceEmpty inst target
       view <- surfaceView inst target
-      joinAsync view JobDigest (fromIntegral pid) (fromIntegral short)
+      joinAsync view (Just JobDigest) (fromIntegral pid) (fromIntegral short)
         >>= assertEqual "short join refused" (Left (rvOf CKR_BUFFER_TOO_SMALL))
       surfaceEmpty inst target
       surfaceCanary out 64

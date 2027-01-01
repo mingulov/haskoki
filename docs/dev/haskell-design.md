@@ -85,8 +85,8 @@ with the id allocation. Any refusal consumes no id and leaves the
 table unchanged; the [submit tests](../../tests/model/AsyncSpec.hs) pin
 the verdicts and the untouched table. The FFI submit leg and the
 detach rejoin replay apply the same triple check to their re-planned
-pairs. Key work is admitted unconditionally at submit and refused at
-the drive instead, before the runner fires.
+pairs. Only Digest and Sign have async jobs; key generation answers
+at once.
 
 Linearization, per job: submit allocates the id; the last poll claims
 the job and runs the effect outside STM, holding the owned answer;

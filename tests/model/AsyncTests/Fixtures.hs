@@ -17,9 +17,6 @@ module AsyncTests.Fixtures
   , startDigestFinal
   , startDigestFinalWith
   , keyReservation
-  , aesTmpl
-  , kemPubTmpl
-  , kemPrivTmpl
   ) where
 
 import qualified Data.ByteString as BS
@@ -58,7 +55,6 @@ import Haskoki.Runtime.Async
   ( Delivery (..)
   , JobFunction (..)
   , JobRequest (..)
-  , AsyncWork (..)
   , AsyncTable
   , enableAsyncSession
   , newAsyncTable
@@ -75,7 +71,7 @@ import Haskoki.Types
   , SessionId (..)
   )
 import SessionEnv
-import KeyTemplates (aesTmpl, kemPubTmpl, kemPrivTmpl, keyReservation)
+import KeyTemplates (keyReservation)
 
 sid1 :: SessionId
 sid1 = SessionId 1
@@ -94,7 +90,7 @@ signRequest :: SessionId -> Int -> JobRequest
 signRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "async-sign-test" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "async-sign-test" [] Nothing Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = 64
@@ -159,7 +155,7 @@ startDigestFinalWith adjust env table sid cap = do
       let jr = JobRequest
             { jrSession = sid
             , jrFunction = JobDigest
-            , jrWork = WorkCall cw
+            , jrWork = cw
             , jrTicks = 1
             , jrCapacity = cap
             }

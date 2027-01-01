@@ -69,7 +69,6 @@ import Haskoki.Request
   )
 import Haskoki.Runtime.Async
   ( AsyncTable
-  , AsyncWork (..)
   , CancelOutcome (..)
   , CompleteOutcome (..)
   , Completion (..)
@@ -113,8 +112,7 @@ import Haskoki.Runtime.Lifecycle (Env, emitEnvGeneralError, envRules, snapshotMo
 import Haskoki.Runtime.Storage (StoreError (..))
 import Haskoki.Transition (planCall)
 import Haskoki.Types
-  ( ExternalHandle (..)
-  , JobId (..)
+  ( JobId (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
   , SessionId (..)
@@ -177,24 +175,25 @@ readAsyncFunctionName ptr = do
             then pure (Right (BS.pack (reverse bytes)))
             else go (offset + 1) (byte : bytes)
 
--- | Match a selector to its async-capable family: every
--- single-function spelling of the four families selects its
--- family; anything else is not a function name.
-matchAsyncFunctionFamily :: ByteString -> Either ReturnCode JobFunction
+-- | Match a selector to its job family: every single-function
+-- spelling of the sign and digest families selects its family. The
+-- key-generation names are names that the standard knows, but no job
+-- has them ('Nothing'). Anything else is not a function name.
+matchAsyncFunctionFamily :: ByteString -> Either ReturnCode (Maybe JobFunction)
 matchAsyncFunctionFamily name = case name of
-  "C_Sign" -> Right JobSign
-  "C_SignInit" -> Right JobSign
-  "C_SignUpdate" -> Right JobSign
-  "C_SignFinal" -> Right JobSign
-  "C_SignRecover" -> Right JobSign
-  "C_SignRecoverInit" -> Right JobSign
-  "C_Digest" -> Right JobDigest
-  "C_DigestInit" -> Right JobDigest
-  "C_DigestUpdate" -> Right JobDigest
-  "C_DigestFinal" -> Right JobDigest
-  "C_DigestKey" -> Right JobDigest
-  "C_GenerateKey" -> Right JobGenKey
-  "C_GenerateKeyPair" -> Right JobGenKeyPair
+  "C_Sign" -> Right (Just JobSign)
+  "C_SignInit" -> Right (Just JobSign)
+  "C_SignUpdate" -> Right (Just JobSign)
+  "C_SignFinal" -> Right (Just JobSign)
+  "C_SignRecover" -> Right (Just JobSign)
+  "C_SignRecoverInit" -> Right (Just JobSign)
+  "C_Digest" -> Right (Just JobDigest)
+  "C_DigestInit" -> Right (Just JobDigest)
+  "C_DigestUpdate" -> Right (Just JobDigest)
+  "C_DigestFinal" -> Right (Just JobDigest)
+  "C_DigestKey" -> Right (Just JobDigest)
+  "C_GenerateKey" -> Right Nothing
+  "C_GenerateKeyPair" -> Right Nothing
   _ -> Left CKR_ARGUMENTS_BAD
 
 -- | The canonical spelling of a family: the one-shot call async
@@ -205,8 +204,6 @@ matchAsyncFunctionFamily name = case name of
 canonicalAsyncFunctionName :: JobFunction -> ByteString
 canonicalAsyncFunctionName JobSign = "C_Sign"
 canonicalAsyncFunctionName JobDigest = "C_Digest"
-canonicalAsyncFunctionName JobGenKey = "C_GenerateKey"
-canonicalAsyncFunctionName JobGenKeyPair = "C_GenerateKeyPair"
 
 -- ---------------------------------------------------------------------------
 -- Struct sink
@@ -225,34 +222,20 @@ pokeNeed :: Ptr AsyncData -> Word64 -> IO ()
 pokeNeed pS need =
   poke (castPtr pS `plusPtr` offValueLen :: Ptr CULong) (CULong need)
 
--- | Poke a completion into the struct. Byte payloads copy into the
--- caller's @pValue@ (which the caller sized); handles land in the
--- object fields with the value buffer untouched. Every field is
--- deterministic after a delivery.
+-- | Poke a completion into the struct. The bytes copy into the
+-- caller's @pValue@ (which the caller sized); the object fields are
+-- zero. Every field is deterministic after a delivery.
 pokeCompletion :: Ptr AsyncData -> Completion -> IO ()
-pokeCompletion pS completion = do
+pokeCompletion pS (CompBytes bs) = do
   poke (castPtr pS `plusPtr` offVersion :: Ptr CULong)
     (CULong asyncVersion)
-  case completion of
-    CompBytes bs -> do
-      pV <- peekValuePtr pS
-      unsafeUseAsCString bs $ \src ->
-        copyBytes pV (castPtr src) (BS.length bs)
-      poke (castPtr pS `plusPtr` offValueLen :: Ptr CULong)
-        (CULong (fromIntegral (BS.length bs)))
-      poke (castPtr pS `plusPtr` offObject :: Ptr CULong) (CULong 0)
-      poke (castPtr pS `plusPtr` offObject2 :: Ptr CULong) (CULong 0)
-    CompOneHandle (ExternalHandle h) -> do
-      poke (castPtr pS `plusPtr` offObject :: Ptr CULong)
-        (CULong (fromIntegral h))
-      poke (castPtr pS `plusPtr` offObject2 :: Ptr CULong) (CULong 0)
-      poke (castPtr pS `plusPtr` offValueLen :: Ptr CULong) (CULong 0)
-    CompTwoHandles (ExternalHandle h1) (ExternalHandle h2) -> do
-      poke (castPtr pS `plusPtr` offObject :: Ptr CULong)
-        (CULong (fromIntegral h1))
-      poke (castPtr pS `plusPtr` offObject2 :: Ptr CULong)
-        (CULong (fromIntegral h2))
-      poke (castPtr pS `plusPtr` offValueLen :: Ptr CULong) (CULong 0)
+  pV <- peekValuePtr pS
+  unsafeUseAsCString bs $ \src ->
+    copyBytes pV (castPtr src) (BS.length bs)
+  poke (castPtr pS `plusPtr` offValueLen :: Ptr CULong)
+    (CULong (fromIntegral (BS.length bs)))
+  poke (castPtr pS `plusPtr` offObject :: Ptr CULong) (CULong 0)
+  poke (castPtr pS `plusPtr` offObject2 :: Ptr CULong) (CULong 0)
 
 -- ---------------------------------------------------------------------------
 -- Jobs
@@ -265,31 +248,28 @@ pokeCompletion pS completion = do
 submitAsync
   :: AsyncCtx -> JobFunction -> ByteString -> Word64 -> Int
   -> IO (Either CULong JobId)
-submitAsync c jfunc input cap ticks = case byteFunction of
-  Nothing -> pure (Left (rvOf CKR_ARGUMENTS_BAD))
-  Just fid -> mask_ $ do
-    m <- snapshotModel (acEnv c)
-    let sid = acSession c
-        req = Request Pkcs11_3_2 fid (Just sid) Nothing input
-          [RegionBytes "async" (IntentBuffer maxOutputBytes)]
-    case planCall (envRules (acEnv c)) m req of
-      Execute res eff | Right work <- checkedCallWork sid res eff -> do
-        started <- startJob (acTable c) JobRequest
-          { jrSession = sid
-          , jrFunction = jfunc
-          , jrWork = WorkCall work
-          , jrTicks = ticks
-          , jrCapacity = cap
-          }
-        case started of
-          Left deny -> pure (Left (rvOf (denyCode deny)))
-          Right jid -> Right jid <$ admitLive c jid
-      _ -> pure (Left (rvOf CKR_GENERAL_ERROR))
+submitAsync c jfunc input cap ticks = mask_ $ do
+  m <- snapshotModel (acEnv c)
+  let sid = acSession c
+      req = Request Pkcs11_3_2 fid (Just sid) Nothing input
+        [RegionBytes "async" (IntentBuffer maxOutputBytes)]
+  case planCall (envRules (acEnv c)) m req of
+    Execute res eff | Right work <- checkedCallWork sid res eff -> do
+      started <- startJob (acTable c) JobRequest
+        { jrSession = sid
+        , jrFunction = jfunc
+        , jrWork = work
+        , jrTicks = ticks
+        , jrCapacity = cap
+        }
+      case started of
+        Left deny -> pure (Left (rvOf (denyCode deny)))
+        Right jid -> Right jid <$ admitLive c jid
+    _ -> pure (Left (rvOf CKR_GENERAL_ERROR))
   where
-    byteFunction = case jfunc of
-      JobSign -> Just F_Sign
-      JobDigest -> Just F_Digest
-      _ -> Nothing
+    fid = case jfunc of
+      JobSign -> F_Sign
+      JobDigest -> F_Digest
 
 -- | Answer an ended job and retire it. A canceled job whose durable
 -- mark is outstanding answers pending and stays live for the retry: a
@@ -411,7 +391,7 @@ told c call why code = do
 -- | Join a persistent id as a fresh live job, or the code of the
 -- refusal. Masked, so that a committed join always ends in the live set.
 joinAsync
-  :: AsyncCtx -> JobFunction -> Word64 -> Word64 -> IO (Either CULong JobId)
+  :: AsyncCtx -> Maybe JobFunction -> Word64 -> Word64 -> IO (Either CULong JobId)
 joinAsync c jfunc pid cap = case acDetach c of
   Nothing -> pure (Left (rvOf CKR_GENERAL_ERROR))
   Just dc -> mask_ $ do

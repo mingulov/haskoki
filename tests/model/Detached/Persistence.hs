@@ -137,7 +137,7 @@ caseRejoinHappy = do
   let sidB = ssId (lgSession genB)
       req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = sidB
         , jqCapacity = 32
         }
@@ -202,7 +202,7 @@ caseRejoinReady = do
   dcB <- mkDetached storeB
   let req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = ssId (lgSession genB)
         , jqCapacity = 32
         }
@@ -233,7 +233,7 @@ caseJoinAfterDelivered = do
   dcB <- mkDetached storeB
   let req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = ssId (lgSession genB)
         , jqCapacity = 32
         }
@@ -268,7 +268,7 @@ caseJoinAfterCancel = do
   dcB <- mkDetached storeB
   let req = JoinRequest
         { jqPid = pid
-        , jqFunction = JobDigest
+        , jqFunction = Just JobDigest
         , jqSession = ssId (lgSession genB)
         , jqCapacity = 32
         }
@@ -439,7 +439,7 @@ caseTokenMismatchBeforeReplan = do
     other -> assertFailure ("hand-commit failed: " ++ show other)
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = 41
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
@@ -478,7 +478,7 @@ caseTokenMismatchTerminalUnknown = do
     other -> assertFailure ("hand-commit failed: " ++ show other)
   out <- joinJob dc (lgEnv gen) (lgTable gen) JoinRequest
     { jqPid = 42
-    , jqFunction = JobDigest
+    , jqFunction = Just JobDigest
     , jqSession = ssId (lgSession gen)
     , jqCapacity = 32
     }
@@ -900,7 +900,7 @@ caseJoinedPollFailed = do
   dcB2 <- mkDetached storeB
   let sidB = ssId (lgSession genB)
   again <- joinJob dcB2 (lgEnv genB) (lgTable genB)
-    (JoinRequest pid JobDigest sidB 32)
+    (JoinRequest pid (Just JobDigest) sidB 32)
   assertEqual "later interval sees failed, not canceled"
     (JoinTerminal JobFailed) again
   jobs <- loadJobs storeB

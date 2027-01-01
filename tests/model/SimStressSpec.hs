@@ -60,7 +60,6 @@ import Haskoki.Registry (MechanismId (..))
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
-  , AsyncWork (..)
   , CompleteOutcome (..)
   , Completion (..)
   , Delivery (..)
@@ -254,7 +253,7 @@ signRequest :: SessionId -> Int -> JobRequest
 signRequest sid ticks = JobRequest
   { jrSession = sid
   , jrFunction = JobSign
-  , jrWork = WorkCall (mkFixtureCallWork (Reservation "stress-sign" [] Nothing Nothing)
+  , jrWork = (mkFixtureCallWork (Reservation "stress-sign" [] Nothing Nothing)
       (EffectCrypto (FxSign (MechanismId 0x251) Nothing BS.empty "hello")))
   , jrTicks = ticks
   , jrCapacity = 64

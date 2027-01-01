@@ -101,7 +101,8 @@ foreign export ccall "haskoki_std_async_join" haskokiStdAsyncJoin
 -- its family so name-selected calls can match it exactly.
 withStdAsyncFunction
   :: StablePtr StdInstance -> CULong -> Ptr Word8
-  -> (StdInstance -> SessionId -> ByteString -> JobFunction -> IO CULong) -> IO CULong
+  -> (StdInstance -> SessionId -> ByteString -> Maybe JobFunction -> IO CULong)
+  -> IO CULong
 withStdAsyncFunction ctx h name action =
   withStdCtx ctx $ \inst -> withStdSession inst h $ \sid -> do
     eName <- readAsyncFunctionName name
@@ -110,6 +111,19 @@ withStdAsyncFunction ctx h name action =
       Right nameBytes -> case matchAsyncFunctionFamily nameBytes of
         Left code -> pure (rvOf code)
         Right function -> action inst sid nameBytes function
+
+-- | A selector that names a pending job: the one spelling of a
+-- family that async bindings stand for. Every other valid name is
+-- not-initialized.
+withStdAsyncPending
+  :: StablePtr StdInstance -> CULong -> Ptr Word8
+  -> (StdInstance -> SessionId -> ByteString -> JobFunction -> IO CULong)
+  -> IO CULong
+withStdAsyncPending ctx h name action =
+  withStdAsyncFunction ctx h name $ \inst sid nameBytes family -> case family of
+    Just function | nameBytes == canonicalAsyncFunctionName function ->
+      action inst sid nameBytes function
+    _ -> pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
 
 withStdAsyncBinding
   :: StdInstance -> SessionId -> JobFunction
@@ -185,14 +199,12 @@ haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CIn
 haskokiStdAsyncComplete
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr AsyncData -> IO CULong
 haskokiStdAsyncComplete ctx h name result =
-  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
+  withStdAsyncPending ctx h name $ \inst sid nameBytes function ->
     -- The name is the only selector: a valid spelling of another
     -- entry point names no pending job, so it answers
     -- not-initialized instead of completing the family's live job
     -- (#111 follow-up).
-    if nameBytes /= canonicalAsyncFunctionName function
-      then pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
-      else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
+    withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       -- The output was there when the job began.
       ifThere (writable (sabOutput binding) (if sabOutput binding == nullPtr then 0 else sabCapacity binding)) $
       allocaBytesAligned asyncDataSize (alignment (undefined :: CULong)) $ \private -> do
@@ -208,7 +220,6 @@ haskokiStdAsyncComplete ctx h name result =
             retireOp = case sabFunction binding of
               JobSign -> () <$ terminateOperation inst sid OpSign
               JobDigest -> () <$ terminateOperation inst sid OpDigest
-              _ -> pure ()
             -- A submit-time live report waited for this delivery:
             -- the completion answers it instead of the real code.
             reported rv = pure (fromMaybe rv (sabReport binding))
@@ -299,14 +310,12 @@ joinPublicCode rv
 haskokiStdAsyncGetId
   :: StablePtr StdInstance -> CULong -> Ptr Word8 -> Ptr CULong -> IO CULong
 haskokiStdAsyncGetId ctx h name pId =
-  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
+  withStdAsyncPending ctx h name $ \inst sid _ function ->
     -- The name is the only selector: a valid spelling of another
     -- entry point names no pending job, so it answers
     -- not-initialized instead of detaching the family's live job
     -- (#111 follow-up).
-    if nameBytes /= canonicalAsyncFunctionName function
-      then pure (rvOf CKR_OPERATION_NOT_INITIALIZED)
-      else withStdAsyncBinding inst sid function $ \view binding -> mask_ $
+    withStdAsyncBinding inst sid function $ \view binding -> mask_ $
       -- Sign jobs are attached-only: saveability precedes
       -- writability, since no write could ever happen. The id word
       -- still zeroes, as on any refused detach.
@@ -360,8 +369,8 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
   -- answers arguments-bad instead of joining the family's live
   -- job (join's listed codes have no not-initialized, unlike
   -- the name-only GetID and Complete selectors).
-  withStdAsyncFunction ctx h name $ \inst sid nameBytes function ->
-   if nameBytes /= canonicalAsyncFunctionName function
+  withStdAsyncFunction ctx h name $ \inst sid nameBytes family ->
+   if maybe False ((nameBytes /=) . canonicalAsyncFunctionName) family
      then pure (rvOf CKR_ARGUMENTS_BAD)
      else joinRecordWritable inst sid $ withWriteLock inst id $ mask_ $ do
     bindings <- readIORef (siAsyncBindings inst)
@@ -375,10 +384,12 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
         case Map.lookup sid views of
           Nothing -> pure ckrGeneralError
           Just view -> do
-            joined <- joinAsync view function (fromIntegral pid) (fromIntegral capacity)
+            joined <- joinAsync view family (fromIntegral pid) (fromIntegral capacity)
             case joined of
              Left rv -> pure (joinPublicCode rv)
-             Right job -> (do
+             -- A name without a job family matches no record, so a
+             -- join under it never gets here.
+             Right job | Just function <- family -> (do
               -- Reread after the worker: installation itself may fail. A
               -- failed handoff must not leave an untracked live attachment.
               -- The record's submit-time live effect (if any) belongs
@@ -401,3 +412,4 @@ haskokiStdAsyncJoin ctx h name pid output capacity =
                 (Map.insert (sid, function)
                   (StdAsyncBinding function job output (fromIntegral capacity) mRep flip_ mRule) current, ())
               pure ckrOk) `onException` cancelLiveJob view job
+             Right job -> ckrGeneralError <$ cancelLiveJob view job

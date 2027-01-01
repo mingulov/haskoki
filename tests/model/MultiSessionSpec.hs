@@ -55,8 +55,7 @@ import Haskoki.Request
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async
-  ( AsyncWork (..)
-  , CompleteOutcome (..)
+  ( CompleteOutcome (..)
   , Completion (..)
   , Delivery (..)
   , JobFunction (..)
@@ -365,7 +364,7 @@ caseKeyMutation mut = do
   started <- startJob table JobRequest
     { jrSession = sidA
     , jrFunction = JobSign
-    , jrWork = WorkCall cw
+    , jrWork = cw
     , jrTicks = 1
     , jrCapacity = 64
     }
