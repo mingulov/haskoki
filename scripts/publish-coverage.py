@@ -312,11 +312,9 @@ def render(mechs, issues, exp):
                      key=lambda r: int(r["numeric_id"], 16))
     L.append("## Planned mechanisms (catalog rows, not yet served)")
     L.append("")
-    L.append(f"{len(planned)} rows carry behavior `planned`: catalogued with "
-             "their header identity, no evidence and no C route. Each "
-             "carries a fix-versus-non-goal verdict in the [findings ledger]"
-             "(../spec/findings-ledger.json). Reason is the first line of "
-             "the row notes.")
+    L.append(f"{len(planned)} rows carry behavior `planned`: the catalog knows "
+             "them, no call serves them. Reason is the first line of the row "
+             "notes.")
     L.append("")
     L.append("| mechanism | id | family | reason |")
     L.append("|---|---|---|---|")

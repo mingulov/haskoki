@@ -63,5 +63,3 @@ program prints with `--print-config`.
   with the named cause. So a pass shows that the daemon uses the settings of the program.
 
 `HASKOKI_PARITY_GROUPS` runs a part. It ends with `PARTIAL` and exit 1.
-
-Both lists are also in the [findings ledger](../../spec/findings-ledger-proxy.json).
