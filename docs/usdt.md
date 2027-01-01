@@ -178,32 +178,25 @@ validated OIDs is metadata, not secret, and the registry requires
 
 ### crau-agent
 
-Point the agent at the built module. With the Latchset
-`crypto-auditing` collector checked out beside the bundle:
-
-```
-# agent.conf: the staged library path is the only Haskoki-specific
-# setting; providers/probes are the standard crypto_auditing set.
-```
-
-Run the agent against any PKCS#11 workload over
-`libhaskoki.so`; RSA/ECDSA/ML-DSA and KEM usage land in the
-existing `crypto_auditing` event stream with no collector
-changes. Validated with the pinned agent (`e9004d5`, built per
-the upstream README with a `bpftool`-generated `vmlinux.h`,
-run as root):
+[crypto-auditing](https://github.com/latchset/crypto-auditing) collects the
+`crypto_auditing` events of a library with BPF. Point its agent at the module, as root:
 
 ```
 crau-agent -c /dev/null --library /path/to/libhaskoki.so \
   --log-file /tmp/crau-log.cbor &
 <run the workload>
-crau-query --log-file /tmp/crau-log.cbor
+crau-query -c /dev/null --log-file /tmp/crau-log.cbor
 ```
 
-which ingested all 29 pk records of the reference workload with
-typed fields intact. When both Haskoki and its OpenSSL backend
-emit for one logical operation, count the layer under test to
-avoid double-counting.
+The agent gives up its rights before it opens the library, so every user must be able to
+read the module and its directory. Otherwise it warns "unable to open library" and
+collects nothing.
+
+Tried with version 0.4.1 on Linux 7.3.9 and 6.1: all 29 key operations of
+`tests/c/usdt_live.c` arrive, with all their fields.
+
+When both Haskoki and its OpenSSL backend emit for one logical operation, count the
+layer under test to avoid double-counting.
 
 ### bpftrace one-liners
 
@@ -263,8 +256,5 @@ checks the overhead.
 - Publication-failure emission has no live leg: no fault-injection
   knob exists for the C driver. The unit and mapping coverage
   stands; the scenario stays a follow-up.
-- `crau-agent` ingestion is validated (see the consumer guide),
-  not merely recipe-proven; re-validate against newer agent pins
-  before leaning on fields this document marks omitted.
 - Finalize-time abandonment stays silent (documented): process
   teardown claims nothing.
