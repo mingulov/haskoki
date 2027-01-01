@@ -21,6 +21,7 @@ import Haskoki.Ctl (CtlExit (..), runCtl)
 import Haskoki.FFI.Standard (maxTemplateAttrs)
 import Haskoki.Object (maxTemplateEntries)
 import Haskoki.Runtime.Config
+import ServedCalls (parseConfig)
 
 spec :: TestTree
 spec = testGroup "Config"
@@ -105,8 +106,6 @@ caseResolveOnce = do
   r1 <- cellResolve cell (loadConfigFile (fixture "multi-token.toml"))
   r2 <- cellResolve cell (loadConfigFile (fixture "demo.toml"))
   assertEqual "second resolve fails" (Left CfgAlreadyResolved) r2
-  cached <- cellConfig cell
-  assertEqual "first config stands" r1 (maybe (Left CfgAlreadyResolved) Right cached)
   assertEqual "three tokens" (Right 3) (length . tcEntries . cfgTokens <$> r1)
 
 caseNoLiveEnv :: IO ()

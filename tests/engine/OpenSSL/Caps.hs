@@ -39,7 +39,6 @@ caseUnsupported = withBackend $ \env -> do
   expectUnsupported "shake256 digest" =<< digestOneShot env D_SHAKE256 "abc"
   -- The 23-spec CBC/CTR/ECB set is supported (see
   -- caseCipherKats, which pins the CTR stream specs too).
-  expectUnsupported "cmac" =<< macSign env (MacCMAC C_AES256_CBC) (KeyBytes hmacKey1) hmacMsg1
   -- In-range truncation is supported (see caseHmacGeneral);
   -- out-of-range lengths and XOFs stay out.
   expectUnsupported "zero-length hmac" =<< macSign env (MacHMAC D_SHA256 (Just 0)) (KeyBytes hmacKey1) hmacMsg1

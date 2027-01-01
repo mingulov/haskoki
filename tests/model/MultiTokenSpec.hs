@@ -73,7 +73,6 @@ import Haskoki.Runtime.Config
   , TokensCfg (..)
   , defaultConfig
   , loadConfigFile
-  , parseConfig
   )
 import Haskoki.Runtime.Lifecycle (newEnv, restoreStoreState, snapshotModel)
 import Haskoki.Runtime.Storage (StoreNews (..), TokenRecord (..), applyNews)
@@ -86,6 +85,7 @@ import Haskoki.Types
   , TokenId (..)
   )
 import ManualInstance (withManualInstance)
+import ServedCalls (parseConfig)
 
 spec :: TestTree
 spec = testGroup "Multi-token"

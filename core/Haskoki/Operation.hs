@@ -82,6 +82,7 @@ module Haskoki.Operation
   ) where
 
 import Control.Applicative ((<|>))
+import Control.Monad (mfilter)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import Data.ByteString (ByteString)
@@ -122,8 +123,7 @@ import Haskoki.Recipe.Kmac
   , kmacRecipeFor
   )
 import Haskoki.Recipe.Ssl3
-  ( Ssl3Kind (..)
-  , Ssl3Recipe (..)
+  ( ssl3IsMac
   , ssl3ParamsValid
   , ssl3RecipeFor
   )
@@ -397,7 +397,7 @@ paramsServed :: MechanismId -> ByteString -> Bool
 paramsServed mech params = all ($ params) $ catMaybes
   [ hmacParamsValid <$> hmacRecipeFor mech
   , kmacParamsValid <$> kmacRecipeFor mech
-  , ssl3ParamsValid <$> ssl3MacRecipe
+  , ssl3ParamsValid <$> mfilter ssl3IsMac (ssl3RecipeFor mech)
   , cipherParamsValid <$> cipherRecipeFor mech
   , rsaPkcs1ParamsValid <$> rsaPkcs1RecipeFor mech
   , rsaPssParamsValid <$> rsaPssRecipeFor mech
@@ -419,10 +419,6 @@ paramsServed mech params = all ($ params) $ catMaybes
   , ccmParamsValid <$> ccmRecipeFor mech
   , chachaParamsValid <$> chachaRecipeFor mech
   ]
-  where
-    ssl3MacRecipe = case ssl3RecipeFor mech of
-      Just r | ssl3Kind r == Ssl3Md5Mac || ssl3Kind r == Ssl3Sha1Mac -> Just r
-      _ -> Nothing
 
 -- | The parameters of an Init. Every refusal judges only
 -- @pMechanism->pParameter@, so each is 'CKR_MECHANISM_PARAM_INVALID';

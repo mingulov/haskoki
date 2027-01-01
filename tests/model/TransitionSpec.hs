@@ -371,7 +371,7 @@ caseErrorWithEffects = do
   -- carries diagnostic reasons.
   let res = Reservation "digest" [] Nothing Nothing
       result = GotCryptoError (CryptoBadParam "digest" "bad mechanism")
-  case finishEffect defaultRules oneSessionModel res result of
+  case finishEffect oneSessionModel res result of
     Left rej -> do
       assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
       assertBool "reasons present" (not (null (rejReasons rej)))
@@ -420,7 +420,7 @@ caseFinishCause = do
   let (ops1, _, _) = planDigestOneShot ops0 st "digest" "hello"
       step = (finisherProbeStep F_Digest) { csOps = ops1 }
       res = Reservation "digest" [] Nothing (Just step)
-  case finishEffect defaultRules oneSessionModel res
+  case finishEffect oneSessionModel res
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> do
       assertEqual "kept code" CKR_GENERAL_ERROR (rejCode rej)
@@ -428,7 +428,7 @@ caseFinishCause = do
         (Just (CryptoCause F_Digest (CryptoNative "op" 7 "why"))) (rejCause rej)
     Right _ -> fail "expected rejection"
   -- A defensive collapse carries no cause (not a kept leg).
-  case finishEffect defaultRules oneSessionModel res
+  case finishEffect oneSessionModel res
       (GotCryptoError (CryptoBadKey "op" "why")) of
     Left rej -> do
       assertEqual "defensive code" CKR_GENERAL_ERROR (rejCode rej)
@@ -436,13 +436,13 @@ caseFinishCause = do
     Right _ -> fail "expected rejection"
   -- No finishing leg, no cause (routing failure, not selection).
   let resInit = Reservation "sign-init" [] Nothing (Just (finisherProbeStep F_SignInit))
-  case finishEffect defaultRules oneSessionModel resInit
+  case finishEffect oneSessionModel resInit
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "unrouted no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
   -- Stepless legacy failures carry no cause (no function to name).
   let resBare = Reservation "bare" [] Nothing Nothing
-  case finishEffect defaultRules oneSessionModel resBare
+  case finishEffect oneSessionModel resBare
       (GotCryptoError (CryptoNative "op" 7 "why")) of
     Left rej -> assertEqual "stepless no cause" Nothing (rejCause rej)
     Right _ -> fail "expected rejection"
@@ -451,7 +451,7 @@ caseStaleReservation :: IO ()
 caseStaleReservation = do
   let res = Reservation "digest"
         [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
-  case finishEffect defaultRules oneSessionModel res (GotBytes "x") of
+  case finishEffect oneSessionModel res (GotBytes "x") of
     Left rej -> assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
     Right _ -> fail "stale reservation must not commit"
 
@@ -462,7 +462,7 @@ caseLegacyResourceRelease :: IO ()
 caseLegacyResourceRelease = do
   let res = Reservation "legacy" [] Nothing Nothing
       rid = EngineResourceId 7
-  case finishEffect defaultRules oneSessionModel res (GotResource rid) of
+  case finishEffect oneSessionModel res (GotResource rid) of
     Right pc -> assertEqual "release carried"
       [ReleaseEngineResource rid] (pcReleases pc)
     Left rej -> fail ("expected commit, got rejection: " ++ show (rejCode rej))
@@ -910,7 +910,7 @@ openTokenSession = do
 
 -- | Finish an effect against the model and publish the commit.
 finishPublish :: Model -> Reservation -> CryptoResult -> IO Model
-finishPublish m res ans = case finishEffect defaultRules m res ans of
+finishPublish m res ans = case finishEffect m res ans of
   Left rej -> fail ("finish rejected: " ++ show (rejCode rej))
   Right pc -> case publishDelta m (pcDelta pc) of
     Left fault -> fail ("finish delta fault: " ++ show fault)
@@ -1474,13 +1474,13 @@ caseStaleResourceReleases = do
   let res = Reservation "digest"
         [DepSession (SessionId 1) (Revision 1) (Generation 99)] Nothing Nothing
       rid = EngineResourceId 7
-  case finishEffect defaultRules oneSessionModel res (GotResource rid) of
+  case finishEffect oneSessionModel res (GotResource rid) of
     Left rej -> do
       assertEqual "code" CKR_GENERAL_ERROR (rejCode rej)
       assertEqual "orphan drains" [ReleaseEngineResource rid] (rejReleases rej)
     Right _ -> fail "stale reservation must not commit"
   -- Contrast arm: a stale bytes answer releases nothing.
-  case finishEffect defaultRules oneSessionModel res (GotBytes "x") of
+  case finishEffect oneSessionModel res (GotBytes "x") of
     Left rej -> assertEqual "bytes stale releases nothing" [] (rejReleases rej)
     Right _ -> fail "stale reservation must not commit"
 

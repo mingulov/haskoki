@@ -21,7 +21,6 @@ module Haskoki.Runtime.Detached.Context
   , dcSlot
   , dcClaims
   , dcServed
-  , dcMarked
   , dcJoinHook
   ) where
 
@@ -70,9 +69,7 @@ import Haskoki.Types
 -- arbitrate one persistent id through one claim. The context
 -- itself holds only the set of tables it claimed through (the
 -- scope of its retirement: a context never retires a table it
--- did not serve), the set of
--- tables it marked opaque through (retiring one of them drops
--- that table's marks, and only its marks), and the TEST-ONLY
+-- did not serve) and the TEST-ONLY
 -- join-transfer hook (a no-op unless a test sets it).
 -- Persistent ids are NOT minted here: every detach reserves its
 -- id from the store ('storeReserveJobId'), so two contexts on
@@ -88,17 +85,13 @@ import Haskoki.Types
 -- Boundaries: closing the store while attachments are live is
 -- unsupported (reopen after the owner is fully retired; nothing is
 -- exactly-once across process death); a stale active claim held by
--- another context that never retires is not reclaimed; and a
--- table retired through a context that neither served nor marked
--- it keeps its opaque marks until a context that did retires it
--- (or the store handle closes).
+-- another context that never retires is not reclaimed.
 data DetachCtx = DetachCtx
   { dcStore :: !Store
   , dcToken :: !TokenId
   , dcSlot :: !SlotId
   , dcClaims :: !ClaimAuthority
   , dcServed :: !(TVar (Set AsyncTableId))
-  , dcMarked :: !(TVar (Set AsyncTableId))
   , dcJoinHook :: !(TVar (IO ()))
   }
 
@@ -132,7 +125,6 @@ openDetached store tok = do
           Left err -> pure (Left (OpenJobs err))
           Right _ -> do
             servedVar <- newTVarIO Set.empty
-            markedVar <- newTVarIO Set.empty
             hookVar <- newTVarIO (pure ())
             pure (Right DetachCtx
               { dcStore = store
@@ -140,7 +132,6 @@ openDetached store tok = do
               , dcSlot = trSlot trec
               , dcClaims = storeClaims store
               , dcServed = servedVar
-              , dcMarked = markedVar
               , dcJoinHook = hookVar
               })
 
@@ -156,7 +147,6 @@ detachSlot = dcSlot
 sameDetachCtx :: DetachCtx -> DetachCtx -> Bool
 sameDetachCtx a b =
   dcServed a == dcServed b
-    && dcMarked a == dcMarked b
     && dcJoinHook a == dcJoinHook b
 
 -- | This context's token's claim state on the shared authority.

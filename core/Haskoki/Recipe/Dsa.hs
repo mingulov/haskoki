@@ -47,9 +47,10 @@ module Haskoki.Recipe.Dsa
   ) where
 
 import Data.ByteString (ByteString)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 
-import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
+import Haskoki.Recipe.Ecdsa (ecdsaCodec, signatureEncodingOf)
 import Haskoki.Recipe.Lookup (recipeLookup)
 import Haskoki.Registry.Generated (mustGeneratedId)
 import Haskoki.Registry.Types (MechanismId (..), MechanismName, ParameterCodec (..))
@@ -64,7 +65,7 @@ data DsaRecipe = DsaRecipe
 -- | The group's canonical parameter codec: the signature encoding
 -- selection (@RAW@, @DER@, or empty for the RAW default).
 dsaCodec :: ParameterCodec
-dsaCodec = ParameterCodec "sig-encoding" 1
+dsaCodec = ecdsaCodec
 
 -- | The codec for one recipe row (uniform across the group).
 dsaCodecFor :: DsaRecipe -> ParameterCodec
@@ -72,9 +73,7 @@ dsaCodecFor _ = dsaCodec
 
 -- | DSA parameter validation: @RAW@, @DER@, or empty (RAW) only.
 dsaParamsValid :: DsaRecipe -> ByteString -> Bool
-dsaParamsValid _ params = case signatureEncodingOf params of
-  Just _ -> True
-  Nothing -> False
+dsaParamsValid _ = isJust . signatureEncodingOf
 
 -- | All ten covered mechanisms with their digest bindings.
 dsaRecipes :: [DsaRecipe]

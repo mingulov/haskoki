@@ -262,7 +262,6 @@ macCap spec = case spec of
   MacPoly1305 -> Just "POLY1305"
   MacKMAC128 n custom -> kmac "KMAC128" n custom
   MacKMAC256 n custom -> kmac "KMAC256" n custom
-  MacCMAC _ -> Nothing
   where
     kmac name n custom
       | n >= 1 && n <= 256 && BS.length custom <= 65536 = Just name
@@ -326,7 +325,6 @@ dhCap DhPlain = "DH"
 
 data MacSpec
   = MacHMAC { macDigest :: !DigestAlg, macTruncLen :: !(Maybe Int) }
-  | MacCMAC { macCipher :: !CipherSpec }
   | MacPoly1305
     -- ^ Standalone Poly1305 (CKM_POLY1305): 32-byte one-time key,
     -- 16-byte tag, no parameters.

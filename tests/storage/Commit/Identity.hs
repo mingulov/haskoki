@@ -28,7 +28,7 @@ import Haskoki.Runtime.Storage
   , renderIdentityRefusal
   )
 import Haskoki.Runtime.Catalog (identityCatalog)
-import Haskoki.Runtime.Config (Config (..), parseConfig)
+import Haskoki.Runtime.Config (Config (..))
 import Haskoki.Types
   ( ObjectId (..)
   , SlotId (..)
@@ -36,6 +36,7 @@ import Haskoki.Types
   )
 import StoreSpec (expectInspect, expectRight)
 import Commit.Fixtures
+import ServedCalls (parseConfig)
 
 -- ---------------------------------------------------------------------------
 -- Identity upgrade fixtures

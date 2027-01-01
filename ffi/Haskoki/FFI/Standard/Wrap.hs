@@ -31,6 +31,7 @@ import Foreign.Storable ( peek, poke, pokeByteOff)
 import Haskoki.FFI.Guards (rvOf)
 import Haskoki.Attribute
   ( AttributeType (..)
+  , AttributeValue
   )
 import Haskoki.FFI.Decode ( decodeInputBytes)
 import Haskoki.FFI.MessageParams
@@ -385,26 +386,40 @@ haskokiStdWrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen)
 haskokiStdUnwrapKey
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
-    pBlob (CULong blobLen) pFrame (CULong frameLen) phKey =
+haskokiStdUnwrapKey ctx h (CULong mech) pIv ivLen =
+  unwrapWith ctx h mid F_UnwrapKey pIv ivLen $ \_ raw k -> do
+    params <- normalizeMechParams mid pIv (fromIntegral ivLen) raw
+    k params (\m st -> planUnwrapKey m st mid params)
+  where mid = MechanismId (fromIntegral mech)
+
+-- | The way of both unwrap calls: read the inputs, prepare the parameters
+-- and the planner, plan with the template of the unwrapping key, and land
+-- the new key.
+unwrapWith
+  :: StablePtr StdInstance -> CULong -> MechanismId -> FunctionId -> Ptr Word8 -> CULong
+  -> (StdInstance -> ByteString -> (ByteString -> UnwrapPlanner -> IO CULong) -> IO CULong)
+  -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
+unwrapWith ctx h mid func pIv (CULong ivLen) prepare (CULong wrapH) pBlob (CULong blobLen)
+    pFrame frameLen phKey =
   withStdCtx ctx $ \inst ->
     if phKey == nullPtr
       then pure ckrArgsBad
-      else withSessionState inst h $ \st -> do
-        withInput pIv ivLen $ \raw -> do
-          withInput pBlob blobLen $ \blob -> do
-            withCreationFrame pFrame (CULong frameLen) $ \entries -> do
-              let mid = MechanismId (fromIntegral mech)
-              params <- normalizeMechParams mid pIv ivLen raw
-              m <- snapshotModel (siEnv inst)
-              let plan = withKeyTemplate AttrUnwrapTemplate m st
-                    (ExternalHandle (fromIntegral wrapH)) [entries] $
-                    planUnwrapKey m st mid params
-                      (ExternalHandle (fromIntegral wrapH)) blob . concat
-                  fid = keyPlanFunction F_UnwrapKey plan
-              eHs <- runKeyPlan inst m st plan
-              landNewKey phKey (usdtTerminalKey inst fid mid params
-                (Just (ExternalHandle (fromIntegral wrapH)))) eHs
+      else withSessionState inst h $ \st ->
+        withInput pIv ivLen $ \raw ->
+          withInput pBlob blobLen $ \blob ->
+            withCreationFrame pFrame frameLen $ \entries ->
+              prepare inst raw $ \params planner -> do
+                m <- snapshotModel (siEnv inst)
+                let key = ExternalHandle (fromIntegral wrapH)
+                    plan = withKeyTemplate AttrUnwrapTemplate m st key [entries] $
+                      planner m st key blob . concat
+                    fid = keyPlanFunction func plan
+                eHs <- runKeyPlan inst m st plan
+                landNewKey phKey (usdtTerminalKey inst fid mid params (Just key)) eHs
+
+-- | Plan an unwrap from the unwrapping key, the blob and the template.
+type UnwrapPlanner = Model -> SessionState -> ExternalHandle -> ByteString
+  -> [(AttributeType, AttributeValue)] -> KeyPlan
 
 -- | Unwrap one authenticated blob into a key from a template
 -- frame: the tag is verified against the associated data before
@@ -413,32 +428,18 @@ haskokiStdUnwrapKey ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
 haskokiStdUnwrapKeyAuthenticated
   :: StablePtr StdInstance -> CULong -> CULong -> Ptr Word8 -> CULong -> CULong
   -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr Word8 -> CULong -> Ptr CULong -> IO CULong
-haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv (CULong ivLen) (CULong wrapH)
-    pBlob (CULong blobLen) pFrame (CULong frameLen) pAad (CULong aadLen) phKey =
-  withStdCtx ctx $ \inst ->
-    if phKey == nullPtr
-      then pure ckrArgsBad
-      else withSessionState inst h $ \st -> do
-        withInput pIv ivLen $ \raw -> do
-          withInput pBlob blobLen $ \blob -> do
-            withCreationFrame pFrame (CULong frameLen) $ \entries -> do
-              withInput pAad aadLen $ \aad -> do
-                let mid = MechanismId (fromIntegral mech)
-                withAuthWrapParams inst False mid pIv (CULong ivLen) raw $ \params made -> do
-                  -- The planner takes the tag behind the wrapped key.
-                  tag <- maybe (pure BS.empty)
-                    (\(call, _) -> BS.packCStringLen
-                      (castPtr (acTag call), acTagLen call)) made
-                  m <- snapshotModel (siEnv inst)
-                  let plan = withKeyTemplate AttrUnwrapTemplate m st
-                        (ExternalHandle (fromIntegral wrapH)) [entries] $
-                        planAuthUnwrapKey m st mid params
-                          (ExternalHandle (fromIntegral wrapH)) (blob <> tag)
-                          aad . concat
-                      fid = keyPlanFunction F_UnwrapKeyAuthenticated plan
-                  eHs <- runKeyPlan inst m st plan
-                  landNewKey phKey (usdtTerminalKey inst fid mid params
-                    (Just (ExternalHandle (fromIntegral wrapH)))) eHs
+haskokiStdUnwrapKeyAuthenticated ctx h (CULong mech) pIv ivLen wrapH pBlob blobLen pFrame
+    frameLen pAad (CULong aadLen) =
+  unwrapWith ctx h mid F_UnwrapKeyAuthenticated pIv ivLen prepare wrapH pBlob blobLen
+    pFrame frameLen
+  where
+    mid = MechanismId (fromIntegral mech)
+    prepare inst raw k = withInput pAad aadLen $ \aad ->
+      withAuthWrapParams inst False mid pIv ivLen raw $ \params made -> do
+        -- The planner takes the tag behind the wrapped key.
+        tag <- maybe (pure BS.empty)
+          (\(call, _) -> BS.packCStringLen (castPtr (acTag call), acTagLen call)) made
+        k params (\m st key blob -> planAuthUnwrapKey m st mid params key (blob <> tag) aad)
 
 -- | Derive one or more keys. The parameter structs are translated here;
 -- 'planDerive' checks the base key first, so a base of the wrong type

@@ -16,7 +16,8 @@ import Haskoki.Operation
   , InitArgs (..)
   , InitOutcome (..)
   , KeyPolicy (..)
-  , cryptoCode
+  , TypedError (..)
+  , interpretError
   , emptySessionOps
   , initOperation
   )
@@ -94,7 +95,7 @@ caseCryptoCode = do
         , CryptoBadKey "o" "x"
         , CryptoAuthFailed "x"
         ]
-  mapM_ (\e -> expect snap ("cryptoCode." ++ cryptoTag e) (show (cryptoCode F_GetInfo e))) errs
+  mapM_ (\e -> expect snap ("cryptoCode." ++ cryptoTag e) (show (interpretError F_GetInfo (TyCrypto e)))) errs
   -- The snapshot must pin exactly these four original ctors.
   assertEqual "cryptoCode row count" 4
     (length (filter ("cryptoCode." `isPrefixOfStr`) (Map.keys snap)))
@@ -165,7 +166,7 @@ casePerFunctionCells = do
       Just rest -> case break (== '.') rest of
         (fidName, '.' : tag) -> case (lookup fidName fidByName, lookup tag sampleByTag) of
           (Just fid, Just err) ->
-            expect snap key (show (cryptoCode fid err))
+            expect snap key (show (interpretError fid (TyCrypto err)))
           _ -> assertFailure ("unknown cell identity: " ++ key)
         _ -> assertFailure ("bad cell key shape: " ++ key)
 

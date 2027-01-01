@@ -1,6 +1,5 @@
 {- | Detached-job engine proofs: every synthetic persistable workflow detaches
-and rejoins, real-adapter opaque contexts take the permitted typed
-unsaveable outcome, and the SQLite file store survives close\/reopen.
+and rejoins, and the SQLite file store survives close\/reopen.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module DetachedEngineSpec (spec) where
@@ -113,17 +112,13 @@ import Haskoki.Runtime.Detached
   , JoinRequest (..)
   , JoinedComplete (..)
   , completeJoined
-  , detachCode
   , detachJob
   , noDetachEffect
   , inspectAttachment
   , joinJob
-  , markJobOpaque
   )
 import Haskoki.Runtime.Lifecycle
-  ( defaultInitArgs
-  , initialize
-  , invalidateSession
+  ( invalidateSession
   , newEnv
   , restoreStoreState
   , setEnvTracer
@@ -153,7 +148,6 @@ import Haskoki.Types
   , Generation (..)
   , JobId (..)
   , ObjectId (..)
-  , Outcome (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
   , Revision (..)
@@ -170,7 +164,7 @@ spec envLock = testGroup "Detached engine"
   , testCase "synthetic hmac sign refuses detach, delivers attached" caseSynthSign
   , testCase "synthetic genkey detaches; rejoin mints fresh" caseSynthGenKey
   , testCase "synthetic genkeypair detaches and rejoins" caseSynthGenKeyPair
-  , testCase "OpenSSL4 opaque: unsaveable typed, KAT kept" caseNativeUnsaveable
+  , testCase "OpenSSL4: a live native digest completes with KAT bytes" caseNativeLiveComplete
   , testCase "SQLite file store survives close and reopen" caseSQLiteReopen
   , testCase "durable job docs carry no addresses" caseNoAddresses
   , testCase "detach, close, reopen, join, KAT" caseJobDetachRejoin
@@ -184,7 +178,7 @@ spec envLock = testGroup "Detached engine"
   , testCase "caseAsyncReadyJoinCapacity" (caseAsyncReadyJoinCapacity envLock)
   , testCase "complete withholds pending when a cancel mark fails" (caseSurfaceCompleteWithholdsOnFailedCancelMark envLock)
   , testCase "get-id on a settled cancel answers not-initialized" (caseSurfaceGetIdSettledCancel envLock)
-  , testCase "caseAsyncOpaqueSurface" (caseAsyncOpaqueSurface envLock)
+  , testCase "caseAsyncDetachRefusalSurface" (caseAsyncDetachRefusalSurface envLock)
   , testCase "restoreStoreState reloads tokens and objects" caseRestoreStoreState
   ]
 
@@ -424,32 +418,17 @@ caseSynthGenKeyPair = withSynth $ \be -> do
     [BS.pack [0x03] <> encodeHandle pubH <> encodeHandle privH] got
   storeClose storeB
 
--- Real-adapter opaque context (OpenSSL4-backed): detach reports the
--- PERMITTED typed unsaveable outcome - never a crash, never a
--- serialized address - and the live job still completes with exact
--- KAT bytes through the native backend.
-caseNativeUnsaveable :: IO ()
-caseNativeUnsaveable = withNative $ \be -> do
+-- An OpenSSL4-backed live job completes through the detach
+-- context with exact KAT bytes.
+caseNativeLiveComplete :: IO ()
+caseNativeLiveComplete = withNative $ \be -> do
   let run fx = runEffect be keyResolver fx
   (_world, store) <- mkWorld
   gen <- openLiveGen
   digestInit gen
   dc <- mkDetached store
   j0 <- startPlannedCall gen JobDigest F_Digest "abc" 32 1
-  markJobOpaque dc (lgTable gen) j0 "live EVP_MD_CTX in the native adapter"
-  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-  case out of
-    DetachUnsaveable reason ->
-      assertEqual "reason" "live EVP_MD_CTX in the native adapter" reason
-    other -> assertFailure ("expected DetachUnsaveable, got " ++ show other)
-  assertEqual "permitted code" CKR_STATE_UNSAVEABLE (detachCode out)
-  jobs <- loadJobs store
-  assertEqual "nothing serialized" 0 (length jobs)
-  eDocs <- storeInspect store
-  docs <- either (assertFailure . show) pure eDocs
-  let jobDocs = [d | d <- docs, docTable d == "detached_jobs"]
-  assertEqual "no job documents" 0 (length jobDocs)
-  -- The preserved job drives natively and delivers KAT bytes.
+  -- The job drives natively and delivers KAT bytes.
   driveReady run gen JobDigest j0
   (del, writes) <- captureWrites 32
   jc <- completeJoined dc (lgEnv gen) (lgTable gen) JobDigest j0 del
@@ -794,10 +773,6 @@ caseJobPollFailed = withHomeStore $ \store -> withDigestCtx store $ \other -> do
 caseRestoreStoreState :: IO ()
 caseRestoreStoreState = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
   let auth = tokenAuthNew
       trec = TokenRecord
         { trId = tokHome
@@ -1343,9 +1318,9 @@ caseSurfaceGetIdSettledCancel envLock = do
         surfaceEmpty inst target
       readIORef errors >>= assertEqual "one failed mark" 1
 
-caseAsyncOpaqueSurface :: MVar () -> IO ()
-caseAsyncOpaqueSurface envLock = do
-  withSurfaceStore envLock "opaque" id $ \ctx inst store dc -> allocaBytes 32 $ \out -> do
+caseAsyncDetachRefusalSurface :: MVar () -> IO ()
+caseAsyncDetachRefusalSurface envLock = do
+  withSurfaceStore envLock "wrong-function" id $ \ctx inst _ _ -> allocaBytes 32 $ \out -> do
     pokeArray out (replicate 32 0xa5)
     source <- surfaceOpen ctx 0 True
     surfaceStart ctx source out 32
@@ -1354,15 +1329,8 @@ caseAsyncOpaqueSurface envLock = do
     detachAsync view JobSign (sabJob binding) noDetachEffect
       >>= assertEqual "wrong-function detach" (Left rvBad)
     liveCount view >>= assertEqual "the refusal keeps the live job" 1
-    markJobOpaque dc (siAsyncTable inst) (sabJob binding) "opaque native adapter fixture"
-    surfaceName "C_Digest" $ \name -> alloca $ \pid -> do
-      poke pid 0xa5a5a5a5a5a5a5a5
-      surfaceRV "opaque public GetID" CKR_STATE_UNSAVEABLE (haskokiStdAsyncGetId ctx source name pid)
-      peek pid >>= assertEqual "unsaveable id zero" 0
-    loadJobs store >>= assertEqual "zero new durable records" []
-    liveCount view >>= assertEqual "opaque refusal keeps handle" 1
     after <- surfaceBinding inst source
-    assertBool "opaque binding unchanged" ((sabJob binding, sabOutput binding, sabCapacity binding)
+    assertBool "binding unchanged" ((sabJob binding, sabOutput binding, sabCapacity binding)
       == (sabJob after, sabOutput after, sabCapacity after))
     surfaceCanary out 32
     surfaceComplete ctx source out
@@ -1385,7 +1353,7 @@ caseAsyncOpaqueSurface envLock = do
         surfaceStart ctx source out 32
         binding <- surfaceBinding inst source
         rows <- newIORef []
-        newTracer 64 (\l -> modifyIORef' rows (l :) >> pure (Right ())) False
+        newTracer 64 (\l -> modifyIORef' rows (l :) >> pure (Right ()))
           >>= setEnvTracer (siEnv inst)
         writeIORef inject True
         alloca $ \pid -> do

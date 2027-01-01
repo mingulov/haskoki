@@ -34,8 +34,6 @@ import Haskoki.Request
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
-  , initialize
   , newEnv
   , publish
   , seatToken
@@ -44,7 +42,6 @@ import Haskoki.Runtime.Lifecycle
 import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
   ( EngineResourceId
-  , Outcome (..)
   , Pkcs11Version (..)
   , SessionId (..)
   , SlotId (..)
@@ -53,10 +50,6 @@ import Haskoki.Types
 openEnvSession :: IO (Env, Model, SessionState)
 openEnvSession = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
   seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
   m0 <- snapshotModel env
   let sid = SessionId (mNextSession m0)
@@ -79,7 +72,7 @@ seatDigest env sid mech rid = do
   case planCall defaultRules m req of
     Execute res (EffectCrypto _) -> do
       m2 <- snapshotModel env
-      case finishEffect defaultRules m2 res (GotResource rid) of
+      case finishEffect m2 res (GotResource rid) of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
         Right pc -> publishOk "digest-init" env (pcDelta pc)
     other -> assertFailure ("digest-init did not plan execute: " ++ show other)

@@ -19,7 +19,6 @@ module Haskoki.Operation.Effect
   , CryptoCause (..)
   , keptCause
   , functionCName
-  , cryptoCode
   , CryptoEffect (..)
   , CryptoResult (..)
   , DenyDetail (..)
@@ -69,13 +68,6 @@ data CryptoError
     -- ^ An allocation of the native code failed.
   | CryptoResourceGone !String !EngineResourceId
   deriving (Eq, Show)
-
--- | Return code for a reported crypto failure: the crypto leg of
--- the single edge interpreter ('interpretError'). The 'FunctionId'
--- selects the per-function error cell; behavior differs only
--- where the revised code table says so.
-cryptoCode :: FunctionId -> CryptoError -> ReturnCode
-cryptoCode _fid e = interpretError _fid (TyCrypto e)
 
 -- | Typed denial detail: the matchable category behind a
 -- denial, carrying the diagnostic message. Every producer classifies

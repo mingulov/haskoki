@@ -32,7 +32,6 @@ module Haskoki.Runtime.Live
   , FiredRule (..)
   , FlipWait (..)
   , firedText
-  , noEffect
   , attributeAnswer
   , mechanismHidden
   , mechanismRefused
@@ -584,9 +583,6 @@ data Effect = Effect
     -- entered under: the trace callbacks run after the delay, when
     -- the file may already stand at a later revision.
   } deriving (Eq, Show)
-
-noEffect :: Effect
-noEffect = Effect 0 False Nothing Nothing Nothing False [] 0 0 0 0
 
 -- | A rule that fired, for the trace: its list, the rule as written, the
 -- selector it matched with, its position in the list, the number of the

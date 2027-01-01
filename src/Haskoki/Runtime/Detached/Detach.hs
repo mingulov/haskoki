@@ -59,7 +59,6 @@ import Haskoki.Runtime.Detached.Attachments
 import Haskoki.Runtime.Detached.Context
 import Haskoki.Runtime.Detached.JoinComplete
 import Haskoki.Runtime.Detached.Recipes
-import Haskoki.Runtime.Detached.Saveability
 
 -- ---------------------------------------------------------------------------
 -- Detach (GetID)
@@ -112,12 +111,7 @@ detachJob :: DetachCtx -> AsyncTable -> JobId -> JobFunction -> DetachEffect -> 
 detachJob dc table jid func eff =
   withDetachLease table jid $ \mView -> case mView of
     Nothing -> resolveMissingDetach dc table jid func
-    Just view -> do
-      out <- detachUnder dc table jid func eff view
-      case out of
-        DetachOk _ -> clearOpaque dc table jid
-        _ -> pure ()
-      pure out
+    Just view -> detachUnder dc table jid func eff view
 
 -- | Resolve a detach whose table entry went missing (evicted)
 -- through the claim, like a poll or completion retry: the
@@ -151,47 +145,39 @@ detachUnder
   -> IO DetachOutcome
 detachUnder dc table jid func eff view = do
   let snap = lvSnapshot view
-  -- Marks apply to non-terminal jobs only (ruling 3).
-  mOpaque <- case jobSnapshotState snap of
-    SnapTerminal _ -> pure Nothing
-    _ -> readOpaque dc table jid
-  case mOpaque of
-    Just reason ->
-      pure (DetachUnsaveable reason)
-    Nothing -> do
-      if jobSnapshotFunction snap /= func
-        then pure (DetachWrongFunction (jobSnapshotFunction snap) func)
-        else case jobSnapshotState snap of
-          SnapTerminal TermCanceled -> do
-            -- A locally-canceled job whose durable mark is still
-            -- outstanding cannot hand off: the fate is not durable
-            -- yet, so the detach refuses unsaveable instead of
-            -- reporting it.
-            rev <- tcReverse <$> atomically (readClaims dc)
-            outstanding <- case Map.lookup (asyncTableId table, jid) rev of
-              Nothing -> pure False
-              Just pid -> hasPendingCancel dc pid
-            if outstanding
-              then pure (DetachUnsaveable "cancel mark outstanding")
-              else pure (DetachAlready TermCanceled)
-          SnapTerminal t ->
-            pure (DetachAlready t)
-          SnapRunning ->
-            pure DetachTransient
-          SnapHeld tag ->
-            pure (DetachUnsaveable ("held " ++ tag ++ " has no result record"))
-          -- Sign jobs are attached-only (#123): persisting refuses
-          -- before anything is written, so neither signing input nor
-          -- key material can reach the job store, and the live job
-          -- stays completable.
-          SnapPending _
-            | jobSnapshotFunction snap == JobSign ->
-                pure (DetachUnsaveable "sign jobs are attached-only")
-          SnapPending n -> detachPending dc table jid eff view snap n
-          SnapReady _
-            | jobSnapshotFunction snap == JobSign ->
-                pure (DetachUnsaveable "sign jobs are attached-only")
-          SnapReady bs -> detachReady dc table jid eff view snap bs
+  if jobSnapshotFunction snap /= func
+    then pure (DetachWrongFunction (jobSnapshotFunction snap) func)
+    else case jobSnapshotState snap of
+      SnapTerminal TermCanceled -> do
+        -- A locally-canceled job whose durable mark is still
+        -- outstanding cannot hand off: the fate is not durable
+        -- yet, so the detach refuses unsaveable instead of
+        -- reporting it.
+        rev <- tcReverse <$> atomically (readClaims dc)
+        outstanding <- case Map.lookup (asyncTableId table, jid) rev of
+          Nothing -> pure False
+          Just pid -> hasPendingCancel dc pid
+        if outstanding
+          then pure (DetachUnsaveable "cancel mark outstanding")
+          else pure (DetachAlready TermCanceled)
+      SnapTerminal t ->
+        pure (DetachAlready t)
+      SnapRunning ->
+        pure DetachTransient
+      SnapHeld tag ->
+        pure (DetachUnsaveable ("held " ++ tag ++ " has no result record"))
+      -- Sign jobs are attached-only (#123): persisting refuses
+      -- before anything is written, so neither signing input nor
+      -- key material can reach the job store, and the live job
+      -- stays completable.
+      SnapPending _
+        | jobSnapshotFunction snap == JobSign ->
+            pure (DetachUnsaveable "sign jobs are attached-only")
+      SnapPending n -> detachPending dc table jid eff view snap n
+      SnapReady _
+        | jobSnapshotFunction snap == JobSign ->
+            pure (DetachUnsaveable "sign jobs are attached-only")
+      SnapReady bs -> detachReady dc table jid eff view snap bs
 
 -- | Detach a pending job: recipe record, durable, then revoked.
 detachPending :: DetachCtx -> AsyncTable -> JobId -> DetachEffect -> LeaseView -> JobSnapshot -> Int -> IO DetachOutcome

@@ -2,7 +2,6 @@
 every step: whatever was acquired so far is released (counting
 wrappers over the production steps) and the open reports NULL.
 
-* failing initialize: no store or backend acquisition;
 * failing store open: no backend acquisition;
 * failing backend: the acquired store is closed.
 
@@ -92,14 +91,12 @@ import Haskoki.Runtime.Lifecycle (envTracer)
 import Haskoki.Runtime.Trace (drainTracer, newTracer)
 import Haskoki.Session (AdmitDeny (..))
 import Haskoki.Types
-  ( Outcome (..)
-  , ReturnCode (..)
+  ( ReturnCode (..)
   )
 
 spec :: MVar () -> TestTree
 spec envLock = testGroup "Acquisition hooks"
-  [ testCase "std init failure acquires nothing" caseStdInitFail
-  , testCase "std store failure opens no backend" caseStdStoreFail
+  [ testCase "std store failure opens no backend" caseStdStoreFail
   , testCase "std backend failure closes the store" caseStdBackendFail
   , testCase "std success counts balance" caseStdSuccess
   , testCase "std acquisition threads its tracer" caseStdTracerThreaded
@@ -142,24 +139,6 @@ injectedBackend =
 -- ---------------------------------------------------------------------------
 -- Standard-surface acquisition
 -- ---------------------------------------------------------------------------
-
-caseStdInitFail :: IO ()
-caseStdInitFail = do
-  storeCalls <- newIORef (0 :: Int)
-  backendCalls <- newIORef (0 :: Int)
-  let sa = stdAcquisition
-        { saInit = \_ -> pure (OutcomeErr CKR_GENERAL_ERROR)
-        , saOpenStore = \e c -> do
-            modifyIORef' storeCalls (+ 1)
-            saOpenStore stdAcquisition e c
-        , saOpenBackend = do
-            modifyIORef' backendCalls (+ 1)
-            saOpenBackend stdAcquisition
-        }
-  sp <- openStdInstanceWith sa defaultConfig
-  assertBool "init failure is NULL" (isNull sp)
-  assertEqual "no store acquisition" 0 =<< readIORef storeCalls
-  assertEqual "no backend acquisition" 0 =<< readIORef backendCalls
 
 caseStdStoreFail :: IO ()
 caseStdStoreFail = do
@@ -225,7 +204,7 @@ caseStdSuccess = do
 caseStdTracerThreaded :: IO ()
 caseStdTracerThreaded = do
   rows <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' rows (l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' rows (l :) >> pure (Right ()))
   let sa = stdAcquisition { saTracer = Just tr }
   bracket (openStdInstanceWith sa defaultConfig) haskokiStdClose $ \sp -> do
     assertBool "open succeeds" (not (isNull sp))
@@ -236,7 +215,7 @@ caseStdTracerThreaded = do
 caseStdPublishEmitsCause :: IO ()
 caseStdPublishEmitsCause = do
   rows <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ()))
   let sa = stdAcquisition { saTracer = Just tr }
       rej = Rejection
         { rejCode = CKR_GENERAL_ERROR

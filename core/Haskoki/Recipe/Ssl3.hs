@@ -32,6 +32,7 @@ module Haskoki.Recipe.Ssl3
   , ssl3CodecFor
   , ssl3Recipes
   , ssl3RecipeFor
+  , ssl3IsMac
   , encodeSsl3MasterParams
   , decodeSsl3MasterParams
   , encodeSsl3KeyMatParams
@@ -155,6 +156,10 @@ decodeSsl3KeyMatParams bs = do
 -- the oracle sends 28-byte randoms); keymat rows
 -- additionally require keys plus a within-ceiling block;
 -- MAC rows take a tag length of 4 to 8 bytes.
+-- | The two MACs; the others derive keys.
+ssl3IsMac :: Ssl3Recipe -> Bool
+ssl3IsMac r = ssl3Kind r `elem` [Ssl3Md5Mac, Ssl3Sha1Mac]
+
 ssl3ParamsValid :: Ssl3Recipe -> ByteString -> Bool
 ssl3ParamsValid r params = case ssl3Kind r of
   Ssl3Master -> masterValid params

@@ -49,6 +49,7 @@ module Haskoki.Recipe.Ecdsa
 import Data.ByteString (ByteString)
 import qualified Data.ByteString as BS
 import Data.List (find)
+import Data.Maybe (isJust)
 import Data.Text (Text)
 import qualified Data.Text.Encoding as TE
 
@@ -85,9 +86,7 @@ signatureEncodingOf params
 
 -- | ECDSA parameter validation: @RAW@, @DER@, or empty (RAW) only.
 ecdsaParamsValid :: EcdsaRecipe -> ByteString -> Bool
-ecdsaParamsValid _ params = case signatureEncodingOf params of
-  Just _ -> True
-  Nothing -> False
+ecdsaParamsValid _ = isJust . signatureEncodingOf
 
 -- | All ten covered mechanisms with their digest bindings.
 ecdsaRecipes :: [EcdsaRecipe]

@@ -472,7 +472,7 @@ runCryptoPlanOn inst m planned = case planned of
   Execute res (EffectCrypto fx) -> do
     crypto <- runEffect (siBackend inst) (modelKeys m) fx
     m2 <- snapshotModel (siEnv inst)
-    case finishEffect (envRules (siEnv inst)) m2 res crypto of
+    case finishEffect m2 res crypto of
       Left rej -> Left <$> refuseWith inst rej
       Right pc -> do
         pr <- publishCommit inst pc

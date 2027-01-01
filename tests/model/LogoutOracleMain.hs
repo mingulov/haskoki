@@ -276,7 +276,7 @@ digestInit model sid = do
   let req = (mkRequest F_DigestInit (Just sid))
         { reqInput = encodeInitInput (MechanismId 0x250) [OpDigest] False BS.empty }
   (res, _) <- runExecute model req
-  case finishEffect defaultRules model res (GotResource (EngineResourceId 11)) of
+  case finishEffect model res (GotResource (EngineResourceId 11)) of
     Left rej -> assertFailure ("digest init finish rejected: " ++ show (rejCode rej))
     Right pc -> case publishDelta model (pcDelta pc) of
       Left fault -> assertFailure ("digest init fault: " ++ show fault)

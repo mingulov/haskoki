@@ -24,7 +24,6 @@ import Haskoki.Registry
   , behaviorRoutes
   , curatedRegistry
   , inventoryIds
-  , isExecutable
   , lookupBehavior
   , mechanismList
   , mkCapabilities
@@ -48,6 +47,7 @@ import Haskoki.Registry.Experimental.Generated
   )
 import Haskoki.Attribute.Generated (mustKeyTypeId)
 import Haskoki.Registry.KeyMatrix (matrixKeyTypes)
+import RegistryStatus (isExecutable)
 
 spec :: TestTree
 spec = testGroup "ExperimentalRegistry"

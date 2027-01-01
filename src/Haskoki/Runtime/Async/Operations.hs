@@ -507,7 +507,7 @@ callComplete
   -> IO CompleteOutcome
 callComplete env table jid job del res held release = do
   m <- snapshotModel env
-  case finishEffect (envRules env) m res held of
+  case finishEffect m res held of
     Left rej -> do
       _ <- publish env (rejDelta rej)
       mapM_ release (rejReleases rej)

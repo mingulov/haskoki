@@ -245,7 +245,7 @@ caseDriveEmitsKeptCauseOnce :: IO ()
 caseDriveEmitsKeptCauseOnce = withBackend $ \be -> do
   (env, st) <- openSessionEnv
   rows <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ()))
   setEnvTracer env tr
   table <- newAsyncTable 4
   enableAsyncSession table (ssId st)
@@ -292,7 +292,7 @@ caseRejectionCauseWritten :: IO ()
 caseRejectionCauseWritten = do
   (env, _) <- openSessionEnv
   rows <- newIORef (0 :: Int)
-  tr <- newTracer 64 (\_ -> modifyIORef' rows (+ 1) >> pure (Right ())) False
+  tr <- newTracer 64 (\_ -> modifyIORef' rows (+ 1) >> pure (Right ()))
   setEnvTracer env tr
   emitEnvRejectionCause env Rejection
     { rejCode = CKR_GENERAL_ERROR

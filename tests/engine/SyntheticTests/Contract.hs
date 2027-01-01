@@ -81,7 +81,8 @@ import Haskoki.Engine.Synthetic
   , synthMacLength
   , synthSigLength
   )
-import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..), cryptoCode)
+import Haskoki.Operation (TypedError (..), interpretError)
+import Haskoki.Operation.Effect (CryptoEffect (..), CryptoResult (..))
 import Haskoki.Operation.KeyManagement
   (GenArgs (..), encodeGenArgs)
 import Haskoki.Operation.State (CipherDir (..))
@@ -389,10 +390,6 @@ caseMac = withSynth "11" $ \env -> do
     macVerify env hmacFull key32 "hello" (mac <> "x")
   expectSigLenRange "truncated tag rejected" =<<
     macVerify env hmacFull key32 "hello" (BS.take 16 mac)
-  -- Capability misses: wrong MAC family (per-algorithm HMAC;
-  -- see caseHmacWidths).
-  expectUnsupported "cmac unsupported" =<<
-    macSign env (MacCMAC C_AES256_CBC) key32 "hello"
   r <- macSign env hmacFull (KeyBytes BS.empty) "hello"
   case r of
     EngineFail (CryptoBadKey _ _) -> pure ()
@@ -509,7 +506,7 @@ caseVerifyBadKeyCell = withSynth "11" $ \env -> do
     (FxVerify (MechanismId 0x251) oid BS.empty "hello" "tag")
   case r of
     GotCryptoError e -> assertEqual "verify badkey failed"
-      CKR_FUNCTION_FAILED (cryptoCode F_Verify e)
+      CKR_FUNCTION_FAILED (interpretError F_Verify (TyCrypto e))
     other -> assertFailure ("expected crypto error, got " ++ show other)
 
 caseDriverBridge :: IO ()

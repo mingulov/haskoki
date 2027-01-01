@@ -48,11 +48,11 @@ import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
   , StorageKind (..)
-  , parseConfig
   )
 import Haskoki.Types
   ( TokenId (..)
   )
+import ServedCalls (parseConfig)
 
 -- | Open a store on the case identity with the given limits and faults.
 type OpenWith = StoreLimits -> FaultInjector -> IO (Either StoreError Store)

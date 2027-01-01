@@ -59,7 +59,6 @@ import Haskoki.Operation.Message
   , finalizeMessage
   , finishMessage
   , lookupMessage
-  , messageBuffered
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -79,6 +78,7 @@ import Haskoki.Types
 import TestSession (testSession)
 import MessageTests.Fixtures
 import OperationTests.Fixtures (digestArgs)
+import ServedCalls (messageBuffered)
 
 caseTwoMessages :: IO ()
 caseTwoMessages = do

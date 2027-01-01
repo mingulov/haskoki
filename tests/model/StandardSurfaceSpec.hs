@@ -106,7 +106,7 @@ import Haskoki.Operation
   , removeSingle
   , stagedOf
   )
-import Haskoki.Operation.Message (lookupMessage, messageBuffered)
+import Haskoki.Operation.Message (lookupMessage)
 import Haskoki.Outcome (DeltaOp (..), StateDelta (..))
 import Haskoki.Registry (MechanismId (..), Operation (..))
 import Haskoki.Rules (Rules (..), defaultRules)
@@ -133,6 +133,7 @@ import Haskoki.Types
   , SlotId (..)
   , TokenId (..)
   )
+import ServedCalls (messageBuffered)
 
 spec :: TestTree
 spec = testGroup "Standard surface"

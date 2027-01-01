@@ -13,7 +13,6 @@ like the profile objects'.
 module Haskoki.Object.Mechanisms
   ( mechanismTable
   , mechanismSets
-  , mechanismFlags
   , mechanismObjects
   , mechanismOfHandle
   , firstMechanism
@@ -58,11 +57,6 @@ mechanismSets (MechanismId mid)
   | mid == 0x2d || mid == 0x2e || mid == 0x34 = [1 .. 12] -- SLH-DSA trio
   | mid >= 0x36 && mid <= 0x3f = [1 .. 12] -- HashSLH-DSA
   | otherwise = []
-
--- | The flags word served for a mechanism, if it has an
--- object.
-mechanismFlags :: MechanismId -> Maybe Word64
-mechanismFlags mid = lookup mid [(m, f) | (m, f, _) <- mechanismTable]
 
 -- | The mechanism objects of the token in a slot, with their
 -- handles.

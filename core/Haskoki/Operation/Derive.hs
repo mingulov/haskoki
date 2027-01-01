@@ -28,6 +28,7 @@ salt and block index, truncated to the planned length; the
 @pbkd2-params\/1@ frame travels in the info segment), capped by
 the digest width and the shared ceiling respectively.
 -}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 module Haskoki.Operation.Derive
   ( hkdfDeriveMech
@@ -222,10 +223,8 @@ planDerive
   :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> ByteString -> KeyPlan
 planDerive model st mech baseH blob
-  | mech == hkdfDataMech || mech == hkdfDeriveMech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
+  | mech == hkdfDataMech || mech == hkdfDeriveMech = onArguments $ \case
+      (infoSeg, tmpls) -> case decodeHkdfInfo infoSeg of
         Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
           "malformed HKDF info segment")
         Just (prf, mode, salt, info) -> case prfHashLen prf of
@@ -245,14 +244,12 @@ planDerive model st mech baseH blob
                 -- says only that CKA_VALUE_LEN "should be set".
                 else finish (osAttrs ost) Nothing sized ceiling' why fx (Just hashLen)
                   CKR_KEY_SIZE_RANGE
-  | Just r <- pubPrivRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
+  | Just r <- pubPrivRecipeFor mech = onArguments $ \case
       -- The base resolves WITHOUT the derive-mark check (the
       -- only row allowed to ignore it); class, type and
       -- material contradictions outrank parameter shape (the
       -- Init-matrix ordering, shared with the ECDH arm).
-      Just (infoSeg, tmpls) -> case resolveBaseAnyMark model st mech baseH of
+      (infoSeg, tmpls) -> case resolveBaseAnyMark model st mech baseH of
         Left deny -> KeyDenied deny
         Right (ost, mat)
           | Map.lookup AttrClass (osAttrs ost) /= Just (ValULong ckoPrivateKey) ->
@@ -282,9 +279,7 @@ planDerive model st mech baseH blob
                       "pub-from-priv derives exactly one key")
               _ -> KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "pub-from-priv base key type is not served")
-  | Just r <- ecdhRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
+  | Just r <- ecdhRecipeFor mech = onBase $ \case
       -- Key-type and class contradictions outrank parameter
       -- shape (the Init-matrix ordering): the base resolves and
       -- must be a private EC key before params are examined.
@@ -293,9 +288,7 @@ planDerive model st mech baseH blob
       -- public-class object with a matching key type (a row
       -- stored before the creation gate) still refuses here,
       -- with the same return code.
-      Just (ecdhBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, mat)
+        (ecdhBlob, tmpls, ost, mat)
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkEc)
           , Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong ckkEcMontgomery) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
@@ -331,18 +324,14 @@ planDerive model st mech baseH blob
                     CKR_KEY_SIZE_RANGE
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "ECDH mechanism parameters rejected by the recipe")
-  | Just r <- dhRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
+  | Just r <- dhRecipeFor mech = onBase $ \case
       -- Same ordering as ECDH: the base resolves and must carry
       -- the row's key type (CKK_DH vs CKK_X9_42_DH) on a private
       -- object before params are examined. The peer is bare
       -- bytes (no domain framing to compare), so range
       -- membership is enforced by the executing backend, which
       -- owns the prime.
-      Just (dhBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, mat)
+        (dhBlob, tmpls, ost, mat)
           | Map.lookup AttrKeyType (osAttrs ost) /= Just (ValULong (dhKeyType r)) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
                 "DH base key type mismatch for the mechanism row")
@@ -359,12 +348,8 @@ planDerive model st mech baseH blob
                 CKR_KEY_SIZE_RANGE
               _ -> KeyDenied (KeyDeny CKR_MECHANISM_PARAM_INVALID
                 "DH mechanism parameters rejected by the recipe")
-  | Just r <- kdfRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (info, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- kdfRecipeFor mech = onBase $ \case
+        (info, tmpls, ost, _)
           -- SHA-KDF rows derive from generic-secret bases only;
           -- the key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the ECDH arm).
@@ -406,12 +391,8 @@ planDerive model st mech baseH blob
                   CKR_KEY_SIZE_RANGE
                 Nothing -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                   "KDF row without a digest width")
-  | Just r <- tlsPrfRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (prfBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- tlsPrfRecipeFor mech = onBase $ \case
+        (prfBlob, tmpls, ost, _)
           -- TLS-PRF derives from generic-secret bases only; the
           -- key-type contradiction outranks parameter shape (the
           -- Init-matrix ordering, shared with the ECDH and SHA-KDF
@@ -426,12 +407,8 @@ planDerive model st mech baseH blob
               (FxDerive mech (Just (osId ost)) Nothing prfBlob BS.empty)
               Nothing
               CKR_KEY_SIZE_RANGE
-  | Just r <- tlsKdfRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (kdfBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- tlsKdfRecipeFor mech = onBase $ \case
+        (kdfBlob, tmpls, ost, _)
           -- TLS-KDF rows derive from generic-secret bases only;
           -- the key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the TLS-PRF
@@ -448,12 +425,8 @@ planDerive model st mech baseH blob
               -- derivation has no length of its own.
               (if tkKind r == TlsKdfFree then Nothing else Just 48)
               CKR_KEY_SIZE_RANGE
-  | Just r <- tlsKeyMatRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (kmBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- tlsKeyMatRecipeFor mech = onBase $ \case
+        (kmBlob, tmpls, ost, _)
           -- Key-material rows derive from generic-secret bases
           -- only; the key-type contradiction outranks parameter
           -- shape (the Init-matrix ordering, shared with the
@@ -472,13 +445,8 @@ planDerive model st mech baseH blob
               Just (_, mac, key, iv, _, _) -> keyMatFinish ost tmpls
                 mech kmBlob mac key (if tkmKind r == KeyMatTls12Safe then 0 else iv)
   | Just r <- ssl3RecipeFor mech
-  , ssl3Kind r == Ssl3Master || ssl3Kind r == Ssl3MasterDh =
-      case decodeDeriveParams blob of
-        Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-          "malformed derive arguments")
-        Just (mBlob, tmpls) -> case resolveBase model st mech baseH of
-          Left deny -> KeyDenied deny
-          Right (ost, _)
+  , ssl3Kind r == Ssl3Master || ssl3Kind r == Ssl3MasterDh = onBase $ \case
+          (mBlob, tmpls, ost, _)
             -- SSL3 master rows derive from generic-secret
             -- bases only; the key-type contradiction outranks
             -- parameter shape (the Init-matrix ordering,
@@ -494,12 +462,8 @@ planDerive model st mech baseH blob
                 (Just 48)
                 CKR_KEY_SIZE_RANGE
   | Just r <- ssl3RecipeFor mech
-  , ssl3Kind r == Ssl3KeyMat = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (kmBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  , ssl3Kind r == Ssl3KeyMat = onBase $ \case
+        (kmBlob, tmpls, ost, _)
           -- The SSL3 keymat row derives from generic-secret
           -- bases only; the key-type contradiction outranks
           -- parameter shape (the Init-matrix ordering,
@@ -515,12 +479,8 @@ planDerive model st mech baseH blob
                 "SSL3 key-material frame rejected after validation")
               Just (mac, key, iv, _, _) -> keyMatFinish ost tmpls
                 mech kmBlob mac key iv
-  | Just r <- ikeRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (ikeBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, mat)
+  | Just r <- ikeRecipeFor mech = onBase $ \case
+        (ikeBlob, tmpls, ost, mat)
           -- IKE rows derive from generic-secret or HMAC bases;
           -- the key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the TLS-KDF
@@ -596,12 +556,8 @@ planDerive model st mech baseH blob
                   otherLen n tmpl = case lookup AttrValueLen tmpl of
                     Just (ValULong want) -> fromIntegral want /= n
                     _ -> False
-  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2MultiKey = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (mBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2MultiKey = onBase $ \case
+        (mBlob, tmpls, ost, _)
           -- The multi-key row derives from generic-secret or HMAC
           -- bases and SK inputs alike (the explicit token policy:
           -- the chapter omits eligibility); the key-type
@@ -664,12 +620,8 @@ planDerive model st mech baseH blob
                                 else FixedLenDefault ceilingN)
                               CKR_KEY_SIZE_RANGE
                               Nothing
-  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2Resume = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (mBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- ike2RecipeFor mech, ik2Kind r == Ike2Resume = onBase $ \case
+        (mBlob, tmpls, ost, _)
           -- Resumption reuses the multi-key base policy (the
           -- chapter omits eligibility here too); the key-type
           -- contradiction outranks parameter shape.
@@ -706,12 +658,8 @@ planDerive model st mech baseH blob
                       (FixedLenDefault ceilingN)
                       CKR_KEY_SIZE_RANGE
                       Nothing
-  | Just r <- sshRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (sBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- sshRecipeFor mech = onBase $ \case
+        (sBlob, tmpls, ost, _)
           -- The base holds the raw shared secret: generic-secret
           -- only (the proposal names no other base type); the
           -- key-type contradiction outranks parameter shape.
@@ -737,12 +685,8 @@ planDerive model st mech baseH blob
                       sshFinish mech role hashLen ost sBlob tmpls
                     _ -> KeyDenied (KeyDeny CKR_GENERAL_ERROR
                       "SSH-KDF code without a width or role")
-  | Just r <- byteOpsRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (boBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, mat)
+  | Just r <- byteOpsRecipeFor mech = onBase $ \case
+        (boBlob, tmpls, ost, mat)
           -- Byte-op rows derive from any secret key; a wrong base
           -- outranks parameter shape (the Init-matrix ordering,
           -- shared with the TLS-KDF arm).
@@ -760,12 +704,8 @@ planDerive model st mech baseH blob
                   Left deny -> KeyDenied deny
                   Right mAux -> byteOpsFinish r mat mAux offN payBlob
                     mech ost boBlob tmpls
-  | Just r <- sp800RecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
-      Just (spBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+  | Just r <- sp800RecipeFor mech = onBase $ \case
+        (spBlob, tmpls, ost, _)
           -- The key-type contradiction outranks parameter shape
           -- (the Init-matrix ordering, shared with the ECDH,
           -- SHA-KDF, and TLS-PRF arms); which key type fits then
@@ -804,14 +744,10 @@ planDerive model st mech baseH blob
                       "derived length does not fit the counter/length widths")
                   where
                     lens = [ toInteger n | t <- tmpls, (AttrValueLen, ValULong n) <- t ]
-  | Just r <- encryptDataRecipeFor mech = case decodeDeriveParams blob of
-      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD
-        "malformed derive arguments")
+  | Just r <- encryptDataRecipeFor mech = onBase $ \case
       -- Same ordering as ECDH: the base resolves and must carry
       -- the row's cipher key type before params are examined.
-      Just (edBlob, tmpls) -> case resolveBase model st mech baseH of
-        Left deny -> KeyDenied deny
-        Right (ost, _)
+        (edBlob, tmpls, ost, _)
           | Map.lookup AttrKeyType (osAttrs ost)
               `notElem` map (Just . ValULong) (cipherKeyTypes (erKeyType r)) ->
               KeyDenied (KeyDeny CKR_KEY_TYPE_INCONSISTENT
@@ -830,6 +766,15 @@ planDerive model st mech baseH blob
       KeyDenied (KeyDeny CKR_MECHANISM_INVALID
         ("not a derive mechanism: " ++ show mech))
   where
+    -- The parameters and the templates of the call.
+    onArguments k = case decodeDeriveParams blob of
+      Nothing -> KeyDenied (KeyDeny CKR_ARGUMENTS_BAD "malformed derive arguments")
+      Just arguments -> k arguments
+    -- The same with the base key, which every rule looks at first.
+    onBase k = onArguments $ \(params, tmpls) ->
+      case resolveBase model st mech baseH of
+        Left deny -> KeyDenied deny
+        Right (ost, mat) -> k (params, tmpls, ost, mat)
     keyTypeFits ok ost = case Map.lookup AttrKeyType (osAttrs ost) of
       Just (ValULong kty) -> ok kty
       _ -> False

@@ -193,7 +193,7 @@ plannedDigest = do
       (Request Pkcs11_3_2 F_DigestInit (Just sid) Nothing
         (encodeInitInput (MechanismId 0x250) [] False BS.empty) []) of
     Execute resI (EffectCrypto _) ->
-      case finishEffect defaultRules m1 resI (GotResource rid) of
+      case finishEffect m1 resI (GotResource rid) of
         Left rej -> assertFailure ("init finish rejected: " ++ show rej)
         Right pc -> case publishDelta m1 (pcDelta pc) of
           Left fault -> assertFailure ("init delta fault: " ++ show fault)
@@ -225,7 +225,7 @@ caseCompletionKeepsUnrelatedSlot = do
   m3 <- case publishDelta m2 (StateDelta [DeltaSetSessionOps sid ops3]) of
     Left fault -> assertFailure ("unrelated delta fault: " ++ show fault)
     Right m' -> pure m'
-  pc <- case finishEffect defaultRules m3 res (GotBytes "digest-bytes") of
+  pc <- case finishEffect m3 res (GotBytes "digest-bytes") of
     Left rej -> assertFailure ("digest finish rejected: " ++ show rej)
     Right p -> pure p
   m4 <- case publishDelta m3 (pcDelta pc) of

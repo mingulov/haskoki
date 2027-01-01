@@ -33,7 +33,6 @@ import Haskoki.Runtime.Catalog (catalogCredential, desiredTokens, effectiveCatal
 import Haskoki.Runtime.Config
   ( Config (..)
   , ConfigError (..)
-  , parseConfig
   )
 import Haskoki.Session (tokenAuthNew)
 import Haskoki.Types
@@ -42,6 +41,7 @@ import Haskoki.Types
   , TokenId (..)
   )
 import Store.Fixtures
+import ServedCalls (parseConfig)
 
 -- | A catalog document must refuse as 'CfgInvalid'.
 expectInvalid :: String -> String -> IO ()

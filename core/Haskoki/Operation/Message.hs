@@ -30,7 +30,6 @@ module Haskoki.Operation.Message
   , familyAad
   , aeadMessageLength
   , lookupMessage
-  , messageBuffered
   , planMessageBegin
   , planMessageNext
   , planMessageOneShot
@@ -185,15 +184,6 @@ lookupMessage :: SessionOps -> SlotKind -> Maybe MsgState
 lookupMessage ops kind = case lookupSingle ops kind of
   Just active -> activeMessage active
   Nothing -> Nothing
-
--- | Buffered inner bytes of the open message in one slot, if a
--- message context is active there ('Just 0' while idle).
-messageBuffered :: SessionOps -> SlotKind -> Maybe Int
-messageBuffered ops kind = case lookupMessage ops kind of
-  Nothing -> Nothing
-  Just ms -> Just $ case msInner ms of
-    MsgIdle -> 0
-    MsgOpen _ _ buf -> bufferLength buf
 
 -- | Resolve the family's outer context: the slot must hold a
 -- message operation of exactly this family. A classic-occupied

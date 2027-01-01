@@ -376,7 +376,7 @@ verifyInitReq sid h = (mkRequest F_VerifyInit (Just sid))
 runSignFinish :: Model -> SessionId -> String -> ByteString -> Int -> IO (PreparedCommit, Model)
 runSignFinish m sid name input cap = do
   (res, _) <- runExecute m (dataReq F_Sign sid name input cap)
-  case finishEffect defaultRules m res (GotBytes (BS.replicate 32 0xEE)) of
+  case finishEffect m res (GotBytes (BS.replicate 32 0xEE)) of
     Left rej -> assertFailure ("sign finish rejected: " ++ show (rejCode rej))
     Right pc -> case publishDelta m (pcDelta pc) of
       Left fault -> assertFailure ("sign finish fault: " ++ show fault)
@@ -437,7 +437,7 @@ caseLogoutRetiresPrivateOps = do
     { reqInput = encodeInitInput sha256Mech [OpDigest] False BS.empty })
   m3 <- case effDI of
     EffectCrypto (FxDigestInit _) ->
-      case finishEffect defaultRules mD resDI
+      case finishEffect mD resDI
              (GotResource (EngineResourceId 11)) of
         Left rej ->
           assertFailure ("digest init finish rejected: " ++ show (rejCode rej))
@@ -456,7 +456,7 @@ caseLogoutRetiresPrivateOps = do
     , reqInput = encodeInitInput hmacMech [OpSign] False BS.empty
     })
   (resShort, _) <- runExecute mB1 (dataReq F_Sign b0 "signature" "f1-bytes" 8)
-  mB2 <- case finishEffect defaultRules mB1 resShort
+  mB2 <- case finishEffect mB1 resShort
                (GotBytes (BS.replicate 32 0xEE)) of
     Left rej ->
       assertFailure ("short sign finish rejected: " ++ show (rejCode rej))
@@ -559,7 +559,7 @@ caseLogoutRetiresDestroyedKeyStagedOps = do
         , reqRegions = [RegionBytes "plaintext" IntentNull]
         }
   (resQ, _) <- runExecute m2 query
-  m3 <- case finishEffect defaultRules m2 resQ (GotBytes plain) of
+  m3 <- case finishEffect m2 resQ (GotBytes plain) of
     Left rej ->
       assertFailure ("query finish rejected: " ++ show (rejCode rej))
     Right pc -> do
@@ -820,7 +820,7 @@ caseContextGrantBinding = do
     { reqInput = encodeInitInput (MechanismId 0x250) [OpDigest] False BS.empty })
   m7 <- case effDI of
     EffectCrypto (FxDigestInit _) ->
-      case finishEffect defaultRules m6 resDI (GotResource (EngineResourceId 11)) of
+      case finishEffect m6 resDI (GotResource (EngineResourceId 11)) of
         Left rej -> assertFailure ("digest init finish rejected: " ++ show (rejCode rej))
         Right pc -> case publishDelta m6 (pcDelta pc) of
           Left fault -> assertFailure ("digest init fault: " ++ show fault)
@@ -865,7 +865,7 @@ caseContextGrantBinding = do
   (_, m21) <- runCommit m20 (signInitReq a hA)
   m22 <- snd <$> runCommit m21 (ctxLoginReq a)
   (resF, _) <- runExecute m22 (dataReq F_Sign a "signature" "g27-bytes" 64)
-  m23 <- case finishEffect defaultRules m22 resF
+  m23 <- case finishEffect m22 resF
       (GotCryptoError (CryptoBadParam "sign" "boom")) of
     Left rej -> do
       assertEqual "crypto failure code" CKR_DATA_LEN_RANGE (rejCode rej)
@@ -937,7 +937,7 @@ caseContextGrantSurvivesShortBuffer = do
     { reqInput = "g27-query"
     , reqRegions = [RegionBytes "signature" IntentNull]
     })
-  m9 <- case finishEffect defaultRules m8 resQ (GotBytes (BS.replicate 32 0xEE)) of
+  m9 <- case finishEffect m8 resQ (GotBytes (BS.replicate 32 0xEE)) of
     Left rej -> assertFailure ("query finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       assertEqual "query stages" CKR_BUFFER_TOO_SMALL (pcCode pc)

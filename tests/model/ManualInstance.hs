@@ -22,12 +22,10 @@ import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.SlotEvents (SlotDefinition (..), newSlotEvents)
 import Haskoki.Runtime.Async (newAsyncTable)
 import Haskoki.Runtime.Lifecycle
-  ( defaultInitArgs
-  , initialize
-  , newEnv
+  ( newEnv
   , seatToken
   )
-import Haskoki.Types (Outcome (..), SlotId (..))
+import Haskoki.Types (SlotId (..))
 
 -- | Open a live instance with exactly the given slots seated (fresh
 -- Env, provider init, per-slot 'seatToken', live OpenSSL4 backend,
@@ -37,10 +35,6 @@ import Haskoki.Types (Outcome (..), SlotId (..))
 openManualInstance :: [SlotId] -> IO (StablePtr StdInstance)
 openManualInstance slots = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeErr code -> fail ("manual init failed: " ++ show code)
-    OutcomeOk () -> pure ()
   mapM_ (seatOne env) slots
   eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
   be <- case eBe of

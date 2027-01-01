@@ -8,7 +8,6 @@ module Haskoki.Engine.Driver.Ecdsa
   , ecdsaRefusal
   ) where
 import Data.ByteString (ByteString)
-import Control.Monad (guard)
 import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Text as T
 
@@ -23,7 +22,6 @@ import Haskoki.Recipe.Ecdsa
   ( EcdsaRecipe (..)
   , ecdsaCurveOfDer
   , signatureEncodingOf
-  , ecdsaParamsValid
   , ecdsaRecipeFor
   )
 import Haskoki.Registry (MechanismId (..))
@@ -41,7 +39,6 @@ import Haskoki.Registry (MechanismId (..))
 ecdsaSpecFor :: MechanismId -> ByteString -> KeyMaterial -> Maybe SigSpec
 ecdsaSpecFor mech params key = do
   r <- ecdsaRecipeFor mech
-  guard (ecdsaParamsValid r params)
   enc <- signatureEncodingOf params
   alg <- case reDigestStem r of
     Nothing -> pure Nothing

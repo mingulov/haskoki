@@ -47,7 +47,6 @@ module Haskoki.Runtime.Usdt
   , paddingOfMechanism
   , usdtSlotStaged
   , usdtLiveMeta
-  , policyReasonOf
   , policyReasonOfRv
   , UsdtRetainMap
   , retainStagedMeta
@@ -677,11 +676,8 @@ policyTable =
   , (CKR_OPERATION_NOT_INITIALIZED, ReasonState)
   ]
 
-policyReasonOf :: ReturnCode -> Maybe PolicyReason
-policyReasonOf code = lookup code policyTable
-
--- | 'policyReasonOf' by raw CKR number, for paths that only carry
--- the reported code. Numbers derive from 'returnCodeToRV' (the
+-- | The policy reason of a raw CKR number, for paths that only
+-- carry the reported code. Numbers derive from 'returnCodeToRV' (the
 -- single authority); no magic constants.
 policyReasonOfRv :: Word32 -> Maybe PolicyReason
 policyReasonOfRv rv =

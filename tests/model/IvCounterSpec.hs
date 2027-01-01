@@ -25,7 +25,7 @@ import Haskoki.FFI.Standard
   )
 import Haskoki.Rules (defaultRules)
 import Haskoki.Runtime.Async (newAsyncTable)
-import Haskoki.Runtime.Lifecycle (defaultInitArgs, initialize, newEnv)
+import Haskoki.Runtime.Lifecycle (newEnv)
 import Haskoki.Runtime.SlotEvents (newSlotEvents)
 import Haskoki.Runtime.Storage
   ( CommitResult (..)
@@ -36,7 +36,6 @@ import Haskoki.Runtime.Storage
   )
 import Memory (newMemoryWorld, openMemoryStore)
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
-import Haskoki.Types (Outcome (..))
 
 spec :: TestTree
 spec = testGroup "IV counters"
@@ -63,10 +62,6 @@ cannotKeep = Left . IvUnavailable . ("the IV counter cannot be kept: " ++)
 openCounterInstance :: Maybe Store -> IO StdInstance
 openCounterInstance mStore = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeErr code -> fail ("counter init failed: " ++ show code)
-    OutcomeOk () -> pure ()
   eBe <- openBackend "provider=default" :: IO (EngineResult (BackendEnv OpenSSL4))
   be <- case eBe of
     EngineFail err -> fail ("counter backend failed: " ++ show err)

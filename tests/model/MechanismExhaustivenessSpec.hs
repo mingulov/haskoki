@@ -62,11 +62,9 @@ import Haskoki.Operation
 import Haskoki.Registry
   ( Descriptor (..)
   , MechanismId (..)
-  , MechanismStatus (..)
   , Operation (..)
   , curatedRegistry
   , descRoutes
-  , describeStatus
   , lookupBehavior
   , mkCapabilities
   , routeOperation
@@ -84,6 +82,7 @@ import MechanismBattery
   , assertNoMismatches
   , classicOps
   )
+import RegistryStatus (MechanismStatus (..), describeStatus)
 
 spec :: TestTree
 spec = testGroup "mechanism exhaustiveness (A42)"

@@ -844,9 +844,9 @@ planToOutputs plan = [NativeOutput (twRegion w) (twBytes w) | w <- opWrites plan
 -- a rejection. A stale dependency rejects; it never retries the
 -- native effect.
 finishEffect
-  :: Rules -> Model -> Reservation -> CryptoResult
+  :: Model -> Reservation -> CryptoResult
   -> Either Rejection PreparedCommit
-finishEffect _rules model res result =
+finishEffect model res result =
   case reservationStale model res of
     Just stale -> Left (refusal CKR_GENERAL_ERROR ["stale reservation: " ++ show stale])
       { rejReleases = staleReleases result

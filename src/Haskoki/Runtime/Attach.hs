@@ -41,7 +41,6 @@ module Haskoki.Runtime.Attach
   , readTokenClaims
   , writeTokenClaims
   , claimCensus
-  , markCensus
   ) where
 
 import Control.Concurrent.STM
@@ -114,7 +113,6 @@ data ClaimPrior
 
 -- | One token's claim state on one store handle: the attachment
 -- registry (persistent id to state), the live-job reverse map
--- keyed by table and job identity, the opaque\/saveability marks
 -- keyed by table and job identity, the pending-cancel marks
 -- (a canceled mark the store has not taken yet, surviving the
 -- table entry's eviction so a retry re-drives it), the joined
@@ -125,15 +123,14 @@ data ClaimPrior
 data TokenClaims = TokenClaims
   { tcAttach :: !(Map Word64 Attachment)
   , tcReverse :: !(Map (AsyncTableId, JobId) Word64)
-  , tcOpaque :: !(Map (AsyncTableId, JobId) String)
   , tcPendingCancel :: !(Set Word64)
   , tcFunction :: !(Map (AsyncTableId, JobId) String)
   , tcRetired :: !(Set AsyncTableId)
   }
 
--- | No attachments, no marks, nothing retired.
+-- | No attachments, no pending cancels, nothing retired.
 emptyTokenClaims :: TokenClaims
-emptyTokenClaims = TokenClaims Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty
+emptyTokenClaims = TokenClaims Map.empty Map.empty Set.empty Map.empty Set.empty
 
 -- | The store-handle-owned claim authority. 'Eq' is identity of
 -- the underlying 'TVar': two values are equal exactly when they
@@ -167,9 +164,3 @@ claimCensus auth tok = do
       active = length [() | AttActive _ _ <- atts]
       terminal = length [() | AttTerminal _ <- atts]
   pure (active, length atts - active - terminal, terminal)
-
--- | Opaque-mark census for one token: how many native-opaque
--- marks the authority holds (every table, every job).
-markCensus :: ClaimAuthority -> TokenId -> IO Int
-markCensus auth tok =
-  Map.size . tcOpaque <$> atomically (readTokenClaims auth tok)

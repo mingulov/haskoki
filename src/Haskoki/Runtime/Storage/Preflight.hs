@@ -26,7 +26,6 @@ module Haskoki.Runtime.Storage.Preflight
   , MigrationReceipt (..)
   , MigrateOutcome (..)
   , MigrateError (..)
-  , migrateStore
   , migrateStoreWith
   , backupCandidates
   , renderReceipt
@@ -461,9 +460,6 @@ data MigrateError
   | MigrateVerifyFailed !FilePath !String        -- ^ committed; post-check failed
   | MigrateReceiptFailed !FilePath !String       -- ^ committed; receipt finalization failed
   deriving (Eq, Show)
-
-migrateStore :: FilePath -> Config -> FilePath -> IO (Either MigrateError MigrateOutcome)
-migrateStore = migrateStoreWith noMigrateHooks
 
 (>>?) :: IO (Either e a) -> (a -> IO (Either e b)) -> IO (Either e b)
 m >>? k = m >>= either (pure . Left) k

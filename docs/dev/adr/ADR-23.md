@@ -23,7 +23,7 @@ for which sites steer behavior and which merely annotate.
   header); `source_refs` carry the single canonical citation instead.
 - Snapshot profile tags are enforced: `encodeProfile`/`getProfile`
   map tags 0-3 (`core/Haskoki/Snapshot.hs`), out-of-range tags fail
-  loudly, and `restoreOperation` refuses a profile mismatch with
+  loudly, and `restoreStreaming` refuses a profile mismatch with
   `RestoreProfileMismatch`, served as `CKR_SAVED_STATE_INVALID`.
 - `interfaces` is Reserved/report-only per ADR-22: it parses,
   validates against `supportedInterfaces`, and reports, but selects

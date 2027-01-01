@@ -343,7 +343,6 @@ library haskoki-internal
     Haskoki.Runtime.Config
     Haskoki.Runtime.Detached
     Haskoki.Runtime.Detached.Context
-    Haskoki.Runtime.Detached.Saveability
     Haskoki.Runtime.Detached.Recipes
     Haskoki.Runtime.Detached.Detach
     Haskoki.Runtime.Detached.Attachments
@@ -543,7 +542,6 @@ foreign-library haskoki
     Haskoki.Runtime.Config
     Haskoki.Runtime.Detached
     Haskoki.Runtime.Detached.Context
-    Haskoki.Runtime.Detached.Saveability
     Haskoki.Runtime.Detached.Recipes
     Haskoki.Runtime.Detached.Detach
     Haskoki.Runtime.Detached.Attachments
@@ -688,8 +686,9 @@ test-suite haskoki-prop-tests
   import:           fatal-omissions
   type:             exitcode-stdio-1.0
   main-is:          Main.hs
-  hs-source-dirs:   tests/prop tests/synthetic
+  hs-source-dirs:   tests/prop tests/support tests/synthetic
   other-modules:
+    ServedCalls
     Haskoki.Engine.Synthetic
     Haskoki.Engine.Synthetic.Framing
     Haskoki.Engine.Synthetic.Capabilities
@@ -736,7 +735,9 @@ test-suite haskoki-model-tests
   -- home). Engine-executed recipe cases extend the engine suites.
   hs-source-dirs:   tests/model tests/recipes tests/support tests/synthetic
   other-modules:
+    ServedCalls
     Memory
+    RegistryStatus
     SessionEnv
     DetachedWorld
     Haskoki.Engine.Synthetic
@@ -1011,6 +1012,7 @@ test-suite haskoki-storage-tests
   main-is:          Main.hs
   hs-source-dirs:   tests/storage tests/support
   other-modules:
+    ServedCalls
     Memory
     CommitSpec
     Commit.Decisions

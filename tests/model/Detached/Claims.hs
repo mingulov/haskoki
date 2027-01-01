@@ -1,12 +1,8 @@
-{- | Detached Claims: claims, retirement, cancellation and opaque marks.
+{- | Detached Claims: claims, retirement and cancellation.
 -}
 {-# LANGUAGE OverloadedStrings #-}
 module Detached.Claims
-  ( caseOpaqueUnsaveable
-  , caseOpaqueKeyedByTable
-  , caseOpaqueRetireKeepsOther
-  , caseOpaqueSharedAcrossContexts
-  , caseOpaqueTerminalAlready
+  ( caseDetachCanceled
   , caseRetireCancels
   , caseRetireScopedKeepsOther
   , caseRetireRollsBackClaim
@@ -30,8 +26,8 @@ module Detached.Claims
   , caseCancelledClaimFreesId
   , caseNonOwnerRetireSparesOwner
   , caseCrossTokenIsolated
-  , caseOpaqueClearedAfterDetach
-  , caseRetireAllOwnersLeavesNoMarks
+  , caseDetachRevokesAfterInsert
+  , caseRetireUnservedKeepsTable
   ) where
 
 import Control.Concurrent
@@ -90,7 +86,6 @@ import Haskoki.Runtime.Detached
   , cancelJoined
   , claimSettledCancel
   , completeJoined
-  , detachCode
   , detachJob
   , noDetachEffect
   , detachStats
@@ -98,7 +93,6 @@ import Haskoki.Runtime.Detached
   , inspectReverse
   , joinJob
   , joinPolicyName
-  , markJobOpaque
   , pollJoined
   , retireLiveTable
   , setJoinTestHook
@@ -116,7 +110,6 @@ import Haskoki.Runtime.Storage
   , StoreStats (..)
   , TokenRecord (..)
   , defaultLimits
-  , markCensus
   , noFaults
   , scriptedFaults
   )
@@ -128,121 +121,22 @@ import Haskoki.Session (tokenAuthNew)
 import Haskoki.Types
   ( Generation (..)
   , JobId (..)
-  , ReturnCode (..)
   , SessionId (..)
   )
 import Detached.Fixtures
 import Data.Word (Word64)
 
--- Adapter-flagged opaque work takes the permitted unsaveable
--- outcome: no record, no revocation, job still live.
-caseOpaqueUnsaveable :: IO ()
-caseOpaqueUnsaveable = do
-  (_world, store) <- mkWorld
-  gen <- openLiveGen
-  dc <- mkDetached store
-  runs <- newIORef 0
-  j0 <- startDigestJob gen "abc" 32 2
-  markJobOpaque dc (lgTable gen) j0 "live EVP_MD_CTX (test double)"
-  out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-  case out of
-    DetachUnsaveable reason ->
-      assertEqual "reason carried" "live EVP_MD_CTX (test double)" reason
-    other -> assertFailure ("expected DetachUnsaveable, got " ++ show other)
-  assertEqual "unsaveable code" CKR_STATE_UNSAVEABLE (detachCode out)
-  p <- pollJob (countingRunner runs) (lgEnv gen) (lgTable gen) JobDigest j0
-  assertEqual "attachment preserved" (PollPending 1) p
-  jobs <- loadJobs store
-  assertEqual "no record stored" 0 (length jobs)
-  -- The mark is kept until retirement: every retry refuses too,
-  -- and the live job is still intact after each one.
-  forM_ [1 :: Int .. 3] $ \_ -> do
-    again <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-    case again of
-      DetachUnsaveable reason ->
-        assertEqual "reason kept" "live EVP_MD_CTX (test double)" reason
-      other -> assertFailure ("expected repeat DetachUnsaveable, got " ++ show other)
-  p2 <- pollJob (countingRunner runs) (lgEnv gen) (lgTable gen) JobDigest j0
-  -- The second tick of the two-tick job: still live, now ready.
-  assertEqual "live job kept" PollReady p2
-  storeClose store
-
--- Marks are keyed by table AND job: job zero on table A marked
--- leaves job zero on table B detachable.
-caseOpaqueKeyedByTable :: IO ()
-caseOpaqueKeyedByTable = do
-  (_world, store) <- mkWorld
-  genA <- openLiveGen
-  genB <- openLiveGen
-  dc <- mkDetached store
-  jA <- startDigestJob genA "abc" 32 2
-  jB <- startDigestJob genB "abc" 32 2
-  assertEqual "both are job zero" (jA, jB) (JobId 0, JobId 0)
-  markJobOpaque dc (lgTable genA) jA "table A native context"
-  outB <- detachJob dc (lgTable genB) jB JobDigest noDetachEffect
-  case outB of
-    DetachOk _ -> pure ()
-    other -> assertFailure ("B/0 must detach, got " ++ show other)
-  outA <- detachJob dc (lgTable genA) jA JobDigest noDetachEffect
-  assertEqual "A/0 refuses" (DetachUnsaveable "table A native context") outA
-  storeClose store
-
--- Retiring table A drops A's marks and leaves table B's.
-caseOpaqueRetireKeepsOther :: IO ()
-caseOpaqueRetireKeepsOther = do
-  (_world, store) <- mkWorld
-  genA <- openLiveGen
-  genB <- openLiveGen
-  dcA <- mkDetached store
-  dcB <- mkDetached store
-  jA <- startDigestJob genA "abc" 32 2
-  jB <- startDigestJob genB "abc" 32 2
-  -- Make context A serve table A (a join claims through it).
-  jX <- startDigestJob genA "abc" 32 2
-  DetachOk pidX <- detachJob dcA (lgTable genA) jX JobDigest noDetachEffect
-  JoinOk _ <- joinJob dcA (lgEnv genA) (lgTable genA) JoinRequest
-    { jqPid = pidX
-    , jqFunction = JobDigest
-    , jqSession = ssId (lgSession genA)
-    , jqCapacity = 32
-    }
-  markJobOpaque dcA (lgTable genA) jA "A mark"
-  markJobOpaque dcB (lgTable genB) jB "B mark"
-  _ <- retireLiveTable dcA
-  outB <- detachJob dcB (lgTable genB) jB JobDigest noDetachEffect
-  assertEqual "B mark survives A retirement" (DetachUnsaveable "B mark") outB
-  outA <- detachJob dcA (lgTable genA) jA JobDigest noDetachEffect
-  case outA of
-    DetachUnsaveable _ -> assertFailure "A mark must drop with A"
-    _ -> pure ()
-  storeClose store
-
--- A mark set through one context is seen through a sibling
--- context over the same store.
-caseOpaqueSharedAcrossContexts :: IO ()
-caseOpaqueSharedAcrossContexts = do
-  (_world, store) <- mkWorld
-  gen <- openLiveGen
-  dcA <- mkDetached store
-  dcB <- mkDetached store
-  j0 <- startDigestJob gen "abc" 32 2
-  markJobOpaque dcA (lgTable gen) j0 "set via A"
-  out <- detachJob dcB (lgTable gen) j0 JobDigest noDetachEffect
-  assertEqual "seen via B" (DetachUnsaveable "set via A") out
-  storeClose store
-
--- Marks apply to non-terminal jobs only: a marked terminal job
--- answers its terminal state.
-caseOpaqueTerminalAlready :: IO ()
-caseOpaqueTerminalAlready = do
+-- A canceled job that never left its table answers its terminal
+-- state to a detach.
+caseDetachCanceled :: IO ()
+caseDetachCanceled = do
   (_world, store) <- mkWorld
   gen <- openLiveGen
   dc <- mkDetached store
   j0 <- startDigestJob gen "abc" 32 5
-  markJobOpaque dc (lgTable gen) j0 "stale mark"
   _ <- cancelJob (lgTable gen) j0
   out <- detachJob dc (lgTable gen) j0 JobDigest noDetachEffect
-  assertEqual "terminal wins over mark" (DetachAlready TermCanceled) out
+  assertEqual "terminal state answered" (DetachAlready TermCanceled) out
   storeClose store
 
 -- Retiring the live table (provider close) cancels every active
@@ -1488,54 +1382,34 @@ caseCrossTokenIsolated = do
   durableState (tcStore tc) pid >>= assertEqual "record delivered" JobDelivered
   storeClose (tcStore tc)
 
--- A mark that arrives while a detach is already committing (it
--- missed the check) does not outlive the successful detach: the
--- detach still succeeds, the live job is revoked, and the table's
--- bookkeeping shows exactly the one durable record. A mark
--- raised during a failing commit, by contrast, is kept and
--- refuses the retry.
-caseOpaqueClearedAfterDetach :: IO ()
-caseOpaqueClearedAfterDetach = do
+-- A failed insert keeps the live job. The next successful detach
+-- makes exactly one record and removes the live job.
+caseDetachRevokesAfterInsert :: IO ()
+caseDetachRevokesAfterInsert = do
   (_world, store) <- mkWorld
   gen <- openLiveGen
-  dcRef <- newIORef Nothing
   failNext <- newIORef False
-  target <- newIORef Nothing
   let table = lgTable gen
-      racing = store
+      failing = store
         { storeCommit = \delta -> do
-            mDc <- readIORef dcRef
-            mJid <- readIORef target
-            case (mDc, mJid, null (sdPutJobs delta)) of
-              (Just dc, Just jid, False) -> do
-                markJobOpaque dc table jid "raced in"
-                fl <- readIORef failNext
-                if fl
-                  then do
-                    writeIORef failNext False
-                    pure (NotCommitted (StoreIO "scripted insert failure"))
-                  else storeCommit store delta
-              _ -> storeCommit store delta
+            fl <- readIORef failNext
+            if fl && not (null (sdPutJobs delta))
+              then do
+                writeIORef failNext False
+                pure (NotCommitted (StoreIO "scripted insert failure"))
+              else storeCommit store delta
         }
-  dc <- mkDetached racing
-  writeIORef dcRef (Just dc)
+  dc <- mkDetached failing
   runs <- newIORef 0
   jFail <- startDigestJob gen "abc" 32 2
   jOk <- startDigestJob gen "def" 32 2
-  -- A mark raised during a failing insert is kept.
-  writeIORef target (Just jFail)
   writeIORef failNext True
   outFail <- detachJob dc table jFail JobDigest noDetachEffect
   case outFail of
     DetachStore _ -> pure ()
     other -> assertFailure ("expected DetachStore, got " ++ show other)
-  again <- detachJob dc table jFail JobDigest noDetachEffect
-  assertEqual "the kept mark refuses the retry"
-    (DetachUnsaveable "raced in") again
   p <- pollJob (countingRunner runs) (lgEnv gen) table JobDigest jFail
   assertEqual "live job preserved" (PollPending 1) p
-  -- A mark raised during a succeeding insert does not survive it.
-  writeIORef target (Just jOk)
   commits0 <- ssCommits <$> storeStats store
   out <- detachJob dc table jOk JobDigest noDetachEffect
   pid <- case out of
@@ -1546,57 +1420,29 @@ caseOpaqueClearedAfterDetach = do
   jobs <- loadJobs store
   assertEqual "exactly the one record" [pid] (map jrPersistentId jobs)
   detachStats dc >>= assertEqual "one idle entry" (0, 1, 0)
-  markCensus (storeClaims store) tokHome
-    >>= assertEqual "only the failed insert's mark remains" 1
   next <- detachJob dc table jOk JobDigest noDetachEffect
-  assertEqual "the revoked job is unknown, not unsaveable" DetachUnknown next
+  assertEqual "the revoked job is unknown" DetachUnknown next
   storeClose store
 
--- Retiring every owner of a table leaves no opaque marks, even
--- when no context ever joined through it (the common adapter
--- sequence: mark, refused detach, close). A context that marked a
--- job on a table drops that table's marks when it retires; a
--- context that neither marked nor served the table drops nothing. Dropping marks never writes the
--- shared retired set: a sibling context still joins through the
--- table afterwards.
-caseRetireAllOwnersLeavesNoMarks :: IO ()
-caseRetireAllOwnersLeavesNoMarks = do
+-- A context that never joined through a table retires nothing,
+-- and does not write the shared retired set: sibling contexts
+-- still join through the table afterwards.
+caseRetireUnservedKeepsTable :: IO ()
+caseRetireUnservedKeepsTable = do
   (_world, store) <- mkWorld
   gen <- openLiveGen
   dcA <- mkDetached store
   dcB <- mkDetached store
-  dcOther <- mkDetached store
   tableX <- newAsyncTable 8
   let tableA = lgTable gen
       sid = ssId (lgSession gen)
-      genX = gen { lgTable = tableX }
-      marks = markCensus (storeClaims store) tokHome
   enableAsyncSession tableX sid
-  jA <- startDigestJob gen "abc" 32 2
   jIdleA <- startDigestJob gen "def" 32 2
   jIdleX <- startDigestJob gen "ghi" 32 2
-  jX <- startDigestJob genX "jkl" 32 2
   DetachOk pidA <- detachJob dcA tableA jIdleA JobDigest noDetachEffect
   DetachOk pidX <- detachJob dcA tableA jIdleX JobDigest noDetachEffect
-  markJobOpaque dcA tableA jA "native A"
-  markJobOpaque dcB tableX jX "native X"
-  outA <- detachJob dcA tableA jA JobDigest noDetachEffect
-  assertEqual "A refuses" (DetachUnsaveable "native A") outA
-  outX <- detachJob dcB tableX jX JobDigest noDetachEffect
-  assertEqual "X refuses" (DetachUnsaveable "native X") outX
-  marks >>= assertEqual "both marks held" 2
-  -- Neither marked nor served: a retire through it drops nothing.
-  retireLiveTable dcOther >>= assertEqual "the non-owner retires nothing" []
-  marks >>= assertEqual "a non-owner retire keeps every mark" 2
-  -- Retire through the marking context (never joined via A).
-  rA <- retireLiveTable dcA
-  assertEqual "nothing active on A" [] rA
-  marks >>= assertEqual "A's mark drops with its table" 1
-  -- Retire through the context that marked X.
-  rB <- retireLiveTable dcB
-  assertEqual "nothing active through B" [] rB
-  marks >>= assertEqual "retiring every owner leaves no marks" 0
-  -- The shared retired set is untouched: siblings still join.
+  retireLiveTable dcA >>= assertEqual "nothing active on A" []
+  retireLiveTable dcB >>= assertEqual "nothing active through B" []
   dcY <- mkDetached store
   outJA <- joinJob dcB (lgEnv gen) tableA (digestJoin pidA sid)
   case outJA of

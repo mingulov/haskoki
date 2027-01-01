@@ -302,18 +302,14 @@ haskokiStdInitToken ctx slot pPin (CULong pinLen) pLabel =
                                           settleServingAfterFailure inst slotId
                                           pure (faultRv fault)
                                   | otherwise -> pure ckrGeneralError
-                                Reject rej -> do
-                                  pr <- publishRejectionE inst rej
-                                  case pr of
-                                    -- Fail closed: the counter
-                                    -- did not move, so the
-                                    -- denial code (with its
-                                    -- remaining-attempts
-                                    -- implication) must not
-                                    -- answer (the SetPIN shape).
-                                    Left fault -> pure (faultRv fault)
-                                    Right () -> pure (rvOf (rejCode rej))
+                                Reject rej -> answerDenial inst rej
                                 Execute _ _ -> pure ckrGeneralError
+
+-- | Answer a wrong PIN. Fail closed: when the counter did not move, the
+-- denial code must not answer, for it says how many attempts remain.
+answerDenial :: StdInstance -> Rejection -> IO CULong
+answerDenial inst rej =
+  either faultRv (const (rvOf (rejCode rej))) <$> publishRejectionE inst rej
 
 -- | Set the user PIN from a read/write SO session (the SO
 -- recovery shape: it also resets the user attempt counter
@@ -473,13 +469,5 @@ haskokiStdSetPin ctx (CULong h) pOld (CULong oldLen) pNew (CULong newLen) =
                                 then pure ckrGeneralError
                                 else publishPin inst slot isSO newPin pc
                       | otherwise -> pure ckrGeneralError
-                    Reject rej -> do
-                      pr <- publishRejectionE inst rej
-                      case pr of
-                        -- Fail closed: the counter did not move,
-                        -- so the denial code (with its
-                        -- remaining-attempts implication) must not
-                        -- answer.
-                        Left fault -> pure (faultRv fault)
-                        Right () -> pure (rvOf (rejCode rej))
+                    Reject rej -> answerDenial inst rej
                     Execute _ _ -> pure ckrGeneralError

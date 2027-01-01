@@ -66,8 +66,7 @@ import Haskoki.Runtime.Async
 import Haskoki.Runtime.Detached (DetachEffect (..), claimSettledCancel)
 import Haskoki.Runtime.Detached.Context (dcStore)
 import Haskoki.Runtime.Live
-  ( FiredRule (..)
-  , FlipWait (..)
+  ( FlipWait (..)
   )
 import Haskoki.Runtime.Lifecycle
   ( emitEnvGeneralError
@@ -175,14 +174,8 @@ haskokiStdAsyncRemember ctx pName (CULong h) (CInt reports) (CULong report) (CIn
               -- binding that no longer exists).
               Just sid -> do
                 mWait <- if doFlip /= 0
-                  then do
-                    text <- BC8.unpack <$> BS.packCString pRule
-                    selector <- BC8.unpack <$> BS.packCString pSelector
-                    let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
-                        fr = FiredRule "output" text selector
-                          (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
-                          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev) (fromIntegral cRev)
-                    pure (Just (FlipWait slot fr))
+                  then Just . uncurry FlipWait
+                    <$> firedOutput pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
                   else pure Nothing
                 atomicModifyIORef' (siAsyncBindings inst) $ \binds ->
                   (Map.adjust (\b -> b { sabReport = if wantReport then Just (CULong report) else sabReport b

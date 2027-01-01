@@ -2,8 +2,8 @@
 'ReturnCode' ('interpretError'); denial legs are the identity on
 their carried code ('TyDeny' projects 'sdCode'). Each constructor
 maps to its pinned code (see the code snapshot). A source-funnel
-test pins that no routed production call site maps a 'CryptoError'
-past the interpreter (a textual 'cryptoCode'-absence pin: it
+test pins that the routed production call sites use the
+interpreter (a textual 'interpretError'-presence pin: it
 cannot see direct-code 'StepOutcome'/'rejCode' literals, which
 are denial-leg identity by review).
 -}
@@ -25,7 +25,6 @@ import Haskoki.Operation
   , StepDeny (..)
   , StepOutcome (..)
   , TypedError (..)
-  , cryptoCode
   , denyOutcome
   , interpretError
   , keptCause
@@ -38,9 +37,8 @@ spec :: TestTree
 spec = testGroup "Single interpreter"
   [ testCase "every crypto error maps to its pinned code" caseCryptoCodes
   , testCase "every denial keeps its code through the interpreter" caseDenyCodes
-  , testCase "cryptoCode delegates to the interpreter" caseDelegates
   , testCase "denyOutcome routes through the interpreter" caseDenyRoutes
-  , testCase "no production bypass of the interpreter" caseFunnel
+  , testCase "routed call sites use the interpreter" caseFunnel
   , testCase "bad key maps per function" caseBadKeyCells
   , testCase "bad param maps per function" caseBadParamCells
   , testCase "resource gone maps per function" caseResourceGoneCells
@@ -94,11 +92,6 @@ caseDenyCodes = do
     DenyOpState _ -> pure ()
     DenyRange _ -> pure ()
     DenyGeneral _ -> pure ()) details
-
-caseDelegates :: IO ()
-caseDelegates =
-  mapM_ (\(e, _) -> assertEqual ("delegate " ++ show e)
-    (interpretError F_GetInfo (TyCrypto e)) (cryptoCode F_GetInfo e)) sampleCryptos
 
 caseDenyRoutes :: IO ()
 caseDenyRoutes =
@@ -285,8 +278,8 @@ packageRoot = do
                   then pure Nothing
                   else ascend parent
 
--- | Scope: a textual 'cryptoCode'-absence pin over the routed call
--- sites plus an 'interpretError'-presence pin. It cannot see
+-- | Scope: a textual 'interpretError'-presence pin over the routed
+-- call sites. It cannot see
 -- direct-code 'StepOutcome'/'rejCode' literals (denial-leg
 -- identity by review) or files outside the lists below.
 caseFunnel :: IO ()
@@ -301,28 +294,12 @@ caseFunnel = do
         , "src/Haskoki/Runtime/Async/Operations.hs"
         , "src/Haskoki/Runtime/Async/Snapshot.hs"
         ]
-      unrouted =
-        [ "core/Haskoki/Transition.hs"
-        , "src/Haskoki/Engine/Driver.hs"
-        , "core/Haskoki/Operation/KeyManagement.hs"
-        , "src/Haskoki/Runtime/Async.hs"
-        , "src/Haskoki/Runtime/Async/Completion.hs"
-        , "src/Haskoki/Runtime/Async/Jobs.hs"
-        , "src/Haskoki/Runtime/Async/Lease.hs"
-        , "src/Haskoki/Runtime/Async/Outcomes.hs"
-        , "src/Haskoki/Runtime/Async/Table.hs"
-        ]
   -- Strict reads (see SlotInsertSpec): never hold the whole slurp open.
   let readStrict fp = do
         body <- readFile fp
         _ <- evaluate (length body)
         pure body
   routedBodies <- mapM (readStrict . (root </>)) routed
-  unroutedBodies <- mapM (readStrict . (root </>)) unrouted
-  mapM_ (\(path, body) ->
-    if "cryptoCode" `isInfixOf` body
-      then assertFailure ("bypass of interpretError in " ++ path)
-      else pure ()) (zip (routed ++ unrouted) (routedBodies ++ unroutedBodies))
   mapM_ (\(path, body) ->
     if "interpretError" `isInfixOf` body
       then pure ()

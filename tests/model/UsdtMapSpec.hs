@@ -263,25 +263,28 @@ p256oid :: BS.ByteString
 p256oid = BS.pack
   [0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07]
 
+reasonOf :: ReturnCode -> Maybe PolicyReason
+reasonOf = policyReasonOfRv . returnCodeToRV
+
 policyPins :: TestTree
 policyPins = testGroup "policy mapping"
   [ testCase "policy codes map" $ do
       assertEqual "login" (Just ReasonAuth)
-        (policyReasonOf CKR_USER_NOT_LOGGED_IN)
+        (reasonOf CKR_USER_NOT_LOGGED_IN)
       assertEqual "usage" (Just ReasonUsage)
-        (policyReasonOf CKR_KEY_FUNCTION_NOT_PERMITTED)
+        (reasonOf CKR_KEY_FUNCTION_NOT_PERMITTED)
       assertEqual "readonly" (Just ReasonReadonly)
-        (policyReasonOf CKR_SESSION_READ_ONLY)
+        (reasonOf CKR_SESSION_READ_ONLY)
       assertEqual "template" (Just ReasonTemplate)
-        (policyReasonOf CKR_TEMPLATE_INCONSISTENT)
+        (reasonOf CKR_TEMPLATE_INCONSISTENT)
       assertEqual "state" (Just ReasonState)
-        (policyReasonOf CKR_OPERATION_NOT_INITIALIZED)
+        (reasonOf CKR_OPERATION_NOT_INITIALIZED)
   , testCase "verdicts and caller bugs excluded" $ do
       assertEqual "sig-invalid" Nothing
-        (policyReasonOf CKR_SIGNATURE_INVALID)
-      assertEqual "args-bad" Nothing (policyReasonOf CKR_ARGUMENTS_BAD)
-      assertEqual "range" Nothing (policyReasonOf CKR_DATA_LEN_RANGE)
-      assertEqual "ok" Nothing (policyReasonOf CKR_OK)
+        (reasonOf CKR_SIGNATURE_INVALID)
+      assertEqual "args-bad" Nothing (reasonOf CKR_ARGUMENTS_BAD)
+      assertEqual "range" Nothing (reasonOf CKR_DATA_LEN_RANGE)
+      assertEqual "ok" Nothing (reasonOf CKR_OK)
   , testCase "rv numbers agree" $ do
       assertEqual "rv-auth" (Just ReasonAuth)
         (policyReasonOfRv (returnCodeToRV CKR_PIN_LOCKED))

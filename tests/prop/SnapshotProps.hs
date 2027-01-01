@@ -80,8 +80,6 @@ import Haskoki.Snapshot
   , SaveError (SaveEmpty, SaveStreamLive)
   , defaultQuotas
   , restoreCode
-  , restoreOperation
-  , saveOperation
   )
 import Haskoki.Types
   ( EngineResourceId (..)
@@ -94,6 +92,7 @@ import Haskoki.Types
   , SessionId (..)
   , SlotId (..)
   )
+import ServedCalls (saveOperation, restoreOperation)
 
 -- | Stands in for the instance's keyed MAC.
 testMac :: ByteString -> Maybe Word64

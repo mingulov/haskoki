@@ -57,7 +57,7 @@ import Haskoki.Recipe.RsaPkcs1 (RsaPkcs1Recipe (..), rsaPkcs1Recipes)
 import Haskoki.Recipe.RsaPss (RsaPssRecipe (..), rsaPssRecipes)
 import Haskoki.Recipe.RsaX509 (RsaX509Recipe (..), rsaX509Recipes)
 import Haskoki.Recipe.RsaX931 (RsaX931Recipe (..), rsaX931Recipes)
-import Haskoki.Recipe.Ssl3 (Ssl3Kind (..), Ssl3Recipe (..), ssl3Recipes)
+import Haskoki.Recipe.Ssl3 (Ssl3Recipe (..), ssl3IsMac, ssl3Recipes)
 import Haskoki.Recipe.WrapComp (WrapCompEcdhRecipe (..), wrapCompEcdhRecipes)
 import Haskoki.Recipe.XcbcMac (XcbcRecipe (..), xcbcRecipes)
 import Haskoki.Registry (Operation (..))
@@ -116,7 +116,7 @@ matrixTable = Map.fromList (concat
   -- The SSL 3.0 MACs take a generic secret (PKCS#11 3.2, 6.39.7
   -- and 6.39.8).
   , [ ((midOf (ssl3Name r), o), [ckkGeneric])
-    | r <- ssl3Recipes, ssl3Kind r `elem` [Ssl3Md5Mac, Ssl3Sha1Mac], o <- [OpSign, OpVerify] ]
+    | r <- ssl3Recipes, ssl3IsMac r, o <- [OpSign, OpVerify] ]
   , [ ((midOf (rrName r), o), [ckkRsa]) | r <- rsaPkcs1Recipes, o <- [OpSign, OpVerify] ]
   , [ ((midOf "CKM_RSA_PKCS", o), [ckkRsa]) | o <- [OpEncrypt, OpDecrypt] ]
   , [ ((midOf m, o), [ckkRsa])

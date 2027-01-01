@@ -1,7 +1,7 @@
 {- | Portable operation snapshots: bounded versioned export/import codecs (pure).
 
-Save a multipart operation ('saveOperation'), restore it into a
-compatible session ('restoreOperation'). The bytes carry logical
+Save a multipart operation ('saveStreaming'), restore it into a
+compatible session ('restoreStreaming'). The bytes carry logical
 state only - mechanism, operation, parameters, buffered input,
 staged output, shape specs, auth marks, canonical key identities,
 and a live digest's serialized hash state - never key bytes,
@@ -75,13 +75,11 @@ module Haskoki.Snapshot
     -- * Save
   , SaveError (..)
   , saveCode
-  , saveOperation
   , saveStreaming
   , sealSnapshot
     -- * Restore
   , RestoreError (..)
   , restoreCode
-  , restoreOperation
   , PendingStream (..)
   , restoreStreaming
   , attachStream
@@ -289,14 +287,8 @@ saveCode e = case e of
 -- The session supplies the token identity; the model resolves bound keys
 -- to canonical identities. Quota checks run staged-first (the specific
 -- bound) then total, so a failure names the tightest violated bound.
-saveOperation
-  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> SlotKind
-  -> Either SaveError ByteString
-saveOperation mac quotas model st profile =
-  saveStreaming mac quotas model st profile Nothing
-
--- | 'saveOperation' given the backend's running state of the live
--- digest stream, if it could produce one.
+-- @stream@ is the backend's running state of the live digest
+-- stream, if it could produce one.
 saveStreaming
   :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version
   -> Maybe ByteString -> SlotKind -> Either SaveError ByteString
@@ -369,18 +361,6 @@ restoreCode e = case e of
   RestoreOverQuota _ _ -> CKR_SAVED_STATE_INVALID
   RestoreStagedOverQuota _ _ -> CKR_SAVED_STATE_INVALID
 
--- | Restore snapshot bytes into the target session. Check order: decode,
--- quotas, profile, token, slot occupancy, key binding, then grant
--- binding. Any failure returns 'Left' and the session is untouched.
-restoreOperation
-  :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> Maybe ExternalHandle
-  -> ByteString -> Either RestoreError SessionState
-restoreOperation mac quotas model st profile mh bytes = do
-  (st', pending) <- restoreStreaming mac quotas model st profile mh bytes
-  case pending of
-    Nothing -> pure st'
-    Just _ -> Left (RestoreMalformed "a live digest needs a backend")
-
 -- | A restored live digest still waiting for its backend context.
 data PendingStream = PendingStream
   { psMech :: !MechanismId
@@ -389,9 +369,12 @@ data PendingStream = PendingStream
   , psState :: !ByteString
   } deriving (Eq, Show)
 
--- | 'restoreOperation' for snapshots that may carry a live digest:
--- the caller allocates a context, loads 'psState' into it and
--- installs it with 'attachStream'.
+-- | Restore snapshot bytes into the target session. Check order: decode,
+-- quotas, profile, token, slot occupancy, key binding, then grant
+-- binding. Any failure returns 'Left' and the session is untouched.
+-- A snapshot may carry a live digest: the caller allocates a
+-- context, loads 'psState' into it and installs it with
+-- 'attachStream'.
 restoreStreaming
   :: KeyMac -> SnapshotQuotas -> Model -> SessionState -> Pkcs11Version -> Maybe ExternalHandle
   -> ByteString -> Either RestoreError (SessionState, Maybe PendingStream)

@@ -12,6 +12,7 @@ module Haskoki.FFI.Standard.Publish
   , prepareStdRemoval
   , projectAuthPuts
   , publishRejectionE
+  , firedOutput
   , setStdTokenPresence
   , setStdTokenPresenceWith
   , InitTokenOutcome (..)
@@ -392,6 +393,17 @@ foreign export ccall "haskoki_std_live_fired" haskokiStdLiveFired
   :: StablePtr StdInstance -> CString -> CString -> Int64 -> Int64 -> CString
   -> Int64 -> Int64 -> Int64 -> IO ()
 
+-- | The @output@ rule that the C side matched, and its slot.
+firedOutput :: CString -> Int64 -> Int64 -> CString -> Int64 -> Int64 -> Int64
+  -> IO (Maybe Int, FiredRule)
+firedOutput pRule cSlot cOrigin pSelector cOrdinal cIndex cRev = do
+  text <- BC8.unpack <$> BS.packCString pRule
+  selector <- BC8.unpack <$> BS.packCString pSelector
+  pure ( if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
+       , FiredRule "output" text selector
+           (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
+           (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev) (fromIntegral cRev) )
+
 -- | The trace row of an @output@ rule, once the call has given out bytes.
 -- The match was decided before the call ran; the C side carries the rule
 -- as written plus the match through.
@@ -401,12 +413,7 @@ haskokiStdLiveFired ctx pName pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
   r <- try $ do
     inst <- deRefStablePtr ctx
     name <- BC8.unpack <$> BS.packCString pName
-    text <- BC8.unpack <$> BS.packCString pRule
-    selector <- BC8.unpack <$> BS.packCString pSelector
-    let slot = if cSlot < 0 then Nothing else Just (fromIntegral cSlot)
-        fr = FiredRule "output" text selector
-          (if cIndex < 0 then Nothing else Just (fromIntegral cIndex)) (fromIntegral cOrdinal)
-          (if cOrigin == 1 then "slot" else "global") (fromIntegral cRev) (fromIntegral cRev)
+    (slot, fr) <- firedOutput pRule cSlot cOrigin pSelector cOrdinal cIndex cRev
     liveRuleRow inst name slot 0 fr
   either (\(_ :: SomeException) -> pure ()) pure r
 

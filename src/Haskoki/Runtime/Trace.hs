@@ -6,8 +6,7 @@ material or message body goes into an event.
 
 The queue is bounded with a dropped counter; a trace-sink failure
 never changes an already computed CKR ('emitTrace' returns its input
-code unconditionally); a test mode treats drops as a harness failure
-('runHarnessChecked').
+code unconditionally).
 -}
 module Haskoki.Runtime.Trace
   ( TraceStamp (..)
@@ -37,7 +36,6 @@ module Haskoki.Runtime.Trace
   , droppedTraces
   , writeFully
   , withReaderHeld
-  , runHarnessChecked
   , tellUser
   , initRefusal
   , plainEvent
@@ -238,7 +236,6 @@ maybeField k (Just v) = "\"" ++ k ++ "\":\"" ++ escapeJson v ++ "\""
 data Tracer = Tracer
   { trBound :: !Int
   , trSink :: !(ByteString -> IO (Either String ()))
-  , trStrict :: !Bool
   , trQueue :: !(TVar (Seq ByteString))
   , trDropped :: !(TVar Int)
   , trSeq :: !(TVar Word64)
@@ -246,9 +243,9 @@ data Tracer = Tracer
   , trPath :: !(Maybe FilePath)
   }
 
--- | A fresh tracer: bound, sink, drops-as-failure mode.
-newTracer :: Int -> (ByteString -> IO (Either String ())) -> Bool -> IO Tracer
-newTracer bound sink strict = Tracer bound sink strict
+-- | A fresh tracer: bound and sink.
+newTracer :: Int -> (ByteString -> IO (Either String ())) -> IO Tracer
+newTracer bound sink = Tracer bound sink
   <$> newTVarIO Seq.empty
   <*> newTVarIO 0
   <*> newTVarIO 0
@@ -346,13 +343,13 @@ expandPid ('{' : 'p' : 'i' : 'd' : '}' : rest) pid =
 expandPid (c : rest) pid = c : expandPid rest pid
 
 -- | A file-backed tracer from the trace config (4096 lines wait at
--- most, non-strict). Records the destination for the
+-- most). Records the destination for the
 -- store-alias guard ('tracerAliasesStoreWith'); nothing when disabled,
 -- so disabled tracers skip the alias lookups for rows that can
 -- never be written.
 newFileTracer :: TraceCfg -> IO Tracer
 newFileTracer tc = do
-  tr <- newTracer 4096 (fileSink tc) False
+  tr <- newTracer 4096 (fileSink tc)
   pure (tr { trPath = if tcEnabled tc then Just (tcPath tc) else Nothing })
 
 -- | Whether a file tracer's destination aliases the store: the
@@ -738,8 +735,8 @@ tracerFilePath :: Tracer -> Maybe FilePath
 tracerFilePath = trPath
 
 -- | Count a row the caller discarded before emitting (a trace
--- destination that aliases the store): drops-as-failure harnesses
--- treat it like an overflow drop; non-strict tracers only count it.
+-- destination that aliases the store). It counts like an overflow
+-- drop.
 noteTraceDropped :: Tracer -> IO ()
 noteTraceDropped tr = atomically $ do
   d <- readTVar (trDropped tr)
@@ -806,18 +803,9 @@ drainTracer tr = do
         _ -> go ls w (f + 1)
 
 -- | Total drops (queue overflow and pre-emit discards; sink failures
--- live in the drain report and 'runHarnessChecked').
+-- live in the drain report).
 droppedTraces :: Tracer -> IO Int
 droppedTraces tr = atomically (readTVar (trDropped tr))
-
--- | Harness verdict: 'False' iff drops-as-failure mode is armed AND
--- anything was dropped (overflow or sink failure). A non-strict
--- tracer always passes (loss is counted, not fatal).
-runHarnessChecked :: Tracer -> IO Bool
-runHarnessChecked tr = do
-  d <- atomically (readTVar (trDropped tr))
-  f <- atomically (readTVar (trFailed tr))
-  pure (not (trStrict tr) || (d == 0 && f == 0))
 
 -- | Emit one kept-general-error cause row: the exact C entry, the
 -- served general-error value, the typed constructor with its

@@ -7,7 +7,6 @@ module Haskoki.Engine.Driver.Dsa
   , dsaRefusal
   ) where
 import Data.ByteString (ByteString)
-import Control.Monad (guard)
 import Data.Maybe (isJust)
 import qualified Data.Text as T
 
@@ -17,7 +16,6 @@ import Haskoki.Operation.Effect (CryptoError (..), CryptoResult (..))
 import Haskoki.Recipe.Ecdsa (signatureEncodingOf)
 import Haskoki.Recipe.Dsa
   ( DsaRecipe (..)
-  , dsaParamsValid
   , dsaRecipeFor
   )
 import Haskoki.Registry (MechanismId (..))
@@ -33,7 +31,6 @@ import Haskoki.Registry (MechanismId (..))
 dsaSpecFor :: MechanismId -> ByteString -> Maybe SigSpec
 dsaSpecFor mech params = do
   r <- dsaRecipeFor mech
-  guard (dsaParamsValid r params)
   enc <- signatureEncodingOf params
   alg <- case rdDigestStem r of
     Nothing -> pure Nothing

@@ -20,8 +20,9 @@ import System.FilePath (takeDirectory, (</>))
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, assertEqual, assertFailure, testCase)
 
-import Haskoki.Runtime.Config (cfgSchemaVersion, defaultConfig, parseConfig, supportedInterfaces, ConfigError (..))
+import Haskoki.Runtime.Config (cfgSchemaVersion, defaultConfig, supportedInterfaces, ConfigError (..))
 import Haskoki.Runtime.Storage.SQLite (sqliteSchemaVersion)
+import ServedCalls (parseConfig)
 
 spec :: TestTree
 spec = testGroup "Compatibility matrix"

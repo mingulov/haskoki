@@ -95,7 +95,6 @@ module Haskoki.Runtime.Storage
   , StoreMark (..)
   , ClaimAuthority
   , claimCensus
-  , markCensus
   , StoredDoc (..)
   , HandleState (..)
   , storeClosed
@@ -135,7 +134,7 @@ module Haskoki.Runtime.Storage
   , decodeHexWord64
   ) where
 
-import Haskoki.Runtime.Attach (ClaimAuthority, JobExecState (..), claimCensus, markCensus)
+import Haskoki.Runtime.Attach (ClaimAuthority, JobExecState (..), claimCensus)
 import Haskoki.Runtime.Storage.Limits
 import Haskoki.Runtime.Storage.Records
 import Haskoki.Runtime.Storage.Deltas

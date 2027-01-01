@@ -107,7 +107,6 @@ import Haskoki.Runtime.Config
   , StorageKind (..)
   , TokensCfg (..)
   , defaultConfig
-  , parseConfig
   )
 import Haskoki.Runtime.Storage.SQLite (openSQLiteStore)
 import Haskoki.Session (tokenAuthNew)
@@ -121,6 +120,7 @@ import Haskoki.Types
   , SlotId (..)
   , TokenId (..)
   )
+import ServedCalls (parseConfig)
 
 -- | Unwrap an 'Either' or fail the test with context.
 expectRight :: Show e => String -> Either e a -> IO a

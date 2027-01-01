@@ -29,14 +29,12 @@ module Haskoki.Runtime.Config
   , defaultConfig
   , TomlVal (..)
   , slotsRemovable
-  , parseConfig
   , parseConfigNoting
   , loadConfigFile
   , loadConfigFileNoting
   , ConfigCell
   , newConfigCell
   , cellResolve
-  , cellConfig
   , findConfig
   , findConfigWith
   , resolveFrom
@@ -289,7 +287,7 @@ settingTable =
 settings :: [TomlKey]
 settings = map fst settingTable
 
--- | The configuration as a file that 'parseConfig' reads back.
+-- | The configuration as a file that 'parseConfigNoting' reads back.
 renderConfig :: Config -> String
 renderConfig cfg = intercalate "\n"
   [ unlines (["[" ++ section ++ "]" | not (null section)] ++ rows)
@@ -366,11 +364,8 @@ parseToml body = do
 -- Build + validate
 -- ---------------------------------------------------------------------------
 
--- | Parse and validate a TOML document.
-parseConfig :: String -> Either ConfigError Config
-parseConfig = fmap fst . parseConfigNoting
-
--- | The same, with one line for each removed setting in the file.
+-- | Parse and validate a TOML document, with one line for each
+-- removed setting in the file.
 parseConfigNoting :: String -> Either ConfigError (Config, [String])
 parseConfigNoting body = do
   kvs <- parseToml body
@@ -689,10 +684,6 @@ cellResolve (ConfigCell ref) action = do
       case eCfg of
         Left err -> pure (Left err)
         Right cfg -> writeIORef ref (Just cfg) >> pure (Right cfg)
-
--- | Read the resolved value, if any.
-cellConfig :: ConfigCell -> IO (Maybe Config)
-cellConfig (ConfigCell ref) = readIORef ref
 
 -- | Resolve from explicit paths (no environment reads): 'Nothing'
 -- selects 'defaultConfig'; a trace file turns the trace on and is where

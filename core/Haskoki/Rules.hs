@@ -1,6 +1,6 @@
 {- | Static planning rules input.
 
-'Rules' carries the policy knobs 'planCall' and 'finishEffect' consult:
+'Rules' carries the policy knobs 'planCall' consults:
 session admission, PIN lockout, and the mechanism registry plus
 the engine capability set the operation planners intersect. Hosts
 with a real backend replace 'rulesCaps' with the intersection of

@@ -29,6 +29,7 @@ module Haskoki.FFI.Instance
   , haskokiInstanceClose
   , haskokiWaitForSlotEvent
   , buildInstance
+  , openSlots
   ) where
 
 import Control.Exception (SomeException, displayException, mask_, onException, try)
@@ -176,14 +177,18 @@ haskokiInstanceOpen = do
 -- process-wide environment mutation).
 buildInstance :: Config -> IO Instance
 buildInstance cfg = mask_ $ do
+  slots <- openSlots cfg
+  tr <- newFileTracer (cfgTrace cfg) `onException` closeSlotEvents slots
+  pure (Instance cfg slots tr)
+
+-- | The slots of a configuration.
+openSlots :: Config -> IO SlotEvents
+openSlots cfg = do
   let catalog = effectiveCatalog cfg
   when (Map.size catalog > rulesMaxTokens defaultRules) $
     ioError (userError "more tokens than a module serves")
-  slots <- newSlotEvents
-    [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
+  newSlotEvents [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
     >>= either (ioError . userError . show) pure
-  tr <- newFileTracer (cfgTrace cfg) `onException` closeSlotEvents slots
-  pure (Instance cfg slots tr)
 
 -- | Close: take the cell once, and atomically close the shared service/discard
 -- flags before C releases any Standard resources. Mask that ownership handoff.

@@ -54,8 +54,6 @@ import Haskoki.Snapshot
   ( checksum
   , SaveError (..)
   , defaultQuotas
-  , restoreOperation
-  , saveOperation
   )
 import Haskoki.Types
   ( Consumption (..)
@@ -69,6 +67,7 @@ import Haskoki.Types
   , SlotId (..)
   )
 import SourceWalk (walkHs)
+import ServedCalls (saveOperation, restoreOperation)
 
 -- | Stands in for the instance's keyed MAC.
 testMac :: BS.ByteString -> Maybe Word64

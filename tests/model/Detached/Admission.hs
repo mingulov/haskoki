@@ -108,6 +108,7 @@ import Haskoki.Runtime.Async
   )
 import Haskoki.Runtime.Detached
   ( AttachmentView (..)
+  , detachCode
   , DetachCtx
   , DetachEffect (..)
   , DetachOutcome (..)
@@ -161,6 +162,7 @@ import Haskoki.Session
 import Haskoki.Transition (planCall)
 import Haskoki.Types
   ( Generation (..)
+  , ReturnCode (..)
   , JobId (..)
   , Pkcs11Version (..)
   , SessionId (..)
@@ -1444,6 +1446,7 @@ caseSignDetachUnsaveable = do
   case out of
     DetachUnsaveable _ -> pure ()
     other -> assertFailure ("expected unsaveable, got " ++ show other)
+  assertEqual "unsaveable code" CKR_STATE_UNSAVEABLE (detachCode out)
   jobs <- loadJobs store
   assertEqual "no record written" [] jobs
   runs <- newIORef 0

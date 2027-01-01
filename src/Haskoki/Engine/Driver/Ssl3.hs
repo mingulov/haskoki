@@ -30,6 +30,7 @@ import Haskoki.Recipe.Ssl3
   , decodeSsl3KeyMatParams
   , decodeSsl3MasterParams
   , maxSsl3KeyBlock
+  , ssl3IsMac
   , ssl3ParamsValid
   , ssl3RecipeFor
   )
@@ -63,13 +64,7 @@ ssl3ParamsFor mech params = do
 -- | An SSL3-derive mechanism regardless of parameter
 -- validity (drives the parameter-refusal branch).
 isSsl3Mech :: MechanismId -> Bool
-isSsl3Mech mech = case ssl3RecipeFor mech of
-  Just r -> case ssl3Kind r of
-    Ssl3Master -> True
-    Ssl3MasterDh -> True
-    Ssl3KeyMat -> True
-    _ -> False
-  Nothing -> False
+isSsl3Mech = maybe False (not . ssl3IsMac) . ssl3RecipeFor
 
 -- | SSL3-MAC dispatch: covered (mechanism, params) pairs to the
 -- digest plus the tag length in bytes (pinned against
@@ -89,12 +84,7 @@ ssl3MacSpecFor mech params = do
 -- | An SSL3-MAC mechanism regardless of parameter validity
 -- (drives the parameter-refusal branch).
 isSsl3MacMech :: MechanismId -> Bool
-isSsl3MacMech mech = case ssl3RecipeFor mech of
-  Just r -> case ssl3Kind r of
-    Ssl3Md5Mac -> True
-    Ssl3Sha1Mac -> True
-    _ -> False
-  Nothing -> False
+isSsl3MacMech = maybe False ssl3IsMac . ssl3RecipeFor
 
 -- | SSL3 derive effects: the RFC 6101 constructions over
 -- provider MD5\/SHA-1. Master rows emit the fixed 48-byte
@@ -104,43 +94,28 @@ isSsl3MacMech mech = case ssl3RecipeFor mech of
 -- typed even when called past the planner).
 runSsl3 :: CryptoBackend b => BackendEnv b -> Ssl3Exec -> KeyMaterial -> Int -> IO CryptoResult
 runSsl3 env ex key outLen = deriveUpTo maxSsl3KeyBlock key outLen $ \kb -> case ex of
-  Ssl3MasterExec cr sr -> ssl3Master env kb cr sr
+  Ssl3MasterExec cr sr -> ssl3Rounds env kb (cr <> sr) 48
   Ssl3KeyMatExec mac k iv cr sr
     | total < 1 || total > maxSsl3KeyBlock -> pure (EngineFail (CryptoFailed
         "driver: SSL3 key block past the 191-round construction bound"))
-    | otherwise -> ssl3Block env kb cr sr total
+    | otherwise -> ssl3Rounds env kb (sr <> cr) total
     where total = 2 * mac + 2 * k + 2 * iv
 
--- | RFC 6101 section 6.1: @MD5(secret + SHA1(pad + secret + CR
--- + SR))@ over pads @A@, @BB@, @CCC@.
-ssl3Master :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> ByteString -> IO (EngineResult ByteString)
-ssl3Master env secret cr sr = go pads []
-  where
-    pads = [BS.singleton 65, BS.pack [66, 66], BS.pack [67, 67, 67]]
-    go [] acc = pure (EngineOk (BS.concat (reverse acc)))
-    go (pad : rest) acc = do
-      rSha <- digestOneShot env D_SHA1 (pad <> secret <> cr <> sr)
-      case rSha of
-        EngineFail err -> pure (EngineFail err)
-        EngineOk sha -> do
-          rMd5 <- digestOneShot env D_MD5 (secret <> sha)
-          case rMd5 of
-            EngineFail err -> pure (EngineFail err)
-            EngineOk d -> go rest (d : acc)
-
--- | RFC 6101 section 6.2.2: @MD5(secret + SHA1(pad + secret + SR
--- + CR))@ iterated, pad @i@ is byte @(0x41 + i - 1)@
--- repeated @i@ times (note server random first).
-ssl3Block :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
-ssl3Block env secret cr sr total = go 1 []
+-- | The rounds of RFC 6101 over the two randoms as one string:
+-- @MD5(secret + SHA1(pad + secret + randoms))@, where pad @i@ is the
+-- letter @(0x41 + i - 1)@, @i@ times. The master secret (section 6.1) is
+-- the first three rounds with the client random first; the key block
+-- (section 6.2.2) has the server random first.
+ssl3Rounds :: CryptoBackend b => BackendEnv b -> ByteString -> ByteString -> Int -> IO (EngineResult ByteString)
+ssl3Rounds env secret randoms total = go 1 []
   where
     go i acc
       | length acc * 16 >= total = pure (EngineOk (BS.take total (BS.concat (reverse acc))))
-      | i > 191 = pure (EngineFail (CryptoBadParam "ssl3Block"
+      | i > 191 = pure (EngineFail (CryptoBadParam "ssl3Rounds"
           "SSL3 key block past the 191-round construction bound"))
       | otherwise = do
-          let pad = BS.replicate i (65 + fromIntegral i - 1)
-          rSha <- digestOneShot env D_SHA1 (pad <> secret <> sr <> cr)
+          rSha <- digestOneShot env D_SHA1
+            (BS.replicate i (65 + fromIntegral i - 1) <> secret <> randoms)
           case rSha of
             EngineFail err -> pure (EngineFail err)
             EngineOk sha -> do

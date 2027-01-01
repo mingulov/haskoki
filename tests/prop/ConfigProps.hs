@@ -26,10 +26,10 @@ import Test.Tasty.QuickCheck
 import Gen (propWith)
 import Haskoki.Runtime.Config
   ( ConfigError (..)
-  , parseConfig
   , removedSettings
   , settings
   )
+import ServedCalls (parseConfig)
 
 spec :: Maybe Int -> Int -> TestTree
 spec seedOv count = testGroup "config parse laws"

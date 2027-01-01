@@ -73,7 +73,7 @@ import Haskoki.Types (SlotId (..), TokenId (..))
 import Haskoki.Runtime.Storage.Preflight
   ( MigrateError (..), MigrateHooks (..), MigrateOutcome (..), MigrationReceipt (..)
   , PlanVerdict (..), PreflightRefusal (..)
-  , backupCandidates, checkStoreOpen, migrateStore, migrateStoreWith
+  , backupCandidates, checkStoreOpen, migrateStoreWith
   , noMigrateHooks, planVerdict, renderMigrateError, renderMigrateErrorAfterClear, renderReceipt, renderStoreRefusal
   , sha256Hex )
 import Haskoki.Runtime.Storage.SQLite
@@ -81,6 +81,7 @@ import Haskoki.Runtime.Storage.SQLite
 
 import StoreFixtures
 import Preflight.Fixtures
+import ServedCalls (migrateStore)
 
 fixedClock :: MigrateHooks
 fixedClock = noMigrateHooks { mhClock = pure 1700000000 }

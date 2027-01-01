@@ -114,7 +114,7 @@ main = do
   (res, eff) <- planExecute m7 (dataReq F_Sign sid "sig" "hello pkcs11" 64)
   putLog ("reservation: " ++ show res)
   putLog ("effect request: " ++ show eff)
-  m8 <- case finishEffect defaultRules m7 res simSignature of
+  m8 <- case finishEffect m7 res simSignature of
     Left rej -> die ("finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       putLog "finish accepted the simulated engine bytes"

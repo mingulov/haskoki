@@ -18,10 +18,8 @@ Detach protocol (design 07, section 6), in order:
    while the lease is held.
 2. Prepare a pointer-free record: a deterministic pending recipe
    ('Recipe', replayable after restart) or a prepared owned result.
-   Native-opaque work (flagged via 'markJobOpaque' by the adapter
-   path that holds a live native context) takes the permitted
-   typed unsaveable outcome instead - never a crash, never a
-   serialized address.
+   Work with no such record takes the permitted typed unsaveable
+   outcome instead - never a crash, never a serialized address.
 3. Reserve the persistent id from the store
    (@storeReserveJobId@: the store-wide mark advances durably
    first) and make the record durable (@storeCommit@). The id is
@@ -57,10 +55,9 @@ arbitrates the same attachments - two contexts cannot both join
 one persistent id. Live bindings key by
 @('AsyncTableId', 'JobId')@, so two tables never confuse each
 other's local job ids, and a retiring table retires only its own
-attachments; a context retires only tables it claimed through
-(and drops the opaque marks of tables it marked).
+attachments; a context retires only tables it claimed through.
 Claim transactions touch the authority's @TVar@ (and the
-context's own served, refused and marked table sets) only: no
+context's own served table set) only: no
 Store IO runs in STM on any path.
 -}
 module Haskoki.Runtime.Detached
@@ -72,8 +69,6 @@ module Haskoki.Runtime.Detached
   , detachSlot
   , sameDetachCtx
   , claimSettledCancel
-    -- * Saveability
-  , markJobOpaque
     -- * Recipes (pointer-free pending records)
   , Recipe (..)
   , recipeNameCall
@@ -114,7 +109,6 @@ module Haskoki.Runtime.Detached
   ) where
 
 import Haskoki.Runtime.Detached.Context
-import Haskoki.Runtime.Detached.Saveability
 import Haskoki.Runtime.Detached.Recipes
 import Haskoki.Runtime.Detached.Detach
 import Haskoki.Runtime.Detached.Attachments

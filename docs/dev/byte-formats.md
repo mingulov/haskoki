@@ -136,7 +136,7 @@ but never validate.
 ## 4. Snapshot/portable bytes (`core/Haskoki/Snapshot.hs`)
 
 Bounded versioned export/import of multipart operations
-(`saveOperation`/`restoreOperation`). Magic `HKSNAP02` (schema id
+(`saveStreaming`/`restoreStreaming`). Magic `HKSNAP02` (schema id
 plus format version `02`), then a `u8` profile tag (0 = 2.40, 1 =
 3.0, 2 = 3.1, 3 = 3.2), a `u32` slot id, then a body tag `00` and a body
 carrying mechanism, operation, parameters, buffered input, the

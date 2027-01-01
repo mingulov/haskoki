@@ -15,7 +15,6 @@ module Haskoki.Runtime.Detached.JoinComplete
 import Control.Concurrent.STM
   ( atomically
   , readTVar
-  , writeTVar
   )
 import Control.Exception
   ( SomeAsyncException
@@ -294,10 +293,7 @@ markResolvedWith dc table jid st mark holdOnLookupErr = do
 -- each active attachment owned by a table this context claimed
 -- through resolves canceled, durably and in memory, each of
 -- those tables' in-progress claims rolls back to what it
--- replaced, and those tables' opaque marks clear (a new table
--- generation starts unflagged). Tables this context marked but
--- never claimed through have their opaque marks dropped too, and
--- nothing else: no attachment, claim, or retired-set change.
+-- replaced.
 -- Tables this context never claimed through - including a
 -- sibling context's tables on the same store - are otherwise
 -- untouched, so a refused (losing) context can never retire the
@@ -311,30 +307,20 @@ retireLiveTable :: DetachCtx -> IO [(Word64, Maybe StoreError)]
 retireLiveTable dc = do
   actives <- atomically $ do
     served <- readTVar (dcServed dc)
-    marked <- readTVar (dcMarked dc)
-    let unmark = Set.union served marked
-    writeTVar (dcMarked dc) $! Set.empty
-    if Set.null unmark
+    if Set.null served
       then pure []
       else do
         tc <- readClaims dc
         let attach = tcAttach tc
-            opaque' =
-              Map.filterWithKey (\(t, _) _ -> t `Set.notMember` unmark) (tcOpaque tc)
             claims =
               [ (pid, prior)
               | (pid, AttClaim owner _ _ prior) <- Map.toList attach
               , owner `Set.member` served
               ]
-        writeClaims dc $ if Set.null served
-          -- Marked but never served: drop the marks only; the
-          -- shared retired set and every attachment stay as they are.
-          then tc { tcOpaque = opaque' }
-          else tc
-            { tcAttach = foldr rollbackClaimed attach claims
-            , tcOpaque = opaque'
-            , tcRetired = Set.union served (tcRetired tc)
-            }
+        writeClaims dc tc
+          { tcAttach = foldr rollbackClaimed attach claims
+          , tcRetired = Set.union served (tcRetired tc)
+          }
         pure
           [ (pid, owner, jid)
           | (pid, AttActive owner jid) <- Map.toList attach

@@ -9,6 +9,7 @@ Answers every open report about 0.9. Detail in
 
 - Control file: `async_pending_polls`, `gen_rsa_sizes`, `gen_ec_curves`; the trace names the
   slot and the rule that was used.
+- `HASKOKI_CALLS` counts every call, `HASKOKI_CALL_LOG` writes each one down.
 - `C_Sign` as an async job; saved digest jobs on every token of a SQLite store.
 - `token new --seed-token`, `seed-labels` of the GitHub action, the example `cert-select`.
 - `experimental_mechanisms`: KMAC, two IKEv2 derivations, the external mu producer, the SSH
@@ -26,13 +27,15 @@ Answers every open report about 0.9. Detail in
 
 ### Fixed
 
+- A wrong call does not end the program: a false address answers `CKR_ARGUMENTS_BAD`.
 - Ctrl-C in programs that load the module.
 - HKDF with a salt over 64 KiB, `C_AsyncGetID` after 256 saved jobs, canceled async jobs,
   message calls without a parameter, and more.
 
 ### Removed
 
-- The private functions `haskoki_crypto_*` and `haskoki_async_*`.
+- The private functions `haskoki_crypto_*`, `haskoki_async_*`, `haskoki_initialize`,
+  `haskoki_finalize` and `haskoki_get_slot_list`.
 
 ## [0.9.0.0] - 2026-12-25
 

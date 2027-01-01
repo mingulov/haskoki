@@ -535,32 +535,33 @@ replanRecipe rules m st recFunc recipe = case recipe of
     | otherwise -> Left "recipe/function incoherence"
   RecipeGenKey _ _ fx tmpl owned
     | recFunc == JobGenKey -> case fx of
-        FxGenerateKey mech params _ -> case planGenerateKey st mech params (Map.toList tmpl) of
-          KeyEffect (PwGenerateKey k) fx'
-            | fx' == fx -> Right (WorkKey (joinReservation st)
-                (PwGenerateKey k { poOwner = joinOwner owned }) fx')
-            | otherwise -> Left "key plan does not reproduce the detached effect"
-          KeyEffect _ _ -> Left "key plan shape drift"
-          KeyDenied d -> Left ("key plan denied: " ++ kdReason d)
-          KeyImmediate _ -> Left "key plan is immediate"
+        FxGenerateKey mech params _ ->
+          replanKey fx (planGenerateKey st mech params (Map.toList tmpl)) $ \work -> case work of
+            PwGenerateKey k -> Just (PwGenerateKey k { poOwner = joinOwner owned })
+            _ -> Nothing
         _ -> Left "recipe/function incoherence"
     | otherwise -> Left "recipe/function incoherence"
   RecipeGenKeyPair _ _ fx pub priv pubOwned privOwned
     | recFunc == JobGenKeyPair -> case fx of
         FxGenerateKey mech _ _ ->
-          case planGenerateKeyPair st mech (Map.toList pub) (Map.toList priv) of
-            KeyEffect (PwGeneratePair pubK privK) fx'
-              | fx' == fx -> Right (WorkKey (joinReservation st)
-                  (PwGeneratePair pubK { poOwner = joinOwner pubOwned }
-                    privK { poOwner = joinOwner privOwned }) fx')
-              | otherwise -> Left "key plan does not reproduce the detached effect"
-            KeyEffect _ _ -> Left "key plan shape drift"
-            KeyDenied d -> Left ("key plan denied: " ++ kdReason d)
-            KeyImmediate _ -> Left "key plan is immediate"
+          replanKey fx (planGenerateKeyPair st mech (Map.toList pub) (Map.toList priv)) $ \work ->
+            case work of
+              PwGeneratePair pubK privK -> Just (PwGeneratePair
+                pubK { poOwner = joinOwner pubOwned } privK { poOwner = joinOwner privOwned })
+              _ -> Nothing
         _ -> Left "recipe/function incoherence"
     | otherwise -> Left "recipe/function incoherence"
   where
     sid = ssId st
+    -- | The plan made again, when it gives the detached effect.
+    replanKey fx plan owned = case plan of
+      KeyEffect work fx' -> case owned work of
+        Nothing -> Left "key plan shape drift"
+        Just work'
+          | fx' == fx -> Right (WorkKey (joinReservation st) work' fx')
+          | otherwise -> Left "key plan does not reproduce the detached effect"
+      KeyDenied d -> Left ("key plan denied: " ++ kdReason d)
+      KeyImmediate _ -> Left "key plan is immediate"
     -- | The replayable input of a call effect (digest\/sign only).
     callInput :: CryptoEffect -> Maybe ByteString
     callInput (FxDigest _ input) = Just input

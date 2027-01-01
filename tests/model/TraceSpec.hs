@@ -28,7 +28,6 @@ spec = testGroup "Trace"
   , testCase "rule rows carry slot and match" caseRuleFields
   , testCase "bounded queue + dropped counter under flood" caseFlood
   , testCase "sink failure leaves the CKR unchanged" caseSinkFailure
-  , testCase "drops-as-failure fails the harness run" caseDropsAsFailure
   , testCase "kept failure emits one cause row" caseKeptRow
   , testCase "kept job failure tags mode and job" caseKeptJobRow
   , testCase "causeless rejection emits nothing" caseNoCauseNoRow
@@ -112,7 +111,7 @@ caseRuleFields = do
 caseFlood :: IO ()
 caseFlood = do
   kept <- newIORef (0 :: Int)
-  tr <- newTracer 100 (\_ -> modifyIORef' kept (+ 1) >> pure (Right ())) False
+  tr <- newTracer 100 (\_ -> modifyIORef' kept (+ 1) >> pure (Right ()))
   mapM_ (\_ -> emitTrace tr ev 0 >> pure ()) [1 .. 500 :: Int]
   d <- droppedTraces tr
   assertEqual "drops counted" 400 d
@@ -124,7 +123,7 @@ caseFlood = do
 
 caseSinkFailure :: IO ()
 caseSinkFailure = do
-  tr <- newTracer 16 (\_ -> pure (Left "EIO")) False
+  tr <- newTracer 16 (\_ -> pure (Left "EIO"))
   -- The CKR on the way in is the CKR on the way out, always.
   c1 <- emitTrace tr ev 0
   c2 <- emitTrace tr ev { teCkr = 5 } 5
@@ -134,26 +133,10 @@ caseSinkFailure = do
   assertEqual "failures reported, not thrown" 2 (drFailed rep)
   assertEqual "nothing written" 0 (drWritten rep)
 
-caseDropsAsFailure :: IO ()
-caseDropsAsFailure = do
-  tr <- newTracer 4 (\_ -> pure (Right ())) True
-  mapM_ (\_ -> emitTrace tr ev 0 >> pure ()) [1 .. 10 :: Int]
-  ok <- runHarnessChecked tr
-  assertBool "drops fail the harness run" (not ok)
-  tr2 <- newTracer 64 (\_ -> pure (Right ())) True
-  mapM_ (\_ -> emitTrace tr2 ev 0 >> pure ()) [1 .. 10 :: Int]
-  ok2 <- runHarnessChecked tr2
-  assertBool "no drops keeps the run passing" ok2
-  -- Same flood without the mode: harness stays passing (loss counted, not fatal).
-  tr3 <- newTracer 4 (\_ -> pure (Right ())) False
-  mapM_ (\_ -> emitTrace tr3 ev 0 >> pure ()) [1 .. 10 :: Int]
-  ok3 <- runHarnessChecked tr3
-  assertBool "non-strict mode tolerates counted drops" ok3
-
 collectingTracer :: IO (Tracer, IO [String])
 collectingTracer = do
   ref <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' ref (BC8.unpack l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' ref (BC8.unpack l :) >> pure (Right ()))
   pure (tr, reverse <$> readIORef ref)
 
 caseKeptRow :: IO ()

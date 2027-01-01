@@ -30,7 +30,6 @@ module Haskoki.Registry
   , EngineCapabilities
   , mkCapabilities
   , supports
-  , MechanismStatus (..)
   , emptyRegistry
   , addInventory
   , registerDescriptor
@@ -40,8 +39,6 @@ module Haskoki.Registry
   , mechanismList
   , behaviorIds
   , inventoryIds
-  , describeStatus
-  , isExecutable
     -- * Curated population
   , curatedRegistry
   ) where
@@ -97,13 +94,6 @@ data Registry = Registry
   , regNames :: !(Map MechanismName MechanismId)
     -- ^ Every canonical name and alias of the inventory.
   } deriving (Eq, Show)
-
--- | Executability status of one mechanism id.
-data MechanismStatus
-  = StatusUnknown
-  | StatusCatalogOnly
-  | StatusSupported
-  deriving (Eq, Show)
 
 -- | Empty registry: no inventory, no behavior, no catalog.
 emptyRegistry :: Registry
@@ -191,25 +181,6 @@ behaviorIds = Map.keys . regBehavior
 -- | Inventory ids, ascending.
 inventoryIds :: Registry -> [MechanismId]
 inventoryIds = Map.keys . regInventory
-
--- | Status of one id: supported needs behavior; catalog membership
--- without behavior is catalog-only.
-describeStatus :: Registry -> MechanismId -> MechanismStatus
-describeStatus reg mid
-  | Map.member mid (regBehavior reg) = StatusSupported
-  | Set.member mid (regCatalog reg) = StatusCatalogOnly
-  | otherwise = StatusUnknown
-
--- | Executability: behavior present, catalog-listed, operation
--- permitted by the descriptor routes, and supported by the engine.
-isExecutable :: Registry -> EngineCapabilities -> MechanismId -> Operation -> Bool
-isExecutable reg caps mid op =
-  case Map.lookup mid (regBehavior reg) of
-    Nothing -> False
-    Just d ->
-      Set.member mid (regCatalog reg)
-      && any ((== op) . routeOperation) (descRoutes d)
-      && supports caps mid op
 
 -- | The curated population: 295 reviewed behavior descriptors
 -- with concrete rules, plus the full header inventory (464

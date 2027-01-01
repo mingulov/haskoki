@@ -733,7 +733,6 @@ macTag ctx propq op spec kb msg = case spec of
   MacPoly1305 -> tag (Raw.poly1305 ctx propq kb msg)
   MacKMAC128 len custom -> tag (Raw.kmac ctx "KMAC128" propq kb custom msg len)
   MacKMAC256 len custom -> tag (Raw.kmac ctx "KMAC256" propq kb custom msg len)
-  _ -> unsupported op spec
   where
     tag io = answer op [] =<< io
 

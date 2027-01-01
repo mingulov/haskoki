@@ -87,7 +87,6 @@ import Haskoki.Runtime.Config
   , StorageCfg (..)
   , StorageKind (..)
   , defaultConfig
-  , parseConfig
   )
 import Haskoki.Runtime.Lifecycle (newEnv, rulesFromConfig)
 import Haskoki.Runtime.Storage.SQLite
@@ -112,6 +111,7 @@ import StoreSpec
   , EnvScope
   )
 import MultiSession.Fixtures
+import ServedCalls (parseConfig)
 
 -- ---------------------------------------------------------------------------
 -- Durable login across processes

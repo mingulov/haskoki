@@ -105,11 +105,11 @@ import Haskoki.FFI.Standard.IvCounter
 import Haskoki.FFI.Standard.Store
 import Haskoki.ReturnCode.Generated (returnCodeToRV)
 import Haskoki.FFI.Guards (guarded, guardedPtr, guardedSyncPtr, guardedUnit, nullStable, rvOf)
-import Haskoki.FFI.Instance (Instance (..), InstanceCell, readLiveInstance)
+import Haskoki.FFI.Instance (Instance (..), InstanceCell, openSlots, readLiveInstance)
 import Haskoki.FFI.Notify
 import Haskoki.Runtime.Catalog (effectiveCatalog)
 import Haskoki.Runtime.SlotEvents
-  ( SlotEvents, SlotDefinition (..), newSlotEvents
+  ( SlotEvents
   , closeSlotEvents)
 import Haskoki.FFI.MessageParams
   ( CounterUse (..)
@@ -132,7 +132,6 @@ import Haskoki.Outcome
   , Rejection (..)
   , StateDelta (..)
   )
-import Haskoki.Rules (Rules (..), defaultRules)
 import Haskoki.Runtime.Async
   ( AsyncTable
   , JobFunction (..)
@@ -143,7 +142,6 @@ import Haskoki.Runtime.Config
   ( Config (..)
   , StorageCfg (..)
   , ControlCfg (..)
-  , slotsRemovable
   )
 import Haskoki.Runtime.Live
   ( FiredRule (..)
@@ -154,10 +152,8 @@ import Haskoki.Runtime.Live
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
   , drainEnvTracer
   , envTracer
-  , initialize
   , newEnv
   , rulesFromConfig
   , setSwitches
@@ -186,7 +182,6 @@ import Haskoki.Session
 import Haskoki.Types
   ( ExternalHandle (..)
   , JobId
-  , Outcome (..)
   , ReturnCode (..)
   , SessionId (..)
   , SlotId (..)
@@ -379,8 +374,7 @@ haskokiStdOpen cell = guardedPtr $ do
 -- (structural: a future step adds its release at its own acquire
 -- site instead of relying on far-apart hand pairing).
 data StdAcquisition = StdAcquisition
-  { saInit :: !(Env -> IO (Outcome ()))
-  , saOpenStore :: !(Env -> Config -> IO (Either StdStoreError (Maybe StdStore)))
+  { saOpenStore :: !(Env -> Config -> IO (Either StdStoreError (Maybe StdStore)))
   , saCloseStore :: !(Maybe StdStore -> IO ())
   , saOpenBackend :: !(IO (EngineResult (BackendEnv OpenSSL4)))
   , saCloseBackend :: !(BackendEnv OpenSSL4 -> IO ())
@@ -391,8 +385,7 @@ data StdAcquisition = StdAcquisition
 -- | Production acquisition steps.
 stdAcquisition :: StdAcquisition
 stdAcquisition = StdAcquisition
-  { saInit = (`initialize` defaultInitArgs)
-  , saOpenStore = openStdStore
+  { saOpenStore = openStdStore
   , saCloseStore = closeStdStore
   , saOpenBackend = openBackend "provider=default"
   , saCloseBackend = closeBackend
@@ -421,14 +414,8 @@ openStdInstance = openStdInstanceWith stdAcquisition
 -- boundary above still maps them to NULL for C).
 openStdInstanceWith
   :: StdAcquisition -> Config -> IO (StablePtr StdInstance)
-openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $ do
-  let catalog = effectiveCatalog cfg
-  when (Map.size catalog > rulesMaxTokens defaultRules) $
-    ioError (userError "more tokens than a module serves")
-  slots <- newSlotEvents
-    [SlotDefinition slot (slotsRemovable cfg) | slot <- Map.keys catalog]
-    >>= either (ioError . userError . show) pure
-  openStdInstanceWithSlots sa cfg slots
+openStdInstanceWith sa cfg = guardedSyncPtr $ mask_ $
+  openSlots cfg >>= openStdInstanceWithSlots sa cfg
 
 -- | Acquire over an explicit service. Failed acquisition closes that service;
 -- successful ownership carries the matching injected releases through close.
@@ -448,36 +435,32 @@ openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restor
         case saTracer sa of
           Just tr -> setEnvTracer env tr
           Nothing -> pure ()
-        ini <- restore (saInit sa env)
-        case ini of
-          OutcomeErr _ -> pure nullStable
-          OutcomeOk () -> do
-            -- The store open runs under the outer mask, NOT restored:
-            -- a kill pending at the inner open's unmask point would
-            -- otherwise land in the return suffix - after the seed
-            -- commit, before this caller installs its release
-            -- handler below - stranding the guard while reporting
-            -- NULL. Under the mask the handoff (return, match,
-            -- handler install) is atomic; the open's own
-            -- interruptible waits stay cancellable, and a kill
-            -- during them unwinds through the open's own cleanup.
-            eStore <- saOpenStore sa env cfg
-            case eStore of
-              Left err -> refused (renderInitRefusal err)
-              Right mStore -> do
-                r <- restore (saOpenBackend sa)
-                  `onException` saCloseStore sa mStore
-                case r of
-                  EngineFail err -> saCloseStore sa mStore >> refused (renderCryptoFailure err)
-                  EngineOk be -> do
-                    let release = saCloseBackend sa be `finally` saCloseStore sa mStore
-                    (do
-                      inst <- assembleStdInstance env be mStore cfg slots release invoker
-                      ptr <- saAssemble sa inst
-                      if castStablePtrToPtr ptr == nullPtr
-                        then ioError (userError "standard assembly refused")
-                        else pure ptr)
-                      `onException` release
+        -- The store open runs under the outer mask, NOT restored:
+        -- a kill pending at the inner open's unmask point would
+        -- otherwise land in the return suffix - after the seed
+        -- commit, before this caller installs its release
+        -- handler below - stranding the guard while reporting
+        -- NULL. Under the mask the handoff (return, match,
+        -- handler install) is atomic; the open's own
+        -- interruptible waits stay cancellable, and a kill
+        -- during them unwinds through the open's own cleanup.
+        eStore <- saOpenStore sa env cfg
+        case eStore of
+          Left err -> refused (renderInitRefusal err)
+          Right mStore -> do
+            r <- restore (saOpenBackend sa)
+              `onException` saCloseStore sa mStore
+            case r of
+              EngineFail err -> saCloseStore sa mStore >> refused (renderCryptoFailure err)
+              EngineOk be -> do
+                let release = saCloseBackend sa be `finally` saCloseStore sa mStore
+                (do
+                  inst <- assembleStdInstance env be mStore cfg slots release invoker
+                  ptr <- saAssemble sa inst
+                  if castStablePtrToPtr ptr == nullPtr
+                    then ioError (userError "standard assembly refused")
+                    else pure ptr)
+                  `onException` release
       -- C_Initialize can only answer CKR_GENERAL_ERROR, so the reason
       -- goes to stderr and, as @<tag>: <reason>@, to the trace.
       refused (tag, why) = do

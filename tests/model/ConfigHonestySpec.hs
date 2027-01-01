@@ -28,6 +28,7 @@ import Haskoki.Outcome (PlanResult (..), PreparedCommit (..), Rejection (..))
 import Haskoki.Request (FunctionId (..), Request (..))
 import Haskoki.Rules (Rules (..))
 import Haskoki.Runtime.Config
+import ServedCalls (parseConfig)
 import Haskoki.Runtime.Lifecycle (rulesFromConfig)
 import Haskoki.Transition (planCall, publishDelta)
 import Haskoki.Types (Pkcs11Version (..), ReturnCode (..), SessionId (..), SlotId (..))

@@ -386,16 +386,8 @@ finishDigestFeed fid ops kind _name result _intent =
 finishDigest
   :: FunctionId -> SessionOps -> SlotKind -> String -> CryptoResult -> OutputIntent
   -> (SessionOps, StepOutcome)
-finishDigest fid ops kind name result intent
-  | kind /= SlotDigest =
-      (ops, denyOutcome (mkDeny CKR_ARGUMENTS_BAD "not a digest slot"))
-  | otherwise = case lookupSingle ops SlotDigest of
-      Nothing -> (ops, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-        "no digest operation is active"))
-      Just active -> case activeDigest active of
-        Just sc -> runFinish ops sc result
-        _ -> (ops, denyOutcome (mkDeny CKR_GENERAL_ERROR
-          "digest slot holds a foreign operation"))
+finishDigest fid ops kind name result intent =
+  withActiveDigest ops kind $ \sc -> runFinish ops sc result
   where
     runFinish o sc res = case stagedOf sc of
       Just _ -> (o, denyOutcome (mkDeny CKR_GENERAL_ERROR

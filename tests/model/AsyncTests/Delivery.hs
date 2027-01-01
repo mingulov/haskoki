@@ -154,8 +154,6 @@ import Haskoki.Runtime.Async
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
-  , initialize
   , invalidateSession
   , newEnv
   , publish
@@ -168,7 +166,6 @@ import Haskoki.Types
   , ExternalHandle (..)
   , Generation (..)
   , JobId (..)
-  , Outcome (..)
   , Pkcs11Version (..)
   , ReturnCode (..)
   , Revision (..)
@@ -417,10 +414,6 @@ caseBadCapacity = do
 openTwoSessions :: IO (Env, SessionState, SessionState)
 openTwoSessions = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
   seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
   m0 <- snapshotModel env
   let openReq = Request Pkcs11_3_2 F_OpenSession Nothing Nothing "slot=0,rw" []

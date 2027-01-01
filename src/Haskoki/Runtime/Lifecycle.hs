@@ -1,4 +1,4 @@
-{- | Provider lifecycle runtime: init/finalize validation, session
+{- | Provider lifecycle runtime: session
 admission, the mutation gate, short STM publication and explicit
 reservation invalidation.
 
@@ -16,19 +16,8 @@ Discipline (architecture sections 6-8):
   moved state.
 -}
 module Haskoki.Runtime.Lifecycle
-  ( -- * Provider state and init/finalize validation
-    ProviderState (..)
-  , CallbackSet (..)
-  , InitArgs (..)
-  , defaultInitArgs
-  , InitDeny (..)
-  , initDenyCode
-  , validateInit
-  , FinalizeDeny (..)
-  , finalizeDenyCode
-  , validateFinalize
-    -- * Environment
-  , Env
+  ( -- * Environment
+    Env
   , newEnv
   , envRules
   , rulesFromConfig
@@ -39,8 +28,6 @@ module Haskoki.Runtime.Lifecycle
   , emitEnvGeneralError
   , drainEnvTracer
   , sameEnv
-  , initialize
-  , finalize
   , seatToken
   , snapshotModel
   , snapshotPresence
@@ -91,7 +78,7 @@ import Haskoki.Outcome
   , RevisionDep
   , StateDelta (..)
   )
-import Haskoki.ReturnCode.Generated (returnCodeToRV)
+import Haskoki.ReturnCode.Generated (ReturnCode (..), returnCodeToRV)
 import Haskoki.Rules (Rules (..), defaultRules, experimentalRules)
 import Haskoki.Runtime.Catalog (readConfigLiveLimits)
 import Haskoki.Runtime.Config
@@ -113,125 +100,34 @@ import Haskoki.Session (AdmitDeny (..), TokenAuth (..), admitToken)
 import Haskoki.Transition (publishDelta, reservationStale)
 import Haskoki.Types
   ( Generation (..)
-  , Outcome (..)
-  , ReturnCode (..)
   , SessionId (..)
   , SlotId
   , TokenId
   )
 
 -- ---------------------------------------------------------------------------
--- Provider state and the init/finalize validation table
--- ---------------------------------------------------------------------------
-
--- | Provider liveness. Sessions may exist only while initialized.
-data ProviderState
-  = ProviderFresh
-  | ProviderInitialized !InitArgs
-  deriving (Eq, Show)
-
--- | Which mutex callbacks the host supplied. PKCS#11 requires the
--- full set or none; a partial set is rejected, never silently
--- completed.
-data CallbackSet
-  = NoCallbacks
-  | FullCallbacks
-  | PartialCallbacks
-  deriving (Eq, Show)
-
--- | Normalized C_Initialize arguments: OS-locking request, whether
--- any reserved flag bits were set, and the callback set shape.
-data InitArgs = InitArgs
-  { iaOsLocking :: !Bool
-  , iaReservedFlags :: !Bool
-  , iaCallbacks :: !CallbackSet
-  } deriving (Eq, Show)
-
--- | The default init: NULL @pInitArgs@ equivalent (no OS locking
--- request, no flags, no callbacks).
-defaultInitArgs :: InitArgs
-defaultInitArgs = InitArgs
-  { iaOsLocking = False
-  , iaReservedFlags = False
-  , iaCallbacks = NoCallbacks
-  }
-
--- | Why initialization was denied.
-data InitDeny
-  = InitAlreadyInitialized
-  | InitBadArgs
-  deriving (Eq, Show)
-
--- | Source-defined code for each init denial.
-initDenyCode :: InitDeny -> ReturnCode
-initDenyCode d = case d of
-  InitAlreadyInitialized -> CKR_CRYPTOKI_ALREADY_INITIALIZED
-  InitBadArgs -> CKR_ARGUMENTS_BAD
-
--- | Initialization validation table:
---
--- @
--- state               reserved?  callbacks   result
--- Initialized         _          _           deny (already)
--- Fresh               True       _           deny (bad args)
--- Fresh               _          Partial     deny (bad args)
--- Fresh               False      None|Full   accept
--- @
-validateInit :: ProviderState -> InitArgs -> Either InitDeny InitArgs
-validateInit ProviderFresh args
-  | iaReservedFlags args = Left InitBadArgs
-  | iaCallbacks args == PartialCallbacks = Left InitBadArgs
-  | otherwise = Right args
-validateInit (ProviderInitialized _) _ = Left InitAlreadyInitialized
-
--- | Why finalization was denied.
-data FinalizeDeny
-  = FinalizeNotInitialized
-  | FinalizeSessionsOpen
-  deriving (Eq, Show)
-
--- | Code for each finalize denial. Sessions must be closed
--- explicitly first (demonstrator policy: finalization never
--- silently drops sessions).
-finalizeDenyCode :: FinalizeDeny -> ReturnCode
-finalizeDenyCode d = case d of
-  FinalizeNotInitialized -> CKR_CRYPTOKI_NOT_INITIALIZED
-  FinalizeSessionsOpen -> CKR_GENERAL_ERROR
-
--- | Finalization validation: initialized with zero open sessions.
-validateFinalize :: ProviderState -> Int -> Either FinalizeDeny ()
-validateFinalize ProviderFresh _ = Left FinalizeNotInitialized
-validateFinalize (ProviderInitialized _) nOpen
-  | nOpen > 0 = Left FinalizeSessionsOpen
-  | otherwise = Right ()
-
--- ---------------------------------------------------------------------------
 -- Environment
 -- ---------------------------------------------------------------------------
 
--- | The runtime environment: policy, mutation gate, and model and
--- provider state cells.
+-- | The runtime environment: policy, mutation gate, model cell
+-- and trace sink.
 data Env = Env
   { envRules :: !Rules
   , envGate :: !Gate
   , envModel :: !(TVar Model)
-  , envProvider :: !(TVar ProviderState)
   , envTracer :: !(TVar (Maybe Tracer))
   }
 
--- | Build a fresh environment: default provider state and an empty
--- model.
+-- | Build a fresh environment with an empty model.
 newEnv :: Rules -> IO Env
 newEnv rules = do
   gate <- newGate
   model <- newTVarIO emptyModel
-  provider <- newTVarIO ProviderFresh
   tracer <- newTVarIO Nothing
   pure Env
     { envRules = rules
     , envGate = gate
     , envModel = model
-    , envProvider = provider
     , envTracer = tracer
     }
 
@@ -273,7 +169,7 @@ drainEnvTracer env = do
 
 -- | Env identity: whether two handles borrow the same environment.
 sameEnv :: Env -> Env -> Bool
-sameEnv a b = envModel a == envModel b && envProvider a == envProvider b
+sameEnv a b = envModel a == envModel b
 
 -- | Derive instance policy from a resolved config: the @[limits]@
 -- admission bounds become the 'Rules' bounds (sessions,
@@ -292,33 +188,6 @@ rulesFromConfig cfg = base
     base
       | cfgExperimentalMechanisms cfg = experimentalRules
       | otherwise = defaultRules
-
--- | Initialize the provider under the gate. The STM transaction
--- reads and writes the provider cell only.
-initialize :: Env -> InitArgs -> IO (Outcome ())
-initialize env args = withGate (envGate env) $ do
-  verdict <- atomically $ do
-    st <- readTVar (envProvider env)
-    case validateInit st args of
-      Left deny -> pure (Left deny)
-      Right ok -> writeTVar (envProvider env) (ProviderInitialized ok) >> pure (Right ())
-  pure $ case verdict of
-    Left deny -> OutcomeErr (initDenyCode deny)
-    Right () -> OutcomeOk ()
-
--- | Finalize the provider under the gate. Denied while sessions are
--- open; on success the provider returns to fresh.
-finalize :: Env -> IO (Outcome ())
-finalize env = withGate (envGate env) $ do
-  verdict <- atomically $ do
-    st <- readTVar (envProvider env)
-    m <- readTVar (envModel env)
-    case validateFinalize st (Map.size (mSessions m)) of
-      Left deny -> pure (Left deny)
-      Right () -> writeTVar (envProvider env) ProviderFresh >> pure (Right ())
-  pure $ case verdict of
-    Left deny -> OutcomeErr (finalizeDenyCode deny)
-    Right () -> OutcomeOk ()
 
 -- | Seat a token in a slot (host setup path). Runs under the gate
 -- with a single-cell STM update. Reseating an already-seated slot

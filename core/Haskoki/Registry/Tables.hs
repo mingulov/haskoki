@@ -189,6 +189,7 @@ import Haskoki.Recipe.Pbe
 import Haskoki.Recipe.Ssl3
   ( Ssl3Kind (..)
   , Ssl3Recipe (..)
+  , ssl3IsMac
   , ssl3CodecFor
   , ssl3Recipes
   )
@@ -752,14 +753,10 @@ ssl3Descs =
           | otherwise = (KeyBits, 8, 8192)
   ]
   where
-    ssl3Family r = case ssl3Kind r of
-      Ssl3Md5Mac -> FamilyMac
-      Ssl3Sha1Mac -> FamilyMac
-      _ -> FamilyDerive
-    ssl3Routes r = case ssl3Kind r of
-      Ssl3Md5Mac -> macRoutes (ssl3Name r)
-      Ssl3Sha1Mac -> macRoutes (ssl3Name r)
-      _ -> [mechRoute OpDerive (ssl3Name r) ["A20", "A37", "A39"]]
+    ssl3Family r = if ssl3IsMac r then FamilyMac else FamilyDerive
+    ssl3Routes r
+      | ssl3IsMac r = macRoutes (ssl3Name r)
+      | otherwise = [mechRoute OpDerive (ssl3Name r) ["A20", "A37", "A39"]]
     macRoutes name =
       [ mechRoute OpSign name ["A37", "A39"]
       , mechRoute OpVerify name ["A37", "A39"]

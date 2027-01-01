@@ -90,9 +90,7 @@ import Haskoki.Snapshot
   , SnapshotQuotas (..)
   , defaultQuotas
   , restoreCode
-  , restoreOperation
   , saveCode
-  , saveOperation
   )
 import Haskoki.Types
   ( EngineResourceId (..)
@@ -113,6 +111,7 @@ import OperationTests.Fixtures
   , sha256Mech
   , aesCbcMech
   )
+import ServedCalls (saveOperation, restoreOperation)
 
 -- | Stands in for the instance's keyed MAC.
 testMac :: BS.ByteString -> Maybe Word64

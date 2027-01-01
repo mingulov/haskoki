@@ -119,7 +119,7 @@ import InitDiagnostic.Fixtures
 refusedRows :: StdStoreError -> IO [String]
 refusedRows refusal = do
   rows <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ()))
   let sa = stdAcquisition
         { saTracer = Just tr
         , saOpenStore = \_ _ -> pure (Left refusal)
@@ -181,7 +181,7 @@ caseNoTracerNull = do
 caseSuccessSilent :: IO ()
 caseSuccessSilent = do
   rows <- newIORef []
-  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ())) False
+  tr <- newTracer 64 (\l -> modifyIORef' rows (BC8.unpack l :) >> pure (Right ()))
   let sa = stdAcquisition { saTracer = Just tr }
   sp <- openStdInstanceWith sa defaultConfig
   assertBool "open succeeds" (not (isNull sp))

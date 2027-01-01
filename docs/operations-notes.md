@@ -1171,16 +1171,7 @@ live (queued or ready) row answers unknown. Below, a context has
 served a table when it took a join claim through that table, even a
 claim that later rolled back. Retiring a context retires only the
 tables it served. Retiring a table that context never served refuses
-later claims from that context; apart from opaque marks (below), it
-never changes shared state.
-
-Opaque marks are keyed by table and job and apply only to
-non-terminal jobs. A mark clears on a successful detach of its job,
-or when its table is retired through a context that served the table
-or marked a job on it, whether the retire is scoped to that table or
-covers the whole context. So once every context that marked or
-served a table has retired it, the table holds no marks.
-`markJobOpaque` stays exported as a documented fault-injection API.
+later claims from that context; it never changes shared state.
 
 Documented boundaries:
 
@@ -1196,10 +1187,6 @@ Documented boundaries:
   retires: a whole-context retire also covers tables whose claims
   through this context rolled back, and it cancels any other
   context's active binding on that shared table.
-- When a table is retired only through contexts that neither served
-  it nor marked a job on it, its opaque marks stay in the shared
-  authority until a context that did retires it, or the store handle
-  closes.
 
 ## Async expiry/GC
 
@@ -1290,9 +1277,7 @@ joined attachments as canceled (best effort; already-terminal ones
 keep their fate), keeps detached idle records for a later interval,
 and ends the provider interval without stopping the RTS
 (`cbits/rts_bootstrap.c`); closing the backend releases digest
-contexts and drops the key maps. `validateFinalize` in
-`src/Haskoki/Runtime/Lifecycle.hs` governs only the internal
-`Lifecycle.finalize` API, not the shipped `C_Finalize` path. The provider starts the RTS with
+contexts and drops the key maps. The provider starts the RTS with
 one capability and ignores `GHCRTS` when it starts the RTS itself;
 a process that already runs a GHC RTS keeps its own capability
 count. Unload is pinned (`-z nodelete`

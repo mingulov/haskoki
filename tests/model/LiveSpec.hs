@@ -15,8 +15,9 @@ import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertEqual, assertFailure, testCase)
 
 import Haskoki.Der (curveTable, primeCurveBits)
-import Haskoki.Runtime.Config (Config (..), ControlCfg (..), defaultConfig, parseConfig)
+import Haskoki.Runtime.Config (Config (..), ControlCfg (..), defaultConfig)
 import Haskoki.Runtime.Live
+import ServedCalls (parseConfig)
 
 spec :: TestTree
 spec = testGroup "Live control"
@@ -294,6 +295,10 @@ caseWinners = do
     [[], [], ["fail C_Sign*:2:CKR_DEVICE_ERROR, call 2"]] (map (map firedText . efFired) patterns)
   output <- calls "output = [\"*:length:0\"]" (times 1 "C_Sign" ++ times 1 "C_GetSlotList")
   assertEqual "output only where bytes come out" [Just (Length 0), Nothing] (map (fmap fst . efOutput) output)
+
+-- | A call that no rule hits.
+noEffect :: Effect
+noEffect = Effect 0 False Nothing Nothing Nothing False [] 0 0 0 0
 
 -- | Every rule of the 0.8 pages, with its calls and codes.
 caseOldRules :: Assertion

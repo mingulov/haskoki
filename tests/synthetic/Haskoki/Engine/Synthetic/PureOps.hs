@@ -360,7 +360,6 @@ classMac (MacKMAC128 n c) kb input =
   prfBytes (frame ["haskoki-synth/class-mac/v1", kb, "KMAC128", c, input]) n
 classMac (MacKMAC256 n c) kb input =
   prfBytes (frame ["haskoki-synth/class-mac/v1", kb, "KMAC256", c, input]) n
-classMac _ _ _ = BS.empty
 
 -- | Class-interface signature: 64-byte domain-separated expansion
 -- over the signing identity, the encoding tag, and the input. Raw

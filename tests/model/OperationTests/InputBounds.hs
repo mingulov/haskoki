@@ -84,7 +84,6 @@ import Haskoki.Operation.KeyManagement (ckkRsa, ckoPrivateKey, ckoPublicKey)
 import Haskoki.Operation.Message
   ( MsgBegin (..)
   , MsgNext (..)
-  , messageBuffered
   , planMessageBegin
   , planMessageNext
   )
@@ -113,6 +112,7 @@ import Haskoki.Types
   )
 import TestSession (testSession)
 import OperationTests.Fixtures
+import ServedCalls (messageBuffered)
 
 -- ---------------------------------------------------------------------------
 -- Part D: accumulation length preflight

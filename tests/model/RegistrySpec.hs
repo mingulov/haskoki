@@ -27,7 +27,6 @@ import Haskoki.Registry
   , KeySizeUnit (..)
   , MechanismId (..)
   , MechanismName
-  , MechanismStatus (..)
   , Operation (..)
   , ParameterCodec (..)
   , Registry
@@ -36,10 +35,8 @@ import Haskoki.Registry
   , SourceRef (..)
   , behaviorIds
   , curatedRegistry
-  , describeStatus
   , emptyRegistry
   , inventoryIds
-  , isExecutable
   , lookupBehavior
   , mechanismList
   , mkCapabilities
@@ -50,6 +47,7 @@ import Haskoki.Registry
 import Haskoki.Registry.Generated (mustGeneratedId)
 import qualified Haskoki.Registry.Generated as Gen
 import Haskoki.Types (ObjectId (..), Pkcs11Version (..), Revision (..), SlotId (..))
+import RegistryStatus (MechanismStatus (..), describeStatus, isExecutable)
 
 -- | A client may take the smallest or the largest key that a mechanism
 -- offers.

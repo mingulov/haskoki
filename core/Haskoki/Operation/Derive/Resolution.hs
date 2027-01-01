@@ -97,37 +97,27 @@ data LenDefault
 resolveBase
   :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectState, ByteString)
-resolveBase model st dMech baseH = case resolveHandle model baseH of
-  Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
-    "unknown or destroyed base-key handle")
-  Just ost
-    | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
-        "base key not visible in this session")
-    | Map.lookup AttrDerive (osAttrs ost) /= Just (ValBool True) ->
-        Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-          "base key does not permit derivation")
-    | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
-        "mechanism is not in the key's allowed list")
-    | otherwise -> case keyBytesOf ost of
-        Nothing -> Left (KeyDeny CKR_GENERAL_ERROR
-          "base key lacks material")
-        Just mat -> Right (ost, mat)
+resolveBase = resolveBaseMarked True
 
--- | Resolve the base key ignoring CKA_DERIVE: known handle,
--- session-visible, mechanism allowed, stored material present.
--- The pub-from-priv
--- row is the only derive allowed to skip the mark (same
--- denials otherwise, one implementation shape with
--- 'resolveBase').
+-- | The same without the derive mark: the public key of a private one
+-- is the only derivation that may skip it.
 resolveBaseAnyMark
   :: Model -> SessionState -> MechanismId -> ExternalHandle
   -> Either KeyDeny (ObjectState, ByteString)
-resolveBaseAnyMark model st dMech baseH = case resolveHandle model baseH of
+resolveBaseAnyMark = resolveBaseMarked False
+
+resolveBaseMarked
+  :: Bool -> Model -> SessionState -> MechanismId -> ExternalHandle
+  -> Either KeyDeny (ObjectState, ByteString)
+resolveBaseMarked marked model st dMech baseH = case resolveHandle model baseH of
   Nothing -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
     "unknown or destroyed base-key handle")
   Just ost
     | not (objectVisible st ost) -> Left (KeyDeny CKR_KEY_HANDLE_INVALID
         "base key not visible in this session")
+    | marked && Map.lookup AttrDerive (osAttrs ost) /= Just (ValBool True) ->
+        Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
+          "base key does not permit derivation")
     | not (mechAllowed dMech ost) -> Left (KeyDeny CKR_KEY_FUNCTION_NOT_PERMITTED
         "mechanism is not in the key's allowed list")
     | otherwise -> case keyBytesOf ost of

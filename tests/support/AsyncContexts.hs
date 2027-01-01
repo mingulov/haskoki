@@ -7,7 +7,6 @@ module AsyncContexts
   ( withBareCtx
   , withStoreCtx
   , openCtx
-  , openSiblingCtx
   , closeCtx
   , ctxDetach
   , initDigestOn
@@ -56,8 +55,6 @@ import Haskoki.Runtime.Detached
   )
 import Haskoki.Runtime.Lifecycle
   ( Env
-  , defaultInitArgs
-  , initialize
   , newEnv
   , publish
   , seatToken
@@ -76,7 +73,6 @@ import Haskoki.Transition (finishEffect, planCall)
 import Haskoki.Types
   ( Generation (..)
   , JobId
-  , Outcome (..)
   , Pkcs11Version (..)
   , SessionId (..)
   , SlotId (..)
@@ -94,10 +90,6 @@ withStoreCtx store = bracket (openCtx (Just store)) closeCtx
 openCtx :: Maybe Store -> IO AsyncCtx
 openCtx mStore = do
   env <- newEnv defaultRules
-  ini <- initialize env defaultInitArgs
-  case ini of
-    OutcomeOk () -> pure ()
-    OutcomeErr c -> assertFailure ("init failed: " ++ show c)
   seatToken env (SlotId 0) >>= assertEqual "seat ok" (Right ())
   sid <- openSession env
   detach <- traverse homeDetach mStore
@@ -111,14 +103,6 @@ openCtx mStore = do
   where
     homeDetach store = openDetached store (TokenId 1)
       >>= either (\e -> assertFailure ("openDetached failed: " ++ show e)) pure
-
--- | The context of a second session of the same instance. It shares
--- everything but the live jobs, and closes with the first one.
-openSiblingCtx :: AsyncCtx -> IO AsyncCtx
-openSiblingCtx c = do
-  sid <- openSession (acEnv c)
-  enableAsyncSession (acTable c) sid
-  newAsyncCtx (acEnv c) (acBackend c) sid (acTable c) (acDetach c)
 
 openSession :: Env -> IO SessionId
 openSession env = do
@@ -152,7 +136,7 @@ initDigestOn c = do
     Execute res (EffectCrypto fx) -> do
       done <- runEffect (acBackend c) (const Nothing) fx
       m2 <- snapshotModel (acEnv c)
-      case finishEffect defaultRules m2 res done of
+      case finishEffect m2 res done of
         Left rej -> assertFailure ("digest-init finish rejected: " ++ show rej)
         Right pc -> publish (acEnv c) (pcDelta pc) >>= assertEqual "digest-init publishes" (Right ())
     other -> assertFailure ("digest-init did not plan execute: " ++ show other)

@@ -315,7 +315,7 @@ runCountingInit
 runCountingInit be model req = case planCall defaultRules model req of
   Execute res (EffectCrypto (FxDigestInit _)) -> do
     crypto <- runEffect be resolver (FxDigestInit sha256Mech)
-    case finishEffect defaultRules model res crypto of
+    case finishEffect model res crypto of
       Left rej -> assertFailure ("init rejected: " ++ show (rejCode rej))
       Right pc -> case publishDelta model (pcDelta pc) of
         Left fault -> assertFailure ("init fault: " ++ show fault)
@@ -341,7 +341,7 @@ caseDigestStreamsFeeds = do
             assertEqual "feed names the stream" rid rid'
             assertEqual "feed carries the part" part part'
             crypto <- runEffect be resolver fx
-            case finishEffect defaultRules m res crypto of
+            case finishEffect m res crypto of
               Left rej ->
                 assertFailure ("feed rejected: " ++ show (rejCode rej))
               Right pc -> case publishDelta m (pcDelta pc) of
@@ -359,7 +359,7 @@ caseDigestStreamsFeeds = do
     Execute res (EffectCrypto fx@(FxDigestConsume rid')) -> do
       assertEqual "consume names the stream" rid rid'
       crypto <- runEffect be resolver fx
-      case finishEffect defaultRules m3 res crypto of
+      case finishEffect m3 res crypto of
         Left rej -> assertFailure ("final rejected: " ++ show (rejCode rej))
         Right pc -> do
           assertEqual "final carries the stream release"
@@ -403,7 +403,7 @@ caseRejectedOneShotsDrainBackend = do
       (m1, rid) <- case planCall defaultRules m iReq of
         Execute res (EffectCrypto (FxDigestInit _)) -> do
           crypto <- runEffect be resolver (FxDigestInit sha256Mech)
-          case finishEffect defaultRules m res crypto of
+          case finishEffect m res crypto of
             Left rej -> assertFailure ("init rejected: " ++ show (rejCode rej))
             Right pc -> case publishDelta m (pcDelta pc) of
               Left fault -> assertFailure ("init fault: " ++ show fault)
@@ -416,7 +416,7 @@ caseRejectedOneShotsDrainBackend = do
         Execute res (EffectCrypto (FxDigestFeed rid' _)) -> do
           assertEqual "feed names the stream" rid rid'
           crypto <- runEffect be resolver (FxDigestFeed rid "abc")
-          case finishEffect defaultRules m1 res crypto of
+          case finishEffect m1 res crypto of
             Left rej ->
               assertFailure ("feed rejected: " ++ show (rejCode rej))
             Right pc -> case publishDelta m1 (pcDelta pc) of
@@ -447,7 +447,7 @@ caseDigestE2E = withBackend $ \env -> do
   m1 <- case planCall defaultRules m0 iReq of
     Execute res (EffectCrypto fx@(FxDigestInit _)) -> do
       crypto <- runEffect env resolver fx
-      case finishEffect defaultRules m0 res crypto of
+      case finishEffect m0 res crypto of
         Left rej -> assertFailure ("init rejected: " ++ show (rejCode rej))
         Right pc -> case publishDelta m0 (pcDelta pc) of
           Left fault -> assertFailure ("init fault: " ++ show fault)
@@ -462,7 +462,7 @@ caseDigestE2E = withBackend $ \env -> do
     other -> assertFailure ("expected Execute, got: " ++ show other)
   crypto <- runEffect env resolver (FxDigest sha256Mech "abc")
   _ <- expectBytes crypto
-  case finishEffect defaultRules m2 res crypto of
+  case finishEffect m2 res crypto of
     Left rej -> assertFailure ("finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       assertEqual "commit code" CKR_OK (pcCode pc)
@@ -1015,7 +1015,7 @@ caseSignE2E = withBackend $ \env -> do
     Execute r (O.EffectCrypto e) -> pure (r, e)
     other -> assertFailure ("expected Execute, got: " ++ show other)
   crypto <- runEffect env resolver fx
-  case finishEffect defaultRules m1 res crypto of
+  case finishEffect m1 res crypto of
     Left rej -> assertFailure ("finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       out <- commitBytes pc
@@ -1037,7 +1037,7 @@ caseVerifyE2E = withBackend $ \env -> do
     Execute r (O.EffectCrypto e) -> pure (r, e)
     other -> assertFailure ("expected Execute, got: " ++ show other)
   crypto <- runEffect env resolver fx
-  m1b <- case finishEffect defaultRules m1 res crypto of
+  m1b <- case finishEffect m1 res crypto of
     Left rej -> assertFailure ("finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       assertEqual "valid commits OK" CKR_OK (pcCode pc)
@@ -1049,7 +1049,7 @@ caseVerifyE2E = withBackend $ \env -> do
     Execute r (O.EffectCrypto e) -> pure (r, e)
     other -> assertFailure ("expected Execute, got: " ++ show other)
   crypto2 <- runEffect env resolver fx2
-  case finishEffect defaultRules m2 res2 crypto2 of
+  case finishEffect m2 res2 crypto2 of
     Left rej -> assertFailure ("finish rejected: " ++ show (rejCode rej))
     Right pc -> assertEqual "mismatch commits INVALID" CKR_SIGNATURE_INVALID (pcCode pc)
 
@@ -1113,7 +1113,7 @@ caseGcmCheckedVector = withBackend $ \env -> do
   assertEqual "traced seal equals the independent vector"
     (wantCt <> wantTag) sealed
   -- Stage 6: finish + commit carry the sealed bytes.
-  case finishEffect defaultRules m1 res ((GotBytes sealed)) of
+  case finishEffect m1 res ((GotBytes sealed)) of
     Left rej -> assertFailure ("finish rejected: " ++ show (rejCode rej))
     Right pc -> do
       out <- commitBytes pc

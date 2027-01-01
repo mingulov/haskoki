@@ -271,6 +271,19 @@ withRecoverSlot ops kind role = case lookupSingle ops kind of
     Nothing -> Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
       "not a recovery operation")
 
+-- | The recovery operation of a slot that has taken no input yet.
+startRecover
+  :: SessionOps -> SlotKind -> RecoverRole
+  -> Either StepDeny (SlotCommon, RecoverSpec)
+startRecover ops kind role = withRecoverSlot ops kind role >>= fresh
+  where
+    fresh (sc, spec)
+      | isJust (stagedOf sc) = Left (mkDeny CKR_OPERATION_NOT_INITIALIZED
+          "operation is finalized; retry the staged output instead")
+      | bufferedLen sc > 0 = Left (mkDeny CKR_OPERATION_ACTIVE
+          "recovery input already buffered")
+      | otherwise = Right (sc, spec)
+
 -- | Buffer data to sign or verify. Too much of it refuses with the data
 -- length code, which names what is wrong (#96).
 appendSignatureIn :: SlotCommon -> ByteString -> Either StepDeny SlotCommon
@@ -791,15 +804,9 @@ planSignRecoverOneShot
   :: SessionOps -> SessionState -> String -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
 planSignRecoverOneShot ops st _name input =
-  case withRecoverSlot ops SlotSign RoleSignRecover of
+  case startRecover ops SlotSign RoleSignRecover of
     Left d -> (ops, st, denyOutcome d)
-    Right (sc, spec) -> case stagedOf sc of
-      Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-        "operation is finalized; retry the staged output instead"))
-      Nothing
-        | bufferedLen sc > 0 ->
-            (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
-              "recovery input already buffered"))
+    Right (sc, spec)
         | BS.length input + signRecoverAllowance sc spec > rsCapacity spec
             || BS.null input && commonMech sc == MechanismId ckm_RSA_X_509 ->
             ( removeSingle SlotSign ops
@@ -891,15 +898,9 @@ planVerifyRecoverOneShot
   :: SessionOps -> SessionState -> String -> ByteString
   -> (SessionOps, SessionState, StepOutcome)
 planVerifyRecoverOneShot ops st _name sig =
-  case withRecoverSlot ops SlotVerify RoleVerifyRecover of
+  case startRecover ops SlotVerify RoleVerifyRecover of
     Left d -> (ops, st, denyOutcome d)
-    Right (sc, spec) -> case stagedOf sc of
-      Just _ -> (ops, st, denyOutcome (mkDeny CKR_OPERATION_NOT_INITIALIZED
-        "operation is finalized; retry the staged output instead"))
-      Nothing
-        | bufferedLen sc > 0 ->
-            (ops, st, denyOutcome (mkDeny CKR_OPERATION_ACTIVE
-              "recovery input already buffered"))
+    Right (sc, spec)
         | BS.length sig <= rsTagLen spec
             && not (isRecoverRsa (commonMech sc)) ->
             ( removeSingle SlotVerify ops

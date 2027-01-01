@@ -6,7 +6,6 @@ module Haskoki.Runtime.Storage.SQLite.Commit
   ) where
 
 import Control.Concurrent.MVar (modifyMVar_, readMVar)
-import Control.Exception (mask_)
 import Data.IORef (readIORef, writeIORef)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
@@ -186,28 +185,19 @@ protocolLocked conn db delta0 = do
           eValid <- validateDelta db (sqLimits conn) delta
           case eValid of
             Left err -> pure (NotCommitted err)
-            Right () -> do
-              preFailed <- fiFire inj FaultBeforeCommit
-              if preFailed
-                then pure (NotCommitted (StoreIO "injected pre-commit failure"))
-                else mask_ $ do
-                  fiOnMasked inj
-                  fullDisk <- fiFire inj FaultFullDisk
-                  eTxn <-
-                    if fullDisk
-                      then pure (Left (TxnRolledBack (StoreFull "disk full (injected)")))
-                      else runTxn delta
-                  result <- case eTxn of
-                    Left failure -> settleTxnFailure conn db (Just affected) failure
-                    Right doomed -> do
-                      ambiguous <- fiFire inj FaultAmbiguousCommit
-                      if ambiguous
-                        then resolveAmbiguous inj qVar sVar reload (effectiveDelta doomed delta) affected
-                        else do
-                          bumpCommits sVar
-                          postCommitTail inj qVar sVar affected
-                  fiOnResult inj result
-                  pure result
+            Right () ->
+              withFaults inj NotCommitted (runTxn delta) $ \eTxn -> do
+                result <- case eTxn of
+                  Left failure -> settleTxnFailure conn db (Just affected) failure
+                  Right doomed -> do
+                    ambiguous <- fiFire inj FaultAmbiguousCommit
+                    if ambiguous
+                      then resolveAmbiguous inj qVar sVar reload (effectiveDelta doomed delta) affected
+                      else do
+                        bumpCommits sVar
+                        postCommitTail inj qVar sVar affected
+                fiOnResult inj result
+                pure result
   where
     -- One transaction. The body stops at its first failed
     -- statement ('runBody'), so after a body or COMMIT failure

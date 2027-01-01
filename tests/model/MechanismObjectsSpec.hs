@@ -34,7 +34,6 @@ import Haskoki.Object
   )
 import Haskoki.Object.Mechanisms
   ( firstMechanism
-  , mechanismFlags
   , mechanismSets
   , mechanismTable
   )
@@ -73,6 +72,10 @@ mlkemMech = MechanismId ckm_ML_KEM
 
 slhdsaMech :: MechanismId
 slhdsaMech = MechanismId ckm_SLH_DSA
+
+-- | The flags word of the table row of a mechanism.
+mechanismFlags :: MechanismId -> Maybe Word64
+mechanismFlags mid = lookup mid [(m, f) | (m, f, _) <- mechanismTable]
 
 caseFlags :: IO ()
 caseFlags = do

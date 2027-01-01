@@ -8,6 +8,7 @@ module Haskoki.Runtime.Storage.SQLite.Txn
   , endFailedTxn
   , withCleanupError
   , settleTxnFailure
+  , withFaults
   , reserveJobIdConn
   , reserveLocked
   , resolveAmbiguousReserve
@@ -153,39 +154,46 @@ reserveJobIdConn :: SQLiteConn -> IO (Either StoreError Word64)
 reserveJobIdConn conn =
   withLive conn Left (reserveLocked conn)
 
+-- | Run a transaction between the fault points that the tests use. Once
+-- it starts nothing interrupts it before its result is settled.
+withFaults
+  :: FaultInjector -> (StoreError -> a) -> IO (Either TxnFailure b)
+  -> (Either TxnFailure b -> IO a) -> IO a
+withFaults inj refused run settle = do
+  preFailed <- fiFire inj FaultBeforeCommit
+  if preFailed
+    then pure (refused (StoreIO "injected pre-commit failure"))
+    else mask_ $ do
+      fiOnMasked inj
+      fullDisk <- fiFire inj FaultFullDisk
+      (if fullDisk
+        then pure (Left (TxnRolledBack (StoreFull "disk full (injected)")))
+        else run) >>= settle
+
 -- | The reservation flow with the connection guard already held.
 reserveLocked :: SQLiteConn -> S.Database -> IO (Either StoreError Word64)
 reserveLocked conn db = do
   let inj = sqInjector conn
       sVar = sqStats conn
-  preFailed <- fiFire inj FaultBeforeCommit
-  if preFailed
-    then pure (Left (StoreIO "injected pre-commit failure"))
-    else mask_ $ do
-      fiOnMasked inj
-      fullDisk <- fiFire inj FaultFullDisk
-      eTxn <-
-        if fullDisk
-          then pure (Left (TxnRolledBack (StoreFull "disk full (injected)")))
-          else runReserveTxn db
-      (classification, ePid) <- case eTxn of
-        -- A store-wide reservation names no token: an unresolved
-        -- outcome quarantines every token (the
-        -- 'resolveAmbiguousReserve' precedent). A reservation
-        -- that fails returns no id either way, so an advance that
-        -- did land only leaves a gap, never a reuse.
-        Left failure -> do
-          classification <- settleTxnFailure conn db Nothing failure
-          pure (classification, Left (txnFailureError failure))
-        Right (pid, advanced, old) -> do
-          ambiguous <- fiFire inj FaultAmbiguousCommit
-          if ambiguous
-            then resolveAmbiguousReserve conn db pid advanced old
-            else do
-              bumpCommits sVar
-              pure (Committed, Right pid)
-      fiOnResult inj classification
-      pure ePid
+  withFaults inj Left (runReserveTxn db) $ \eTxn -> do
+    (classification, ePid) <- case eTxn of
+      -- A store-wide reservation names no token: an unresolved
+      -- outcome quarantines every token (the
+      -- 'resolveAmbiguousReserve' precedent). A reservation
+      -- that fails returns no id either way, so an advance that
+      -- did land only leaves a gap, never a reuse.
+      Left failure -> do
+        classification <- settleTxnFailure conn db Nothing failure
+        pure (classification, Left (txnFailureError failure))
+      Right (pid, advanced, old) -> do
+        ambiguous <- fiFire inj FaultAmbiguousCommit
+        if ambiguous
+          then resolveAmbiguousReserve conn db pid advanced old
+          else do
+            bumpCommits sVar
+            pure (Committed, Right pid)
+    fiOnResult inj classification
+    pure ePid
   where
     -- One transaction; a failure ends it by the native state
     -- ('endFailedTxn').
