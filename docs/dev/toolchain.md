@@ -169,7 +169,7 @@ scripts:
 | --- | --- |
 | `bash scripts/run-gates.sh static` | generated files and sources agree; no build, under a minute |
 | `bash scripts/run-gates.sh quick` | static, build, all Haskell suites |
-| `bash scripts/run-gates.sh` | quick, C drivers, release bundle, install test on every supported system, pkcs11-check fast lane |
+| `bash scripts/run-gates.sh` | quick, C drivers, source package, release bundle, install test on every supported system, pkcs11-check fast lane |
 
 CI adds the pkcs11-check run with test vectors, the source package, the USDT
 build and the demo image. On arm64 it runs the Haskell suites, the C drivers,

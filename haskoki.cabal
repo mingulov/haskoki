@@ -29,7 +29,6 @@ extra-doc-files:
   docs/*.md
   docs/*.json
   docs/dev/*.md
-  docs/dev/*.json
   docs/release-results/*.json
 -- Source-package completeness: c-sources/.hs modules ship
 -- automatically; everything else the build or the test suites read

@@ -2,9 +2,10 @@
 # Local gates. Everything runs in the toolchain image (docs/dev/toolchain.md).
 #   bash scripts/run-gates.sh static   build-free checks (seconds)
 #   bash scripts/run-gates.sh quick    static + build + Haskell suites
-#   bash scripts/run-gates.sh          quick + C drivers + release bundle +
-#                                      install test + pkcs11-check fast lane
-# The demo image, the KAT vectors and the sdist rebuild run in CI.
+#   bash scripts/run-gates.sh          quick + C drivers + source package +
+#                                      release bundle + install test +
+#                                      pkcs11-check fast lane
+# The demo image and the KAT vectors run in CI.
 # The build is incremental; for a warning-proof clean build run `cabal clean`
 # first (CI always builds clean).
 set -euo pipefail
@@ -30,6 +31,9 @@ in_image bash scripts/build-and-test.sh $FLAGS
 
 step C drivers
 in_image bash scripts/run-drivers.sh
+
+step source package
+in_image bash scripts/test-sdist.sh
 
 step release bundle and install test
 in_image scripts/make-release.sh --builddir dist-bundle --source-rev "$(git rev-parse HEAD)"
