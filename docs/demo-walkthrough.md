@@ -214,6 +214,9 @@ The proxy imposes its own separate request limit.
   `CKF_EC_COMPRESS`. ECDH takes a compressed point of the other side.
 - RSA private keys with more than two primes: PKCS#11 has attributes for two, so
   `C_UnwrapKey` answers `CKR_WRAPPED_KEY_INVALID`.
+- `C_UnwrapKey` of an ML-DSA or ML-KEM key that holds only the seed
+  (`CKR_WRAPPED_KEY_INVALID`). The expanded key alone or both forms work, and
+  `C_CreateObject` takes a seed alone.
 - ML-KEM into an AES-128 key (`CKR_TEMPLATE_INCONSISTENT`).
 - PBKDF2 with more than 16,777,216 iterations.
 - `CKA_CHECK_VALUE` is answered for secret keys and certificates only. A block
