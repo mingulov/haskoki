@@ -33,6 +33,7 @@ spec = testGroup "key import"
   , testCase "stored provider DER reads back the raw key value" caseRawValueOfStoredDer
   , testCase "keys without a CKA_VALUE report none" caseNoValueAttribute
   , testCase "a private key seed must match its value" caseSeedMatchesValue
+  , testCase "a key that the engine cannot check is not stored" caseUncheckedKeyIsNotStored
   , testCase "a seed alone imports the expanded private key" caseSeedOnlyImport
   , testCase "off-curve public points refuse on every curve" caseOffCurvePoints
   , testCase "asymmetric classes refuse symmetric key types" caseClassTypePairs

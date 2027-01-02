@@ -27,6 +27,7 @@ Answers every open report about 0.9. Detail in
 - ML-DSA, SLH-DSA and ML-KEM pairs need `CKA_PARAMETER_SET`; broken ML-DSA and ML-KEM private
   keys are refused when they come in.
 - HOTP signatures are a `CK_OTP_SIGNATURE_INFO`.
+- The USDT probes fire only with `usdt = true` in the configuration. They are in every build.
 - The IV counters of AEAD messages belong to the key and stay over a restart.
 - Several return values, see the notes.
 - Less memory and time for large inputs, full stores and calls with many parts.

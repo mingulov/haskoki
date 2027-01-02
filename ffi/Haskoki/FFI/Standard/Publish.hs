@@ -114,6 +114,7 @@ import Haskoki.Operation.KeyManagement
   ( ecKeyPairGenMech
   , rsaKeyPairGenMech
   )
+import Haskoki.Operation.Effect (engineErrorCode)
 import Haskoki.Outcome
   ( DeltaOp (..)
   , NativeOutput (..)
@@ -885,6 +886,7 @@ faultRv fault = case fault of
   FaultAttributeValue _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
   FaultKeyMaterial _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
   FaultKeySeed _ -> rvOf CKR_TEMPLATE_INCONSISTENT
+  FaultEngine err -> rvOf (engineErrorCode err)
   _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:

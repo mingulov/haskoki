@@ -36,6 +36,7 @@ module ImportTests.Classical
   , caseSecretRefusesAsymmetric
   , caseSecretRequiresKeyType
   , caseSeedMatchesValue
+  , caseUncheckedKeyIsNotStored
   , caseSeedOnlyImport
   , caseValueConflict
   , caseViewForFindAgreement
@@ -609,6 +610,32 @@ caseSeedMatchesValue = withRealEnv $ \env -> do
         assertBool (label ++ ": stored") (isRight kept)
       Reject rej -> assertFailure (label ++ ": refused " ++ show (rejCode rej))
       Execute _ _ -> assertFailure (label ++ ": must not execute")
+
+-- | An engine that cannot answer, here because it is closed, says nothing
+-- about a key: it is not stored, and the fault keeps the engine's error.
+caseUncheckedKeyIsNotStored :: IO ()
+caseUncheckedKeyIsNotStored = do
+  m0 <- seedModel
+  st <- getSession m0
+  (closed, imports) <- withRealEnv $ \env -> do
+    imports <- seededImports
+    planned <- mapM (\(label, tmpl, seed, _) -> mapM (\(what, t) ->
+        (,) (label ++ what) <$> checkedCreate env m0 st t)
+      [ (" with its seed", tmpl ++ [(AttrSeed, ValBytes seed)])
+      , (" with a foreign seed", tmpl ++ [(AttrSeed, ValBytes (BS.map complement seed))])
+      , (" without a seed", tmpl) ]) imports
+    aes <- checkedCreate env m0 st
+      [ (AttrClass, ValULong 4), (AttrKeyType, ValULong 0x1f), (AttrValue, ValBytes (BS.replicate 16 0))
+      , (AttrCheckValue, ValBytes (BS.pack [0x66, 0xe9, 0x4b])) ]
+    pure (env, ("AES with its check value", aes) : concat planned)
+  mapM_ (\(label, res) -> case res of
+    Immediate c -> do
+      settled <- settleComputed closed (pcDelta c)
+      case settled of
+        Left (FaultEngine _) -> pure ()
+        Left other -> assertFailure (label ++ ": " ++ show other)
+        Right _ -> assertFailure (label ++ ": stored")
+    _ -> assertFailure (label ++ ": no plan")) imports
 
 -- | A seed without a value stores the same object as the seed next
 -- to its expanded value. SLH-DSA defines no seed import, so it still

@@ -26,7 +26,7 @@ import Data.Map.Strict (Map)
 
 import Haskoki.Attribute (AttributeType, AttributeValue)
 import Haskoki.Model (SessionState)
-import Haskoki.Operation.Effect (CryptoCause (..), CryptoEffect)
+import Haskoki.Operation.Effect (CryptoCause (..), CryptoEffect, CryptoError)
 import Haskoki.Operation.State (SessionOps, SlotKind)
 import Haskoki.Request (FunctionId, OutputIntent, OutputRegion)
 import Haskoki.Session (SessionLogin, TokenAuth)
@@ -179,6 +179,7 @@ data ModelFault
   | FaultAttributeValue !String
   | FaultKeyMaterial !String -- ^ a key that the engine cannot load
   | FaultKeySeed !String -- ^ a seed that is not the one of the key
+  | FaultEngine !CryptoError -- ^ the engine could not check an object
   | FaultInternal !String
   deriving (Eq, Show)
 

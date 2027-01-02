@@ -33,31 +33,41 @@ fillComputed be names ost = do
   let attrs = osAttrs ost
       wanted = [ t | t <- computedAttrs, t `elem` names
                , t /= AttrCheckValue || Map.notMember t attrs ]
-  new <- mapM (\t -> fmap ((,) t . ValBytes) <$> compute be t attrs) wanted
-  pure ost { osAttrs = Map.union (Map.fromList [e | Just e <- new]) attrs }
+  new <- mapM (\t -> fmap (fmap ((,) t . ValBytes)) <$> compute be t attrs) wanted
+  pure ost { osAttrs = Map.union (Map.fromList [e | Right (Just e) <- new]) attrs }
+
+-- | What the engine says about its input: a value, 'Nothing' when it
+-- refuses it, or the fault when it could not tell (no memory, for one).
+-- An object must not be stored then.
+type Verdict a = Either ModelFault (Maybe a)
+
+verdict :: EngineResult a -> Verdict a
+verdict r = case r of
+  EngineOk a -> Right (Just a)
+  EngineFail (CryptoBadKey _ _) -> Right Nothing
+  EngineFail (CryptoBadParam _ _) -> Right Nothing
+  EngineFail (CryptoUnsupported _ _) -> Right Nothing
+  EngineFail err -> Left (FaultEngine err)
 
 compute
   :: CryptoBackend b
-  => BackendEnv b -> AttributeType -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+  => BackendEnv b -> AttributeType -> Map AttributeType AttributeValue -> IO (Verdict ByteString)
 compute be t attrs = case t of
   AttrCheckValue -> checkValue be attrs
   AttrPublicKeyInfo -> publicKeyInfo be attrs
-  _ -> pure Nothing
+  _ -> pure (Right Nothing)
 
 -- | @CKA_PUBLIC_KEY_INFO@ of a key: a public key is stored in this
 -- form, a private key gives it.
 publicKeyInfo
   :: CryptoBackend b
-  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Verdict ByteString)
 publicKeyInfo be attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrValue attrs) of
   (Just (ValULong c), Just (ValBytes mat))
-    | c == mustClassId "CKO_PUBLIC_KEY" -> pure (Just mat)
-    | c == mustClassId "CKO_PRIVATE_KEY" -> do
-        r <- pubFromPriv be (KeyDer (exportPrivateKeyInfo attrs mat))
-        pure $ case r of
-          EngineOk spki -> Just spki
-          EngineFail _ -> Nothing
-  _ -> pure Nothing
+    | c == mustClassId "CKO_PUBLIC_KEY" -> pure (Right (Just mat))
+    | c == mustClassId "CKO_PRIVATE_KEY" ->
+        verdict <$> pubFromPriv be (KeyDer (exportPrivateKeyInfo attrs mat))
+  _ -> pure (Right Nothing)
 
 -- | What only the engine can say about new objects. A computed value
 -- that a template supplies must be the right one (PKCS#11 v3.2 section
@@ -74,8 +84,7 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
         broken <- brokenKey attrs
         case broken of
           Just fault -> pure (Left fault)
-          Nothing -> maybe (Left (FaultAttributeValue "a supplied value is not the computed one"))
-            (\a -> Right (DeltaCreateObjectFull oid a owner slot)) <$> attrsOf attrs
+          Nothing -> fmap (\a -> DeltaCreateObjectFull oid a owner slot) <$> attrsOf attrs
       _ -> pure (Right op)
     brokenKey attrs
       | has AttrClass (mustClassId "CKO_PRIVATE_KEY")
@@ -83,41 +92,39 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
       , Map.lookup AttrLocal attrs /= Just (ValBool True)
       , Just (ValBytes mat) <- Map.lookup AttrValue attrs = do
           let whole = exportPrivateKeyInfo attrs mat
-          foreign' <- maybe (pure False) (notTheSeedOf (pqcExpandedOfPkcs8 whole)) (pqcSeedPkcs8 attrs)
-          if foreign'
-            then pure (Just (FaultKeySeed "the seed is not the one of the private key"))
-            else do
-              r <- checkKey be KeyHalfPrivate whole
-              pure $ case r of
-                EngineFail (CryptoBadKey _ _) -> Just (FaultKeyMaterial "the engine refuses this private key")
-                _ -> Nothing
+          -- Without a seed, or one of its own, the key as a whole is next.
+          seed <- maybe (pure (Right True)) (seedOf (pqcExpandedOfPkcs8 whole)) (pqcSeedPkcs8 attrs)
+          case seed of
+            Left fault -> pure (Just fault)
+            Right False -> pure (Just (FaultKeySeed "the seed is not the one of the private key"))
+            Right True -> either Just
+              (maybe (Just (FaultKeyMaterial "the engine refuses this private key")) (const Nothing))
+              . verdict <$> checkKey be KeyHalfPrivate whole
       | otherwise = pure Nothing
       where
         has t v = Map.lookup t attrs == Just (ValULong v)
-        notTheSeedOf expanded seed = do
-          r <- checkKey be KeyHalfPrivate seed
-          pure $ case r of
-            EngineOk der -> pqcExpandedOfPkcs8 der /= expanded
-            EngineFail (CryptoBadKey _ _) -> True
-            EngineFail _ -> False
+        seedOf expanded seed =
+          fmap (maybe False ((== expanded) . pqcExpandedOfPkcs8)) . verdict <$> checkKey be KeyHalfPrivate seed
     attrsOf attrs = go attrs
       [ (t, v) | t <- computedAttrs, Just (ValBytes v) <- [Map.lookup t attrs], not (BS.null v)
       -- A certificate keeps what the caller says about its key.
       , t /= AttrPublicKeyInfo || isKeyClass attrs ]
-    go attrs [] = pure (Just attrs)
+    go attrs [] = pure (Right attrs)
     go attrs ((t, v) : rest) = do
       let bare = Map.delete t attrs
       right <- compute be t bare
-      same <- if t == AttrPublicKeyInfo && right /= Just v
-        then (== right) <$> encodedAgain v
-        else pure (right == Just v)
-      if same then go bare rest else pure Nothing
-    -- One key has several encodings (compressed points).
-    encodedAgain v = do
-      r <- checkKey be KeyHalfPublic v
-      pure $ case r of
-        EngineOk der -> Just der
-        EngineFail _ -> Nothing
+      same <- case right of
+        Right found
+          | found == Just v -> pure (Right True)
+          -- One key has several encodings (compressed points).
+          | t == AttrPublicKeyInfo ->
+              fmap (\again -> again /= Nothing && again == found) . verdict <$> checkKey be KeyHalfPublic v
+          | otherwise -> pure (Right False)
+        Left fault -> pure (Left fault)
+      case same of
+        Left fault -> pure (Left fault)
+        Right True -> go bare rest
+        Right False -> pure (Left (FaultAttributeValue "a supplied value is not the computed one"))
 
 -- | @CKA_CHECK_VALUE@: three bytes of the SHA-1 of a certificate, or
 -- of the encryption of a zero block with a secret key. A key without
@@ -125,16 +132,13 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
 -- generic secret, ChaCha20 and Salsa20 keys.
 checkValue
   :: CryptoBackend b
-  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Maybe ByteString)
+  => BackendEnv b -> Map AttributeType AttributeValue -> IO (Verdict ByteString)
 checkValue be attrs = case (ownsCheckValue attrs, Map.lookup AttrValue attrs) of
-  (True, Just (ValBytes v)) | not (BS.null v) -> first3 <$> case cipherOf v of
+  (True, Just (ValBytes v)) | not (BS.null v) -> fmap (fmap (BS.take 3)) . verdict <$> case cipherOf v of
     Just (spec, iv, block) -> cipherEncrypt be spec (KeyBytes v) iv (BS.replicate block 0)
     Nothing -> digestOneShot be D_SHA1 v
-  _ -> pure Nothing
+  _ -> pure (Right Nothing)
   where
-    first3 r = case r of
-      EngineOk out -> Just (BS.take 3 out)
-      EngineFail _ -> Nothing
     cipherOf v = case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
       (Just (ValULong c), Just (ValULong k))
         | isSecretClass c -> blockCipher k (BS.length v)
