@@ -79,8 +79,8 @@ docker run --rm --network none "$HASKOKI_IMAGE" check --mode direct --profile sm
 ```
 
 Expect `check-ok: zero findings` after several minutes. It is a smoke test with
-`pkcs11-check`, not a certification. The long `--profile full` run also expects
-zero findings and exit 0. The separate `compare` command exits 1 for
+`pkcs11-check`, not a certification. The long `--profile full` run
+lists [one known finding](release-results.md#current-result) and exits 1. The separate `compare` command exits 1 for
 [known proxy differences](release-results.md#run-and-interpret-the-checks).
 
 ## Try another process

@@ -130,6 +130,9 @@ They are on by default; `experimental_mechanisms = false` switches them off:
   mechanism type finds them, so a search for all objects does not list them;
   creation, copy, set and destroy refuse.
 
+`pkcs11-proxy-ng` 0.4.0 does not know the parameters of the KMAC, IKEv2 and mu mechanisms and
+refuses them ([#94](https://github.com/mingulov/pkcs11-proxy-ng/issues/94)).
+
 Switched off, every id above stays out of discovery and refuses with
 `CKR_MECHANISM_INVALID`, and no mechanism objects are found. Every other
 prospective id (SHAKE digest, composite, FrodoKEM) is undiscoverable and

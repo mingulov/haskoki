@@ -29,6 +29,7 @@ REASONS = {
     "app-mutexes": "the proxy refuses the mutexes of the application (CKR_CANT_LOCK)",
     "async": "the proxy does not forward C_AsyncComplete and C_AsyncGetID, " + ISSUE + "92",
     "blowfish-cbc": "the proxy does not know these Blowfish parameters, " + ISSUE + "90",
+    "draft-3.3": "the proxy does not know these parameters of the draft, " + ISSUE + "94",
     "hotp": "the proxy does not know CKM_HOTP for C_Sign, " + ISSUE + "87",
     "huge-length": "the proxy refuses a length over its message size itself (CKR_ARGUMENTS_BAD)",
     "message-parameter": "C_MessageEncryptInit of the proxy refuses this parameter, " + ISSUE + "89",

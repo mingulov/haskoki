@@ -1,1 +1,3 @@
-# Findings that both setups share. None are known at the moment.
+# Findings that both setups share.
+# pkcs11-check 0.5.1 expects another class than CKO_OTP_KEY; PKCS#11 3.2 says CKO_OTP_KEY (docs/dev/pkcs11-check-upstream-issues.md).
+failed test_mech_attribute.py::TestKeyAttributes::test_class_attribute[HOTP_KEY_GEN]

@@ -2,9 +2,11 @@
 
 ## Current result
 
-With Haskoki 0.10.0.0 and `pkcs11-check` 0.5.1, the smoke and full test
-selections reported no findings, directly or through the proxy. CI repeats this on every pull request
-and additionally runs the Wycheproof, ACVP and CCTV vectors.
+With Haskoki 0.10.0.0 and `pkcs11-check` 0.5.1, the smoke selection reports no finding and the
+full one reports one, directly and through the proxy: the checker expects
+[another class](dev/pkcs11-check-upstream-issues.md) for a generated HOTP key than the standard
+gives it. CI repeats this on every pull request and additionally runs the Wycheproof, ACVP and
+CCTV vectors.
 
 About half of the collected cases are skipped, mostly because they need a
 mechanism that Haskoki does not serve, and several hundred are expected
@@ -39,8 +41,8 @@ cases, excluding vector corpora, stress, fuzz, and slow tests. Timeouts are
 
 - The short demo expects `demo-ok: 8/8 verifications hold` and exit 0.
 - Smoke expects zero findings and exit 0 in either mode.
-- Full expects zero findings and exit 0. Raw `compare` exits 1 because of the
-  known proxy differences.
+- Full expects this one finding and exit 1. Raw `compare` exits 1 because of it and
+  of the known proxy differences.
 - The comparison classifier exits 0 when it sees only known lines.
 - Setup or argument trouble exits 2 from the image entrypoint.
 
