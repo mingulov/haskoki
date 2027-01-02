@@ -113,7 +113,7 @@ data KdfLayout
   = SecretFirst
     -- ^ @Z || i || info@: ANSI X9.63 and the concatenation of X9.42
   | CounterFirst
-    -- ^ @i || Z || info@: NIST SP 800-56A
+    -- ^ @i || Z || info@: NIST SP 800-56A; BLAKE2b has only this one
   | CounterInInfo !Int
     -- ^ @Z || info@, with @i@ in the four bytes at this place of the
     -- info: the ASN.1 form of X9.42
@@ -127,7 +127,7 @@ ecdhKdf :: Int -> Maybe (KdfLayout, Text)
 ecdhKdf code = lookup code $
   zip (0x02 : [0x05 .. 0x08] ++ [0x0a .. 0x0d]) (map (SecretFirst,) digests)
     ++ zip [0x0e .. 0x16] (map (CounterFirst,) digests)
-    ++ zip [0x17 ..] (map (SecretFirst,)
+    ++ zip [0x17 ..] (map (CounterFirst,)
          ["BLAKE2B_160", "BLAKE2B_256", "BLAKE2B_384", "BLAKE2B_512"])
   where
     digests =

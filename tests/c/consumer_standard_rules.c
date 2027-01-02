@@ -412,7 +412,8 @@ static void leg_curve_codes(void) {
 }
 
 /* 6.3.17: the null function takes no shared data; the SP800-56A functions
- * hash counter | Z | data, the X9.63 ones Z | counter | data. */
+ * hash counter | Z | data, the X9.63 ones Z | counter | data. BLAKE2b has
+ * SP800-56A only. */
 static void leg_ecdh_functions(void) {
   static const struct { CK_EC_KDF_TYPE x963, sp800; CK_MECHANISM_TYPE hash; } row[] = {
       {CKD_SHA1_KDF, CKD_SHA1_KDF_SP800, CKM_SHA_1},
@@ -423,7 +424,11 @@ static void leg_ecdh_functions(void) {
       {CKD_SHA3_224_KDF, CKD_SHA3_224_KDF_SP800, CKM_SHA3_224},
       {CKD_SHA3_256_KDF, CKD_SHA3_256_KDF_SP800, CKM_SHA3_256},
       {CKD_SHA3_384_KDF, CKD_SHA3_384_KDF_SP800, CKM_SHA3_384},
-      {CKD_SHA3_512_KDF, CKD_SHA3_512_KDF_SP800, CKM_SHA3_512}};
+      {CKD_SHA3_512_KDF, CKD_SHA3_512_KDF_SP800, CKM_SHA3_512},
+      {0, CKD_BLAKE2B_160_KDF, CKM_BLAKE2B_160},
+      {0, CKD_BLAKE2B_256_KDF, CKM_BLAKE2B_256},
+      {0, CKD_BLAKE2B_384_KDF, CKM_BLAKE2B_384},
+      {0, CKD_BLAKE2B_512_KDF, CKM_BLAKE2B_512}};
   CK_BYTE a[100], b[100], z[32], info[5] = {9, 8, 7, 6, 5}, got[128];
   CK_ULONG an = 100, bn = 100;
   CK_OBJECT_HANDLE pubA, pubB, prvA = ec_pair(a, &an, &pubA), h;
@@ -437,7 +442,7 @@ static void leg_ecdh_functions(void) {
   WANT(derive(&m, prvA, &genericType, 32, &h), CKR_MECHANISM_PARAM_INVALID,
        "ECDH with the null function and shared data");
   for (unsigned i = 0; i < COUNT(row); i++)
-    for (int sp = 0; sp < 2; sp++) {
+    for (int sp = row[i].x963 == 0; sp < 2; sp++) {
       CK_BYTE in[41], want[128];
       CK_ULONG w = 0;
       for (CK_BYTE c = 1; w < 70; c++) {
