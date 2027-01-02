@@ -286,6 +286,10 @@ checkSlotTable t = case filter (all (`elem` slotlessFunctions) . covered) functi
     parts :: (LiveSettings -> Maybe [Rule a]) -> [String]
     parts get = map ruleFunctions (fromMaybe [] (get t))
 
+-- | The highest value of a 'Number'.
+maxNumber :: Int
+maxNumber = 1000000000
+
 -- | Set one key, and say where it can stand.
 setting :: String -> TomlVal -> LiveSettings -> Either String (Place, LiveSettings)
 setting key val s = do
@@ -297,8 +301,8 @@ setting key val s = do
     decode kind = case (kind, val) of
       (Flag, TBool b) -> Right b
       (Number low, TInt n)
-        | n >= toInteger low && n <= 1000000000 -> Right (fromInteger n)
-        | otherwise -> Left (key ++ " must be " ++ show low ++ " to 1000000000")
+        | n >= toInteger low && n <= toInteger maxNumber -> Right (fromInteger n)
+        | otherwise -> Left (key ++ " must be " ++ show low ++ " to " ++ show maxNumber)
       (Range low high, TInt n)
         | n >= toInteger low && n <= toInteger high -> Right (fromInteger n)
         | otherwise -> Left (key ++ " must be " ++ show low ++ " to " ++ show high)
@@ -542,8 +546,10 @@ setLiveKey slots slot key text s = do
 
 -- | Close the sessions once more, of one slot or of all: a value of
 -- @drop_sessions@ that no module has seen yet. The number comes from the
--- clock, because a file that was cleared does not tell the last one. For
--- all slots a table must not keep its own value.
+-- clock, because a file that was cleared does not tell the last one, and
+-- it grows when the clock has not moved: a module may have seen a value
+-- that is no longer in the file. For all slots a table must not keep its
+-- own value.
 dropAgain :: [Int] -> Maybe Int -> Int -> LiveSettings -> Either String LiveSettings
 dropAgain slots slot clock s = setLiveKey slots slot "drop_sessions" (show new) (case slot of
   Nothing -> s { lsSlots = Map.filter (/= noEffects) (Map.map without (lsSlots s)) }
@@ -551,7 +557,9 @@ dropAgain slots slot clock s = setLiveKey slots slot "drop_sessions" (show new) 
   where
     without t = t { lsDropSessions = Nothing }
     used = [n | Just n <- map lsDropSessions (s : Map.elems (lsSlots s))]
-    new = until (`notElem` used) (+ 1) (1 + clock `mod` 999999000)
+    tick = 1 + clock `mod` (maxNumber - 1000)
+    next = maximum (tick : map (+ 1) used)
+    new = if next <= maxNumber then next else until (`notElem` used) (+ 1) tick
 
 -- ---------------------------------------------------------------------------
 -- What one call gets

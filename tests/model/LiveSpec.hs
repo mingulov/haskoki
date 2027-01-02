@@ -500,6 +500,11 @@ caseDrop = do
         [(Nothing, 6), (Nothing, 20), (Just 1, 21), (Just 1, 21), (Nothing, 22), (Just 0, 5000000000000)]
   assertEqual "values" [[7, 7], [8, 8], [21, 21], [21, 22], [21, 23], [24, 24]] (map view (take 6 steps))
   assertBool "in range" (all (\n -> n >= 1 && n <= 1000000000) (view (last steps)))
+  -- A module may miss a version of the file, so no value comes again.
+  let quick = concatMap (take 1 . view) (take 4 (iterate (again Nothing 20) (again Nothing 20 noEffects)))
+  assertEqual "in one millisecond" [21, 22, 23, 24] quick
+  assertEqual "after the last number" [[21, 21], [22, 22]]
+    (map view (take 2 (drop 1 (iterate (again Nothing 20) noEffects { lsDropSessions = Just 1000000000 }))))
   assertEqual "nothing else changes" [lsFail start] (nub (map lsFail steps))
   assertEqual "no empty table stays" noEffects { lsDropSessions = Just 3 }
     (again Nothing 2 (again (Just 1) 1 noEffects))
