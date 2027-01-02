@@ -8,12 +8,16 @@ Haskoki emits USDT probes in two providers from `libhaskoki.so`:
   (`operation_end`), admission denials (`policy_reject`), and async
   job lifecycle (`job_state`).
 
-Probes compile in behind the manual `usdt` Cabal flag
-(`haskoki.cabal`, default off). The official release bundle and
-demo image build with `--flags=+usdt` (`scripts/make-release.sh`
-gates the shipped module's exact probe manifest); source builds
-carry zero probe notes unless the flag is enabled (gated both ways
-in CI: `check-usdt-probes.py`, exact manifest on, zero notes off).
+The probes are in every build. They are off until the
+[configuration](configuration.md) has
+
+```toml
+usdt = true
+```
+
+at the top, before the first `[section]`. `C_Initialize` reads it, so a
+program that runs already has to start again. Without it no probe
+fires, and the calls do no work for them.
 
 ## Probe reference
 
@@ -179,7 +183,7 @@ validated OIDs is metadata, not secret, and the registry requires
 ### crau-agent
 
 [crypto-auditing](https://github.com/latchset/crypto-auditing) collects the
-`crypto_auditing` events of a library with BPF. Point its agent at the module, as root:
+`crypto_auditing` events of a library with BPF. Set `usdt = true`, and point its agent at the module, as root:
 
 ```
 crau-agent -c /dev/null --library /path/to/libhaskoki.so \
@@ -216,7 +220,7 @@ bpftrace -e 'usdt:./libhaskoki.so:haskoki:policy_reject { @[arg5] = count(); }'
 ### GDB recipe (unprivileged, deterministic)
 
 `scripts/test-usdt-live.sh` is the durable form: it builds the
-flag-on module, compiles `tests/c/usdt_live.c`, runs the committed
+module, compiles `tests/c/usdt_live.c`, runs the committed
 `tests/gdb/usdt_cap.txt` recipe, and checks every record with
 `scripts/usdt-live-check.py`. The recipe breaks on all five probes
 and decodes the array elements in-line; the driver prints
@@ -225,25 +229,19 @@ deterministically.
 
 ## Overhead
 
-Dormant probes (flag on, no consumer) cost a semaphore check plus
-the FFI crossing per emission site. Measured once, on 2026-11-26, through
-the real `.so` over a warmed AES-CBC workload (300 encrypt+decrypt
-round-trips per leg): ~429us/op off vs ~453us/op unattached, ratio
-1.055, inside run-to-run noise on crypto-dominated legs. No gate
-checks the overhead.
+With `usdt = false` a call reads one flag. With `usdt = true` and no
+consumer it also collects the facts and crosses into C. Measured once, on
+2026-11-26, with 300 AES-CBC round trips: about 453 us against 429 us for
+each, which is within the noise. No gate checks the overhead.
 
 ## Build and CI shape
 
-- `cabal build --flags=+usdt` enables probes; without the flag the
-  shim does not compile and the Haskell side stubs out.
-- CI checks both halves: the `haskell` job proves that a default build has
-  no probes, the `bundle` job checks the exact probe manifest of the shipped
-  `+usdt` module.
-- `scripts/test-usdt-live.sh` captures real records under gdb; the weekly
-  workflow runs it.
-- `Dockerfile` carries `systemtap-sdt-dev` (probe headers),
-  `python3` (gate scripts), and `gdb` (live recipe); the drivers
-  self-provision via apt on stale images and fail loudly without.
+- `cbits/sys/sdt.h` comes with the source (SystemTap 5.5, public domain), so a
+  build needs no package for it.
+- `scripts/check-usdt-probes.py` checks that a built module has exactly the
+  probes above: in each build, and for the shipped bundle.
+- `scripts/test-usdt-live.sh` captures real records under gdb, and then shows
+  that nothing fires without the setting. The weekly workflow runs it.
 
 ## Deferred and known limits
 

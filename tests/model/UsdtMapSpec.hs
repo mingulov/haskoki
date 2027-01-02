@@ -307,16 +307,10 @@ slotPins = testGroup "slot mapping"
 idPins :: TestTree
 idPins = testGroup "op ids"
   [ testCase "tag, nonzero, unique" $ do
-      m1 <- newUsdtOpId
-      m2 <- newUsdtOpId
-      case (m1, m2) of
-        (Just (UsdtOpId a), Just (UsdtOpId b)) -> do
-          assertBool "nonzero" (a /= 0 && b /= 0)
-          assertEqual "tag" 0x48534B30 (a .&. 0xFFFFFFFF)
-          assertEqual "tag2" 0x48534B30 (b .&. 0xFFFFFFFF)
-          assertBool "unique" (a /= b)
-          assertBool "ordered" (a < b)
-        _ -> assertBool "saturated in test" False
+      let ids = map (unUsdtOpId . mkOpId) [1, 2, 3, maxBound]
+      assertBool "nonzero" (0 `notElem` ids)
+      assertBool "tag" (all ((== 0x48534B30) . (.&. 0xFFFFFFFF)) ids)
+      assertBool "unique and ordered" (and (zipWith (<) ids (drop 1 ids)))
   ]
 
 -- Distinctive fixture secrets: every emitted USDT fact must be

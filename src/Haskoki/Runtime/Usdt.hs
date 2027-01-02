@@ -1,4 +1,3 @@
-{-# LANGUAGE CPP #-}
 {-# LANGUAGE OverloadedStrings #-}
 {- | USDT emission bridge: op ids, registry mapping, and probe calls.
 
@@ -15,11 +14,16 @@ happens after final delivery,
 outside STM, as the last step of the delivery path: a failure before
 emission skips the record, never fabricates one.
 
-Without @HSK_USDT@ (the cabal @usdt@ flag off) every emitter is a
-no-op and no probe path exists.
+The probes are in every build and off by default: @usdt = true@ in the
+configuration switches them on ('switchUsdt', at @C_Initialize@). While
+they are off 'newUsdtOpId' gives no id, and without one nothing is
+emitted.
 -}
 module Haskoki.Runtime.Usdt
-  ( UsdtOpId (..)
+  ( switchUsdt
+  , whileUsdt
+  , UsdtOpId (..)
+  , mkOpId
   , newUsdtOpId
   , PkName (..)
   , pkNameCode
@@ -67,10 +71,6 @@ import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Data.Word (Word32, Word64)
-#ifndef HSK_USDT
-import Data.Bits ((.&.))
-import Data.Unique (hashUnique, newUnique)
-#endif
 
 import Haskoki.Attribute (AttributeType (..), AttributeValue (..))
 import Haskoki.Attribute.Generated (mustKeyTypeId)
@@ -109,20 +109,22 @@ mkOpId n = UsdtOpId ((fromIntegral n `shiftL` 32) .|. usdtTag)
 -- globals, per the FFI hygiene rule) and wraps past 2^32-1,
 -- reissuing ids after a full cycle; that is safe because sync ids
 -- never outlive one C call and async jobs are table-bounded with
--- reaping. Without HSK_USDT the RTS unique supply stands in
--- (never emitted). 'Nothing' only if the allocator ever yields 0
--- (defensive: the C side never issues it).
+-- reaping. 'Nothing' while the probes are off.
 newUsdtOpId :: IO (Maybe UsdtOpId)
-#ifdef HSK_USDT
 newUsdtOpId = do
   n <- c_allocOp
   pure (if n == 0 then Nothing else Just (mkOpId n))
-#else
-newUsdtOpId = do
-  h <- hashUnique <$> newUnique
-  let n = fromIntegral h .&. 0xFFFFFFFF
-  pure (if n == 0 then Nothing else Just (mkOpId n))
-#endif
+
+-- | Switch the probes of this process on or off.
+switchUsdt :: Bool -> IO ()
+switchUsdt = c_switch . fromBool
+
+-- | The accounting of a call, which costs nothing while the probes are
+-- off: the answer is then the first argument.
+whileUsdt :: a -> IO a -> IO a
+whileUsdt quiet act = do
+  on <- c_on
+  if on == 0 then pure quiet else act
 
 -- ---------------------------------------------------------------------------
 -- Codes (must match cbits/usdt.h)
@@ -705,10 +707,14 @@ dropRetainedMeta :: SessionId -> SlotKind -> UsdtRetainMap
 dropRetainedMeta sid kind = Map.delete (sid, kind)
 
 -- ---------------------------------------------------------------------------
--- Emitters (no-op unless HSK_USDT)
+-- Emitters
 -- ---------------------------------------------------------------------------
 
-#ifdef HSK_USDT
+foreign import ccall unsafe "usdt.h hsk_usdt_switch"
+  c_switch :: Word32 -> IO ()
+
+foreign import ccall unsafe "usdt.h hsk_usdt_on"
+  c_on :: IO Word32
 
 foreign import ccall unsafe "usdt.h hsk_usdt_alloc_op"
   c_allocOp :: IO Word32
@@ -728,26 +734,6 @@ foreign import ccall unsafe "usdt.h hsk_usdt_policy_reject"
 foreign import ccall unsafe "usdt.h hsk_usdt_job_state"
   c_jobState :: Word32 -> Word64 -> Word64 -> Word32 -> Word32
     -> Word32 -> Word32 -> IO ()
-
-#else
-
-c_pkRecord :: Word64 -> Word32 -> Word32 -> Word32 -> Word32
-  -> Word64 -> Word32 -> Word32 -> IO ()
-c_pkRecord _ _ _ _ _ _ _ _ = pure ()
-
-c_operationEnd :: Word64 -> Word32 -> Word64 -> Word32 -> Word32
-  -> Word32 -> Word32 -> IO ()
-c_operationEnd _ _ _ _ _ _ _ = pure ()
-
-c_policyReject :: Word64 -> Word32 -> Word32 -> Word64 -> Word32
-  -> Word32 -> Word32 -> IO ()
-c_policyReject _ _ _ _ _ _ _ = pure ()
-
-c_jobState :: Word32 -> Word64 -> Word64 -> Word32 -> Word32
-  -> Word32 -> Word32 -> IO ()
-c_jobState _ _ _ _ _ _ _ = pure ()
-
-#endif
 
 -- | Emit one Latchset record (new + release in the single call).
 emitPkRecord :: UsdtOpId -> PkRecord -> IO ()

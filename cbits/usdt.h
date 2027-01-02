@@ -5,10 +5,9 @@
  * collector binds context identity to pid_tgid and Haskoki operations
  * can complete on a different thread than they started on.
  *
- * Build contract: define HSK_USDT (via the cabal `usdt` flag) to
- * compile probes in; <sys/sdt.h> must exist then (clear #error
- * otherwise). Without HSK_USDT every macro expands to nothing and
- * cbits/usdt.c is not compiled, so the off build has zero probe path.
+ * The probes are in every build: sys/sdt.h comes with the source (from
+ * SystemTap 5.5, public domain). They fire only while the switch below
+ * is on; C_Initialize sets it from "usdt = true" in the configuration.
  * No secret bytes may cross this interface: enums and metadata only.
  */
 #ifndef HSK_USDT_H
@@ -16,17 +15,7 @@
 
 #include <stdint.h>
 
-#ifdef HSK_USDT
-
-#if defined(__has_include)
-#if __has_include(<sys/sdt.h>)
-#include <sys/sdt.h>
-#else
-#error "The USDT probes need <sys/sdt.h> (systemtap-sdt-dev). Build without them: leave out --flags=+usdt"
-#endif
-#else
-#include <sys/sdt.h>
-#endif
+#include "sys/sdt.h"
 
 /* Batched event element, matching struct crypto_auditing_data:
  * value_size -1 = NUL-terminated string, -2 = machine word by value,
@@ -145,17 +134,21 @@ typedef struct hsk_usdt_data_st {
         (unsigned long)(op_valid), (unsigned long)(phase),          \
         (unsigned long)(ckr), (unsigned long)(ckr_valid))
 
-/* FFI entry points (cbits/usdt.c, compiled only with HSK_USDT).
+/* FFI entry points (cbits/usdt.c).
  * hsk_usdt_pk_record emits name + present fields (bits==0 omits)
  * then releases, all in this call. Enum 0 omits its field.
  * Op ids come from a C-owned atomic counter (no Haskell globals):
  * hsk_usdt_alloc_op returns an id in [1, UINT32_MAX], wrapping
- * past the top (0 is never issued: it means "no id"). Wraparound
+ * past the top (0 means "no id": the probes are off). Wraparound
  * reissues ids after 2^32-1 allocations; that is safe because
  * sync ids never outlive one C call and async jobs are bounded
  * by table capacity with reaping, so no live id survives a full
  * cycle in practice. Correlate, never assume contiguity. */
 uint32_t hsk_usdt_alloc_op(void);
+/* The switch. While it is off, hsk_usdt_alloc_op returns 0, so nothing
+ * that needs an op id is emitted. */
+void hsk_usdt_switch(uint32_t on);
+uint32_t hsk_usdt_on(void);
 void hsk_usdt_pk_record(uint64_t op, uint32_t name, uint32_t alg,
     uint32_t curve, uint32_t group, uint64_t bits, uint32_t hash,
     uint32_t padding);
@@ -167,16 +160,4 @@ void hsk_usdt_policy_reject(uint64_t op, uint32_t op_valid, uint32_t func,
 void hsk_usdt_job_state(uint32_t table, uint64_t job, uint64_t op,
     uint32_t op_valid, uint32_t phase, uint32_t ckr, uint32_t ckr_valid);
 
-#else /* !HSK_USDT */
-
-#define HSK_AUDIT_RECORD(context, name) do {} while (0)
-#define HSK_USDT_RELEASE(context) do {} while (0)
-#define HSK_HASKOKI_OPERATION_END(op, func, mech, mech_present, ckr, \
-    disposition, mode) do {} while (0)
-#define HSK_HASKOKI_POLICY_REJECT(op, op_valid, func, mech, mech_present, \
-    reason, ckr) do {} while (0)
-#define HSK_HASKOKI_JOB_STATE(table, job, op, op_valid, phase, ckr, \
-    ckr_valid) do {} while (0)
-
-#endif /* HSK_USDT */
 #endif /* HSK_USDT_H */

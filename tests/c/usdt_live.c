@@ -113,12 +113,13 @@ static const CK_BYTE kWant[32] = {
 
 static char g_cfg_path[256];
 
-/* `storage` is the body of the [storage] table. */
+/* `storage` is the body of the [storage] table. USDT_LIVE_OFF leaves the
+ * probes off, as they are by default. */
 static void write_config(const char *storage) {
   char body[512];
   int n = snprintf(body, sizeof(body),
-                   "schema_version = 1\n[storage]\n%s[trace]\nenabled = false\n",
-                   storage);
+                   "schema_version = 1\n%s[storage]\n%s[trace]\nenabled = false\n",
+                   getenv("USDT_LIVE_OFF") ? "" : "usdt = true\n", storage);
   char tmpl[] = "/tmp/haskoki-usdt-live-XXXXXX";
   int fd = mkstemp(tmpl);
   size_t want = (size_t)n;

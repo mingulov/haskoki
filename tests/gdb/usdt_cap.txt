@@ -1,9 +1,9 @@
 set pagination off
 # OPENSSL_MODULES inherits from the environment (fresh prefixes need none)
-set env LD_PRELOAD=./libhaskoki-on.so
+set env LD_PRELOAD=./libhaskoki.so
 file ./usdt_live
 break main
-run ./libhaskoki-on.so
+run ./libhaskoki.so
 break -probe-stap crypto_auditing:new_context_with_data
 commands
 silent

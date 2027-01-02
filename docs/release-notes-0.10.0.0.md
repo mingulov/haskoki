@@ -93,6 +93,10 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
   `CKR_KEY_TYPE_INCONSISTENT`. The key can have any length, as in RFC 5869 and in 0.9.
 - **HKDF** takes a salt and an info string over 64 KiB. They were refused.
 - **`C_CreateObject` needs `CKA_KEY_TYPE`** for every key: `CKR_TEMPLATE_INCOMPLETE`.
+- **The USDT probes** are off until the configuration has `usdt = true`; no other build is
+  needed. In 0.9 they always fired, which cost time in each call. Set it before you use
+  `crau-agent` or `bpftrace`. A build from source has the probes too now, and the Cabal
+  flag `usdt` is gone. See [USDT](usdt.md).
 - **The value of a new key in its template**, such as `CKA_VALUE`, `CKA_MODULUS`,
   `CKA_PRIVATE_EXPONENT` or `CKA_EC_POINT`, is refused with `CKR_TEMPLATE_INCONSISTENT` when
   the key is generated, unwrapped or derived. 0.9 ignored it.

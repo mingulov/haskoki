@@ -5,7 +5,6 @@ semaphores.
 
 STDLIB ONLY. Run:
   python3 scripts/check-usdt-probes.py --so PATH/TO/libhaskoki.so
-  python3 scripts/check-usdt-probes.py --so PATH --expect-off
   python3 scripts/check-usdt-probes.py --self-test
 
 Manifest (frozen by the 0.6.1 USDT plan; change only with a plan
@@ -13,8 +12,7 @@ amendment): provider crypto_auditing carries new_context_with_data/4
 and release_context/1 and nothing else; provider haskoki carries
 operation_end/7, policy_reject/7 and job_state/7 and nothing else.
 Every argument must be an 8-byte word; every semaphore must be 0
-(plain probes). --expect-off requires zero notes for either
-provider. Fails closed: missing readelf/cc, unreadable file,
+(plain probes). Fails closed: missing readelf/cc, unreadable file,
 non-ELF input, or a missing fixture toolchain all fail.
 """
 import re
@@ -26,8 +24,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 USDT_H = REPO / "cbits" / "usdt.h"
-DOCKER_IMAGE = "ubuntu:26.04"
-DOCKER_TIMEOUT = 600
 
 # provider -> {probe: argc}
 MANIFEST = {
@@ -127,11 +123,6 @@ def check_manifest(notes):
     return errs
 
 
-def check_off(notes):
-    return [f"unexpected probe {p}:{n} in an off build"
-            for p, n, _, _, _ in notes if p in PROVIDERS]
-
-
 def cmd_check(args):
     if not args.so:
         return fail("--so PATH is required")
@@ -141,13 +132,12 @@ def cmd_check(args):
     notes, err = readelf_notes(p)
     if err is not None:
         return fail(err)
-    errs = check_off(notes) if args.expect_off else check_manifest(notes)
+    errs = check_manifest(notes)
     if errs:
         for e in errs:
             print(f"FAIL: usdt-probes: {e}")
         return 1
-    mode = "off (no probes)" if args.expect_off else "exact manifest"
-    print(f"usdt-probes: OK ({p.name}: {mode})")
+    print(f"usdt-probes: OK ({p.name}: exact manifest)")
     return 0
 
 
@@ -165,66 +155,26 @@ void usdt_selftest_fire(unsigned long ctx) {
 NEGATIVE_C = "int usdt_selftest_anchor;\n"
 
 TAMPER_C = r"""
-#include <sys/sdt.h>
+#include "cbits/sys/sdt.h"
 void usdt_selftest_fire(unsigned long ctx) {
     DTRACE_PROBE3(haskoki, operation_end, ctx, 1, 2);
 }
 """
 
 
-def have_host_sdt():
-    for cand in ("/usr/include/sys/sdt.h",
-                 "/usr/include/x86_64-linux-gnu/sys/sdt.h"):
-        if Path(cand).is_file():
-            return True
-    return False
-
-
-def cc_shared(workdir, src_text, out_name, extra=()):
+def build_fixture(workdir, src_text, out_name):
     src = workdir / "probe.c"
     src.write_text(src_text)
     out = workdir / out_name
     if shutil.which("cc") is None:
         return None, "host cc not found"
     r = subprocess.run(["cc", "-shared", "-fPIC", "-I", str(REPO),
-                        *extra, "-o", str(out), str(src)],
+                        "-o", str(out), str(src)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        text=True, timeout=300)
     if r.returncode != 0:
         return None, f"cc failed: {r.stdout.strip()[:300]}"
     return out, None
-
-
-def cc_shared_docker(workdir, src_text, out_name, extra=()):
-    if shutil.which("docker") is None:
-        return None, "need cc+sdt.h on host or docker"
-    src = workdir / "probe.c"
-    src.write_text(src_text)
-    if USDT_H.is_file():
-        hdr = workdir / "cbits"
-        hdr.mkdir(exist_ok=True)
-        (hdr / "usdt.h").write_text(USDT_H.read_text())
-    flags = " ".join(extra)
-    r = subprocess.run(
-        ["docker", "run", "--rm", "--network", "host",
-         "-v", f"{workdir}:/w", DOCKER_IMAGE, "sh", "-ec",
-         "apt-get update -qq 2>/dev/null; "
-         "apt-get install -y -qq --no-install-recommends "
-         "systemtap-sdt-dev gcc libc6-dev >/dev/null 2>&1; "
-         f"gcc -shared -fPIC -I /w {flags} -o /w/{out_name} /w/probe.c"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        timeout=DOCKER_TIMEOUT)
-    if r.returncode != 0:
-        return None, f"docker cc failed: {r.stdout.strip()[:300]}"
-    return workdir / out_name, None
-
-
-def build_fixture(workdir, src_text, out_name, needs_sdt, extra=()):
-    if not needs_sdt:
-        return cc_shared(workdir, src_text, out_name, extra)
-    if have_host_sdt():
-        return cc_shared(workdir, src_text, out_name, extra)
-    return cc_shared_docker(workdir, src_text, out_name, extra)
 
 
 def self_test():
@@ -256,8 +206,7 @@ def self_test():
             check("positive fixture builds from cbits/usdt.h", False,
                   "cbits/usdt.h missing")
         else:
-            so, err = build_fixture(work, POSITIVE_C, "pos.so", True,
-                                    ("-DHSK_USDT",))
+            so, err = build_fixture(work, POSITIVE_C, "pos.so")
             check("positive fixture builds from cbits/usdt.h", so is not None,
                   err or "")
             if so is not None:
@@ -268,27 +217,17 @@ def self_test():
                     errs = check_manifest(notes)
                     check("positive manifest found", not errs,
                           "; ".join(errs))
-            off, err = build_fixture(work, POSITIVE_C, "pos-off.so", False)
-            check("off-branch fixture builds without sdt.h", off is not None,
-                  err or "")
-            if off is not None:
-                notes, err = readelf_notes(off)
-                if err is not None:
-                    check("off branch carries no probes", False, err)
-                else:
-                    check("off branch carries no probes",
-                          not check_off(notes))
         # Negative leg: plain TU carries no probes.
-        so, err = build_fixture(work, NEGATIVE_C, "neg.so", False)
+        so, err = build_fixture(work, NEGATIVE_C, "neg.so")
         check("negative fixture builds", so is not None, err or "")
         if so is not None:
             notes, err = readelf_notes(so)
             if err is not None:
-                check("negative off check passes", False, err)
+                check("a module without probes is refused", False, err)
             else:
-                check("negative off check passes", not check_off(notes))
+                check("a module without probes is refused", bool(check_manifest(notes)))
         # Tamper leg: wrong arity must fail the manifest.
-        so, err = build_fixture(work, TAMPER_C, "tamper.so", True)
+        so, err = build_fixture(work, TAMPER_C, "tamper.so")
         check("tamper fixture builds", so is not None, err or "")
         if so is not None:
             notes, err = readelf_notes(so)
@@ -309,7 +248,6 @@ def main(argv):
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument("--so", default=None)
-    ap.add_argument("--expect-off", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args(argv)
     if args.self_test:

@@ -186,7 +186,7 @@ import Haskoki.Runtime.Lifecycle
   ( envRules
   , snapshotModel
   )
-import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtOpId, UsdtStagedMeta (..), dropRetainedMeta, emitOperationEnd, emitPkRecord, emitPolicyReject, functionCode, isVerdictRv, keyFactsOf, newUsdtOpId, noPkFacts, policyReasonOfRv, resolvePk, retainStagedMeta, routeOfFunc, slotKindOfFunc, takeRetainedMeta, usdtLiveMeta, usdtSlotStaged)
+import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtOpId, UsdtStagedMeta (..), dropRetainedMeta, emitOperationEnd, emitPkRecord, emitPolicyReject, functionCode, isVerdictRv, keyFactsOf, newUsdtOpId, noPkFacts, policyReasonOfRv, resolvePk, retainStagedMeta, routeOfFunc, slotKindOfFunc, takeRetainedMeta, usdtLiveMeta, usdtSlotStaged, whileUsdt)
 import Haskoki.Session
   ( SessionLogin (..)
   )
@@ -242,7 +242,7 @@ usdtPeekMeta inst m sid kind func = do
 -- just executed). Overwrites any older entry for the slot.
 usdtRetainFor :: StdInstance -> Model -> SessionId -> SlotKind -> FunctionId
   -> IO ()
-usdtRetainFor inst m sid kind func =
+usdtRetainFor inst m sid kind func = whileUsdt () $
   case usdtLiveMeta m sid kind func of
     Nothing -> pure ()
     Just meta -> atomicModifyIORef' (siUsdtRetain inst) $ \mp ->
@@ -265,7 +265,7 @@ data UsdtTerminalPath = PathReject | PathCommit | PathWriteback
 
 usdtTerminalRV :: StdInstance -> Model -> SessionId -> SlotKind -> FunctionId
   -> OpMode -> UsdtTerminalPath -> Maybe MechanismId -> CULong -> IO CULong
-usdtTerminalRV inst mPre sid kind func mode path mArgMech rv = do
+usdtTerminalRV inst mPre sid kind func mode path mArgMech rv = whileUsdt rv $ do
   mPost <- snapshotModel (siEnv inst)
   let w = rvWord rv
       ok = rv == ckrOk

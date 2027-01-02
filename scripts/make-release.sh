@@ -149,10 +149,6 @@ esac
 # (never a toplevel-resolving rev-parse, which is forbidden in-container).
 BUNDLE_BUILD_DIR="${BUILDDIR_REQ:-dist-newstyle}"
 
-# The bundle ships the USDT probes; sdt.h comes with the toolchain image.
-echo '#include <sys/sdt.h>' | cc -E -x c - -o /dev/null >/dev/null 2>&1 \
-  || fail "sys/sdt.h missing (use the toolchain image)"
-
 _CABAL_PROJ_ARGS=""
 [ -n "$PROJECT_FILE" ] && _CABAL_PROJ_ARGS=" --project-file=$PROJECT_FILE"
 [ -n "$BUILDDIR_REQ" ] && _CABAL_PROJ_ARGS="$_CABAL_PROJ_ARGS --builddir=$BUNDLE_BUILD_DIR"
@@ -161,7 +157,7 @@ _CABAL_PROJ_ARGS=""
 touch cbits/*.c
 # Word-split project args are the interface (values carry no whitespace).
 # shellcheck disable=SC2086
-cabal build all --flags=+usdt $_CABAL_PROJ_ARGS || fail "cabal build all --flags=+usdt failed"
+cabal build all $_CABAL_PROJ_ARGS || fail "cabal build all failed"
 # An earlier build may have kept an old object: no bundle from it.
 NEWEST_INCLUDE=$(ls -t cbits/*.h cbits/*.inc | head -1)
 OLD_OBJECT=$(find "$BUNDLE_BUILD_DIR" -path '*/cbits/*.o' ! -newer "$NEWEST_INCLUDE" | head -1)

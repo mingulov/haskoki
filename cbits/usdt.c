@@ -1,16 +1,26 @@
 /* Haskoki USDT shim implementation. See cbits/usdt.h for the contract.
- * Compiled only when HSK_USDT is defined (cabal `usdt` flag).
  * Allocation-free, callback-free, no blocking: safe under the GHC
  * single-capability RTS via `foreign import ccall unsafe`. */
 #include "usdt.h"
 
-#ifdef HSK_USDT
 #include <stdatomic.h>
 
 static _Atomic uint_fast64_t hsk_op_counter = 1;
+static _Atomic uint32_t hsk_on = 0;
+
+void hsk_usdt_switch(uint32_t on)
+{
+    atomic_store_explicit(&hsk_on, on, memory_order_relaxed);
+}
+
+uint32_t hsk_usdt_on(void)
+{
+    return atomic_load_explicit(&hsk_on, memory_order_relaxed);
+}
 
 uint32_t hsk_usdt_alloc_op(void)
 {
+    if (!hsk_usdt_on()) return 0;
     /* 64-bit fetch-add never wraps in practice; the modulo maps
      * onto [1, UINT32_MAX], skipping 0 forever. */
     uint_fast64_t prev =
@@ -167,5 +177,3 @@ void hsk_usdt_job_state(uint32_t table, uint64_t job, uint64_t op,
     HSK_HASKOKI_JOB_STATE(table, job, op, op_valid, phase, ckr,
         ckr_valid);
 }
-
-#endif /* HSK_USDT */

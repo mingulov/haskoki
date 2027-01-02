@@ -162,6 +162,8 @@ data Config = Config
     -- ^ Serve every token write-protected.
   , cfgExperimentalMechanisms :: !Bool
     -- ^ Serve the enabled experimental mechanisms (proposed 3.3).
+  , cfgUsdt :: !Bool
+    -- ^ The USDT probes fire (docs/usdt.md).
   , cfgPinChangeRequired :: !Bool
     -- ^ The user PIN must be changed after login.
   , cfgProtectedAuth :: !Bool
@@ -186,6 +188,7 @@ instance Show Config where
     ++ ", cfgTokenIds = " ++ show (cfgTokenIds c)
     ++ ", cfgWriteProtected = " ++ show (cfgWriteProtected c)
     ++ ", cfgExperimentalMechanisms = " ++ show (cfgExperimentalMechanisms c)
+    ++ ", cfgUsdt = " ++ show (cfgUsdt c)
     ++ ", cfgPinChangeRequired = " ++ show (cfgPinChangeRequired c)
     ++ ", cfgProtectedAuth = " ++ show (cfgProtectedAuth c)
     ++ ", cfgPinTries = " ++ show (cfgPinTries c)
@@ -238,6 +241,7 @@ defaultConfig = Config
   , cfgTokenIds = Nothing
   , cfgWriteProtected = False
   , cfgExperimentalMechanisms = True
+  , cfgUsdt = False
   , cfgPinChangeRequired = False
   , cfgProtectedAuth = False
   , cfgPinTries = 3
@@ -261,6 +265,7 @@ settingTable =
   [ (("", "schema_version"), int . cfgSchemaVersion)
   , (("", "write_protected"), flag . cfgWriteProtected)
   , (("", "experimental_mechanisms"), flag . cfgExperimentalMechanisms)
+  , (("", "usdt"), flag . cfgUsdt)
   , (("", "pin_change_required"), flag . cfgPinChangeRequired)
   , (("", "protected_auth"), flag . cfgProtectedAuth)
   , (("", "pin_tries"), int . cfgPinTries)
@@ -482,6 +487,7 @@ build kvs = do
     Left (CfgInvalid ("schema_version must be " ++ show configSchemaVersion ++ ", not " ++ show schema))
   writeProtected <- getBool kvs ("", "write_protected") False
   experimentalMechanisms <- getBool kvs ("", "experimental_mechanisms") (cfgExperimentalMechanisms d)
+  usdt <- getBool kvs ("", "usdt") False
   pinChange <- getBool kvs ("", "pin_change_required") False
   protectedAuth <- getBool kvs ("", "protected_auth") False
   pinTries <- getInt kvs ("", "pin_tries") (0, 1000000) 3
@@ -520,6 +526,7 @@ build kvs = do
     , cfgTokenIds = tokIds
     , cfgWriteProtected = writeProtected
     , cfgExperimentalMechanisms = experimentalMechanisms
+    , cfgUsdt = usdt
     , cfgPinChangeRequired = pinChange
     , cfgProtectedAuth = protectedAuth
     , cfgPinTries = pinTries

@@ -102,8 +102,8 @@ ARG UID=1000
 ARG GID=1000
 ARG JOBS=
 ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
-# gmp-devel for GHC, sdt.h for the probes, the rest for scripts/test-*.sh.
-RUN dnf -y -q install gcc make gmp-devel systemtap-sdt-devel git python3 gdb \
+# gmp-devel for GHC, the rest for scripts/test-*.sh.
+RUN dnf -y -q install gcc make gmp-devel git python3 gdb \
       libasan libubsan libtsan diffutils findutils which \
       openssl openssh-clients opensc p11-kit pkcs11-provider \
  && dnf clean all

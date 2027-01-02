@@ -51,6 +51,7 @@ spec = testGroup "Config"
   , testCase "config check rejects ragged catalog (guard)" caseTokensCheckBad
   , testCase "configuration files of 0.7 and 0.8 load" caseOldFiles
   , testCase "experimental mechanisms default on, parse true/false" caseExperimentalMechanisms
+  , testCase "the USDT probes are off until usdt = true" caseUsdt
   , testCase "a removed setting changes nothing" caseRemovedNoEffect
   , testCase "a removed setting that asked for something missing is refused" caseRemovedRefused
   , testCase "the two old spellings keep their effect" caseOldSpellings
@@ -167,6 +168,11 @@ caseTraceAbsentOff =
 
 -- | Experimental mechanisms default on and parse as a top-level
 -- boolean; anything else fails clearly (see caseWords).
+caseUsdt :: IO ()
+caseUsdt = do
+  assertEqual "default off" (Right False) (cfgUsdt <$> parseConfig "")
+  assertEqual "true is on" (Right True) (cfgUsdt <$> parseConfig "usdt = true\n")
+
 caseExperimentalMechanisms :: IO ()
 caseExperimentalMechanisms = do
   assertEqual "default on" True (cfgExperimentalMechanisms defaultConfig)
@@ -624,6 +630,7 @@ caseWords = mapM_ check
   , (["pin_tries = 'three'"], "pin_tries must be a whole number, 0 to 1000000")
   , (["write_protected = 1"], "write_protected must be true or false")
   , (["experimental_mechanisms = 1"], "experimental_mechanisms must be true or false")
+  , (["usdt = 1"], "usdt must be true or false")
   , (["[control]", "file = 1"], "control.file must be a text in quotes")
   , (["[limits]", "sessions = 0"], "limits.sessions must be a whole number, 1 or more")
   , (["[tokens]", "user_pins = 58213946"], "tokens.user_pins must be a list of texts in quotes")

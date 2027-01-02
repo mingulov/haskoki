@@ -40,6 +40,7 @@ extra-doc-files:
 -- docs/dev/toolchain.md source-build recipe.
 extra-source-files:
   cbits/*.h
+  cbits/sys/*.h
   cbits/*.inc
   cbits/*.map
   spec/*.json
@@ -84,21 +85,6 @@ extra-source-files:
 source-repository head
   type:     git
   location: https://github.com/mingulov/haskoki
-
--- USDT observability probes (0.6.1): Latchset-compatible
--- crypto_auditing records plus the private haskoki provider.
--- Manual and default-off so source builds never depend on ambient
--- system headers; the official bundle, demo image, and the USDT CI
--- leg build with +usdt explicitly. On: compiles cbits/usdt.c and
--- defines HSK_USDT (needs <sys/sdt.h>, i.e. systemtap-sdt-dev;
--- the shim header fails clearly without it). Off: no probe path
--- at all (the C shim does not compile and every Haskell emitter
--- stubs out), though the Haskell-side hook calls still run with
--- no-op sinks, so both flag settings execute identical logic.
-flag usdt
-  description: Compile in USDT observability probes
-  default:     False
-  manual:      True
 
 -- Omission classes are fatal in the pinned validation
 -- configuration. Spellings confirmed by compiling probes on the pinned
@@ -408,6 +394,7 @@ library haskoki-internal
     cbits/ossl4_testhooks.c
     cbits/notify_guard.c
     cbits/caller_memory.c
+    cbits/usdt.c
     cbits/ctl_token.c
   include-dirs:
     cbits
@@ -451,10 +438,6 @@ library haskoki-internal
   -- libhaskoki.so) never defines it.
   cc-options:       -Wall -Wextra -Werror=implicit-function-declaration -std=c11 -pthread -DHSK_OSSL4_TEST_HOOKS
   cpp-options:      -DHSK_OSSL4_TEST_HOOKS
-  if flag(usdt)
-    cpp-options:  -DHSK_USDT
-    cc-options:   -DHSK_USDT
-    c-sources:    cbits/usdt.c
   default-language: GHC2024
 
 -- C-loadable provider module. Produces libhaskoki.so via the
@@ -607,6 +590,7 @@ foreign-library haskoki
     cbits/ossl4_testhooks.c
     cbits/notify_guard.c
     cbits/caller_memory.c
+    cbits/usdt.c
     cbits/standard_surface.c
     cbits/stdsurf_route_general.c
     cbits/stdsurf_route_crypto.c
@@ -645,10 +629,6 @@ foreign-library haskoki
     haskoki:haskoki-core
   ghc-options:      -Wall -threaded
   cc-options:       -Wall -Wextra -Werror=implicit-function-declaration -std=c11 -pthread
-  if flag(usdt)
-    cpp-options:  -DHSK_USDT
-    cc-options:   -DHSK_USDT
-    c-sources:    cbits/usdt.c
   -- Relocatable bundle: resolve the bundled libHS* closure from the
   -- directory containing libhaskoki.so, so consumers need no
   -- LD_LIBRARY_PATH (dlopen honors this object's own RUNPATH).

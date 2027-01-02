@@ -177,7 +177,7 @@ import Haskoki.Runtime.Storage
 import Haskoki.Runtime.Storage.Preflight (aboutStore)
 import Haskoki.Runtime.Storage.SQLite (resolveStorePath)
 import Haskoki.Runtime.Trace (TraceEvent (..), Tracer, emitTrace, plainEvent, initRefusal, isFsEncodingUtf8, noteTraceDropped, tellUser, tracerFilePath, tracerSkipsStoreWith)
-import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtRetainMap, UsdtStagedMeta (..), emitOperationEnd, newUsdtOpId, purgeRetainSession, takeRetainedMeta, usdtSlotStaged)
+import Haskoki.Runtime.Usdt (Disposition (..), OpMode (..), UsdtRetainMap, UsdtStagedMeta (..), emitOperationEnd, newUsdtOpId, purgeRetainSession, takeRetainedMeta, usdtSlotStaged, switchUsdt)
 import Haskoki.Session
   ( SessionLogin (..)
   )
@@ -440,6 +440,7 @@ openStdInstanceWithNotify
   :: StdAcquisition -> Config -> SlotEvents -> NotifyInvoker -> IO (StablePtr StdInstance)
 openStdInstanceWithNotify sa cfg slots invoker = guardedSyncPtr $ mask $ \restore -> do
   let acquire = do
+        switchUsdt (cfgUsdt cfg)
         env <- newEnv (rulesFromConfig cfg)
         case saTracer sa of
           Just tr -> setEnvTracer env tr

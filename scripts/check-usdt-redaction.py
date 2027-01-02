@@ -108,8 +108,6 @@ def check_c_prototypes(text):
     found = 0
     for m in re.finditer(r"\bhsk_usdt_(\w+)\s*\((.*?)\);", text, re.S):
         name = "hsk_usdt_" + m.group(1)
-        # Skip the DTRACE-free #else branch (no prototypes there) by
-        # construction: prototypes only exist under HSK_USDT.
         found += 1
         params = [p.strip() for p in m.group(2).split(",")]
         if params == ["void"]:
