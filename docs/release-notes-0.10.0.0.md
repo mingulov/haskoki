@@ -53,7 +53,7 @@ See [live control](live-control.md) and [a test token in CI](use-in-ci.md).
 - **AES-GCM and GMAC** with an IV of any length. The limit was 128 bytes. An IV that the
   message functions generate has up to 256 bytes.
 - **OAEP** with SHA-512/224 and SHA-512/256, **SP 800-108** with triple DES CMAC, **PBKDF2**
-  with up to 16,777,216 iterations, about 20 times faster.
+  with up to 16,777,216 iterations, more than 15 times faster.
 - **Several keys in one call** (SP 800-108): when one template is wrong, the handle of that
   key becomes `CK_INVALID_HANDLE`.
 - `C_WrapKey` takes public keys, `CKM_PUB_KEY_FROM_PRIV_KEY` every EC key, and
@@ -85,7 +85,7 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
   empty one, and another process reads only what changed.
 - HMAC in parts has no limit of 16 MiB any more.
 - The demo image has pkcs11-proxy-ng 0.4.0 and pkcs11-check 0.5.1.
-- Every rule of the module now lives in one place. It has about 12,800 lines less than 0.9.
+- Every rule of the module now lives in one place. It has about 11,000 lines less than 0.9.
 
 ## What to change when you come from 0.9
 
@@ -202,6 +202,8 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
 - `C_SignFinal` and the calls like it while a message operation runs answer
   `CKR_OPERATION_NOT_INITIALIZED`. It was `CKR_GENERAL_ERROR`.
 - Copies of trust objects follow the same rules as new ones.
+- `haskoki-ctl live drop-sessions` closes the sessions also when it runs several times within
+  a millisecond. It could write an old number again, which a program then did not notice.
 - `report` of success over a refused mechanism does no work.
 - `config check` finds seeds that a read-only store cannot take; a store filled under a
   higher `max_objects` opens again.
