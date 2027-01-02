@@ -50,7 +50,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Data.Either (isRight)
+import Data.Either (isLeft, isRight)
 import Data.Maybe (isJust)
 import Test.Tasty.HUnit
   ( assertBool
@@ -99,13 +99,13 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
-import Haskoki.Engine.Computed (settleComputed)
+import Haskoki.Engine.Computed (fillComputed, settleComputed)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.FFI.Standard (checkImportedKey, decodeNativeValue, ecParamsFromWire, ecParamsToWire, nativeFromCanonical)
 import Haskoki.Model
   ( Model
   , ObjectState (..)
-  , SessionState
+  , SessionState (..)
   )
 import Haskoki.Object
   ( isAsymmetricKeyType
@@ -140,7 +140,9 @@ import Haskoki.Outcome
    PreparedCommit (..), Rejection (..), StateDelta (..))
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
-  ( ExternalHandle
+  ( ObjectId (..)
+  , Revision (..)
+  , ExternalHandle
   , ReturnCode (..)
   )
 import CertImportBattery (rsaD, rsaN, rsaP, rsaQinv)
@@ -636,6 +638,13 @@ caseUncheckedKeyIsNotStored = do
         Left other -> assertFailure (label ++ ": " ++ show other)
         Right _ -> assertFailure (label ++ ": stored")
     _ -> assertFailure (label ++ ": no plan")) imports
+  -- A read does not say that the key has no check value.
+  let aesKey = ObjectState
+        { osId = ObjectId 1, osRevision = Revision 0, osOwner = Nothing, osSlot = ssSlot st
+        , osAttrs = Map.fromList [ (AttrClass, ValULong 4), (AttrKeyType, ValULong 0x1f)
+            , (AttrValue, ValBytes (BS.replicate 16 0)) ] }
+  filled <- fillComputed closed [AttrCheckValue] aesKey
+  assertBool "the read keeps the error" (isLeft filled)
 
 -- | A seed without a value stores the same object as the seed next
 -- to its expanded value. SLH-DSA defines no seed import, so it still

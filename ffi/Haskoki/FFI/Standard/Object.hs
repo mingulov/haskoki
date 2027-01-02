@@ -181,18 +181,22 @@ checkImportedKey be entries = case importCheck entries of
       EngineFail err -> Left (refusal (engineErrorCode err) ["key check failed: " ++ show err])
 
 -- | The model with the computed attributes among the named ones filled
--- into the object of the handle, or into every object.
-withComputed :: StdInstance -> [AttributeType] -> Maybe CULong -> Model -> IO Model
+-- into the object of the handle, or into every object; or a refusal when
+-- the engine could not compute them.
+withComputed
+  :: StdInstance -> [AttributeType] -> Maybe CULong -> Model -> IO (Either Rejection Model)
 withComputed inst names mh m
-  | not (any (`elem` computedAttrs) names) = pure m
+  | not (any (`elem` computedAttrs) names) = pure (Right m)
   | otherwise = do
       objects <- case mh of
-        Nothing -> traverse fill (mObjects m)
+        Nothing -> sequence <$> traverse fill (mObjects m)
         Just (CULong h) -> case resolveHandle m (ExternalHandle (fromIntegral h)) of
-          Nothing -> pure (mObjects m)
-          Just ost -> (\o -> Map.insert (osId ost) o (mObjects m)) <$> fill ost
-      pure m { mObjects = objects }
-  where fill = fillComputed (siBackend inst) names
+          Nothing -> pure (Right (mObjects m))
+          Just ost -> fmap (\o -> Map.insert (osId ost) o (mObjects m)) <$> fill ost
+      pure (either (Left . refused) (\os -> Right m { mObjects = os }) objects)
+  where
+    fill = fillComputed (siBackend inst) names
+    refused err = refusal (engineErrorCode err) ["computed attribute: " ++ show err]
 
 -- | Create an object from a template frame.
 haskokiStdCreateObject
@@ -243,16 +247,17 @@ haskokiStdCopyObject ctx (CULong h) (CULong o) pFrame (CULong frameLen) phNew =
             Left rv -> pure rv
             Right () -> do
               withCreationFrame pFrame (CULong frameLen) $ \entries -> do
-                m0 <- snapshotModel (siEnv inst)
+                filled <- snapshotModel (siEnv inst)
                   >>= withComputed inst (map fst entries) (Just (CULong o))
-                -- Decoded frame straight to the planner.
-                let dreq = DRCopyObject (SessionId (fromIntegral h))
-                      (ExternalHandle (fromIntegral o)) entries
-                publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
-                  Left rv -> pure rv
-                  Right outputs -> case decodeOneHandle outputs of
-                    Nothing -> pure ckrGeneralError
-                    Just oh -> poke phNew (CULong oh) >> pure ckrOk
+                flip (either (refuseWith inst)) filled $ \m0 -> do
+                  -- Decoded frame straight to the planner.
+                  let dreq = DRCopyObject (SessionId (fromIntegral h))
+                        (ExternalHandle (fromIntegral o)) entries
+                  publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+                    Left rv -> pure rv
+                    Right outputs -> case decodeOneHandle outputs of
+                      Nothing -> pure ckrGeneralError
+                      Just oh -> poke phNew (CULong oh) >> pure ckrOk
     usdtPolicyOnly F_CopyObject usdtRv
 
 -- | Set attributes on an object from a template frame. The plan
@@ -268,12 +273,13 @@ haskokiStdSetAttributeValue ctx (CULong h) (CULong o) pFrame (CULong frameLen) =
         Left rv -> pure rv
         Right () -> do
           withFrame pFrame (CULong frameLen) $ \entries -> do
-            m0 <- snapshotModel (siEnv inst)
+            filled <- snapshotModel (siEnv inst)
               >>= withComputed inst (map fst entries) (Just (CULong o))
-            -- Decoded frame straight to the planner.
-            let dreq = DRSetAttributeValue (SessionId (fromIntegral h))
-                  (ExternalHandle (fromIntegral o)) entries
-            either id (const ckrOk) <$> publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq)
+            flip (either (refuseWith inst)) filled $ \m0 -> do
+              -- Decoded frame straight to the planner.
+              let dreq = DRSetAttributeValue (SessionId (fromIntegral h))
+                    (ExternalHandle (fromIntegral o)) entries
+              either id (const ckrOk) <$> publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq)
     usdtPolicyOnly F_SetAttributeValue usdtRv
 
 -- | Destroy an object.
@@ -324,9 +330,8 @@ haskokiStdGetOneAttr ctx (CULong h) (CULong o) (CULong ckaId) pValue pLen cAttr 
         found <- (`attributeAnswer` ckaId) <$> liveSettings inst slot
         let rule = fst <$> found
         real <- case known of
-          Just t -> do
-            m <- withComputed inst [t] (Just (CULong o)) m0
-            readAttr inst m t
+          Just t -> withComputed inst [t] (Just (CULong o)) m0
+            >>= either (fmap Left . refuseWith inst) (\m -> readAttr inst m t)
           Nothing -> case rule of
             -- The object still has to be there.
             Just (AnswerValue _) -> readAttr inst m0 AttrClass
@@ -503,18 +508,19 @@ haskokiStdFindInit ctx (CULong h) pFrame (CULong frameLen) =
       Just _ -> pure (rvOf CKR_OPERATION_ACTIVE)
       Nothing -> do
         withFrame pFrame (CULong frameLen) $ \entries -> do
-          m0 <- snapshotModel (siEnv inst) >>= withComputed inst (map fst entries) Nothing
-          -- Decoded frame straight to the planner.
-          let dreq = DRFindObjects sid entries
-          publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
-            Left rv -> pure rv
-            Right outputs -> case decodeHandles outputs of
-              Nothing -> pure ckrGeneralError
-              Just hs -> do
-                shown <- filterFindHandles inst m0 sid hs
-                atomicModifyIORef' (siFind inst)
-                  (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
-                pure ckrOk
+          filled <- snapshotModel (siEnv inst) >>= withComputed inst (map fst entries) Nothing
+          flip (either (refuseWith inst)) filled $ \m0 -> do
+            -- Decoded frame straight to the planner.
+            let dreq = DRFindObjects sid entries
+            publishPlan inst (planDecoded (envRules (siEnv inst)) m0 dreq) >>= \case
+              Left rv -> pure rv
+              Right outputs -> case decodeHandles outputs of
+                Nothing -> pure ckrGeneralError
+                Just hs -> do
+                  shown <- filterFindHandles inst m0 sid hs
+                  atomicModifyIORef' (siFind inst)
+                    (\m -> (Map.insert sid (map (ExternalHandle . fromIntegral) shown) m, ()))
+                  pure ckrOk
 
 -- | Serve the next page of a find cursor.
 haskokiStdFind

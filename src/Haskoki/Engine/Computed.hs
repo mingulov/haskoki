@@ -28,26 +28,33 @@ computedAttrs = [AttrCheckValue, AttrPublicKeyInfo]
 -- stored check value wins: an empty one means that the caller wanted
 -- none.
 fillComputed
-  :: CryptoBackend b => BackendEnv b -> [AttributeType] -> ObjectState -> IO ObjectState
+  :: CryptoBackend b
+  => BackendEnv b -> [AttributeType] -> ObjectState -> IO (Either CryptoError ObjectState)
 fillComputed be names ost = do
   let attrs = osAttrs ost
       wanted = [ t | t <- computedAttrs, t `elem` names
                , t /= AttrCheckValue || Map.notMember t attrs ]
   new <- mapM (\t -> fmap (fmap ((,) t . ValBytes)) <$> compute be t attrs) wanted
-  pure ost { osAttrs = Map.union (Map.fromList [e | Right (Just e) <- new]) attrs }
+  pure $ do
+    found <- sequence new
+    pure ost { osAttrs = Map.union (Map.fromList [e | Just e <- found]) attrs }
 
 -- | What the engine says about its input: a value, 'Nothing' when it
--- refuses it, or the fault when it could not tell (no memory, for one).
--- An object must not be stored then.
-type Verdict a = Either ModelFault (Maybe a)
+-- refuses it, or its error when it could not tell.
+type Verdict a = Either CryptoError (Maybe a)
 
 verdict :: EngineResult a -> Verdict a
 verdict r = case r of
   EngineOk a -> Right (Just a)
-  EngineFail (CryptoBadKey _ _) -> Right Nothing
-  EngineFail (CryptoBadParam _ _) -> Right Nothing
-  EngineFail (CryptoUnsupported _ _) -> Right Nothing
-  EngineFail err -> Left (FaultEngine err)
+  EngineFail err
+    | couldNotTell err -> Left err
+    | otherwise -> Right Nothing
+  where
+    couldNotTell err = case err of
+      CryptoNoMemory _ -> True
+      CryptoInvalidState _ _ -> True
+      CryptoResourceGone _ _ -> True
+      _ -> False
 
 compute
   :: CryptoBackend b
@@ -95,9 +102,9 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
           -- Without a seed, or one of its own, the key as a whole is next.
           seed <- maybe (pure (Right True)) (seedOf (pqcExpandedOfPkcs8 whole)) (pqcSeedPkcs8 attrs)
           case seed of
-            Left fault -> pure (Just fault)
+            Left err -> pure (Just (FaultEngine err))
             Right False -> pure (Just (FaultKeySeed "the seed is not the one of the private key"))
-            Right True -> either Just
+            Right True -> either (Just . FaultEngine)
               (maybe (Just (FaultKeyMaterial "the engine refuses this private key")) (const Nothing))
               . verdict <$> checkKey be KeyHalfPrivate whole
       | otherwise = pure Nothing
@@ -120,9 +127,9 @@ settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle 
           | t == AttrPublicKeyInfo ->
               fmap (\again -> again /= Nothing && again == found) . verdict <$> checkKey be KeyHalfPublic v
           | otherwise -> pure (Right False)
-        Left fault -> pure (Left fault)
+        Left err -> pure (Left err)
       case same of
-        Left fault -> pure (Left fault)
+        Left err -> pure (Left (FaultEngine err))
         Right True -> go bare rest
         Right False -> pure (Left (FaultAttributeValue "a supplied value is not the computed one"))
 

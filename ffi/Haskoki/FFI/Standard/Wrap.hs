@@ -68,7 +68,8 @@ import Haskoki.Recipe.SshKdf (sshRecipeFor)
 import Haskoki.Recipe.TlsPrf (tlsPrfRecipeFor)
 import Haskoki.Recipe.PubPriv (pubPrivRecipeFor)
 import Haskoki.Operation.KeyManagement
-  ( deniedTemplate
+  ( KeyDeny (..)
+  , deniedTemplate
   , KeyPlan (..)
   , keyBytesOf
   , planAuthUnwrapKey
@@ -280,7 +281,9 @@ wrapTemplateCheck
 wrapTemplateCheck inst m st wrapH targetH = do
   let wh = ExternalHandle (fromIntegral wrapH)
   filled <- withComputed inst (wrapTemplateNames m st wh) (Just (CULong targetH)) m
-  pure (obeyWrapTemplate filled st wh (ExternalHandle (fromIntegral targetH)))
+  pure $ case filled of
+    Left rej -> const (KeyDenied (KeyDeny (rejCode rej) "the wrap template could not be checked"))
+    Right m' -> obeyWrapTemplate m' st wh (ExternalHandle (fromIntegral targetH))
 
 -- | Wrap one key: the mechanism parameters ride the raw block
 -- (an IV for AES-CBC, empty for v1.5, the native OAEP struct
