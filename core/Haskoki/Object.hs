@@ -47,6 +47,8 @@ module Haskoki.Object
   , planCreateObject
   , ImportCheck (..)
   , importCheck
+  , pqcExpandedOfPkcs8
+  , pqcSeedPkcs8
   , exportPrivateKeyInfo
   , importPrivateKeyInfo
   , planDestroyObject

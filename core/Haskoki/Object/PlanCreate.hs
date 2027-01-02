@@ -5,6 +5,8 @@ module Haskoki.Object.PlanCreate
   ( planCreateObject
   , ImportCheck (..)
   , importCheck
+  , pqcExpandedOfPkcs8
+  , pqcSeedPkcs8
   , exportPrivateKeyInfo
   , importPrivateKeyInfo
   ) where
@@ -15,7 +17,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Word (Word64)
 import Haskoki.Attribute
   ( AttributeType (..)
@@ -132,9 +134,8 @@ data ImportCheck = ImportCheck
   }
 
 -- | The engine check a creation template needs, if any. An ML-DSA
--- or ML-KEM seed must expand to the private value next to it, or the
--- token would hold two different keys in one object; without a value
--- the expanded key becomes the value. An EC public point must lie on
+-- or ML-KEM seed without a value expands to the value. (A seed next to a
+-- value is checked when the key is stored.) An EC public point must lie on
 -- its curve (Edwards points are checked by the planner itself).
 -- Templates the planner refuses anyway answer 'Nothing', so its codes
 -- stand.
@@ -143,8 +144,8 @@ importCheck tmpl = case validateTemplate tmpl of
   Left _ -> Nothing
   Right attrs -> case (Map.lookup AttrClass attrs, Map.lookup AttrKeyType attrs) of
     (Just (ValULong c), Just (ValULong k))
-      | c == ckoPrivateKey && k == ckkMlDsa -> seeded attrs mldsaTable mldsaSeedLen
-      | c == ckoPrivateKey && k == ckkMlKem -> seeded attrs mlkemTable mlkemSeedLen
+      | c == ckoPrivateKey && k `elem` [ckkMlDsa, ckkMlKem]
+        , Map.notMember AttrValue attrs -> seeded <$> pqcSeedPkcs8 attrs
       | c == ckoPublicKey && k == ckkEc -> publicPoint attrs
     _ -> Nothing
   where
@@ -156,25 +157,30 @@ importCheck tmpl = case validateTemplate tmpl of
             "CKA_EC_POINT is not a point on the curve")) (const (Right tmpl))
         }
       _ -> Nothing
-    seeded attrs table seedLen = case
-      (Map.lookup AttrParameterSet attrs, Map.lookup AttrSeed attrs) of
-      (Just (ValULong set), Just (ValBytes seed)) -> do
-        oid <- pqcOidOfCkp table (fromIntegral set)
-        guard (BS.length seed == seedLen)
-        Just ImportCheck
-          { icPrivate = True
-          , icDer = pqcSeedDer oid seed
-          , icResume = \enc -> case enc >>= pkcs8KeyOctets >>= pqcExpandedKey of
-              Nothing -> Left (templateRejection CKR_ATTRIBUTE_VALUE_INVALID
-                "the engine refused the private key seed")
-              Just expanded -> case Map.lookup AttrValue attrs of
-                Nothing -> Right (tmpl ++ [(AttrValue, ValBytes expanded)])
-                Just v
-                  | v == ValBytes expanded -> Right tmpl
-                  | otherwise -> Left (templateRejection CKR_TEMPLATE_INCONSISTENT
-                      "CKA_SEED does not expand to CKA_VALUE")
-          }
-      _ -> Nothing
+    seeded der = ImportCheck
+      { icPrivate = True
+      , icDer = der
+      , icResume = \enc -> case enc >>= pqcExpandedOfPkcs8 of
+          Nothing -> Left (templateRejection CKR_ATTRIBUTE_VALUE_INVALID
+            "the engine refused the private key seed")
+          Just expanded -> Right (tmpl ++ [(AttrValue, ValBytes expanded)])
+      }
+
+-- | The seed of an ML-DSA or ML-KEM private key as a PKCS#8 of its own,
+-- for the engine to expand. 'Nothing' without a seed of the right length.
+pqcSeedPkcs8 :: Map AttributeType AttributeValue -> Maybe ByteString
+pqcSeedPkcs8 attrs = do
+  ValULong k <- Map.lookup AttrKeyType attrs
+  (table, seedLen) <- lookup k [(ckkMlDsa, (mldsaTable, mldsaSeedLen)), (ckkMlKem, (mlkemTable, mlkemSeedLen))]
+  ValULong set <- Map.lookup AttrParameterSet attrs
+  ValBytes seed <- Map.lookup AttrSeed attrs
+  oid <- pqcOidOfCkp table (fromIntegral set)
+  guard (BS.length seed == seedLen)
+  pure (pqcSeedDer oid seed)
+
+-- | The expanded key in the PKCS#8 of an ML-DSA or ML-KEM private key.
+pqcExpandedOfPkcs8 :: ByteString -> Maybe ByteString
+pqcExpandedOfPkcs8 der = pkcs8KeyOctets der >>= pqcExpandedKey
 
 -- | The PKCS#8 @PrivateKeyInfo@ of a stored private key, the form in
 -- which a private key is wrapped. Most keys are stored in this form;
@@ -266,9 +272,13 @@ privateKeyParts k der
       [_ver, algId, _oct] <- whole 0x30 der >>= seqTop
       [oid] <- whole 0x30 algId >>= seqTop
       set <- pqcCkpOfOid table oid
-      expanded <- pkcs8KeyOctets der >>= pqcExpandedKey
+      oct <- pkcs8KeyOctets der
+      expanded <- pqcExpandedKey oct
+      let seed = (\(_, s, _) -> s) <$> fields der
+      -- Both forms, but the seed has a wrong length.
+      guard (isJust seed || isNothing (whole 0x30 oct))
       pure ([ (AttrParameterSet, ValULong (fromIntegral set)), (AttrValue, ValBytes expanded) ]
-        ++ [ (AttrSeed, ValBytes seed) | Just (_, seed, _) <- [fields der] ])
+        ++ [ (AttrSeed, ValBytes s) | Just s <- [seed] ])
 
 -- | Seed lengths: the ML-DSA @xi@ and the ML-KEM @d || z@.
 mldsaSeedLen, mlkemSeedLen :: Int

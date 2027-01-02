@@ -178,6 +178,7 @@ data ModelFault
   | FaultStoreFull !String
   | FaultAttributeValue !String
   | FaultKeyMaterial !String -- ^ a key that the engine cannot load
+  | FaultKeySeed !String -- ^ a seed that is not the one of the key
   | FaultInternal !String
   deriving (Eq, Show)
 

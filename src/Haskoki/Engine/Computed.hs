@@ -17,7 +17,7 @@ import Haskoki.Attribute (AttributeType (..), AttributeValue (..), isSecretClass
 import Haskoki.Attribute.Generated (mustClassId, mustKeyTypeId)
 import Haskoki.Engine.Backend
 import Haskoki.Model (ObjectState (..))
-import Haskoki.Object (exportPrivateKeyInfo, isKeyClass, ownsCheckValue)
+import Haskoki.Object (exportPrivateKeyInfo, isKeyClass, ownsCheckValue, pqcExpandedOfPkcs8, pqcSeedPkcs8)
 import Haskoki.Outcome (DeltaOp (..), ModelFault (..), StateDelta (..))
 
 -- | The attributes this module computes.
@@ -62,30 +62,44 @@ publicKeyInfo be attrs = case (Map.lookup AttrClass attrs, Map.lookup AttrValue 
 -- | What only the engine can say about new objects. A computed value
 -- that a template supplies must be the right one (PKCS#11 v3.2 section
 -- 4.11); it is then not stored. An ML-DSA or ML-KEM private key from
--- outside must load, because the engine checks these keys as a whole.
+-- outside must load, because the engine checks these keys as a whole,
+-- and a seed next to it must be its seed: the token would hold two
+-- different keys in one object otherwise.
 settleComputed
   :: CryptoBackend b => BackendEnv b -> StateDelta -> IO (Either ModelFault StateDelta)
 settleComputed be (StateDelta ops) = fmap StateDelta . sequence <$> mapM settle ops
   where
     settle op = case op of
       DeltaCreateObjectFull oid attrs owner slot -> do
-        loads <- loadable attrs
-        if not loads
-          then pure (Left (FaultKeyMaterial "the engine refuses this private key"))
-          else maybe (Left (FaultAttributeValue "a supplied value is not the computed one"))
+        broken <- brokenKey attrs
+        case broken of
+          Just fault -> pure (Left fault)
+          Nothing -> maybe (Left (FaultAttributeValue "a supplied value is not the computed one"))
             (\a -> Right (DeltaCreateObjectFull oid a owner slot)) <$> attrsOf attrs
       _ -> pure (Right op)
-    loadable attrs
+    brokenKey attrs
       | has AttrClass (mustClassId "CKO_PRIVATE_KEY")
       , any (has AttrKeyType . mustKeyTypeId) ["CKK_ML_DSA", "CKK_ML_KEM"]
       , Map.lookup AttrLocal attrs /= Just (ValBool True)
       , Just (ValBytes mat) <- Map.lookup AttrValue attrs = do
-          r <- checkKey be KeyHalfPrivate (exportPrivateKeyInfo attrs mat)
+          let whole = exportPrivateKeyInfo attrs mat
+          foreign' <- maybe (pure False) (notTheSeedOf (pqcExpandedOfPkcs8 whole)) (pqcSeedPkcs8 attrs)
+          if foreign'
+            then pure (Just (FaultKeySeed "the seed is not the one of the private key"))
+            else do
+              r <- checkKey be KeyHalfPrivate whole
+              pure $ case r of
+                EngineFail (CryptoBadKey _ _) -> Just (FaultKeyMaterial "the engine refuses this private key")
+                _ -> Nothing
+      | otherwise = pure Nothing
+      where
+        has t v = Map.lookup t attrs == Just (ValULong v)
+        notTheSeedOf expanded seed = do
+          r <- checkKey be KeyHalfPrivate seed
           pure $ case r of
-            EngineFail (CryptoBadKey _ _) -> False
-            _ -> True
-      | otherwise = pure True
-      where has t v = Map.lookup t attrs == Just (ValULong v)
+            EngineOk der -> pqcExpandedOfPkcs8 der /= expanded
+            EngineFail (CryptoBadKey _ _) -> True
+            EngineFail _ -> False
     attrsOf attrs = go attrs
       [ (t, v) | t <- computedAttrs, Just (ValBytes v) <- [Map.lookup t attrs], not (BS.null v)
       -- A certificate keeps what the caller says about its key.

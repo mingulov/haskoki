@@ -884,6 +884,7 @@ faultRv fault = case fault of
   FaultStoreFull _ -> rvOf CKR_DEVICE_MEMORY
   FaultAttributeValue _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
   FaultKeyMaterial _ -> rvOf CKR_ATTRIBUTE_VALUE_INVALID
+  FaultKeySeed _ -> rvOf CKR_TEMPLATE_INCONSISTENT
   _ -> ckrGeneralError
 
 -- | Load the current credential row and project the rewrite:
@@ -960,6 +961,7 @@ publishCommitWithCred inst mCred pc = do
 unwrapFaultRv :: ModelFault -> CULong
 unwrapFaultRv fault = case fault of
   FaultKeyMaterial _ -> rvOf CKR_WRAPPED_KEY_INVALID
+  FaultKeySeed _ -> rvOf CKR_WRAPPED_KEY_INVALID
   _ -> faultRv fault
 
 -- | Publish a commit and answer its code, or the code of the fault.

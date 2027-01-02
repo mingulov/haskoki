@@ -147,7 +147,8 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
   `CKR_TEMPLATE_INCOMPLETE`.
 - **A broken ML-DSA or ML-KEM private key** is refused when it comes in,
   `CKR_ATTRIBUTE_VALUE_INVALID` or `CKR_WRAPPED_KEY_INVALID`. 0.9 took it, and its first use
-  failed with `CKR_FUNCTION_FAILED`.
+  failed with `CKR_FUNCTION_FAILED`. `C_UnwrapKey` also refuses a key with the seed of another
+  key, or with a seed of a wrong length.
 - **An ECDSA signature of an impossible length** is `CKR_SIGNATURE_LEN_RANGE`.
 - **ChaCha20** ends after its last block number, `CKR_DATA_LEN_RANGE`. 0.9 went on with the
   next nonce.

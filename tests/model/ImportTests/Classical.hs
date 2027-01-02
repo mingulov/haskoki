@@ -49,6 +49,7 @@ import Data.ByteString (ByteString)
 import qualified Data.ByteString.Char8 as BS8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Data.Either (isRight)
 import Data.Maybe (isJust)
 import Test.Tasty.HUnit
   ( assertBool
@@ -97,6 +98,7 @@ import Haskoki.Engine.Backend
   , KeyMaterial (..)
   , SigSpec (..)
   )
+import Haskoki.Engine.Computed (settleComputed)
 import Haskoki.Engine.OpenSSL4 (OpenSSL4 (..))
 import Haskoki.FFI.Standard (checkImportedKey, decodeNativeValue, ecParamsFromWire, ecParamsToWire, nativeFromCanonical)
 import Haskoki.Model
@@ -133,7 +135,7 @@ import Haskoki.Operation.KeyManagement
   , ckkX9_42Dh
   )
 import Haskoki.Outcome
-  (DeltaOp (..), NativeOutput (..), PlanResult (..),
+  (DeltaOp (..), ModelFault (..), NativeOutput (..), PlanResult (..),
    PreparedCommit (..), Rejection (..), StateDelta (..))
 import Haskoki.Transition (publishDelta)
 import Haskoki.Types
@@ -587,15 +589,24 @@ caseSeedMatchesValue = withRealEnv $ \env -> do
   mapM_ (\(label, tmpl, seed, _) -> do
     let withSeed s = tmpl ++ [(AttrSeed, ValBytes s)]
         foreignSeed = BS.map complement seed
-    expectCreated (label ++ ": matching seed") =<< checkedCreate env m0 st (withSeed seed)
-    expectCreated (label ++ ": no seed") =<< checkedCreate env m0 st tmpl
-    expectReject CKR_TEMPLATE_INCONSISTENT =<< checkedCreate env m0 st (withSeed foreignSeed)
+    expectCreated env (label ++ ": matching seed") =<< checkedCreate env m0 st (withSeed seed)
+    expectCreated env (label ++ ": no seed") =<< checkedCreate env m0 st tmpl
+    foreignOne <- checkedCreate env m0 st (withSeed foreignSeed)
+    settled <- case foreignOne of
+      Immediate c -> settleComputed env (pcDelta c)
+      _ -> assertFailure (label ++ ": the plan takes any seed of the right length") >> undefined
+    case settled of
+      Left (FaultKeySeed _) -> pure ()
+      _ -> assertFailure (label ++ ": a foreign seed was stored")
     mapM_ (\s -> expectReject CKR_ATTRIBUTE_VALUE_INVALID
         =<< checkedCreate env m0 st (withSeed s))
       [BS.empty, BS.drop 1 seed, seed <> "\0"]) imports
   where
-    expectCreated label res = case res of
-      Immediate c -> assertEqual label CKR_OK (pcCode c)
+    expectCreated env label res = case res of
+      Immediate c -> do
+        assertEqual label CKR_OK (pcCode c)
+        kept <- settleComputed env (pcDelta c)
+        assertBool (label ++ ": stored") (isRight kept)
       Reject rej -> assertFailure (label ++ ": refused " ++ show (rejCode rej))
       Execute _ _ -> assertFailure (label ++ ": must not execute")
 

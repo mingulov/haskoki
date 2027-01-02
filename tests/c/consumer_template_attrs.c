@@ -247,6 +247,66 @@ static CK_RV import_seeded(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
   return f->C_CreateObject(sess, t, n, obj);
 }
 
+/* One DER element at out; returns its length. */
+static CK_ULONG der_put(CK_BYTE *out, CK_BYTE tag, const CK_BYTE *in, CK_ULONG n) {
+  CK_ULONG h = n > 127 ? 4 : 2;
+  memmove(out + h, in, n);
+  out[0] = tag;
+  out[1] = (CK_BYTE)(n > 127 ? 0x82 : n);
+  if (n > 127) {
+    out[2] = (CK_BYTE)(n >> 8);
+    out[3] = (CK_BYTE)n;
+  }
+  return h + n;
+}
+
+/* C_UnwrapKey of a PKCS#8 with a seed, a value or both (NULL leaves one
+ * out), wrapped with AES-CBC-PAD. */
+static CK_RV unwrap_seeded(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
+                           CK_KEY_TYPE kt, CK_ULONG set, const CK_BYTE *value,
+                           CK_ULONG value_len, const CK_BYTE *seed,
+                           CK_ULONG seed_len, CK_OBJECT_HANDLE *obj) {
+  static const CK_BYTE version[] = {2, 1, 0};
+  static CK_BYTE key[8300], both[8300], body[8300], blob[8400];
+  CK_BYTE oid[] = {0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
+                   kt == CKK_ML_DSA ? 3 : 4,
+                   (CK_BYTE)(kt == CKK_ML_DSA ? 16 + set : set)};
+  CK_BYTE iv[16] = {0};
+  CK_MECHANISM wrap = {CKM_AES_CBC_PAD, iv, sizeof(iv)};
+  CK_MECHANISM gen = {CKM_AES_KEY_GEN, NULL_PTR, 0};
+  CK_ULONG bits = 32, n = 0, b = 0, k, blob_len = sizeof(blob);
+  CK_BBOOL no = CK_FALSE, yes = CK_TRUE;
+  CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+  CK_ATTRIBUTE kekT[] = {{CKA_TOKEN, &no, sizeof(no)},
+                         {CKA_VALUE_LEN, &bits, sizeof(bits)},
+                         {CKA_ENCRYPT, &yes, sizeof(yes)},
+                         {CKA_UNWRAP, &yes, sizeof(yes)}};
+  CK_ATTRIBUTE t[] = {{CKA_CLASS, &cls, sizeof(cls)},
+                      {CKA_KEY_TYPE, &kt, sizeof(kt)},
+                      {CKA_TOKEN, &no, sizeof(no)}};
+  CK_OBJECT_HANDLE kek = 0;
+  CK_RV rv = f->C_GenerateKey(sess, &gen, kekT, 4, &kek);
+  if (rv != CKR_OK) return rv;
+  if (seed != NULL && value == NULL) {
+    k = der_put(key, 0x80, seed, seed_len);
+  } else {
+    if (seed != NULL) n = der_put(both, 4, seed, seed_len);
+    n += der_put(both + n, 4, value, value_len);
+    k = seed != NULL ? der_put(key, 0x30, both, n) : n;
+    if (seed == NULL) memcpy(key, both, n);
+  }
+  memcpy(body, version, sizeof(version));
+  b = sizeof(version);
+  b += der_put(body + b, 0x30, oid, sizeof(oid));
+  b += der_put(body + b, 4, key, k);
+  b = der_put(body, 0x30, body, b);
+  rv = f->C_EncryptInit(sess, &wrap, kek);
+  if (rv == CKR_OK) rv = f->C_Encrypt(sess, body, b, blob, &blob_len);
+  if (rv == CKR_OK) rv = f->C_UnwrapKey(sess, &wrap, kek, blob, blob_len, t, 3, obj);
+  f->C_DestroyObject(sess, kek);
+  return rv;
+}
+
 /* A private key import must not store a seed that does not expand to
  * the value next to it; a seed alone imports the expanded key. */
 static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
@@ -298,6 +358,24 @@ static void check_seeded_import(CK_FUNCTION_LIST_PTR f, CK_SESSION_HANDLE sess,
           "%s seed expands to the generated value", name);
     f->C_DestroyObject(sess, obj);
   }
+  /* The same key wrapped: a seed next to the value has to be its seed. */
+  rv = unwrap_seeded(f, sess, kt, set, value, value_len, seed, seed_len, &obj);
+  CHECK(rv == CKR_OK, "%s with its seed unwraps (rv=0x%lx)", name, (unsigned long)rv);
+  if (rv == CKR_OK) f->C_DestroyObject(sess, obj);
+  rv = unwrap_seeded(f, sess, kt, set, value, value_len, NULL, 0, &obj);
+  CHECK(rv == CKR_OK, "%s without a seed unwraps (rv=0x%lx)", name, (unsigned long)rv);
+  if (rv == CKR_OK) f->C_DestroyObject(sess, obj);
+  seed[0] ^= 1;
+  rv = unwrap_seeded(f, sess, kt, set, value, value_len, seed, seed_len, &obj);
+  CHECK(rv == CKR_WRAPPED_KEY_INVALID, "%s with a foreign seed does not unwrap (rv=0x%lx)",
+        name, (unsigned long)rv);
+  seed[0] ^= 1;
+  rv = unwrap_seeded(f, sess, kt, set, value, value_len, seed, seed_len - 1, &obj);
+  CHECK(rv == CKR_WRAPPED_KEY_INVALID, "%s with a short seed does not unwrap (rv=0x%lx)",
+        name, (unsigned long)rv);
+  rv = unwrap_seeded(f, sess, kt, set, NULL, 0, seed, seed_len, &obj);
+  CHECK(rv == CKR_WRAPPED_KEY_INVALID, "%s with a seed alone does not unwrap (rv=0x%lx)",
+        name, (unsigned long)rv);
   f->C_DestroyObject(sess, pub);
   f->C_DestroyObject(sess, priv);
 }
