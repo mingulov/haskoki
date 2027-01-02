@@ -8,9 +8,12 @@ Haskoki emits USDT probes in two providers from `libhaskoki.so`:
   (`operation_end`), admission denials (`policy_reject`), and async
   job lifecycle (`job_state`).
 
-The probes are compiled in by default and need `<sys/sdt.h>` (`systemtap-sdt-dev` or
-`systemtap-sdt-devel`). `cabal build --flags=-usdt` builds without them. The release bundle
-and the demo image have them; `check-usdt-probes.py` compares them with the exact list.
+Probes compile in behind the manual `usdt` Cabal flag
+(`haskoki.cabal`, default off). The official release bundle and
+demo image build with `--flags=+usdt` (`scripts/make-release.sh`
+gates the shipped module's exact probe manifest); source builds
+carry zero probe notes unless the flag is enabled (gated both ways
+in CI: `check-usdt-probes.py`, exact manifest on, zero notes off).
 
 ## Probe reference
 
@@ -213,7 +216,7 @@ bpftrace -e 'usdt:./libhaskoki.so:haskoki:policy_reject { @[arg5] = count(); }'
 ### GDB recipe (unprivileged, deterministic)
 
 `scripts/test-usdt-live.sh` is the durable form: it builds the
-module, compiles `tests/c/usdt_live.c`, runs the committed
+flag-on module, compiles `tests/c/usdt_live.c`, runs the committed
 `tests/gdb/usdt_cap.txt` recipe, and checks every record with
 `scripts/usdt-live-check.py`. The recipe breaks on all five probes
 and decodes the array elements in-line; the driver prints
@@ -231,10 +234,11 @@ checks the overhead.
 
 ## Build and CI shape
 
-- `cabal build --flags=-usdt` builds without probes: the shim does not compile and the
-  Haskell side stubs out.
-- CI compares the probes of every build with the exact list, and the weekly run also builds
-  once without them.
+- `cabal build --flags=+usdt` enables probes; without the flag the
+  shim does not compile and the Haskell side stubs out.
+- CI checks both halves: the `haskell` job proves that a default build has
+  no probes, the `bundle` job checks the exact probe manifest of the shipped
+  `+usdt` module.
 - `scripts/test-usdt-live.sh` captures real records under gdb; the weekly
   workflow runs it.
 - `Dockerfile` carries `systemtap-sdt-dev` (probe headers),

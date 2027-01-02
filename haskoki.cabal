@@ -87,15 +87,17 @@ source-repository head
 
 -- USDT observability probes (0.6.1): Latchset-compatible
 -- crypto_auditing records plus the private haskoki provider.
--- On by default, as every feature. On: compiles cbits/usdt.c and
+-- Manual and default-off so source builds never depend on ambient
+-- system headers; the official bundle, demo image, and the USDT CI
+-- leg build with +usdt explicitly. On: compiles cbits/usdt.c and
 -- defines HSK_USDT (needs <sys/sdt.h>, i.e. systemtap-sdt-dev;
--- without it the build stops and names the flag). Off: no probe path
+-- the shim header fails clearly without it). Off: no probe path
 -- at all (the C shim does not compile and every Haskell emitter
 -- stubs out), though the Haskell-side hook calls still run with
 -- no-op sinks, so both flag settings execute identical logic.
 flag usdt
   description: Compile in USDT observability probes
-  default:     True
+  default:     False
   manual:      True
 
 -- Omission classes are fatal in the pinned validation

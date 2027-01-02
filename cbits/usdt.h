@@ -22,7 +22,7 @@
 #if __has_include(<sys/sdt.h>)
 #include <sys/sdt.h>
 #else
-#error "The USDT probes need <sys/sdt.h> (systemtap-sdt-dev). Build without them: cabal build --flags=-usdt"
+#error "The USDT probes need <sys/sdt.h> (systemtap-sdt-dev). Build without them: leave out --flags=+usdt"
 #endif
 #else
 #include <sys/sdt.h>

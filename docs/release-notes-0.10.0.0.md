@@ -76,8 +76,6 @@ only when it names their class or a mechanism type. See [clients](clients.md#exp
 
 ### Inside
 
-- **USDT probes** are in a build from source too, as they are in the bundle and the image. It
-  needs `<sys/sdt.h>` (`systemtap-sdt-dev`); `cabal build --flags=-usdt` goes without.
 - **Large inputs.** A digest of 16 MiB in one call needs 76 MB of memory, it was 1.2 GB.
   Calls with many parts take time in proportion to the data.
 - **Short calls.** Digests, MACs and ciphers of 1 KiB take about a tenth of the time
